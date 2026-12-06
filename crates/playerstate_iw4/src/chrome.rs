@@ -1,4 +1,3 @@
-use crate::ENTITYNUM_NONE;
 
 pub const KILLCAM_DEFAULT_LERP_MS: i32 = 300;
 
@@ -72,15 +71,6 @@ pub enum KillCamMode {
 impl KillCamMode {
     pub const fn as_u8(self) -> u8 {
         self as u8
-    }
-}
-
-#[inline]
-pub fn mode0_from_kill_cam_entity(kill_cam_entity: i32) -> Option<KillCamMode> {
-    if kill_cam_entity == ENTITYNUM_NONE {
-        Some(KillCamMode::Mode0)
-    } else {
-        None
     }
 }
 

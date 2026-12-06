@@ -5,8 +5,6 @@ pub const FRONTEND_DRAW_LISTS_DWORDS: usize = 0x74 / 4;
 pub const SRC_WORLD_PTR: usize = 0x08 / 4;
 pub const SRC_WORLD_COUNT: usize = 0x0c / 4;
 
-pub const SRC_PRETESS_PTR: usize = SRC_WORLD_PTR;
-pub const SRC_PRETESS_COUNT: usize = SRC_WORLD_COUNT;
 
 pub const SRC_SMODEL_RIGID_PTR: usize = 0x58 / 4;
 pub const SRC_SMODEL_RIGID_COUNT: usize = 0x5c / 4;

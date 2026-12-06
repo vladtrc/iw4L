@@ -14,7 +14,7 @@ use asset_model::{
 use asset_transport::load_jobs::{self, JobKind};
 use asset_transport::{
     LoadProgress, StageHandle, StageId, find_common_mp_for_envelope, find_runtime_common_mp,
-    find_runtime_zone, find_zone_file_version, find_zone_for_tree, games_root, open_zone_shared,
+    find_runtime_zone, find_zone_for_tree, games_root, open_zone_shared,
     peek_zone_version,
 };
 use asset_world::{ClipCollision, WorldDraw};
@@ -40,11 +40,7 @@ use common_walks::*;
 pub use common_cache::{
     CommonKey, CommonSet, ShellCommon, load_shell_common, prewarm_match_common,
 };
-pub use common_walks::{
-    MatchMaterialSeed, apply_match_material_map, load_match_material_catalog,
-    load_match_material_seed,
-};
-pub use match_walk::{load_prepared_match, load_prepared_match_with_atlas};
+pub use match_walk::{load_prepared_match_with_atlas};
 
 pub use frame::workers::{
     load_pool, load_workers, publish_process_cpus, spawn_load, use_process_cpus,

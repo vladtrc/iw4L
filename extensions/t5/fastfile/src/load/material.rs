@@ -4,7 +4,7 @@ use super::{
 use crate::asset_type::AssetType;
 use crate::size as sz;
 use crate::zone::{
-    AlignWasteSite, GfxImageGeometry, MaterialGeometry, Ptr, Result, TechniqueArgumentGeometry,
+    GfxImageGeometry, MaterialGeometry, Ptr, Result, TechniqueArgumentGeometry,
     TechniquePassGeometry, TechniqueSetGeometry, XFILE_BLOCK_VIRTUAL, ZonePtr, ZoneStream,
 };
 

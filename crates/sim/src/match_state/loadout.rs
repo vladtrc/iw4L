@@ -46,13 +46,6 @@ pub const CLASS_CATALOG_DEATHSTREAKS: [&str; 4] = [
 
 pub use weapon_iw4::IW4_CAMOS;
 
-pub fn iw4_camo_index(name: &str) -> u8 {
-    IW4_CAMOS
-        .iter()
-        .position(|camo| camo.eq_ignore_ascii_case(name))
-        .map_or(0, |index| index as u8)
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PersonalClass {
     pub weapons: [u32; 4],

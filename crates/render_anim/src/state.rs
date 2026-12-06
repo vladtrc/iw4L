@@ -14,7 +14,6 @@ pub struct RenderAnimState {
     // App-scoped
     pub pending_film_output: crate::PendingFilmOutputFrame,
     pub(crate) film_capture_state: crate::occupancy::film_capture::State,
-    pub(crate) render_focus_select: crate::occupancy::script_model::RenderFocusSelect,
 
     // Timeline-scoped (cleared on exit_timeline_scope and exit_match_scope)
     pub fpv_present_cursor: crate::anim::fpv_host::FpvPresentCursor,
@@ -60,7 +59,6 @@ pub struct RenderAnimState {
     pub host_dobj_pose_frame: crate::anim::dobj_pose::HostDObjPoseFrame,
     pub posed_player_frame: crate::anim::dobj_pose::PosedPlayerFrame,
 
-    pub render_focus: crate::occupancy::script_model::RenderFocus,
     pub(crate) script_model_dobjs: crate::occupancy::script_model::ScriptModelDobjs,
     pub script_model_dobj_frame: crate::anim::dobj_pose::ScriptModelDObjFrame,
     pub script_model_bolt_demand: crate::anim::dobj_pose::ScriptModelBoltDemand,
@@ -96,12 +94,7 @@ pub struct RenderAnimState {
 
 impl RenderAnimState {
     pub fn new() -> Self {
-        let render_focus_select = crate::occupancy::script_model::RenderFocusSelect::from_env()
-            .unwrap_or_else(|error| panic!("focused render observation refused: {error}"));
-        Self {
-            render_focus_select,
-            ..Self::default()
-        }
+        Self::default()
     }
 
     pub fn stage_dyn_ent_phys(
@@ -190,7 +183,6 @@ impl RenderAnimState {
         self.remote_body_last_catalog = None;
         self.host_dobj_pose_frame = Default::default();
         self.posed_player_frame = Default::default();
-        self.render_focus = Default::default();
         self.script_model_dobjs = Default::default();
         self.script_model_dobj_frame = Default::default();
         self.script_model_bolt_demand = Default::default();

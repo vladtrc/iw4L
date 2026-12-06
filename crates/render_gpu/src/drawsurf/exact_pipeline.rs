@@ -131,8 +131,6 @@ pub(super) struct ExactPipelineRegistry {
             Arc<super::colour_submit::portal_scene::PortalMaskPipelines>,
         >,
     >,
-    pub(super) portal_fallback: Mutex<super::colour_submit::portal_scene::PortalFallbackGpu>,
-    pub(super) portal_queries: Mutex<super::colour_submit::portal_scene::PortalQueryGpu>,
     pub(super) render_bundles: Mutex<super::colour_submit::encode::ColourRenderBundleCache>,
 }
 
@@ -365,12 +363,10 @@ fn build_port(
     );
 
     let shader = {
-        let _alloc = diag::alloc_scope(diag::AllocTag::Shaders);
         let wgsl = source.wgsl();
         create_exact_shader_module(device, &label, wgsl)
     };
     let pipelines = {
-        let _alloc = diag::alloc_scope(diag::AllocTag::Pipelines);
         plans
             .into_iter()
             .map(|(slot, plan)| (slot, build_pipeline(device, &shader, &plan, cache)))

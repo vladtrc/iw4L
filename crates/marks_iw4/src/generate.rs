@@ -38,11 +38,6 @@ pub const fn impact_mark_models_generate(fx_marks_ents: bool, fx_marks_smodels: 
     fx_marks_ents || fx_marks_smodels
 }
 
-#[inline]
-pub const fn impact_mark_calls_box_surfaces() -> bool {
-    true
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkWorldMesh {
     GfxSurface,
@@ -50,24 +45,11 @@ pub enum MarkWorldMesh {
     ClipMapCollision,
 }
 
-#[inline]
-pub const fn impact_mark_add_entity(fx_marks_ents: bool) -> bool {
-    fx_marks_ents
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkGoDispatch {
     WorldBrushesThenClip,
 
     Models,
-}
-
-#[inline]
-pub const fn mark_go_dispatch(against: MarkFragmentsAgainst) -> MarkGoDispatch {
-    match against {
-        MarkFragmentsAgainst::WorldBrushes => MarkGoDispatch::WorldBrushesThenClip,
-        MarkFragmentsAgainst::Models => MarkGoDispatch::Models,
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,48 +71,9 @@ pub fn impact_mark_material(
     }
 }
 
-#[inline]
-pub const fn impact_mark_generate_add_entity(
-    fx_marks_ents: bool,
-    against: MarkFragmentsAgainst,
-    generate_local_dobj: bool,
-) -> MarkGenerateAddEntity {
-    if !fx_marks_ents {
-        return MarkGenerateAddEntity::None;
-    }
-    match against {
-        MarkFragmentsAgainst::WorldBrushes => MarkGenerateAddEntity::Brush,
-        MarkFragmentsAgainst::Models => {
-            if generate_local_dobj {
-                MarkGenerateAddEntity::Local
-            } else {
-                MarkGenerateAddEntity::Model
-            }
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FxGenerateMarkVertsPacked {
     pub fx_marks: bool,
     pub fx_marks_smodels: bool,
     pub fx_marks_ents: bool,
-}
-
-#[inline]
-pub const fn fill_generate_mark_verts_cmd(
-    fx_marks: bool,
-    fx_marks_smodels: bool,
-    fx_marks_ents: bool,
-) -> FxGenerateMarkVertsPacked {
-    FxGenerateMarkVertsPacked {
-        fx_marks,
-        fx_marks_smodels,
-        fx_marks_ents,
-    }
-}
-
-#[inline]
-pub const fn dyn_mark_verts_worker_gate(cmd: FxGenerateMarkVertsPacked) -> bool {
-    cmd.fx_marks && (cmd.fx_marks_smodels || cmd.fx_marks_ents)
 }

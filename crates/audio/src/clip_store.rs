@@ -200,12 +200,12 @@ impl PreparedClipCache {
         if std::sync::Weak::ptr_eq(&inner.bank, &Arc::downgrade(bank)) {
             return;
         }
-        let before_bytes = inner
+        let _before_bytes = inner
             .prepared
             .values()
             .map(|entry| entry.pcm.resident_bytes())
             .sum::<usize>();
-        let before_count = inner.prepared.len();
+        let _before_count = inner.prepared.len();
         let current: HashSet<_> = (0..bank.loaded_sounds().len())
             .filter_map(|index| {
                 resident_clip_key(
@@ -222,24 +222,6 @@ impl PreparedClipCache {
             .prepared
             .retain(|key, entry| entry.common && current.contains(key));
         inner.bank = Arc::downgrade(bank);
-        if crate::diagnostics::enabled() {
-            crate::diagnostics::emit(format!(
-                "audio cache: bank={} before={before_count}/{before_bytes}B after={}/{}B idle={}B",
-                bank.revision(),
-                inner.prepared.len(),
-                inner
-                    .prepared
-                    .values()
-                    .map(|entry| entry.pcm.resident_bytes())
-                    .sum::<usize>(),
-                inner
-                    .prepared
-                    .values()
-                    .filter(|entry| !entry.pcm.shared())
-                    .map(|entry| entry.pcm.resident_bytes())
-                    .sum::<usize>()
-            ));
-        }
     }
 
     fn evict_idle(&self) -> usize {
@@ -253,17 +235,6 @@ impl PreparedClipCache {
             false
         });
         EVICTED_BYTES.fetch_add(freed as u64, Ordering::Relaxed);
-        if crate::diagnostics::enabled() {
-            crate::diagnostics::emit(format!(
-                "audio cache pressure: freed={freed}B remaining={}/{}B",
-                inner.prepared.len(),
-                inner
-                    .prepared
-                    .values()
-                    .map(|entry| entry.pcm.resident_bytes())
-                    .sum::<usize>()
-            ));
-        }
         freed
     }
 
@@ -483,7 +454,6 @@ impl MediaService {
                 .name(format!("clip-prep-{slot}"))
                 .spawn(move || {
                     assets::session_load::use_process_cpus();
-                    crate::diagnostics::thread(&format!("clip-prep-{slot}"));
                     loop {
                         if stop_worker.load(Ordering::Acquire) {
                             return;
@@ -495,7 +465,6 @@ impl MediaService {
                             return;
                         }
                         QUEUE_WAIT_NS.fetch_add(job.queued_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                        let _alloc = diag::alloc_scope(diag::AllocTag::Audio);
                         let prepare_at = Instant::now();
                         let (path, mut result) = prepare_clip_now(&bank, iwd.as_deref(), &job.key);
                         note_prepared(path, prepare_at, result.as_ref());
@@ -519,13 +488,6 @@ impl MediaService {
                             && let Some((key, common)) = resident_clip_key(&bank, &job.key)
                         {
                             cache.remember(common_profile_id, key, common, pcm.clone());
-                        }
-                        if crate::diagnostics::enabled() {
-                            let result_detail = match &result {
-                                Ok(pcm) => format!("ready frames={} rate={}", pcm.len() / usize::from(pcm.channels()), pcm.rate()),
-                                Err(error) => format!("failed {error:?}"),
-                            };
-                            crate::diagnostics::emit(format!("audio diag: media key={:?} queued_to_publish_ms={:.3} prepare_ms={:.3} {result_detail}", job.key, job.queued_at.elapsed().as_secs_f64()*1000.0, prepare_at.elapsed().as_secs_f64()*1000.0));
                         }
                         outcomes.lock().unwrap_or_else(|poison| poison.into_inner())
                             .insert(job.key, (result, USE_TICK.fetch_add(1, Ordering::Relaxed)));
@@ -613,13 +575,12 @@ impl MediaService {
             return MediaRequest::Refused;
         }
         REQUESTS.fetch_add(1, Ordering::Relaxed);
-        let lock_at = Instant::now();
+        let _lock_at = Instant::now();
         let mut requests = self
             .0
             .requests
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let _ = crate::diagnostics::slow_stage("media_request_lock", lock_at);
         if requests.queued.contains(&key) {
             if priority == MediaPriority::Urgent {
                 self.0.queue.promote(&key);
@@ -680,7 +641,7 @@ impl MediaService {
         if key.revision() != self.bank_revision() {
             return Some(Err(ClipError::ForeignOwner));
         }
-        let lock_at = Instant::now();
+        let _lock_at = Instant::now();
         let at_limit = {
             let requests = self
                 .0
@@ -689,7 +650,6 @@ impl MediaService {
                 .unwrap_or_else(|poison| poison.into_inner());
             !requests.queued.contains(key) && requests.queued.len() == MEDIA_REQUEST_LIMIT
         };
-        let lock_at = crate::diagnostics::slow_stage("media_ready_requests_lock", lock_at);
         if at_limit {
             return Some(Err(ClipError::RequestLimit));
         }
@@ -698,7 +658,6 @@ impl MediaService {
             .outcomes
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let _ = crate::diagnostics::slow_stage("media_ready_outcomes_lock", lock_at);
         let (result, used) = outcomes.get_mut(key)?;
         *used = USE_TICK.fetch_add(1, Ordering::Relaxed);
         Some(result.clone())

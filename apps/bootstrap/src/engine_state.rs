@@ -303,18 +303,6 @@ pub fn add_runtime_plugins_with_role(state: &mut EngineState, role: RuntimeRole)
     state.config.has_runtime = true;
 }
 
-pub fn assemble_listen_engine() -> EngineState {
-    let mut state = EngineState::new();
-    init_default_runtime(
-        &mut state,
-        WindowPlugin {
-            primary_window: None,
-        },
-    );
-    add_runtime_plugins(&mut state);
-    state
-}
-
 pub fn init_default_runtime(state: &mut EngineState, mut window: WindowPlugin) {
     if let Some(primary) = window.primary_window.as_mut() {
         primary.desired_maximum_frame_latency = core::num::NonZeroU32::new(frame_latency());

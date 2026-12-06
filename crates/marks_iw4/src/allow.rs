@@ -1,6 +1,5 @@
 pub const R_ALLOW_MARKS_GAME_FLAGS_MASK: u8 = 0x5;
 
-pub const R_ALLOW_MARKS_STATE_FLAGS_MASK: u8 = 0x4;
 
 pub const GFX_SURFACE_MATERIAL_OFF: usize = 0x10;
 

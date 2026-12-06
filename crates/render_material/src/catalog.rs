@@ -675,14 +675,6 @@ impl RuntimeMaterialCatalog {
         }
         released
     }
-
-    pub fn opcode_surface_coverage(&self) -> crate::OpcodeSurfaceCoverage {
-        let programs = self.parts.shader_programs.iter().filter_map(|slot| {
-            let program = slot.as_ref()?;
-            Some((program.program.as_slice(), program.stage))
-        });
-        crate::measure_shader_surface_coverage(programs)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

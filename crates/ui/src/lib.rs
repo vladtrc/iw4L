@@ -3,8 +3,6 @@ pub mod barracks;
 pub mod classes;
 mod community_servers;
 pub mod frontend;
-mod gap_hud;
-mod launch_report;
 mod layers {
     pub use frame::{UiDraw, UiLayer, UiLayers};
 }
@@ -34,8 +32,6 @@ pub use classes::store::SessionClassStore;
 pub use community_servers::CommunityServers;
 pub use frame::{AppScreen, LaunchIdentity, LaunchReport};
 pub use frame::{ClassPreset, showcase_classes};
-pub use gap_hud::GapHud;
-pub use launch_report::publish_gap_hud;
 pub use layers::{UiDraw, UiLayer, UiLayers};
 pub use loading::{LoadProgress, LoadingPreviewSource, LoadingRuntime, LoadingScreen};
 pub use menu::MenuMapList;
@@ -43,15 +39,6 @@ pub use menu::run_menu_stores as update_menu_stores;
 pub use menu_load::MenuStringsRuntime;
 pub use menu_load::run_menu_load as pre_update_menu_load;
 pub use options::{BindingView, PresentModeOverride, WindowControlRuntime};
-
-pub fn update_gap_hud(
-    frame: &frame::FrameState,
-    session: &session::SessionState,
-    ui: &mut UiState,
-) {
-    publish_gap_hud(frame, ui);
-    crate::gap_hud::update_gap_ui(frame, session, ui);
-}
 pub use screen::layers_for_screen;
 pub use state::UiState;
 

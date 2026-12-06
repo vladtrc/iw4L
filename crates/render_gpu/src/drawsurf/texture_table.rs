@@ -207,16 +207,6 @@ impl ExactTextureTable {
         Ok(d3d9_sm3::texture_slot_word(texture, sampler))
     }
 
-    pub fn census(&self) -> (usize, usize, usize, usize) {
-        let n = |lane: &[wgpu::TextureView]| lane.len().saturating_sub(1);
-        (
-            n(&self.views[0]),
-            n(&self.views[1]),
-            n(&self.views[2]),
-            self.samplers.len().saturating_sub(1),
-        )
-    }
-
     pub fn binds(
         &mut self,
         device: &NativeDevice,

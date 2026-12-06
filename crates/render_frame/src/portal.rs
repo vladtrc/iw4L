@@ -69,8 +69,6 @@ pub struct PortalView {
     /// Current posed world bounds by scene entity; sorted by entity number.
     pub entity_bounds: std::sync::Arc<[(u32, dpvs_iw4::Bounds)]>,
     pub plan: Option<crate::portal_plan::PortalPlan>,
-    pub occlusion: Option<crate::portal_occlusion::PortalOcclusionFrame>,
-    pub query_keys: Vec<Vec<u32>>,
     pub surfaces: std::sync::Arc<[PortalSurfaces]>,
     /// By unfolded view: the move from its physical world's drawn coordinates
     /// into the camera world's, or `None` for an unreached physical-world slot.
@@ -200,7 +198,7 @@ pub struct PortalCamera {
 
 impl PortalView {
     pub fn new(atlas: PortalAtlas<'_>, eye: [f32; 3]) -> Self {
-        Self::build(atlas, eye, 2, None, &[], None, &mut |_, _| true)
+        Self::build(atlas, eye, 2, None, &[], &mut |_, _| true)
     }
 
     pub fn new_render_with_blocked(
@@ -208,7 +206,6 @@ impl PortalView {
         camera: PortalCamera,
         settings: crate::portal_plan::PortalRenderSettings,
         blocked_exits: &[[bool; 2]],
-        occlusion: Option<crate::portal_occlusion::PortalOcclusionFrame>,
         visible: &mut dyn FnMut(&Self, usize) -> bool,
     ) -> Self {
         let camera_world = atlas.camera_world.unwrap_or_else(|| {
@@ -229,7 +226,6 @@ impl PortalView {
             depth,
             Some((camera.clip_from_world, camera.viewport, settings)),
             blocked_exits,
-            occlusion,
             visible,
         )
     }
@@ -244,7 +240,6 @@ impl PortalView {
             crate::portal_plan::PortalRenderSettings,
         )>,
         blocked_exits: &[[bool; 2]],
-        occlusion: Option<crate::portal_occlusion::PortalOcclusionFrame>,
         visible: &mut dyn FnMut(&Self, usize) -> bool,
     ) -> Self {
         let PortalAtlas {
@@ -265,8 +260,9 @@ impl PortalView {
         moves[camera_world] = Some(DMat4::IDENTITY);
         let mut worlds: Vec<_> = (0..world_count).collect();
         let mut parents: Vec<Option<(usize, usize)>> = vec![None; world_count];
+        let mut depths: Vec<usize> = vec![0; world_count];
+        let mut last_step: Vec<Option<u32>> = vec![None; world_count];
         let mut openings = Vec::new();
-        let mut query_keys: Vec<Vec<u32>> = Vec::new();
         let mut opening_blocked = Vec::new();
         let mut projections = Vec::new();
         let mut rects = vec![None; world_count];
@@ -275,11 +271,8 @@ impl PortalView {
         }
         let mut queue = std::collections::VecDeque::from([camera_world]);
         while let Some(view) = queue.pop_front() {
-            let route = parents[view].map_or_else(
-                || vec![camera_world as u32],
-                |(_, opening)| query_keys[opening].clone(),
-            );
-            if route.len() > max_depth {
+            let depth = depths[view];
+            if depth >= max_depth {
                 continue;
             }
             let here = moves[view].expect("a queued view has a move");
@@ -295,8 +288,7 @@ impl PortalView {
                     // aperture. Repeated forward passages form distinct views.
                     if (!shared && near.world.index() != world)
                         || far.world.index() >= world_count
-                        || (route.len() > 1
-                            && route.last() == Some(&((pair_id * 2 + 1 - side) as u32)))
+                        || last_step[view] == Some((pair_id * 2 + 1 - side) as u32)
                     {
                         continue;
                     }
@@ -369,6 +361,8 @@ impl PortalView {
                         moves.push(None);
                         worlds.push(far.world.index());
                         parents.push(None);
+                        depths.push(0);
+                        last_step.push(None);
                         rects.push(None);
                         moves.len() - 1
                     } else if let Some(unused) = moves.iter().position(Option::is_none) {
@@ -379,14 +373,13 @@ impl PortalView {
                     worlds[next] = far.world.index();
                     moves[next] = Some(moved);
                     parents[next] = Some((view, openings.len()));
+                    depths[next] = depth + 1;
+                    last_step[next] = Some((pair_id * 2 + side) as u32);
                     opening.worlds[1] = next;
                     rects[next] = projection.map(|p| p.rect);
                     if let Some(projection) = projection {
                         projections.push(projection);
                     }
-                    let mut next_route = route.clone();
-                    next_route.push((pair_id * 2 + side) as u32);
-                    query_keys.push(next_route);
                     openings.push(opening);
                     let blocked = blocked_exits
                         .get(pair_id)
@@ -403,8 +396,6 @@ impl PortalView {
             pairs: pairs.into(),
             entity_bounds: Default::default(),
             plan: None,
-            occlusion,
-            query_keys,
             surfaces,
             visibility: vec![None; moves.len()],
             moves,

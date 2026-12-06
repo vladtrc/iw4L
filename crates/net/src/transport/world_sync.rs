@@ -1,7 +1,6 @@
-use super::meta_wire::{META_SEGMENTS, decode_snapshot_meta_body};
-use super::wire::{WireError, WireReader};
+use super::wire::WireError;
 use super::world_object_wire::{self, PairDelta, WorldObjectChange, WorldObjectUpdate};
-use sim::{SnapshotMeta, Tick, WorldObjectSnapshot};
+use sim::{Tick, WorldObjectSnapshot};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,32 +65,6 @@ impl WorldObjectSyncDecoder {
         let update = world_object_wire::decode_sync(wire)?;
         Ok(self.apply(update))
     }
-}
-
-pub fn encode_world_object_sync(
-    encoder: &mut WorldObjectSyncEncoder,
-    tick: Tick,
-    current: &WorldObjectSnapshot,
-) -> Vec<u8> {
-    encoder.encode(tick, current)
-}
-
-pub fn decode_world_object_sync_wire(
-    decoder: &mut WorldObjectSyncDecoder,
-    wire: &[u8],
-) -> Result<WorldObjectSnapshot, WireError> {
-    decoder.apply_wire(wire)
-}
-
-pub fn decode_snapshot_meta(
-    input: &mut WireReader<'_>,
-    decoder: &mut WorldObjectSyncDecoder,
-    remaining_after: &mut [usize; META_SEGMENTS],
-) -> Result<(SnapshotMeta, Vec<u8>), WireError> {
-    let decoded = decode_snapshot_meta_body(input, remaining_after)?;
-    let mut meta = decoded.body;
-    meta.world_objects = decoder.apply(decoded.world_update);
-    Ok((meta, decoded.world_wire))
 }
 
 fn apply_pair_delta<K: Copy + Ord, V: Copy>(table: &mut Vec<(K, V)>, delta: &PairDelta<K, V>) {

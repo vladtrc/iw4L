@@ -1,8 +1,6 @@
 pub const QUEUED_PORTAL_POOL: usize = 256;
 
-pub const HULL_POINTS_POOL_BYTES: usize = 0x20000;
 
-pub const HULL_POINTS_POOL_STRIDE: usize = 0x200;
 
 pub const HULL_POOL_NULL: u16 = u16::MAX;
 

@@ -14,9 +14,7 @@ pub const FX_POINT_GROUP_STRIDE: usize = 0x44;
 
 pub const FX_POINT_GROUP_LIMIT: u32 = 3072;
 
-pub const FX_MARKS_CLIENT_STRIDE: usize = 0x4_7000;
 
-pub const FX_MARK_ENT_LIMIT: u8 = 0x10;
 
 pub const FX_MARK_HANDLE_NONE: u16 = 0xffff;
 

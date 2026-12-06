@@ -1,14 +1,17 @@
-mod alloc_count;
 pub mod exit;
-pub mod wgsl_dump;
 
-pub use alloc_count::{
-    AllocScope, AllocTag, AllocTagStat, ProcessAllocationStats, ProcessCountingAllocator,
-    TaggedFuture, alloc_scope, alloc_tag_stats, alloc_tags_enabled, counting_enabled,
-    current_alloc_tag, format_alloc_tag_summary, process_allocation_saturated,
-    process_allocation_slots_used, process_allocations, process_live_heap_bytes,
-    release_freed_heap, tag_future, trim_allocator_memory,
-};
+pub fn trim_allocator_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+pub fn release_freed_heap() -> std::time::Duration {
+    let at = std::time::Instant::now();
+    trim_allocator_memory();
+    at.elapsed()
+}
 
 use std::{
     fs::{File, OpenOptions},

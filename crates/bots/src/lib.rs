@@ -16,7 +16,7 @@ pub use controller::HostController;
 pub use intent::{BotIntent, MotorReport, MoveMode, PathOutcome};
 pub use nav::{
     NAV_HULL, NAV_SCHEMA, NavEdge, NavGraph, PathError, RouteStep, RouteWork, SupportProbe,
-    TraversalKind, bake, bake_seeded, brush_bounds, find_path, find_route, find_route_resumable,
+    TraversalKind, bake, bake_seeded, brush_bounds, find_route_resumable,
     playable_bounds, roam_node, supported_walk,
 };
 pub use observation::{

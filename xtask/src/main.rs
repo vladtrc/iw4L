@@ -1,24 +1,13 @@
 use std::process::ExitCode;
 
-use xtask::chaos;
 use xtask::dotenv::Env;
-use xtask::frame_budget;
-use xtask::live;
-use xtask::net_feel;
 use xtask::repo_root;
-use xtask::scenario;
 use xtask::shell::Res;
 
 const TRACE_TOOLS: &[&str] = &[
-    "scenario [trace.pftrace]",
-    "chaos [trace.pftrace]",
-    "net-feel [trace.pftrace]",
-    "live <swap|replace|play-in|demo-out|demo-map> [trace.pftrace]",
     "bench [trace.pftrace]",
     "perf-compare HASH... [--rounds N] [--warmup N] [--replay run.json]",
-    "perf-overhead --pairs N --bin PATH [--workdir PATH] --zone ZONE --cmds SCRIPT [--focus SELECTOR]",
     "query [trace] <sql>",
-    "frame-budget [trace.pftrace]",
     "bundle-zip ARCHIVE FILE...",
 ];
 
@@ -81,25 +70,9 @@ fn main() -> ExitCode {
         };
     }
     let ok = match cmd.as_str() {
-        "scenario" => {
-            scenario::scenario_gate(&repo_root(), rest.first().map(std::path::PathBuf::from))
-        }
-        "chaos" => chaos::chaos_gate(&repo_root(), rest.first().map(std::path::PathBuf::from)),
-        "net-feel" => {
-            net_feel::net_feel_gate(&repo_root(), rest.first().map(std::path::PathBuf::from))
-        }
-        "live" => live::live_gate(
-            &repo_root(),
-            rest.first().cloned(),
-            rest.get(1).map(std::path::PathBuf::from),
-        ),
         "bench" => xtask::perfetto_query::bench_gate(rest.first().map(std::path::PathBuf::from)),
         "perf-compare" => xtask::perf_compare::run(&repo_root(), rest.to_vec()),
-        "perf-overhead" => xtask::perf_overhead::run(&repo_root(), rest.to_vec()),
         "query" => xtask::perfetto_query::query_gate(rest.to_vec()),
-        "frame-budget" => {
-            frame_budget::frame_budget(rest.iter().map(std::path::PathBuf::from).collect())
-        }
         other => {
             println!("unknown command: {other}");
             print_tools();

@@ -511,10 +511,9 @@ impl AudioControl {
             cue_budget,
         } = self;
         assets::session_load::use_process_cpus();
-        crate::diagnostics::thread("audio-control");
-        let diag_anchor = Instant::now();
-        let mut diag_last = Instant::now();
-        let mut diag_max_pass = Duration::ZERO;
+        let _diag_anchor = Instant::now();
+        let _diag_last = Instant::now();
+        let _diag_max_pass = Duration::ZERO;
         let mut diag_previous_pass = Instant::now();
         let mut diag_max_gap = Duration::ZERO;
         let mut resolver = CueResolver::new();
@@ -552,7 +551,6 @@ impl AudioControl {
             let listener_snapshot = listener.get();
             let listener = listener_snapshot.as_ref();
             events.advance(event_context.get());
-            let diag_stage = crate::diagnostics::slow_stage("context", diag_pass);
             let (commands, scene) = inbox.take(CONTROL_BATCH);
             for command in commands {
                 let request = match command {
@@ -623,13 +621,6 @@ impl AudioControl {
                 // Validate a newly received cue against the latest published clocks.
                 events.advance(event_context.get());
                 if let Err(reason) = events.accept(request.execution.event) {
-                    if crate::diagnostics::enabled() {
-                        crate::diagnostics::emit(format!(
-                            "audio diag: event_rejected reason={reason:?} event={:?} context={:?}",
-                            request.execution.event,
-                            event_context.get()
-                        ));
-                    }
                     request.reject(reason);
                 } else if pending_cues.len() == LOGICAL_INSTANCES {
                     request.reject(CueFailure::PendingBudget);
@@ -651,18 +642,6 @@ impl AudioControl {
                         ctx.arg("instance", logical.request.instance.id as i64);
                         ctx.arg("scope", logical.request.instance.scope as i64);
                     });
-                    if crate::diagnostics::enabled() {
-                        crate::diagnostics::emit(format!(
-                            "audio diag: first_device instance={} request_to_device_us={} audio_frame={}",
-                            logical.request.instance.id,
-                            first_us,
-                            logical
-                                .request
-                                .instance
-                                .first_device_frame
-                                .load(Ordering::Relaxed)
-                        ));
-                    }
                     logical.first_device_reported = true;
                 }
                 if device_enabled
@@ -755,7 +734,6 @@ impl AudioControl {
                 }
             }
             apply_source_render_budget(&instances);
-            let diag_stage = crate::diagnostics::slow_stage("source_parameters", diag_stage);
             let capturing = shared.capture.armed.load(Ordering::Acquire);
             let device_active = shared.device_active.load(Ordering::Acquire) && !capturing;
             if (device_was_active && !device_active) || (was_capturing && !capturing) {
@@ -792,12 +770,6 @@ impl AudioControl {
             for index in 0..PHYSICAL_VOICES {
                 // This thread is the sole publisher/reclaimer, even in null transport.
                 if let Some(assignment) = unsafe { shared.reclaim(index) } {
-                    if crate::diagnostics::enabled() {
-                        retire_diagnostic(
-                            &assignment.instance,
-                            shared.frame.load(Ordering::Acquire),
-                        );
-                    }
                     if assignment.instance.status() == InstanceStatus::Virtual {
                         if let Some(logical) = instances
                             .iter_mut()
@@ -828,7 +800,6 @@ impl AudioControl {
                 }
             });
 
-            let diag_stage = crate::diagnostics::slow_stage("null_and_reclaim", diag_stage);
             let waiting = pending_cues.len().min(CONTROL_BATCH);
             for _ in 0..waiting {
                 let mut work = pending_cues.pop_front().expect("pending cue");
@@ -954,7 +925,6 @@ impl AudioControl {
                     }
                 }
             }
-            let diag_stage = crate::diagnostics::slow_stage("cue_steps", diag_stage);
             apply_source_render_budget(&instances);
             instances.sort_by_key(|logical| logical.source.is_some());
             let now = shared.frame.load(Ordering::Acquire);
@@ -1075,7 +1045,6 @@ impl AudioControl {
                 }
                 true
             });
-            let diag_stage = crate::diagnostics::slow_stage("voice_scheduling", diag_stage);
             if !shared.cancelled.load(Ordering::Acquire) {
                 present_sources.clear();
                 present_sources.extend(
@@ -1169,28 +1138,6 @@ impl AudioControl {
             sources.rendered.store(rendered, Ordering::Relaxed);
             sources.virtualized.store(virtualized, Ordering::Relaxed);
             sources.revision.store(desired.revision, Ordering::Release);
-            let _ = crate::diagnostics::slow_stage("source_intake", diag_stage);
-            if crate::diagnostics::enabled() {
-                diag_max_pass = diag_max_pass.max(diag_pass.elapsed());
-                if diag_last.elapsed() >= Duration::from_secs(1) {
-                    crate::diagnostics::emit(format!(
-                        "audio diag: transport elapsed_ms={:.3} audio_frame={} active={} device_blocks={} null_blocks={} underruns={} logical={} pending={} max_control_ms={:.3} max_control_gap_ms={:.3}",
-                        diag_anchor.elapsed().as_secs_f64() * 1000.0,
-                        shared.frame.load(Ordering::Acquire),
-                        shared.device_active.load(Ordering::Acquire),
-                        shared.device_blocks.load(Ordering::Relaxed),
-                        shared.null_blocks.load(Ordering::Relaxed),
-                        shared.device_underruns.load(Ordering::Relaxed),
-                        instances.len(),
-                        pending_cues.len(),
-                        diag_max_pass.as_secs_f64() * 1000.0,
-                        diag_max_gap.as_secs_f64() * 1000.0
-                    ));
-                    diag_last = Instant::now();
-                    diag_max_pass = Duration::ZERO;
-                    diag_max_gap = Duration::ZERO;
-                }
-            }
             std::thread::park_timeout(Duration::from_millis(2));
         }
         for work in pending_cues {
@@ -1302,22 +1249,7 @@ fn set_transport(instance: &InstanceState, rate: f32, audible: bool) {
     instance.audible.store(audible, Ordering::Release);
 }
 
-fn retire_diagnostic(instance: &InstanceState, frame: u64) {
-    if crate::diagnostics::enabled() {
-        crate::diagnostics::emit(format!(
-            "audio diag: retire instance={} status={:?} device_frames={} null_frames={} cursor={:.3} audio_frame={} first_device_us={} first_device_frame={} rejection={:?} stopped={}",
-            instance.id,
-            instance.status(),
-            instance.device_frames.load(Ordering::Relaxed),
-            instance.null_frames.load(Ordering::Relaxed),
-            f64::from_bits(instance.cursor.load(Ordering::Acquire)),
-            frame,
-            instance.first_device_us.load(Ordering::Acquire),
-            instance.first_device_frame.load(Ordering::Relaxed),
-            instance.rejection(),
-            instance.stopped.load(Ordering::Acquire)
-        ));
-    }
+fn retire_diagnostic(_instance: &InstanceState, _frame: u64) {
 }
 
 fn protected_attack(logical: &LogicalInstance) -> bool {

@@ -4,7 +4,6 @@ use crate::vec::vec3_normalize;
 
 pub const GFX_POS_TEX_VERTEX_STRIDE: usize = 0x14;
 
-pub const GFX_PARTICLE_CLOUD_STRIDE: usize = 0x40;
 
 pub const FX_SPARK_CLOUD_HISTORY_STRIDE: usize = 0x810;
 
@@ -29,9 +28,7 @@ pub const FX_PARTICLE_SPARK_INDICES_PER_CELL: u32 = 18;
 
 pub const FX_PARTICLE_CLOUD_FLAG_SPARK: u32 = 4;
 
-pub const FX_PARTICLE_CLOUD_VERT_DECL_TYPE: u8 = 0xe;
 
-pub const FX_PARTICLE_CLOUD_PRIM_TYPE: u32 = 4;
 
 pub const FX_SPARKCLOUD_UV_V_1_3: f32 = f32::from_le_bytes([0x4c, 0xa6, 0xaa, 0x3e]);
 pub const FX_SPARKCLOUD_UV_V_2_3: f32 = f32::from_le_bytes([0xda, 0xac, 0x2a, 0x3f]);
@@ -110,11 +107,6 @@ pub const fn spark_cloud_handle_from_ptr_delta(byte_delta: u32) -> u16 {
 }
 
 #[inline]
-pub const fn spark_cloud_addr(history_base: u32, handle: u16) -> u32 {
-    history_base.wrapping_add((handle as u32).wrapping_mul(0x10))
-}
-
-#[inline]
 pub const fn spark_cloud_handle_for_slot(slot: u32) -> u16 {
     spark_cloud_handle_from_ptr_delta(slot.wrapping_mul(FX_SPARK_CLOUD_HISTORY_STRIDE as u32))
 }
@@ -138,14 +130,6 @@ pub const fn particle_cloud_draw_counts(spark: bool, cloud_flags: u32) -> (u32, 
             cells.wrapping_mul(FX_PARTICLE_CLOUD_PRIMS_PER_CELL),
         )
     }
-}
-
-#[inline]
-pub fn sparkcloud_tent_weights(v: f32) -> [f32; 3] {
-    let t = v * 2.0 - 1.0;
-    let w0 = sat(t);
-    let w2 = sat(-t);
-    [w0, 1.0 - w0 - w2, w2]
 }
 
 #[inline]
@@ -500,9 +484,4 @@ fn lerp_gfx_color(a: u32, b: u32, t: f32) -> u32 {
         out[i] = libm::roundf(v).clamp(0.0, 255.0) as u8;
     }
     u32::from_le_bytes(out)
-}
-
-#[inline]
-fn sat(x: f32) -> f32 {
-    x.clamp(0.0, 1.0)
 }

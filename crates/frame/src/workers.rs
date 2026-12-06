@@ -93,12 +93,10 @@ fn spawn_on<T: Send + 'static>(
     pool: &'static ThreadPool,
     future: impl std::future::Future<Output = T> + Send + 'static,
 ) -> async_task::Task<T> {
-    let tag = diag::current_alloc_tag();
     let (runnable, task) = async_task::Builder::new().propagate_panic(true).spawn(
         |_| future,
         move |runnable: async_task::Runnable| {
             pool.spawn_fifo(move || {
-                let _guard = diag::alloc_scope(tag);
                 runnable.run();
             });
         },

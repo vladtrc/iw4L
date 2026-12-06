@@ -118,22 +118,7 @@ fn prepared() -> &'static Prepared {
 
 static SHARED_PAYLOADS: AtomicU64 = AtomicU64::new(0);
 static SHARED_BYTES: AtomicU64 = AtomicU64::new(0);
-static WRAPPED_BYTES: AtomicU64 = AtomicU64::new(0);
 static MOVED_BYTES: AtomicU64 = AtomicU64::new(0);
-
-pub fn shared_variant_census() -> (u64, u64) {
-    (
-        SHARED_PAYLOADS.load(Ordering::Relaxed),
-        SHARED_BYTES.load(Ordering::Relaxed),
-    )
-}
-
-pub fn shared_payload_copy_cost() -> (u64, u64) {
-    (
-        WRAPPED_BYTES.load(Ordering::Relaxed),
-        MOVED_BYTES.load(Ordering::Relaxed),
-    )
-}
 
 pub(super) fn share_or_decode<E>(
     payload: u64,

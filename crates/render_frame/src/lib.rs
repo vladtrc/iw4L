@@ -23,8 +23,7 @@ pub use code_mesh::{
 };
 pub use entries::{
     GfxSmodelRigidEntry, GfxTrianglesListEntry, GfxXModelRigidEntry, SMODEL_RIGID_ENTRY_STRIDE,
-    SmodelPretessRange, TRIANGLES_LIST_ENTRY_STRIDE, XMODEL_RIGID_ENTRY_STRIDE,
-    smodel_rigid_index_run_continues, triangles_list_run_continues,
+    SmodelPretessRange, smodel_rigid_index_run_continues, triangles_list_run_continues,
     xmodel_rigid_index_run_continues,
 };
 pub use exec::{MaterialExecFrame, OutdoorLookup, SpotShadowReceiver, WorldCamera};
@@ -40,8 +39,7 @@ pub use gpu_contract::{
     WgpuVertexFormat, derive_wgpu_pass_layout, texture_table_bind_entries, uber_wgpu_pass_layout,
 };
 pub use packet::{
-    FRONTEND_DRAW_LISTS_DWORDS, LIST_TOKEN, PackedFrontendLists, SRC_PRETESS_COUNT,
-    SRC_PRETESS_PTR, SRC_SMODEL_CACHED_BYTES, SRC_SMODEL_CACHED_PTR, SRC_SMODEL_PRETESS_BYTES,
+    FRONTEND_DRAW_LISTS_DWORDS, LIST_TOKEN, PackedFrontendLists, SRC_SMODEL_CACHED_BYTES, SRC_SMODEL_CACHED_PTR, SRC_SMODEL_PRETESS_BYTES,
     SRC_SMODEL_PRETESS_PTR, SRC_SMODEL_RIGID_COUNT, SRC_SMODEL_RIGID_PTR, SRC_SMODEL_SKINNED_BYTES,
     SRC_SMODEL_SKINNED_PTR, SRC_WORLD_COUNT, SRC_WORLD_PTR, SRC_XMODEL_RIGID_COUNT,
     SRC_XMODEL_RIGID_PTR,
@@ -51,7 +49,7 @@ pub use portal::{
 };
 pub use products::{
     FrameMaterialRefusal, FrameProduct, FrameProductKind, FrameProductStatus,
-    FrameProductsSnapshot, MissingProductCause, ProductTarget, RenderFocusFrame, SourceRevisions,
+    FrameProductsSnapshot, MissingProductCause, ProductTarget, SourceRevisions,
     SpotShadowFrameSlot, publish_rows,
 };
 pub use retained::{
@@ -67,17 +65,6 @@ pub use sun_shadow::{
     SunShadowForcedFrame, SunShadowPartition, SunShadowPartitionLists, SunShadowReceiverConstants,
     SunShadowViewport,
 };
-pub mod portal_budget;
 mod portal_entity;
-pub mod portal_occlusion;
 pub use portal_entity::{PortalEntityAperture, PortalEntityInstance};
 pub use texture_bind::TextureBindIdentity;
-
-/// Decoded geometry and its debug textures are only needed by the diagnostic renderer.
-pub fn geometry_diagnostic_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var_os("IW4L_GEOMETRY_DIAGNOSTIC").is_some()
-            && std::env::var_os("IW4L_NO_DIAGNOSTIC").is_none()
-    })
-}

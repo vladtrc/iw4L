@@ -165,11 +165,6 @@ pub fn update_dispatch_tail(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>
     );
     crate::cinematic::tick(d.frame, d.scene, d.session, console);
     if live {
-        fd::route_sound_commands(&cmds, d.audio, &mut console.echo());
-    }
-    fd::route_hitvol_commands(&cmds, &mut console.echo(), d.net.authority_world.as_ref());
-    if live {
-        fd::route_input_program(&cmds, d.frame, d.net, d.session, &mut console.echo());
         fd::route_debug_feature_commands(&cmds, d.net, d.bots, d.hud, d.anim, d.session, console);
     }
     fd::route_session_commands(&cmds, d.frame, d.net, d.session, d.replay, console);
@@ -186,97 +181,7 @@ pub fn update_dispatch_tail(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>
         crate::weapon_dispatch::refresh_weapon_arg_completions(d.net, d.session, console);
     }
     crate::weapon_dispatch::route_weapon_commands(&cmds, d.net, d.session, console);
-    crate::weapon_dispatch::anim::route(&cmds, d.session, d.anim, console);
-    crate::saved_position::route_saved_position_commands(&cmds, d.frame, d.net, console);
     crate::debug_move::route_debug_move_commands(&cmds, d.net, console);
-    {
-        let (st, set, line) = (&mut console.state, &console.settings, &mut console.line);
-        crate::debug_script_mover::route_debug_script_mover_commands(&cmds, st, set, line, d.net);
-        crate::debug_draw_method::route_debug_draw_method_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.frontend.colour_draw_method,
-        );
-    }
-    crate::debug_view_proj::route_view_proj_commands(&cmds, &mut console.echo(), d.scene);
-    if live {
-        {
-            let (st, set, line) = (&mut console.state, &console.settings, &mut console.line);
-            crate::debug_dof::route(&cmds, &mut d.frontend.dof_dvars, st, set, line);
-            crate::debug_distortion::route(
-                &cmds,
-                &mut d.frontend.distortion_settings,
-                &d.frontend.render_frame_products,
-                &d.frontend.material_generation,
-                st,
-                set,
-                line,
-            );
-            crate::debug_glow::route(&cmds, &mut d.frontend.glow_dvars, st, set, line);
-        }
-        crate::debug_vision::route(&cmds, d.scene, d.frontend, d.net, &mut console.echo());
-        crate::debug_fog::route(
-            &cmds,
-            &mut d.frontend.fog_dvars,
-            d.frontend.map_frame_fog.as_mut(),
-            &d.net.frame_clock,
-            &d.scene.prepared_scene_view,
-            &mut console.echo(),
-        );
-    }
-    {
-        let (st, set, line) = (&mut console.state, &console.settings, &mut console.line);
-        crate::debug_smc::route_smc_enable_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.frontend.smc_enable_dvar,
-        );
-        crate::debug_sm::route_sm_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.scene.sm_enable,
-            &mut d.scene.sm_sun_enable,
-        );
-        crate::debug_lod::route_lod_ramp_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.frontend.lod_ramp_dvar,
-            &mut d.scene.lod_ramp_skinned_dvar,
-        );
-        if live {
-            crate::debug_cg_gun::route_cg_gun_commands(
-                &cmds,
-                st,
-                set,
-                line,
-                &mut d.anim.gun_offset,
-            );
-        }
-        crate::debug_cl_yawspeed::route_cl_yawspeed_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.net.action_input,
-        );
-        crate::debug_fx::route_debug_fx_commands(&cmds, st, set, line, &mut d.fx.dump_request);
-        crate::debug_fx_marks::route_fx_mark_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.fx.mark_dvars,
-            &d.fx.host_fx_system,
-        );
-    }
     crate::user_settings::native_menu_settings(&cmds, d.frame, d.scene, d.frontend, console);
     crate::user_settings::consume_menu_binding(d.frame, d.ui, console);
     crate::user_settings::apply_pad_layout_setting(d.frame, console);
@@ -849,23 +754,7 @@ fn setup_console_registry(
     }
     crate::weapon_dispatch::register_weapon_commands(registry, weapon_completions);
     crate::debug_move::register_debug_move_commands(registry);
-    crate::saved_position::register_saved_position_commands(registry);
-    crate::debug_script_mover::register_debug_script_mover_commands(registry);
-    crate::debug_draw_method::register_debug_draw_method_commands(registry);
-    crate::debug_view_proj::register_view_proj_commands(registry);
-    crate::debug_dof::register(registry);
-    crate::debug_glow::register(registry);
-    crate::debug_vision::register(registry);
-    crate::debug_distortion::register(registry);
-    crate::debug_fog::register(registry);
-    crate::debug_smc::register_smc_enable_commands(registry);
-    crate::debug_sm::register_sm_commands(registry);
-    crate::debug_lod::register_lod_ramp_commands(registry);
-    crate::debug_cg_gun::register_cg_gun_commands(registry);
-    crate::debug_cl_yawspeed::register_cl_yawspeed_command(registry);
     crate::cinematic::register(registry);
-    crate::debug_fx::register_debug_fx_commands(registry);
-    crate::debug_fx_marks::register_fx_mark_commands(registry);
     binds.apply_defaults();
 
     let maps = asset_transport::games_root()
@@ -1616,9 +1505,6 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             let rss = asset_transport::process_resident_bytes()
                 .map(|bytes| format!(" rss_mib={}", bytes >> 20))
                 .unwrap_or(String::new());
-            let heap = diag::process_live_heap_bytes()
-                .map(|bytes| format!(" heap_mib={}", bytes >> 20))
-                .unwrap_or(String::new());
             let facts = mark_match_facts(
                 authority.as_deref(),
                 clock.as_deref(),
@@ -1628,7 +1514,7 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
                 client_clock.as_deref(),
             );
             let line = format!(
-                "benchmark-mark: pid={} seq={} ns={ns} label={label}{rss}{heap}{facts}",
+                "benchmark-mark: pid={} seq={} ns={ns} label={label}{rss}{facts}",
                 std::process::id(),
                 *mark_sequence
             );

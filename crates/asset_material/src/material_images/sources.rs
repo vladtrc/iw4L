@@ -2,15 +2,11 @@ use super::decode::{CubemapFaces, DecodedMips, decode_iwi_cubemap};
 use super::disk_cache::{load_or_decode_mips, try_load_cached_mips};
 use crate::ImageVariantId;
 use asset_iw4::{IWI_V8_HEADER_LEN, IwiHeader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 #[derive(Debug)]
 pub(super) struct IwdIndex(Arc<asset_transport::IwdIndex>);
-
-pub fn cached_iwd_main_dirs() -> Vec<PathBuf> {
-    asset_transport::cached_iwd_dirs()
-}
 
 impl IwdIndex {
     pub(super) fn from_owned(index: Arc<asset_transport::IwdIndex>) -> Self {

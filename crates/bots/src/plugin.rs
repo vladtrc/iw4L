@@ -501,7 +501,7 @@ fn refresh_nav(world: &SimWorld, nav: &mut BotNav, load: Option<&assets::MapLoad
     let generation = nav.graph.generation.wrapping_add(1);
     nav.pending = Some((
         digest,
-        assets::spawn_load(diag::tag_future(diag::AllocTag::Navigation, async move {
+        assets::spawn_load(async move {
             let mut graph = navigation_for(&collision, bounds, &seeds, digest);
             if let Some(atlas) = &atlas {
                 for (world_id, world) in atlas.worlds.iter().enumerate().skip(1) {
@@ -545,7 +545,7 @@ fn refresh_nav(world: &SimWorld, nav: &mut BotNav, load: Option<&assets::MapLoad
             }
             graph.generation = generation;
             graph
-        })),
+        }),
         stage,
     ));
     false

@@ -399,18 +399,6 @@ fn read_entry_bytes<R: Read>(
     Ok(bytes)
 }
 
-pub fn cached_iwd_dirs() -> Vec<PathBuf> {
-    let mut dirs = index_cache()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .keys()
-        .map(|(path, _)| path.clone())
-        .collect::<Vec<_>>();
-    dirs.sort();
-    dirs.dedup();
-    dirs
-}
-
 /// Entries inflated whole, and entries inflated only far enough to read a
 /// header.
 pub fn iwd_entry_reads() -> (u64, u64) {
@@ -468,16 +456,6 @@ pub fn game_mains_by_root(games_root: &Path) -> Vec<Vec<PathBuf>> {
         .collect()
 }
 
-pub fn game_mains_under(games_root: &Path) -> Vec<PathBuf> {
-    let mut mains: Vec<PathBuf> = Vec::new();
-    for main in game_mains_by_root(games_root).into_iter().flatten() {
-        if !mains.contains(&main) {
-            mains.push(main);
-        }
-    }
-    mains
-}
-
 pub fn read_iwd_named(games_root: &Path, want: &str) -> Option<Vec<u8>> {
     let want = want.replace('\\', "/");
     let mut stack: Vec<_> = crate::discover::search_roots(games_root)
@@ -520,10 +498,6 @@ pub fn read_iwd_named(games_root: &Path, want: &str) -> Option<Vec<u8>> {
         }
     }
     None
-}
-
-pub fn read_text(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))
 }
 
 pub fn inflate_zlib(data: &[u8]) -> Result<Vec<u8>, String> {

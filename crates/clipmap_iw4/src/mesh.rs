@@ -182,16 +182,6 @@ impl Capsule {
     }
 }
 
-pub fn trace_through_mesh(mesh: &ClipMeshRef<'_>, ext: &TraceExtents) -> Trace {
-    let mut best = Trace {
-        fraction: 1.0,
-        endpos: ext.end,
-        ..Trace::default()
-    };
-    trace_through_mesh_into(mesh, ext, &mut best);
-    best
-}
-
 pub fn trace_through_mesh_into(mesh: &ClipMeshRef<'_>, ext: &TraceExtents, best: &mut Trace) {
     if mesh.tri_indices.len() < 3 || mesh.verts.is_empty() {
         return;

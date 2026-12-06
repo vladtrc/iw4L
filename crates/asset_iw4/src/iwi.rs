@@ -6,8 +6,6 @@ pub const IWI_VERSION_V8: u8 = 8;
 
 pub const IWI_FLAG_NO_MIPMAPS: u8 = 0x2;
 
-pub const IWI_USAGE_COLOR: u8 = 0x0;
-pub const IWI_USAGE_NORMAL: u8 = 0x4;
 pub const IWI_USAGE_SKYBOX_A: u8 = 0x1;
 pub const IWI_USAGE_SKYBOX_B: u8 = 0x9;
 

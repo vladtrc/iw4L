@@ -21,7 +21,6 @@ movement_iw4.workspace = true
 input_iw4.workspace = true
 weapon_iw4.workspace = true
 gamemode_iw4.workspace = true
-killcam_iw4.workspace = true
 sim.workspace = true
 hud_iw4.workspace = true
 perf.workspace = true

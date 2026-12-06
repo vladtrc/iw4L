@@ -305,12 +305,7 @@ pub fn pack_smodel_meshes(
     copies: &[SmodelVertexLitCopy<'_>],
     mark_geometry: bool,
 ) -> PackSmodelMeshesOutput {
-    pack_smodel_meshes_with_mode(
-        meshes,
-        copies,
-        mark_geometry,
-        render_frame::geometry_diagnostic_enabled(),
-    )
+    pack_smodel_meshes_with_mode(meshes, copies, mark_geometry, false)
 }
 
 fn pack_smodel_meshes_with_mode(

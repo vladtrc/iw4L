@@ -1,5 +1,5 @@
 use crate::SimWorld;
-use entity_iw4::{TEAM_ALLIES, TEAM_AXIS, TEAM_FREE};
+use entity_iw4::{TEAM_ALLIES, TEAM_AXIS};
 use gamemode_iw4::GameModeKind;
 use gamemode_iw4::ffa::{SPAWN_CLASSNAME, START_SPAWN_CLASSNAME};
 use movement_iw4::{CollisionBackend, GroundTraceInput};
@@ -9,9 +9,7 @@ use crate::bullet_collision::{MASK_PLAYER_SOLID, PLAYER_MAXS, PLAYER_MINS};
 use crate::identities::MatchRng;
 use crate::match_state::ClassDef;
 
-pub const SPAWN_IDEAL_DIST: f32 = 1600.0;
 
-pub const SPAWN_BAD_DIST: f32 = 1200.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuthoredSpawnPoint {
@@ -127,10 +125,6 @@ impl HostGameModeSelection {
     pub fn display_name(self) -> &'static str {
         self.0.display_name()
     }
-}
-
-pub fn spawn_candidate_indices(spawns: &[AuthoredSpawnPoint]) -> Vec<usize> {
-    spawn_candidate_indices_for(spawns, GameModeKind::FreeForAll, TEAM_FREE, true)
 }
 
 pub fn spawn_candidate_indices_for(
@@ -377,18 +371,4 @@ pub(crate) fn decide_forced_spawn(
         report.rejected.insert(0, (FORCED_SPAWN_SOURCE, reason));
     }
     report
-}
-
-pub fn pick_ffa_spawn(spawns: &[AuthoredSpawnPoint]) -> Option<(usize, &AuthoredSpawnPoint)> {
-    spawns
-        .iter()
-        .enumerate()
-        .find(|(_, p)| p.classname == START_SPAWN_CLASSNAME)
-        .or_else(|| {
-            spawns
-                .iter()
-                .enumerate()
-                .find(|(_, p)| p.classname == SPAWN_CLASSNAME)
-        })
-        .or_else(|| spawns.first().map(|p| (0, p)))
 }

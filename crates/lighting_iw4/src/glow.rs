@@ -20,11 +20,9 @@ pub const R_GLOW_TWEAK_ENABLE_DEFAULT: bool = false;
 
 pub const R_GLOW_TWEAK_RADIUS0_DEFAULT: f32 = 5.0;
 
-pub const R_GLOW_TWEAK_RADIUS0_MAX: f32 = 32.0;
 
 pub const R_GLOW_TWEAK_INTENSITY0_DEFAULT: f32 = 1.0;
 
-pub const R_GLOW_TWEAK_INTENSITY0_MAX: f32 = 20.0;
 
 pub const R_GLOW_TWEAK_CUTOFF_DEFAULT: f32 = 0.5;
 

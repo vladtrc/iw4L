@@ -1,4 +1,3 @@
-use super::colour_census_clock;
 use super::shadow_encode::{
     ShadowPassInputs, clear_empty_shadowmap_sun_partition_zero, record_shadowmap_draws,
 };
@@ -18,7 +17,7 @@ use super::{
     append_constant_span, as_u32, coalesce_indexed_runs, draw_spot_shadow_map,
     draw_sun_shadow_map_forced, encode, ensure_shadowmap_spot_targets, ensure_shadowmap_sun_target,
     exec_tables, geometry, overlay_packed_code_on_banks, prepare_constant_bases,
-    prim_args_from_world_flush, prim_args_u32_index_span, rank_count_map, same_texture_slots,
+    prim_args_from_world_flush, prim_args_u32_index_span, same_texture_slots,
     smodel_skinned, texture_table_layout,
 };
 use crate::drawsurf::ExtractedRenderFrameProducts;
@@ -946,6 +945,7 @@ impl<'a> SkinnedShadowFlushes<'a> {
 }
 
 #[derive(Clone, Default)]
+#[allow(dead_code)]
 pub(super) struct SunShadowSubmit {
     pub(super) gpu: u32,
     pub(super) miss: u32,
@@ -991,6 +991,7 @@ struct PreparedSpotWork {
     generation: MaterialGenerationId,
     clear_pipeline: Option<wgpu::RenderPipeline>,
     miss: u32,
+    #[allow(dead_code)]
     miss_rows: BTreeMap<String, u32>,
     all_prepared: Vec<PreparedExactDraw>,
     prepared_slots: Vec<PreparedSpotSlot>,
@@ -1091,6 +1092,7 @@ struct PreparedSunWork {
     clear_partition_zero: bool,
     partitions: Vec<PreparedSunPartition>,
     miss: u32,
+    #[allow(dead_code)]
     miss_rows: BTreeMap<String, u32>,
     any_flush: bool,
     smodel_reusable_all: bool,
@@ -1167,8 +1169,8 @@ fn finish_sun_submit(
         record_ms,
         finish_ms: 0.0,
         miss: work.miss,
-        cause: rank_count_map(&work.miss_rows, 1),
-        causes: rank_count_map(&work.miss_rows, 6),
+        cause: None,
+        causes: None,
         static_hit,
         world_ib_n: work.world_ib_n,
         record_n,
@@ -2449,7 +2451,7 @@ impl ShadowRecorder<'_> {
             cache.clear();
             return SpotShadowSubmit {
                 miss: work.miss,
-                cause: rank_count_map(&work.miss_rows, 1),
+                cause: work.miss_rows.keys().next().cloned(),
                 ..SpotShadowSubmit::default()
             };
         }
@@ -2554,7 +2556,7 @@ impl ShadowRecorder<'_> {
             gpu: indexed,
             miss: work.miss,
             slots: work.prepared_slots.len() as u32,
-            cause: rank_count_map(&work.miss_rows, 1),
+            cause: work.miss_rows.keys().next().cloned(),
             record_n,
         }
     }
@@ -2653,7 +2655,7 @@ impl ShadowSubmitScratch {
         sun_arena: &ShadowmapSunArena,
         spot_arena: &ShadowmapSpotArena,
         static_draws: &ResidentShadowStaticDraws,
-        census_on: bool,
+        _census_on: bool,
     ) -> ShadowSubmitResult {
         self.skinned_tess.upload(recorder.device, queue);
         let vertex = self.skinned_tess.vertex_buffer().cloned();
@@ -2666,7 +2668,6 @@ impl ShadowSubmitScratch {
         };
         let sun_prepared = std::mem::take(&mut self.sun_prepared);
         let spot_prepared = std::mem::take(&mut self.spot_prepared);
-        let started = colour_census_clock(census_on);
         let sun = recorder.record_shadowmap_sun(sun_prepared, sun_arena, static_draws, skinned);
         if let Some(key) = self.pending_sun_key.take() {
             if sun.miss == 0 && sun.gpu > 0 {
@@ -2706,7 +2707,6 @@ impl ShadowSubmitScratch {
         ShadowSubmitResult {
             sun,
             spot,
-            submit_started: started,
         }
     }
 }
@@ -2714,7 +2714,6 @@ impl ShadowSubmitScratch {
 pub(super) struct ShadowSubmitResult {
     pub(super) sun: SunShadowSubmit,
     pub(super) spot: SpotShadowSubmit,
-    pub(super) submit_started: Option<Instant>,
 }
 
 fn prepare_shadow_slice(

@@ -6,14 +6,12 @@ use fastfile_iw4::{AssetLinkSink, AssetType, GfxImageGeometry, Ptr, Result, Zone
 mod definitions;
 mod zone_link;
 pub use definitions::{
-    AssetPointerIdentity, AssetRefDumpCensus, AuthoredImage, AuthoredMaterial, AuthoredShader,
-    AuthoredVertexDecl, CrossGameReason, CrossGameTechsetResolution, ImageVariantId,
-    MaterialConstant, MaterialDefinitions, MaterialImageMemory, MaterialLinkAddress,
-    MaterialTextureBinding, OwnedMaterialPass, OwnedShaderArgument, OwnedShaderRef, OwnedTechnique,
-    OwnedTechniqueGraph, ShaderSourceCensus, StandInTextures, TS_2D, TS_COLOR_MAP, TS_DETAIL_MAP,
-    TS_FUNCTION, TS_NORMAL_MAP, TS_SPECULAR_MAP, TS_T5_COLOR0_MAP, TS_T5_COLOR15_MAP,
-    TS_T5_THROW_MAP, TS_WATER_MAP, TechniqueSetFacts, TechniqueTable, TechsetKey, TechsetResolve,
-    VertexDeclStreamCensus, alternate_techset_name,
+    AssetPointerIdentity, AuthoredImage, AuthoredMaterial, AuthoredShader, AuthoredVertexDecl,
+    CrossGameReason, CrossGameTechsetResolution, ImageVariantId, MaterialConstant,
+    MaterialDefinitions, MaterialImageMemory, MaterialLinkAddress, MaterialTextureBinding,
+    OwnedMaterialPass, OwnedShaderArgument, OwnedShaderRef, OwnedTechnique, OwnedTechniqueGraph,
+    StandInTextures, TS_2D, TS_COLOR_MAP, TS_NORMAL_MAP, TS_SPECULAR_MAP, TS_WATER_MAP,
+    TechniqueSetFacts, TechniqueTable, TechsetKey, TechsetResolve, alternate_techset_name,
 };
 pub use zone_link::{LinkKind, ZoneLinkState};
 

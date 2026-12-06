@@ -37,9 +37,8 @@ pub use animated_models::{
 };
 
 pub use damage_feedback::{DAMAGE_FEEDBACK_SHADER, HIT_ALERT_ALIAS};
-pub use ffa::{GAMETYPE_DIALOG_LINE, ffa_highest_scoring_index, ffa_player_is_better};
-pub use gamelogic::{GAME_STATE_PLAYING, USE_START_SPAWNS_AT_START};
-pub use globallogic::{OBJECTIVE_BASED, POST_ROUND_TIME_MS};
+pub use ffa::{GAMETYPE_DIALOG_LINE};
+pub use gamelogic::{USE_START_SPAWNS_AT_START};
 
 pub use kind::GameModeKind;
 
@@ -47,9 +46,8 @@ pub use parse_scores::{PARSE_SCORES_CAP, ParsedScores, parse_scores};
 pub use perks::copycat_weapnext_bind_active;
 pub use phase::Team;
 pub use playerlogic::{
-    HUD_STATUS_DEAD, MP_CONNECTED, MP_GLOBAL_INTERMISSION, RespawnRules, RespawnStatus,
-    is_last_round, time_until_spawn,
-};
+    MP_CONNECTED, MP_GLOBAL_INTERMISSION, RespawnRules, RespawnStatus,
+    };
 pub use prematch::{
     DEFAULT_ALLIES_CHARSET, DEFAULT_AXIS_CHARSET, FACTION_ICON_COL, FACTION_TABLE,
     FACTION_VOICE_PREFIX_COL, MATCH_START_MS, PrematchStep,
@@ -62,5 +60,4 @@ pub use radius_damage::{
 pub use score::Score;
 
 pub use stuck_in_client::{G_PLAYER_COLLISION_EJECT_SPEED_DEFAULT, StuckClient, stuck_in_client};
-pub use suicide::is_really_alive;
 pub use teams::{TEAM_COLOR_ALLIES, TEAM_COLOR_AXIS, TEAM_COLOR_ENEMY_TEAM, TEAM_COLOR_MY_TEAM};

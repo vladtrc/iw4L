@@ -84,9 +84,7 @@ impl ExactColourGeometry {
 }
 
 #[derive(Default)]
-pub(super) struct GeometryUploadResult {
-    pub(super) code_mesh_gpu_kind: Option<i32>,
-}
+pub(super) struct GeometryUploadResult {}
 
 pub(super) fn upload_exact_geometry(
     source: &PublishedRenderFrame,
@@ -342,9 +340,8 @@ pub(super) fn upload_exact_geometry(
         }
     }
     ensure_neutral_vertex_lighting(geometry, device);
-    GeometryUploadResult {
-        code_mesh_gpu_kind: Some(fx_kind),
-    }
+    let _ = fx_kind;
+    GeometryUploadResult {}
 }
 
 // Every packed stream that a T6 vertex-lit pipeline can draw from without

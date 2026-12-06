@@ -1,6 +1,5 @@
 use crate::Bounds;
 use crate::cell::DpvsPlanes;
-use crate::vis::msb_get;
 
 pub const SCENE_ENT_CELL_ROW_WORDS: usize = 0x100;
 
@@ -44,15 +43,6 @@ pub fn add_scene_ent_to_cell_offset(
 }
 
 #[must_use]
-pub fn scene_ent_in_cell(bits: &[u32], cell: usize, ent_id: u32) -> bool {
-    let start = cell * SCENE_ENT_CELL_ROW_WORDS;
-    let row = bits
-        .get(start..start + SCENE_ENT_CELL_ROW_WORDS)
-        .unwrap_or(&[]);
-    msb_get(row, ent_id as usize)
-}
-
-#[must_use]
 pub fn scene_ent_cell_row(bits: &[u32], cell: usize) -> &[u32] {
     let start = cell * SCENE_ENT_CELL_ROW_WORDS;
     bits.get(start..start + SCENE_ENT_CELL_ROW_WORDS)
@@ -74,15 +64,6 @@ pub fn scene_ent_cell_walk_bits(gfx_cfg_ent_count: u32) -> usize {
     scene_ent_cell_walk_words(gfx_cfg_ent_count).saturating_mul(32)
 }
 
-pub fn filter_scene_ent_into_cells(
-    planes: &DpvsPlanes<'_>,
-    bounds: Bounds,
-    bits: &mut [u32],
-    ent_id: u32,
-) {
-    filter_scene_ent_into_cells_offset(planes, bounds, bits, ent_id, 0);
-}
-
 pub fn filter_bmodel_into_cells(
     planes: &DpvsPlanes<'_>,
     bounds: Bounds,
@@ -90,35 +71,6 @@ pub fn filter_bmodel_into_cells(
     ent_id: u32,
 ) {
     filter_scene_ent_into_cells_offset(planes, bounds, bits, ent_id, planes.cell_count as usize);
-}
-
-#[must_use]
-pub fn dyn_pos_filter_bounds(origin: [f32; 3], extra: f32) -> Bounds {
-    Bounds::from_mid_half(origin, [extra, extra, extra])
-}
-
-pub fn filter_dyn_pos_into_cells(
-    planes: &DpvsPlanes<'_>,
-    origin: [f32; 3],
-    extra: f32,
-    bits: &mut [u32],
-    ent_id: u32,
-    dvar_plus_c: bool,
-) {
-    let bounds = dyn_pos_filter_bounds(origin, extra);
-    if dvar_plus_c {
-        filter_scene_ent_into_all_cells(planes, bits, ent_id);
-    } else {
-        filter_scene_ent_into_cells(planes, bounds, bits, ent_id);
-    }
-}
-
-pub fn filter_scene_ent_into_all_cells(planes: &DpvsPlanes<'_>, bits: &mut [u32], ent_id: u32) {
-    unfilter_scene_ent_from_cells_view0(bits, planes.cell_count as usize, ent_id);
-    if planes.nodes.is_empty() || planes.cell_count == 0 {
-        return;
-    }
-    filter_scene_ent_into_all_cells_r(planes, 0, bits, ent_id, 0, 0, planes.nodes.len());
 }
 
 fn filter_scene_ent_into_cells_offset(
@@ -137,48 +89,6 @@ fn filter_scene_ent_into_cells_offset(
     });
 }
 
-fn filter_scene_ent_into_all_cells_r(
-    planes: &DpvsPlanes<'_>,
-    mut i: usize,
-    bits: &mut [u32],
-    ent_id: u32,
-    cell_offset: usize,
-    depth: usize,
-    max_depth: usize,
-) {
-    if depth > max_depth {
-        return;
-    }
-    let cell_count_plus = planes.cell_count as i32 + 1;
-    for _ in 0..planes.nodes.len() {
-        let Some(&cell_index_u) = planes.nodes.get(i) else {
-            return;
-        };
-        let cell_index = i32::from(cell_index_u);
-        if cell_index - cell_count_plus < 0 {
-            if cell_index > 0 {
-                let cell = (cell_index - 1) as usize;
-                if cell < planes.cell_count as usize {
-                    add_scene_ent_to_cell_offset(bits, cell_offset, cell, ent_id);
-                }
-            }
-            return;
-        }
-        let Some(&offset) = planes.nodes.get(i + 1) else {
-            return;
-        };
-        filter_scene_ent_into_all_cells_r(
-            planes,
-            i + 2,
-            bits,
-            ent_id,
-            cell_offset,
-            depth + 1,
-            max_depth,
-        );
-        i = i.saturating_add(usize::from(offset));
-    }
-}
 
 pub fn scene_ent_cells(planes: &DpvsPlanes<'_>, bounds: Bounds, on_cell: &mut impl FnMut(u32)) {
     if planes.nodes.is_empty() || planes.cell_count == 0 {

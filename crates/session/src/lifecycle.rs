@@ -482,9 +482,6 @@ impl RetirementRuntime {
                         Sim,
                         "session: released freed teardown heap in {trim_ms:.1} ms"
                     );
-                    if let Some(summary) = diag::format_alloc_tag_summary(1.0) {
-                        diag::info!(Sim, "heap_by_tag (after_disconnect): {summary}");
-                    }
                 }
                 diag::lifecycle_boundary("retirement_settled", &format!(" values={values}"));
             }

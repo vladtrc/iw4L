@@ -15,14 +15,6 @@ pub fn normalize(q: Quat) -> Quat {
     }
 }
 
-pub fn quat_dot(a: Quat, b: Quat) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
-}
-
-pub fn quat_neg(q: Quat) -> Quat {
-    [-q[0], -q[1], -q[2], -q[3]]
-}
-
 pub fn quat_add_weighted(acc: Quat, q: Quat, weight: f32) -> Quat {
     [
         acc[0] + q[0] * weight,

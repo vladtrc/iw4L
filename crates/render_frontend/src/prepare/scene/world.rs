@@ -1,5 +1,4 @@
 use frame::pose::LocalPose;
-use std::collections::BTreeSet;
 
 use dpvs_iw4::{
     AabbNodeView, Bounds, CPlane, CellPortalGraph, PortalView, SurfRange, bounds_from_origin_axis,
@@ -388,7 +387,6 @@ pub struct WorldScene {
 
     pub spawned: bool,
 
-    pub asset_ref: asset_material::AssetRefDumpCensus,
 }
 
 impl WorldScene {
@@ -1027,64 +1025,6 @@ fn world_dpvs(dpvs: asset_world::DpvsWorldData) -> WorldDpvs {
     }
 }
 
-fn report_bound_image_gaps(
-    materials: &asset_material::MaterialDefinitions,
-    draw: &asset_world::WorldDraw,
-) {
-    let mut bound: BTreeSet<usize> = materials
-        .materials
-        .iter()
-        .flat_map(|material| material.textures.iter())
-        .filter_map(|texture| texture.image)
-        .collect();
-    let gap_row = |index: usize, semantic_only: bool| {
-        let image = materials.images.get(index)?;
-        if image.decoded.is_some() || (semantic_only && !matches!(image.semantic, 2 | 3 | 5 | 8)) {
-            return None;
-        }
-        Some(format!(
-            "{index}:{} payload={} {}x{}x{} fmt={} map={} semantic={}",
-            image.name,
-            image.payload.len(),
-            image.width,
-            image.height,
-            image.depth,
-            image.format,
-            image.map_type,
-            image.semantic
-        ))
-    };
-    let undecoded_bound: Vec<_> = bound
-        .iter()
-        .filter_map(|&index| gap_row(index, true))
-        .collect();
-    if !undecoded_bound.is_empty() {
-        diag::info!(
-            World,
-            "drawsurf undecoded color/normal/specular: {}",
-            undecoded_bound.join("; ")
-        );
-    }
-    bound.extend(
-        draw.primary_lights
-            .iter()
-            .filter_map(|light| light.attenuation_image),
-    );
-    bound.extend(draw.outdoor_image);
-    let rows: Vec<_> = bound
-        .into_iter()
-        .filter_map(|index| gap_row(index, false))
-        .collect();
-    if !rows.is_empty() {
-        diag::info!(
-            World,
-            "drawsurf material catalog image gaps: n={} {}",
-            rows.len(),
-            rows.iter().take(24).cloned().collect::<Vec<_>>().join("; ")
-        );
-    }
-}
-
 fn is_directional_sun(light: &asset_world::WorldPrimaryLight) -> bool {
     light.is_sun && light.light_type == lighting_iw4::GFX_LIGHT_TYPE_DIR
 }
@@ -1188,7 +1128,6 @@ pub fn world_scene_from_draw(
             None,
         ),
     };
-    let asset_ref = asset_material::AssetRefDumpCensus::from_catalog(&global_materials);
 
     let image_count = global_materials.images.len();
     let mut exact_material_images = Vec::with_capacity(image_count);
@@ -1230,7 +1169,6 @@ pub fn world_scene_from_draw(
             builtin_gaps.join("; ")
         );
     }
-    report_bound_image_gaps(&global_materials, &draw);
     if let crate::assemble::drawsurf::RuntimeSortedMaterialTable::BuildFailed(
         crate::assemble::drawsurf::CatalogBuildError::ShaderIdentityMissing { material, slot },
     ) = &runtime_material_catalog.parts().sorted_materials
@@ -1652,7 +1590,6 @@ pub fn world_scene_from_draw(
         &map_ids,
         &scene.runtime_material_catalog,
     );
-    scene.asset_ref = asset_ref;
     scene.script_brush_gameobjects = script_brush_gameobjects;
     scene.script_brush_exploders = script_brush_exploders;
     scene.script_brush_targetnames = script_brush_targetnames;

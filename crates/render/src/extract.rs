@@ -5,9 +5,7 @@ use frame::FrameState;
 use render_frontend::RenderFrontendState;
 use render_frontend::assemble::drawsurf::tess::smodel::SmodelGpuPlan;
 use render_frontend::assemble::drawsurf::tess::world::WorldDrawGpuPlan;
-use render_frontend::assemble::drawsurf::tess::xmodel::XModelDrawPlan;
 use render_fx::RenderFxState;
-use render_gpu::diag::render_frame_diag::ExtractColourStats;
 use render_gpu::{
     ExtractedRenderFrameProducts, ExtractedRuntimeImageHandles, InstalledRenderWorld,
     PublishedRenderFrame, SamplerTable,
@@ -16,58 +14,8 @@ use render_scene::RenderSceneState;
 
 use crate::RenderState;
 
-type OverlayWorldSharesOutput = (
-    Arc<Vec<render_frame::WorldVertex>>,
-    Arc<Vec<u32>>,
-    Arc<Vec<(u32, u32)>>,
-);
-
-type OverlaySmodelSharesOutput = (
-    Arc<Vec<render_frame::SmodelVertex>>,
-    Arc<Vec<u32>>,
-    Arc<Vec<(u32, u32)>>,
-);
-
 fn take_published<T>(share: Option<&Arc<Vec<T>>>) -> Arc<Vec<T>> {
     share.cloned().unwrap_or_default()
-}
-
-fn overlay_world_shares(plan: Option<&WorldDrawGpuPlan>) -> OverlayWorldSharesOutput {
-    match plan {
-        Some(plan) => (
-            take_published(plan.decoded_share.as_ref()),
-            take_published(plan.index_share.as_ref()),
-            take_published(plan.range_share.as_ref()),
-        ),
-        None => (
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-        ),
-    }
-}
-
-fn overlay_smodel_shares(plan: Option<&SmodelGpuPlan>) -> OverlaySmodelSharesOutput {
-    match plan {
-        Some(plan) => (
-            take_published(plan.decoded_share.as_ref()),
-            take_published(plan.index_share.as_ref()),
-            take_published(plan.range_share.as_ref()),
-        ),
-        None => (
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-        ),
-    }
-}
-
-fn overlay_xmodel_shares(plan: &XModelDrawPlan) -> OverlaySmodelSharesOutput {
-    (
-        take_published(plan.decoded_share.as_ref()),
-        take_published(plan.index_share.as_ref()),
-        take_published(plan.range_share.as_ref()),
-    )
 }
 
 fn world_colour_extract_counts(plan: Option<&WorldDrawGpuPlan>) -> (usize, usize, usize) {
@@ -98,35 +46,9 @@ pub fn extract_exact_colour(
     render_state: &RenderState,
     render: &mut render_gpu::NativeRenderShared,
 ) {
-    let slot = render.stages.clone();
     let sealed = &render_state.published_render_frame;
-    let started = Instant::now();
-    render.focus_submit.emit(
-        &render.frame.frame_products,
-        None,
-        None,
-        render_gpu::FocusedOwnerSubmitReport {
-            terminal: "render_not_scheduled",
-            prepared_surfaces: 0,
-            prepared_passes: 0,
-            drawn_passes: 0,
-        },
-    );
     render.installed_world = sealed.world().clone();
     render.frame = sealed.clone();
-    if let Some(slot) = slot {
-        slot.stamp_extract_products(started.elapsed().as_secs_f32() * 1000.0, 1, 0);
-        slot.stamp_extract_colour(ExtractColourStats {
-            ports_ms: 0.0,
-            tess_ms: 0.0,
-            world_skip: 1,
-            world_clone_bytes: 0,
-            xmodel_clone_bytes: 0,
-            xmodel_arc: 1,
-            fx_arc: 1,
-            fx_clone_bytes: 0,
-        });
-    }
 }
 
 #[derive(Default)]
@@ -555,18 +477,11 @@ pub fn extract_image_handles(
     frontend: &RenderFrontendState,
     render: &mut render_gpu::NativeRenderShared,
 ) {
-    let slot = render.stages.clone();
     let Some(handles) = frontend.runtime_image_handles.as_ref() else {
         render.image_handles = ExtractedRuntimeImageHandles::default();
         return;
     };
-    let started = Instant::now();
-    let extract_images_arc = 1;
-    let next = handles.clone();
-    render.image_handles.handles = next;
-    if let Some(slot) = slot {
-        slot.stamp_extract_images(started.elapsed().as_secs_f32() * 1000.0, extract_images_arc);
-    }
+    render.image_handles.handles = handles.clone();
 }
 
 pub fn extract_postfx(
@@ -664,85 +579,4 @@ pub fn extract_postfx(
     };
     extracted.sampler = samplers.as_ref().and_then(|s| s.decode(0x62).ok());
     extracted.depth_sampler = samplers.as_ref().and_then(|s| s.decode(0x61).ok());
-}
-
-pub fn extract_geometry(
-    frontend: &RenderFrontendState,
-    render: &mut render_gpu::NativeRenderShared,
-) {
-    let slot = render.stages.clone();
-    let existing = &mut render.diagnostic;
-    let world = frontend.world_draw_gpu_plan.as_ref();
-    let smodel = frontend.smodel_gpu_plan.as_ref();
-    let xmodel = &frontend.xmodel_draw_plan;
-    let runtime = &frontend.material_generation;
-    let dpvs = &frontend.dpvs_frame_stats;
-    let spawn_job = &frontend.gpu_submit_demand;
-    if !render_gpu::geometry_diagnostic_enabled() {
-        return;
-    }
-    let started = Instant::now();
-    let g0_world_surfs = dpvs.g0_world_surfs.clone();
-    let generation = runtime.catalog.generation_id();
-    let world_v = world
-        .as_ref()
-        .map_or(0, |plan| plan.world_vertex_count as usize);
-    let world_i = world.as_ref().map_or(0, |plan| plan.indices().len());
-    let smodel_v = smodel
-        .as_ref()
-        .map_or(0, |plan| plan.smodel_vertex_count as usize);
-    let smodel_i = smodel.as_ref().map_or(0, |plan| plan.indices().len());
-    let overlay_gpu_wait = spawn_job.overlay_gpu_wait;
-    let skip_world_smodel = overlay_gpu_wait
-        || (existing.generation == generation
-            && existing.world_vertices.len() == world_v
-            && existing.world_indices.len() == world_i
-            && existing.smodel_vertices.len() == smodel_v
-            && existing.smodel_indices.len() == smodel_i);
-    if skip_world_smodel {
-        existing.overlay_gpu_wait = overlay_gpu_wait;
-        if overlay_gpu_wait {
-            if let Some(slot) = slot {
-                slot.stamp_extract_diag(started.elapsed().as_secs_f32() * 1000.0);
-            }
-            return;
-        }
-        let world_ranges = take_published(world.and_then(|plan| plan.range_share.as_ref()));
-        let smodel_ranges = take_published(smodel.and_then(|plan| plan.range_share.as_ref()));
-        let (xmodel_vertices, xmodel_indices, xmodel_surface_ranges) =
-            overlay_xmodel_shares(xmodel);
-        existing.world_surface_ranges = world_ranges;
-        existing.smodel_surface_ranges = smodel_ranges;
-        existing.xmodel_vertices = xmodel_vertices;
-        existing.xmodel_indices = xmodel_indices;
-        existing.xmodel_surface_ranges = xmodel_surface_ranges;
-        existing.xmodel_revision = xmodel.revision;
-        existing.g0_world_surfs = g0_world_surfs;
-        if let Some(slot) = slot {
-            slot.stamp_extract_diag(started.elapsed().as_secs_f32() * 1000.0);
-        }
-        return;
-    }
-    let (world_vertices, world_indices, world_surface_ranges) = overlay_world_shares(world);
-    let (smodel_vertices, smodel_indices, smodel_surface_ranges) = overlay_smodel_shares(smodel);
-    let (xmodel_vertices, xmodel_indices, xmodel_surface_ranges) = overlay_xmodel_shares(xmodel);
-    let next = render_gpu::ExtractedDiagnosticGeometry {
-        generation,
-        overlay_gpu_wait,
-        world_vertices,
-        world_indices,
-        world_surface_ranges,
-        smodel_vertices,
-        smodel_indices,
-        smodel_surface_ranges,
-        xmodel_vertices,
-        xmodel_indices,
-        xmodel_surface_ranges,
-        xmodel_revision: xmodel.revision,
-        g0_world_surfs,
-    };
-    render.diagnostic = next;
-    if let Some(slot) = slot {
-        slot.stamp_extract_diag(started.elapsed().as_secs_f32() * 1000.0);
-    }
 }

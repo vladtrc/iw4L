@@ -268,17 +268,6 @@ fn lerp_point(a: FxWorldMarkPoint, b: FxWorldMarkPoint, t: f32) -> FxWorldMarkPo
     }
 }
 
-pub fn mark_clip_world_triangle(
-    mark_dir: [f32; 3],
-    planes: &[[f32; 4]; R_MARK_CLIP_PLANE_COUNT],
-    v0: [f32; 3],
-    v1: [f32; 3],
-    v2: [f32; 3],
-) -> u32 {
-    let mut pts = [FxWorldMarkPoint::ZERO; R_MARK_CHOP_MAX_POINTS];
-    mark_clip_world_triangle_points(mark_dir, planes, v0, v1, v2, &mut pts)
-}
-
 pub fn mark_chop_world_triangle_points(
     planes: &[[f32; 4]; R_MARK_CLIP_PLANE_COUNT],
     v0: [f32; 3],
@@ -316,20 +305,6 @@ pub fn mark_chop_world_triangle_points(
         i += 1;
     }
     n as u32
-}
-
-pub fn mark_clip_world_triangle_points(
-    mark_dir: [f32; 3],
-    planes: &[[f32; 4]; R_MARK_CLIP_PLANE_COUNT],
-    v0: [f32; 3],
-    v1: [f32; 3],
-    v2: [f32; 3],
-    out_pts: &mut [FxWorldMarkPoint],
-) -> u32 {
-    if mark_is_triangle_rejected(mark_dir, v0, v1, v2) {
-        return 0;
-    }
-    mark_chop_world_triangle_points(planes, v0, v1, v2, out_pts)
 }
 
 #[derive(Clone, Copy, Debug)]

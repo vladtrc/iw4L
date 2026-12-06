@@ -562,7 +562,6 @@ impl ImpactFxPresentation<'_> {
                 diag::warn!(World, "fx: play_oriented `{def_name}` failed: {e:?}");
             }
 
-            log_combat_fx_gaps(cursor, combat);
             sync_combat_dump(cursor, combat);
             match result {
                 PlayResult::PlayedReleased { handle } | PlayResult::Held { handle } => {
@@ -577,46 +576,6 @@ impl ImpactFxPresentation<'_> {
         })();
         host.0.spawn_products = previous_products;
         outcome
-    }
-}
-
-pub fn log_combat_fx_gaps(cursor: &mut FxJournalCursor, combat: &CombatFxDump) {
-    if !cursor.logged
-        && (cursor.muzzle_played > 0
-            || cursor.muzzle_gap > 0
-            || combat.tracer_spawned > 0
-            || cursor.tracer_gap > 0
-            || cursor.brass_played > 0
-            || cursor.pellet_played > 0
-            || cursor.impact_miss_def > 0
-            || cursor.boom_played > 0
-            || cursor.explosion_gap > 0
-            || cursor.impact_played > 0)
-    {
-        diag::info!(
-            World,
-            "fx: muzzle_gap={} muzzle_played={} muzzle_bolted={} tracer_gap={} tracer_spawned={} tracer_from_tag={} tracer_skip_interval={} tracer_skip_short={} tracer_skip_no_def={} fire_sound_gap={} explosion_sound_gap={} explosion_gap={} brass_gap={} brass_played={} pellet_played={} impact_played={} impact_miss_table={} impact_miss_def={} boom_played={}",
-            cursor.muzzle_gap,
-            cursor.muzzle_played,
-            cursor.muzzle_bolted,
-            cursor.tracer_gap,
-            combat.tracer_spawned,
-            cursor.tracer_from_tag,
-            cursor.tracer_skip_interval,
-            cursor.tracer_skip_short,
-            cursor.tracer_skip_no_def,
-            cursor.fire_sound_gap,
-            cursor.explosion_sound_gap,
-            cursor.explosion_gap,
-            cursor.brass_gap,
-            cursor.brass_played,
-            cursor.pellet_played,
-            cursor.impact_played,
-            cursor.impact_miss_table,
-            cursor.impact_miss_def,
-            cursor.boom_played
-        );
-        cursor.logged = true;
     }
 }
 

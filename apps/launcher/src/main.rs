@@ -2,9 +2,6 @@ use std::path::PathBuf;
 
 use asset_transport::{ensure_artifacts_dir, games_root};
 
-#[global_allocator]
-static PROCESS_ALLOCATOR: diag::ProcessCountingAllocator = diag::ProcessCountingAllocator;
-
 const LICENSES: [(&str, &str); 4] = [
     ("LICENSE", include_str!("../../../LICENSE")),
     ("NOTICE", include_str!("../../../NOTICE")),
@@ -42,12 +39,12 @@ fn main() {
         args.push("menu".into());
     }
     bootstrap::run_manifest::arm();
-    let (mode, acceptance, cheats) = bootstrap::parse_cli(
+    let (mode, cheats) = bootstrap::parse_cli(
         args.into_iter()
             .map(|arg| arg.to_string_lossy().into_owned()),
     )
     .unwrap_or_else(|e| diag::exit_launch_error(&e));
-    bootstrap::launch(games, artifacts, mode, acceptance, cheats);
+    bootstrap::launch(games, artifacts, mode, cheats);
 }
 
 fn prepare_process_root() -> Result<(), String> {

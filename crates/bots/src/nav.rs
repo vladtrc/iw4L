@@ -954,47 +954,6 @@ pub fn firing_supports(
     picked.into_iter().map(|(_, pos)| pos).collect()
 }
 
-/// Graph-only query for topology diagnostics; runtime callers use `find_route`
-/// to validate connectors and interaction volumes against collision.
-pub fn find_path(
-    graph: &NavGraph,
-    start_feet: [f32; 3],
-    goal_feet: [f32; 3],
-    expand_budget: &mut u32,
-) -> Result<Vec<RouteStep>, PathError> {
-    if graph.nodes.is_empty() {
-        return Err(if graph.truncated {
-            PathError::IncompleteGraph
-        } else {
-            PathError::EmptyGraph
-        });
-    }
-    let start = nearest_within(graph, start_feet, SNAP_IN).ok_or(PathError::Unreachable)?;
-    let goal = nearest_within(graph, goal_feet, SNAP_IN).ok_or(PathError::Unreachable)?;
-    search(graph, &[(start, 0.0)], &[goal], expand_budget)
-}
-
-/// Connect the actual feet position to several locally reachable graph supports.
-/// Objective queries accept every support in the authoritative interaction volume.
-pub fn find_route(
-    world: &mut impl WorldQuery,
-    graph: &NavGraph,
-    from: [f32; 3],
-    to: [f32; 3],
-    objective: Option<ModeObjective>,
-    budget: &mut u32,
-) -> Result<Vec<RouteStep>, PathError> {
-    find_route_resumable(
-        world,
-        graph,
-        from,
-        to,
-        objective,
-        budget,
-        &mut RouteWork::default(),
-    )
-}
-
 /// What the request has already finished. Everything before the current phase
 /// stays valid while the key holds, so a denied tick repeats no query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1485,14 +1444,6 @@ impl RouteSearch {
             .fold(f32::INFINITY, f32::min)
     }
 
-    pub fn advance(
-        &mut self,
-        graph: &NavGraph,
-        budget: &mut u32,
-    ) -> Result<Vec<RouteStep>, PathError> {
-        self.advance_filtered(graph, budget, |_, _| true)
-    }
-
     fn advance_filtered(
         &mut self,
         graph: &NavGraph,
@@ -1549,15 +1500,6 @@ impl RouteSearch {
         self.result = Some(Err(error));
         Err(error)
     }
-}
-
-fn search(
-    graph: &NavGraph,
-    starts: &[(u16, f32)],
-    goals: &[u16],
-    budget: &mut u32,
-) -> Result<Vec<RouteStep>, PathError> {
-    RouteSearch::begin(graph, starts, goals).advance(graph, budget)
 }
 
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {

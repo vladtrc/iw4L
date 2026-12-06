@@ -15,7 +15,6 @@ use crate::{
     ScriptModelOwnerDraw, append_script_model_asset, finish_script_model_draw_plan,
     retain_script_model_assets,
 };
-use render_frame::RenderFocusFrame;
 use render_scene::{LodRampArgs, XModelColourRefusal, XModelSurfaceDraw, smodel_camera_lod};
 use render_scene::{ModelLightingOwner, ModelLightingRequest};
 use render_scene::{WorldScriptModelHandle, WorldScriptModelInstance, WorldScriptModelStore};
@@ -106,7 +105,6 @@ pub(crate) struct ScriptModelTessLocals {
 struct ScriptOwnerRow {
     entity: WorldScriptModelHandle,
     asset_index: usize,
-    focused_owner_id: Option<u32>,
     model: asset_world::MapXModelAssetKey,
     world_from_local: Mat4,
     entnum: Option<u32>,
@@ -233,74 +231,6 @@ fn script_scene_slot(scene: &render_scene::GfxScene, entnum: u32) -> ScriptScene
             .scene_ent_skinned_surfs(entnum)
             .map(|surfs| surfs.entries.as_slice())
             .unwrap_or(&[]),
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct RenderFocus {
-    pub frame: Option<RenderFocusFrame>,
-}
-
-impl RenderFocus {
-    pub fn begin_frame(&mut self, owner_id: u32) {
-        self.frame = Some(RenderFocusFrame::unresolved(owner_id, "owner_not_found"));
-    }
-
-    pub fn refuse(&mut self, owner_id: u32, model: &str, outcome: &'static str) {
-        self.frame = Some(RenderFocusFrame {
-            model: Some(model.to_owned()),
-            ..RenderFocusFrame::unresolved(owner_id, outcome)
-        });
-    }
-}
-
-const PERF_FOCUS_ENV: &str = "IW4L_PERF_FOCUS";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RenderFocusSelector {
-    ScriptModel(u32),
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct RenderFocusSelect {
-    selector: Option<RenderFocusSelector>,
-}
-
-impl RenderFocusSelect {
-    pub(crate) fn from_env() -> Result<Self, String> {
-        let raw = match std::env::var(PERF_FOCUS_ENV) {
-            Ok(raw) => raw,
-            Err(std::env::VarError::NotPresent) => return Ok(Self::default()),
-            Err(std::env::VarError::NotUnicode(_)) => {
-                return Err(format!("{PERF_FOCUS_ENV} is not valid UTF-8"));
-            }
-        };
-        if !perf::recording() {
-            return Err(format!(
-                "{PERF_FOCUS_ENV} requires IW4L_PERF=1; focused facts exist only in .pftrace"
-            ));
-        }
-        let (kind, id) = raw.split_once(':').ok_or_else(|| {
-            format!("invalid {PERF_FOCUS_ENV}={raw:?}; expected script_model:<u32>")
-        })?;
-        let id = id
-            .parse::<u32>()
-            .map_err(|_| format!("invalid {PERF_FOCUS_ENV}={raw:?}; owner id must be u32"))?;
-        let selector = match kind {
-            "script_model" => RenderFocusSelector::ScriptModel(id),
-            _ => {
-                return Err(format!(
-                    "unsupported {PERF_FOCUS_ENV} kind {kind:?}; supported: script_model"
-                ));
-            }
-        };
-        Ok(Self {
-            selector: Some(selector),
-        })
-    }
-
-    fn script_model_id(&self) -> Option<u32> {
-        self.selector.map(|RenderFocusSelector::ScriptModel(id)| id)
     }
 }
 
@@ -669,8 +599,6 @@ fn pose_script_models(
     let persist = &mut anim.script_model_dobjs;
     let prepared = &anim.prepared_model_materials;
     let product = &mut anim.script_model_pose_product;
-    let select = &anim.render_focus_select;
-    let focus = &mut anim.render_focus;
     let locals = &mut anim.script_model_pose_locals;
     let gpu_cache = &mut anim.script_model_gpu_skin_cache;
     let lod_skinned = &scene.lod_ramp_skinned_dvar;
@@ -680,10 +608,6 @@ fn pose_script_models(
     let native_cells = &scene.world_dpvs_cells;
     let presented = &net.presented;
     let local = &net.local_present_client;
-    let focus_id = select.script_model_id();
-    if let Some(id) = focus_id {
-        focus.begin_frame(id);
-    }
     product.clear_frame();
     let live_assets = &mut locals.live_assets;
     let live_ids = &mut locals.live_ids;
@@ -693,9 +617,6 @@ fn pose_script_models(
     live_ids.clear();
     let producer_ready = assets.scene_models.is_some() && atlas.is_some() && facts.spawned;
     if !producer_ready {
-        if let Some(id) = focus_id {
-            focus.frame = Some(RenderFocusFrame::unresolved(id, "producer_unavailable"));
-        }
         product.producer_unavailable = true;
         product.assets.clear();
         persist.by_id.clear();
@@ -727,14 +648,7 @@ fn pose_script_models(
             .authority_owner
             .and_then(|owner| owner.script_model())
             .map(|id| id.to_wire());
-        let focused_owner_id = focus_id.filter(|wanted| owner_id == Some(*wanted));
-        if let Some(id) = focused_owner_id {
-            focus.refuse(id, &owner.current_model.0, "unclassified_branch");
-        }
         if *visibility == SceneVisibility::Hidden {
-            if let Some(id) = focused_owner_id {
-                focus.refuse(id, &owner.current_model.0, "hidden");
-            }
             continue;
         }
         let entnum = owner.gentity_number.map(u32::from);
@@ -742,19 +656,13 @@ fn pose_script_models(
         let slot = entnum.map(|entnum| script_scene_slot(&gfx_scene.scene, entnum));
         let portal_views = !cell_vis.views.is_empty();
         let mut walk_hidden = entnum.is_some_and(|entnum| gfx_scene.scene.scene_ent_hidden(entnum));
-        if let Some(why) = slot.as_ref().and_then(|slot| slot.skip)
+        if slot.as_ref().and_then(|slot| slot.skip).is_some()
             && !walk_hidden
             && !portal_views
         {
-            if let Some(id) = focused_owner_id {
-                focus.refuse(id, &owner.current_model.0, why);
-            }
             continue;
         }
         let Some(skels) = presented_skels(&scene_models.0, &owner.dobj_state) else {
-            if let Some(id) = focused_owner_id {
-                focus.refuse(id, &owner.current_model.0, "skeleton_unavailable");
-            }
             continue;
         };
         let (world, placed) = (owner.world.index(), *transform);
@@ -782,17 +690,11 @@ fn pose_script_models(
         if walk_hidden
             && ((portal_views && world != cell_vis.world) || !sun_casters.admits(caster_bound))
         {
-            if let Some(id) = focused_owner_id {
-                focus.refuse(id, &owner.current_model.0, "scene_ent_hidden");
-            }
             continue;
         }
 
         let eye = crate::occupancy::dyn_ent::portal_lod_eye(cell_vis, world, origin, eye);
         if lod_culled(&skels, origin, eye, &skinned_ramp) {
-            if let Some(id) = focused_owner_id {
-                focus.refuse(id, &owner.current_model.0, "lod_culled");
-            }
             continue;
         }
         let lod_view = Some(DObjLodView {
@@ -926,9 +828,6 @@ fn pose_script_models(
             let Some(index) =
                 product.asset_index(&owner.current_model, &owner.dobj_state, &camera_lods, None)
             else {
-                if let Some(id) = focused_owner_id {
-                    focus.refuse(id, &owner.current_model.0, "posed_asset_unavailable");
-                }
                 continue;
             };
             index
@@ -940,7 +839,6 @@ fn pose_script_models(
         product.rows.push(ScriptOwnerRow {
             entity,
             asset_index,
-            focused_owner_id,
             model: owner.current_model.clone(),
             world_from_local: placed.to_matrix(),
             entnum,
@@ -1012,7 +910,6 @@ fn commit_script_model_draw_plan(
     let facts = &scene.world_present_facts;
     let plan = &mut anim.script_model_draw_plan;
     let product = &anim.script_model_pose_product;
-    let focus = &mut anim.render_focus;
     let model_materials = &anim.prepared_model_materials;
     let locals = &mut anim.script_model_tess_locals;
     let last_material_generation = &mut locals.last_material_generation;
@@ -1163,18 +1060,11 @@ fn commit_script_model_draw_plan(
     let lighting_requests = &mut scene.model_lighting_requests;
     for row in &product.rows {
         let Some(&plan_index) = product_to_plan.get(row.asset_index) else {
-            if let Some(id) = row.focused_owner_id {
-                focus.refuse(id, &row.model.0, "posed_asset_unavailable");
-            }
             continue;
         };
         let Some(asset_index) = remap.get(plan_index).copied().flatten() else {
-            if let Some(id) = row.focused_owner_id {
-                focus.refuse(id, &row.model.0, "posed_asset_unavailable");
-            }
             continue;
         };
-        let surface_count = plan.assets[asset_index].surfaces.len();
         let pending_lighting = (!row.camera_hidden).then(|| {
             lighting_requests.request(ModelLightingRequest {
                 owner: ModelLightingOwner::ScriptModel(row.entity),
@@ -1185,21 +1075,6 @@ fn commit_script_model_draw_plan(
             })
         });
         let object_id = (owners.len() as u16).saturating_add(0x200);
-        if let Some(id) = row.focused_owner_id {
-            focus.frame = Some(RenderFocusFrame {
-                owner_id: id,
-                model: Some(row.model.0.clone()),
-                outcome: if surface_count == 0 {
-                    "planned_empty"
-                } else {
-                    "planned"
-                },
-                object_id: Some(object_id),
-                camera_hidden: Some(row.camera_hidden),
-                lighting_handle: None,
-                planned_surfaces: u32::try_from(surface_count).unwrap_or(u32::MAX),
-            });
-        }
         owners.push(ScriptModelOwnerDraw {
             entity: row.entity,
             current_model: row.model.clone(),

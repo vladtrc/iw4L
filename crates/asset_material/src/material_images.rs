@@ -12,14 +12,12 @@ use materialization::{
     PreparedPayload, WrapRecipe, image_bytes, pack_material_cubemap, resident_payload_bytes,
     share_or_decode, texture_format, wrap_mips, wrap_payload,
 };
-pub use materialization::{shared_payload_copy_cost, shared_variant_census};
 use sources::IwdIndex;
-pub use sources::cached_iwd_main_dirs;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use rayon::{ThreadPool, prelude::*};
 use wgpu_types::{
@@ -424,7 +422,6 @@ fn decode_requests_in_parallel(
     pool.install(|| {
         work.par_chunks(chunk_size)
             .map(|chunk| {
-                let _alloc = diag::alloc_scope(diag::AllocTag::Images);
                 let mut out = Vec::with_capacity(chunk.len());
                 for &(image_index, request) in chunk {
                     if stage.is_canceled() {
@@ -908,122 +905,6 @@ pub fn game_main_for_zone(zone_ff: &Path) -> Result<PathBuf, String> {
     asset_transport::game_main_for_zone(zone_ff)
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ImageWorkingSet {
-    pub decoded_n: u64,
-    pub decoded_bytes: u64,
-    pub world_n: u64,
-    pub world_bytes: u64,
-    pub smodel_n: u64,
-    pub smodel_bytes: u64,
-    pub fpv_n: u64,
-    pub fpv_bytes: u64,
-    pub probe_n: u64,
-    pub probe_bytes: u64,
-    pub lightmap_n: u64,
-    pub lightmap_bytes: u64,
-    pub fx_n: u64,
-    pub fx_bytes: u64,
-}
-
-static LAST_WORKING_SET: RwLock<ImageWorkingSet> = RwLock::new(ImageWorkingSet {
-    decoded_n: 0,
-    decoded_bytes: 0,
-    world_n: 0,
-    world_bytes: 0,
-    smodel_n: 0,
-    smodel_bytes: 0,
-    fpv_n: 0,
-    fpv_bytes: 0,
-    probe_n: 0,
-    probe_bytes: 0,
-    lightmap_n: 0,
-    lightmap_bytes: 0,
-    fx_n: 0,
-    fx_bytes: 0,
-});
-
-pub fn store_image_working_set(set: ImageWorkingSet) {
-    *LAST_WORKING_SET
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = set;
-}
-
-pub fn cpu_image_census<'a>(images: impl IntoIterator<Item = &'a TextureData>) -> (u64, u64) {
-    let mut n = 0u64;
-    let mut bytes = 0u64;
-    for image in images {
-        n = n.saturating_add(1);
-        bytes = bytes.saturating_add(
-            image
-                .data
-                .as_ref()
-                .map(|data| data.len() as u64)
-                .unwrap_or(0),
-        );
-    }
-    (n, bytes)
-}
-
-pub fn census_image_working_set(
-    catalog: &MaterialDefinitions,
-    world_materials: impl IntoIterator<Item = usize>,
-    smodel_materials: impl IntoIterator<Item = usize>,
-    fpv_materials: impl IntoIterator<Item = usize>,
-    fx_materials: impl IntoIterator<Item = usize>,
-) -> ImageWorkingSet {
-    fn bound_images(
-        catalog: &MaterialDefinitions,
-        mats: impl IntoIterator<Item = usize>,
-    ) -> (u64, u64) {
-        let mut seen = HashSet::new();
-        for mi in mats {
-            let Some(material) = catalog.materials.get(mi) else {
-                continue;
-            };
-            for texture in &material.textures {
-                if let Some(image) = texture.image {
-                    seen.insert(image);
-                }
-            }
-        }
-        let mut bytes = 0u64;
-        for image in &seen {
-            if let Some(authored) = catalog.images.get(*image)
-                && let Some(decoded) = &authored.decoded
-            {
-                bytes += decoded
-                    .data
-                    .as_ref()
-                    .map(|data| data.len() as u64)
-                    .unwrap_or(0);
-            }
-        }
-        (seen.len() as u64, bytes)
-    }
-    let mem = catalog.image_memory();
-    let (world_n, world_bytes) = bound_images(catalog, world_materials);
-    let (smodel_n, smodel_bytes) = bound_images(catalog, smodel_materials);
-    let (fpv_n, fpv_bytes) = bound_images(catalog, fpv_materials);
-    let (fx_n, fx_bytes) = bound_images(catalog, fx_materials);
-    ImageWorkingSet {
-        decoded_n: mem.decoded_images as u64,
-        decoded_bytes: mem.decoded_bytes as u64,
-        world_n,
-        world_bytes,
-        smodel_n,
-        smodel_bytes,
-        fpv_n,
-        fpv_bytes,
-        probe_n: 0,
-        probe_bytes: 0,
-        lightmap_n: 0,
-        lightmap_bytes: 0,
-        fx_n,
-        fx_bytes,
-    }
-}
-
 pub fn iwd_read_cost() -> (f64, u64, f64) {
     asset_transport::iwd_read_cost()
 }
@@ -1095,10 +976,6 @@ pub fn solid_texture(rgba: [u8; 4], srgb: bool) -> TextureData {
     wrap_mips(&mips, data, wrap)
 }
 
-pub fn decoded_image_top_level_rgba8(image: &TextureData) -> Result<(u32, u32, Vec<u8>), String> {
-    decode_texture_top_level_rgba8(&image.texture_descriptor, image.data.as_deref())
-}
-
 pub fn decode_texture_top_level_rgba8(
     descriptor: &wgpu_types::TextureDescriptor<Option<&str>, &[TextureFormat]>,
     data: Option<&[u8]>,
@@ -1137,13 +1014,6 @@ pub fn decode_iwi_cubemap_native(bytes: &[u8], srgb: bool) -> Result<TextureData
 
 pub const NORMAL_DECODE_SCALE: [f32; 2] = [4.08, 4.06452];
 pub const NORMAL_DECODE_BIAS: [f32; 2] = [-2.08, -2.06452];
-
-pub fn decode_dxt5nm_xy(rgba: [f32; 4]) -> [f32; 2] {
-    [
-        rgba[3] * NORMAL_DECODE_SCALE[0] + NORMAL_DECODE_BIAS[0],
-        rgba[1] * NORMAL_DECODE_SCALE[1] + NORMAL_DECODE_BIAS[1],
-    ]
-}
 
 #[derive(Clone)]
 pub struct ImageDemandPlan {

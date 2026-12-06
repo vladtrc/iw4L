@@ -19,113 +19,6 @@ pub(crate) const IMAGE_BYTES_PER_OVERLAY_FRAME: u64 = 256 * 1024 * 1024;
 pub(crate) const MAX_IMAGE_BYTES_PER_SLICE: u64 = 512 * 1024 * 1024;
 pub(crate) const IMAGES_PER_OVERLAY_FRAME: u32 = 16;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ProbeDebug {
-    Flat([u8; 4]),
-
-    Faces,
-
-    Mips { shift: usize },
-}
-
-const PROBE_FACE_COLOURS: [[u8; 4]; 6] = [
-    [255, 0, 0, 255],
-    [0, 255, 255, 255],
-    [0, 255, 0, 255],
-    [255, 0, 255, 255],
-    [0, 0, 255, 255],
-    [255, 255, 0, 255],
-];
-
-const PROBE_MIP_COLOURS: [[u8; 4]; 8] = [
-    [255, 0, 0, 255],
-    [255, 128, 0, 255],
-    [255, 255, 0, 255],
-    [0, 255, 0, 255],
-    [0, 255, 255, 255],
-    [0, 0, 255, 255],
-    [255, 0, 255, 255],
-    [255, 255, 255, 255],
-];
-
-fn probe_debug_mode() -> Option<ProbeDebug> {
-    use std::sync::OnceLock;
-    static MODE: OnceLock<Option<ProbeDebug>> = OnceLock::new();
-    *MODE.get_or_init(|| {
-        let raw = std::env::var("IW4L_PROBE_DEBUG").ok()?;
-        match raw.trim() {
-            "faces" => {
-                diag::warn!(World, "reflection probe A/B: every cube layer flat, +X red -X cyan +Y green -Y magenta +Z blue -Z yellow");
-                return Some(ProbeDebug::Faces);
-            }
-            "mips" => {
-                diag::warn!(World, "reflection probe A/B: every mip flat, 0 red 1 orange 2 yellow 3 green 4 cyan 5 blue 6 magenta 7 white");
-                return Some(ProbeDebug::Mips { shift: 0 });
-            }
-            "mips-shift" => {
-                diag::warn!(World, "reflection probe A/B: every mip flat, palette rotated by one level (0 white 1 red 2 orange 3 yellow 4 green 5 cyan 6 blue 7 magenta)");
-                return Some(ProbeDebug::Mips { shift: 1 });
-            }
-            _ => {}
-        }
-        let mut parts = raw.split(',').map(|part| part.trim().parse::<u8>());
-        let (Some(Ok(r)), Some(Ok(g)), Some(Ok(b))) = (parts.next(), parts.next(), parts.next())
-        else {
-            diag::warn!(World, "unparseable IW4L_PROBE_DEBUG={raw:?}; probes unchanged");
-            return None;
-        };
-        diag::warn!(World, "reflection probe A/B: every probe forced to {r},{g},{b},255");
-        Some(ProbeDebug::Flat([r, g, b, 255]))
-    })
-}
-
-fn paint_probe_debug(image: &mut TextureData, mode: ProbeDebug) {
-    let size = image.texture_descriptor.size.width;
-    let levels = image.texture_descriptor.mip_level_count;
-    let Some(data) = image.data.as_mut() else {
-        diag::warn!(
-            World,
-            "IW4L_PROBE_DEBUG: probe cube has no CPU data; left unpainted"
-        );
-        return;
-    };
-    let expected: usize = (0..levels)
-        .map(|level| {
-            let side = (size >> level).max(1) as usize;
-            side * side * 4 * 6
-        })
-        .sum();
-    if data.len() != expected {
-        diag::warn!(
-            World,
-            "IW4L_PROBE_DEBUG: probe cube is {} bytes, mip walk of {size}px x{levels} needs {expected}; left unpainted",
-            data.len()
-        );
-        return;
-    }
-    let mut offset = 0usize;
-    for level in 0..levels {
-        let side = (size >> level).max(1) as usize;
-        let level_bytes = side * side * 4;
-        for probe_face_colour in PROBE_FACE_COLOURS[..6usize].iter() {
-            let colour = match mode {
-                ProbeDebug::Flat(colour) => colour,
-                ProbeDebug::Faces => *probe_face_colour,
-
-                ProbeDebug::Mips { shift } if (level as usize) < PROBE_MIP_COLOURS.len() => {
-                    let len = PROBE_MIP_COLOURS.len();
-                    PROBE_MIP_COLOURS[(level as usize + len - shift % len) % len]
-                }
-                ProbeDebug::Mips { .. } => [128, 128, 128, 255],
-            };
-            for texel in data[offset..offset + level_bytes].as_chunks_mut::<4>().0 {
-                texel.copy_from_slice(&colour);
-            }
-            offset += level_bytes;
-        }
-    }
-}
-
 fn image_bytes(image: &TextureData) -> u64 {
     image
         .data
@@ -140,13 +33,6 @@ fn lightmap_page_bytes(page: &super::world::WorldLightmap) -> u64 {
     page.primary_image.as_ref().map_or(0, image_bytes)
         + page.secondary_image.as_ref().map_or(0, image_bytes)
         + page.secondary_b_image.as_ref().map_or(0, image_bytes)
-        + if render_frame::geometry_diagnostic_enabled() {
-            image_bytes(&page.ambient_image)
-                + image_bytes(&page.directional_image)
-                + image_bytes(&page.sun_mask_image)
-        } else {
-            0
-        }
 }
 
 /// GPU images of the common set, by variant, for as long as the common profile
@@ -670,12 +556,8 @@ impl WorldImageUpload {
                 for (probe_idx, image_slot) in probes.into_iter().enumerate() {
                     let bytes = image_slot.as_ref().map(image_bytes).unwrap_or(0);
                     let step = std::time::Instant::now();
-                    probe_handles[probe_idx] = image_slot.map(|mut image| {
-                        if let Some(mode) = probe_debug_mode() {
-                            paint_probe_debug(&mut image, mode);
-                        }
-                        upload_native_image(&mut uploader, image)
-                    });
+                    probe_handles[probe_idx] =
+                        image_slot.map(|image| upload_native_image(&mut uploader, image));
                     note(step.elapsed(), bytes);
                     handed_bytes = handed_bytes.saturating_add(bytes);
                     done = done.saturating_add(1);
@@ -708,16 +590,9 @@ impl WorldImageUpload {
                             secondary_b: lightmap
                                 .secondary_b_image
                                 .map(|image| upload_native_image(&mut uploader, image)),
-                            ambient_diagnostic: render_frame::geometry_diagnostic_enabled()
-                                .then(|| upload_native_image(&mut uploader, lightmap.ambient_image)),
-                            directional_diagnostic: render_frame::geometry_diagnostic_enabled()
-                                .then(|| {
-                                    upload_native_image(&mut uploader, lightmap.directional_image)
-                                }),
-                            sun_mask_diagnostic: render_frame::geometry_diagnostic_enabled()
-                                .then(|| {
-                                    upload_native_image(&mut uploader, lightmap.sun_mask_image)
-                                }),
+                            ambient_diagnostic: None,
+                            directional_diagnostic: None,
+                            sun_mask_diagnostic: None,
                         }
                     });
                     note(step.elapsed(), bytes);

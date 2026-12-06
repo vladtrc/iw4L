@@ -42,7 +42,6 @@ pub struct ConsoleDomain {
     pub(crate) sent_player_profile: crate::barracks_menu::SentPlayerProfile,
     pub(crate) pending_menu_binding: crate::user_settings::PendingMenuBinding,
     pub(crate) folder_picks: crate::game_folders::FolderPicks,
-    pub(crate) saved_position: crate::saved_position::SavedPosition,
     pub(crate) account_persistence: crate::local_account::AccountPersistence,
 
     // Per-feature state (formerly system-local)
@@ -67,7 +66,6 @@ pub struct ConsoleDomain {
     // Journal cursors
     pub(crate) campaign_level_cursor: JournalCursor,
     pub(crate) cinematic_approved_cursor: JournalCursor,
-    pub(crate) saved_position_life_cursor: JournalCursor,
 
     // Change-detection revisions
     pub(crate) last_net_diag_rev: u64,
@@ -114,7 +112,6 @@ impl ConsoleDomain {
             sent_player_profile: Default::default(),
             pending_menu_binding: Default::default(),
             folder_picks: Default::default(),
-            saved_position: Default::default(),
             account_persistence: Default::default(),
             barracks_menu_state: Default::default(),
             campaign_levels: Vec::new(),
@@ -135,7 +132,6 @@ impl ConsoleDomain {
             pad_layout_seen: None,
             campaign_level_cursor: JournalCursor::default(),
             cinematic_approved_cursor: JournalCursor::default(),
-            saved_position_life_cursor: JournalCursor::default(),
             last_net_diag_rev: 0,
             last_replay_diag_line: None,
             last_local_input_binds_rev: None,

@@ -92,7 +92,6 @@ impl FpvLazyRigBuilder {
             left.to_vec(),
         );
         self.rigs.get_or_build(key, || {
-            let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
             let tracks = [
                 self.clip_tracks(composition, right, viewmodel),
                 self.clip_tracks(composition, left, viewmodel),

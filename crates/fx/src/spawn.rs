@@ -166,13 +166,6 @@ fn free_trail_elems_on_trail(host: &mut FxSystemHost, trail_slot: usize) -> u32 
     freed
 }
 
-pub fn sort_effect_elems(host: &mut FxSystemHost, effect_handle: u16, camera_origin: [f32; 3]) {
-    let Some(slot) = host.slot_index_for_handle(effect_handle) else {
-        return;
-    };
-    crate::sort::sort_new_elems_in_effect(host, slot, camera_origin);
-}
-
 pub fn spawn_looping_partial(
     host: &mut FxSystemHost,
     effect_slot: usize,

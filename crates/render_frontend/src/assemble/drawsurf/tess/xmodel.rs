@@ -1335,27 +1335,11 @@ pub fn apply_resolved_xmodel_lighting(
     scene_state: &render_scene::RenderSceneState,
 ) {
     let resolved = &scene_state.resolved_model_lighting;
-    let script = &mut anim.script_model_draw_plan;
-    let script_failed = script.finalize_lighting(resolved);
+    let _ = anim.script_model_draw_plan.finalize_lighting(resolved);
     anim.item_draw_plan.finalize_lighting(resolved);
     anim.missile_draw_plan.finalize_lighting(resolved);
     anim.dyn_ent_draw_plan.finalize_lighting(resolved);
     anim.fpv_draw_plan.finalize_lighting(resolved);
-    if let Some(frame) = anim.render_focus.frame.as_mut()
-        && let Some(object_id) = frame.object_id
-    {
-        if script_failed.contains(&object_id) {
-            frame.outcome = "lighting_failed";
-            frame.lighting_handle = None;
-        } else if let Some(handle) = script
-            .draws()
-            .iter()
-            .find(|draw| draw.object_id == object_id)
-            .map(|draw| draw.lighting_handle)
-        {
-            frame.lighting_handle = Some(handle);
-        }
-    }
 }
 
 pub fn apply_resolved_fx_model_lighting(

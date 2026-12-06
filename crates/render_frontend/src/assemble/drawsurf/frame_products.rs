@@ -20,20 +20,8 @@ use super::retained_list::{RetainedDrawItem, RetainedDrawKind};
 use render_frame::PackedFrontendLists;
 pub use render_frame::{
     FrameProduct, FrameProductKind, FrameProductStatus, FrameProductsSnapshot, MissingProductCause,
-    ProductTarget, RenderFocusFrame, SpotShadowFrameSlot,
+    ProductTarget, SpotShadowFrameSlot,
 };
-
-type FrameProductFields<'a> = (
-    u64,
-    &'a str,
-    u32,
-    Option<&'a str>,
-    &'a str,
-    Option<u16>,
-    Option<bool>,
-    Option<u32>,
-    u32,
-);
 
 pub struct DistortionSettings {
     pub enabled: bool,
@@ -70,93 +58,6 @@ impl ColourDrawMethod {
         }
     }
 }
-
-pub(crate) fn product_log_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("IW4L_PRODUCT_LOG").is_some())
-}
-
-#[derive(Default)]
-pub struct ProbeCensusRuntime {
-    previous: Option<String>,
-}
-
-impl ProbeCensusRuntime {
-    pub fn update(
-        &mut self,
-        frame_state: &frame::FrameState,
-        frontend: &crate::RenderFrontendState,
-    ) {
-        if !product_log_enabled() || !frame_state.in_match() {
-            return;
-        }
-        let colour = frontend
-            .render_frame_products
-            .product(FrameProductKind::Colour);
-        if colour.ordered_draws.is_empty() {
-            return;
-        }
-        let line = probe_index_census_line(&colour.ordered_draws);
-        if self.previous.as_ref() == Some(&line) {
-            return;
-        }
-        self.previous = Some(line.clone());
-        diag::warn!(World, "{line}");
-    }
-}
-
-fn probe_index_census_line(draws: &[RetainedDrawItem]) -> String {
-    let mut world = std::collections::BTreeMap::<u8, usize>::new();
-    let mut smodel = std::collections::BTreeMap::<u8, usize>::new();
-    let mut fpv = std::collections::BTreeMap::<u8, usize>::new();
-    let mut xmodel = std::collections::BTreeMap::<u8, usize>::new();
-    let mut packed_ne_bound = 0usize;
-    for draw in draws {
-        let fields = dpvs_iw4::unpack(dpvs_iw4::GfxDrawSurf { packed: draw.key });
-        let packed = fields.reflection_probe_index;
-        let hist = match draw.kind {
-            RetainedDrawKind::World { .. } => &mut world,
-            RetainedDrawKind::Smodel { .. } => &mut smodel,
-            RetainedDrawKind::XModel { .. }
-                if fields.object_id == super::tess::xmodel::XMODEL_OBJECT_ID_VIEWMODEL =>
-            {
-                &mut fpv
-            }
-            RetainedDrawKind::XModel { .. } => &mut xmodel,
-            RetainedDrawKind::CodeMesh { .. }
-            | RetainedDrawKind::ParticleCloud { .. }
-            | RetainedDrawKind::MarkMesh { .. }
-            | RetainedDrawKind::Glass { .. } => {
-                continue;
-            }
-        };
-        let bound = draw.surface_samplers.reflection_probe.map(|id| id.0);
-        if bound != Some(packed) {
-            packed_ne_bound = packed_ne_bound.saturating_add(1);
-        }
-        *hist.entry(packed).or_default() += 1;
-    }
-    format!(
-        "probe index census: world={} smodel={} fpv={} xmodel_other={} packed_ne_bound={packed_ne_bound} (zero names cube 0, not absence)",
-        format_probe_hist(&world),
-        format_probe_hist(&smodel),
-        format_probe_hist(&fpv),
-        format_probe_hist(&xmodel),
-    )
-}
-
-fn format_probe_hist(hist: &std::collections::BTreeMap<u8, usize>) -> String {
-    let n: usize = hist.values().sum();
-    let zero = hist.get(&0).copied().unwrap_or(0);
-    let body = hist
-        .iter()
-        .map(|(index, count)| format!("{index}:{count}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("n={n} zero={zero} {{{body}}}")
-}
-
-pub use render_anim::RenderFocus;
 
 const PRODUCT_BANKS: usize = 3;
 
@@ -217,7 +118,6 @@ impl RenderFrameProducts {
         }
         let snap = Arc::get_mut(&mut self.banks[self.write]).expect("write bank is unique");
         snap.frame_id = 0;
-        snap.focus = None;
     }
 
     fn adopt(&mut self, product: &mut FrameProduct) {
@@ -237,12 +137,6 @@ impl RenderFrameProducts {
             snap.world_run_surfs.extend_from_slice(surfs);
         }
         snap.world_run_revision = self.world_run_revision;
-    }
-
-    fn set_focus(&mut self, focus: Option<RenderFocusFrame>) {
-        Arc::get_mut(&mut self.banks[self.write])
-            .expect("write bank is unique")
-            .focus = focus;
     }
 
     fn finish_fill(&mut self) {
@@ -2144,15 +2038,13 @@ fn dlight_list_digest(composition_digest: u64, inputs: &FrameAssemblyInputs) -> 
 }
 
 pub fn publish_frame_products(
-    anim: &render_anim::RenderAnimState,
+    _anim: &render_anim::RenderAnimState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    _scene_state: &render_scene::RenderSceneState,
 ) {
     let inputs = &frontend.frame_assembly_inputs;
     let material_frame = &frontend.material_frame_inputs;
     let retained = &frontend.static_draw_lane;
-    let focus = &anim.render_focus;
-    let prepared = Some(&scene_state.prepared_scene_view);
     let frame = &mut frontend.render_frame_products;
     let camera = &mut frontend.camera_products;
     let sun = &mut frontend.sun_product;
@@ -2169,51 +2061,7 @@ pub fn publish_frame_products(
     frame.adopt(&mut camera.distortion);
     frame.adopt(&mut sun.product);
     frame.adopt(&mut spot.product);
-    let focused = focus.frame.clone();
-    frame.set_focus(focused.clone());
     frame.finish_fill();
-    if let Some(focused) = focused.as_ref() {
-        let camera_origin = prepared.map(|view| view.eye.to_array());
-        perf::instant!("render_owner_plan", "iw4l.render", |ctx| {
-            let (
-                frame_id,
-                owner_kind,
-                owner_id,
-                model,
-                outcome,
-                object_id,
-                camera_hidden,
-                lighting_handle,
-                planned_surfaces,
-            ): FrameProductFields<'_> = (
-                frame.frame_id,
-                "script_model",
-                focused.owner_id,
-                focused.model.as_deref(),
-                focused.outcome,
-                focused.object_id,
-                focused.camera_hidden,
-                focused.lighting_handle,
-                focused.planned_surfaces,
-            );
-            ctx.arg("frame_id", frame_id as i64);
-            ctx.arg("owner_kind", owner_kind);
-            ctx.arg("owner_id", i64::from(owner_id));
-            ctx.arg("model", model);
-            ctx.arg("outcome", outcome);
-            ctx.arg("object_id", object_id.map(i64::from));
-            if let Some(origin) = camera_origin {
-                ctx.arg("camera_x", f64::from(origin[0]));
-                ctx.arg("camera_y", f64::from(origin[1]));
-                ctx.arg("camera_z", f64::from(origin[2]));
-            }
-            if let Some(hidden) = camera_hidden {
-                ctx.arg("camera_hidden", i64::from(u8::from(hidden)));
-            }
-            ctx.arg("lighting_handle", lighting_handle.map(i64::from));
-            ctx.arg("planned_surfaces", i64::from(planned_surfaces));
-        });
-    }
 
     let draws = frame
         .product(FrameProductKind::Colour)

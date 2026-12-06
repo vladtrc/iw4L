@@ -95,23 +95,3 @@ pub fn plan_common_material_donor(
     }
     selected
 }
-
-/// Ordered material seed plans contributed by installed families.
-pub fn plan_common_material_seeds(
-    root: &GamesRoot,
-    runtime: Option<&Path>,
-    report: &mut Vec<String>,
-) -> Vec<(FamilyId, CommonSourcePlan)> {
-    common_source_families()
-        .filter_map(|(id, policy)| {
-            let planner = policy.material_seed?;
-            match planner(root, runtime) {
-                Ok(plan) => Some((id, plan)),
-                Err(error) => {
-                    report.push(format!("{} material seed: {error}", id.as_str()));
-                    None
-                }
-            }
-        })
-        .collect()
-}

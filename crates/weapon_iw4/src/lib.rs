@@ -51,24 +51,20 @@ mod weaponcomplete;
 mod weapondef;
 mod weaponstate;
 
-pub use ads_allow::{AdsAllowWeaponFacts, OTHER_FLAG_PLAYER, WEAP_FLAG_NO_ADS, is_ads_allowed};
+pub use ads_allow::{AdsAllowWeaponFacts, is_ads_allowed};
 pub use ads_overlay::{AdsOverlayScrub, ads_overlay_scrub};
 pub use ammo::{
     AMMO_TABLE_BYTES, AMMOCLIP_TABLE_BYTES, WEAPON_DATA_BYTES, ammo_row_present, ammo_table_key,
-    clip_row_present, clip_table_key, create_akimbo_viewmodel_trees, ensure_clip_row,
-    get_ammo_index, get_ammo_not_in_clip, get_ammo_player_both_clips, get_clip_for_hand,
-    get_clip_index, get_total_ammo_in_clips, get_weapon_dual_wield_byte,
+    clip_row_present, clip_table_key, get_ammo_not_in_clip, get_ammo_player_both_clips, get_clip_for_hand,
+    get_weapon_dual_wield_byte,
     has_akimbo_viewmodel_anims, latch_weapon_dual_wield, num_hands, num_hands_for_held,
     player_weapons_find_slot, set_ammo_not_in_clip, set_clip_for_hand, set_weapon_dual_wield_byte,
-    set_weapon_model_for_held, set_weapon_rechamber_pending, spend_clip_for_hand,
-    weapon_model_for_held, weapon_rechamber_pending,
+    set_weapon_model_for_held, set_weapon_rechamber_pending, weapon_model_for_held, weapon_rechamber_pending,
 };
 pub use event_sound::{
     EV_RELOAD, EV_RELOAD_END, EV_RELOAD_FROM_EMPTY, EV_RELOAD_START, begin_reload_event,
-    play_note_mapped_rumble_alias, play_note_mapped_sound_alias, reload_insert_event,
-    slot_for_event as weapondef_sound_slot,
+    reload_insert_event as weapondef_sound_slot,
 };
-pub use fire_sound::{select_cg_fire_sound_ptr, select_fire_last_sound_ptr, select_fire_sound_ptr};
 pub use fire_weapon::{
     BULLET_MAX_RANGE, FireWeaponKind, HITLOC_COUNT, HITLOC_NAMES, LOCATION_DAMAGE_IDENTITY,
     ROCKET_SPREAD_PLANE, WEAPCLASS_GRENADE, WEAPCLASS_PISTOL, WEAPCLASS_SPREAD, WEAPCLASS_TURRET,
@@ -119,11 +115,11 @@ pub use placement::{
     calculate_weapon_movement_targets, dual_wield_view_model_origin_add,
     placement_movement_channel_scale, stance_movement_lerp, stance_transition_fade,
     weapon_bob_add_to_angles, weapon_bob_ads_attenuation, weapon_bob_apply_ads_attenuation,
-    weapon_bob_rotate_origin, weapon_bob_set_waveform, weapon_damage_kick_angles,
+    weapon_bob_rotate_origin, weapon_damage_kick_angles,
     weapon_idle_amount_speed, weapon_placement_apply_angles, weapon_placement_apply_origin,
-    weapon_placement_assemble, weapon_placement_jump_land_ofs, weapon_stance_static_ofs,
+    weapon_placement_assemble, weapon_stance_static_ofs,
 };
-pub use player_anim_type::{PLAYER_ANIM_TYPE_COUNT, PLAYER_ANIM_TYPE_NAMES};
+pub use player_anim_type::{PLAYER_ANIM_TYPE_NAMES};
 pub use reload::{
     DualMagTimes, EmptyReloadPolicy, ReloadDelayedOutcome, reload_clip,
     reload_weaponstate_may_credit, weapon_allow_reload, weapon_arm_reload_add_delay,
@@ -139,17 +135,16 @@ pub use spread::{
     add_aim_spread_fire, adjust_aim_spread_scale, fire_weapon_spread_degrees,
     get_spread_for_weapon, perk_weap_spread_multiplier,
 };
-pub use sprint::{weapon_advance_sprint, weapon_check_for_sprint};
+pub use sprint::{weapon_advance_sprint};
 pub use sway::{
     SwayContribution, SwaySpringState, WeaponSwayParams, lerp_sway_params, sway_config,
-    sway_contribution, sway_from_drive, sway_shellshock_landing_scale,
-};
+    sway_contribution, sway_from_drive, };
 pub use tick::{
     AimAssistRanges, BURST_COOLDOWN_DEFAULT_MS, BUTTON_ATTACK, BUTTON_RELOAD, BUTTON_THROW,
     CHECK_FIRING_AMMO_DRY_FIRE_MS, CapturedCombatInput, MissingCombatFacts, PERK_FASTRELOAD,
     PERK_WEAP_RELOAD_MULTIPLIER_DEFAULT, WeaponCmd, WeaponCombatFacts, WeaponHandState,
     WeaponHostRules, WeaponTickEvent, get_weapon_fire_button, perk_fastreload_eligible,
-    spawn_clip_stock, spawn_weapon_hand, weapon_hands, weapon_ordinary, weapon_time_adjust,
+    spawn_clip_stock, spawn_weapon_hand, weapon_hands, weapon_time_adjust,
 };
 pub use view_bob::{
     BG_VIEW_KICK_MAX, BG_VIEW_KICK_MIN, BG_VIEW_KICK_SCALE, EFLAGS_TURRET_VEHICLE, LAND_DEFLECT_MS,
@@ -166,7 +161,7 @@ pub use view_bob::{
 pub use viewmodel::get_viewmodel_weapon_index;
 pub use viewweapon::{
     viewweapon_composed_world_forward, viewweapon_iron_ads_saves_composed_axis,
-    viewweapon_save_gun_pitch_yaw, viewweapon_save_offset_movement, viewweapon_view_to_world_delta,
+    viewweapon_save_gun_pitch_yaw, viewweapon_view_to_world_delta,
 };
 pub use weap_anim::{
     WEAP_ANIM_RESTART_BIT, continue_weapon_anim, set_fps_fire_anim, set_rechamber_anim,

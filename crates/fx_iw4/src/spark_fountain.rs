@@ -5,21 +5,16 @@ pub const FX_SPARK_FOUNTAIN_CLUSTER_STRIDE: usize = 0x40;
 
 pub const FX_SPARK_FOUNTAIN_CLUSTER_CAPACITY: u32 = 0x40;
 
-pub const FX_SPARK_FOUNTAIN_MESH_STRIDE: usize = 0x1c00;
 
 pub const FX_SPARK_FOUNTAIN_MESH_CAPACITY: u32 = 0x60;
 
 pub const FX_SPARK_FOUNTAIN_CELLS: u32 = 0x40;
 
-pub const FX_SPARK_FOUNTAIN_KEYFRAME_STRIDE: usize = 0x70;
 
 pub const FX_SPARK_FOUNTAIN_SAMPLES: usize = 4;
 
-pub const FX_SPARK_FOUNTAIN_CELL_OFF_TIMES: usize = 0;
 
-pub const FX_SPARK_FOUNTAIN_CELL_OFF_ORIGIN: usize = 0x10;
 
-pub const FX_SPARK_FOUNTAIN_CELL_OFF_VEL: usize = 0x40;
 
 pub const FX_SPARK_FOUNTAIN_INTEGRATE_CELLS: u32 = 0x10;
 
@@ -47,21 +42,15 @@ pub const FX_SPARK_FOUNTAIN_HIT_TIME_EPS: f32 = f32::from_bits(0x2d2f_ebff);
 
 pub const FX_SPARK_FOUNTAIN_HIT_TIME_FOUR: f32 = 4.0;
 
-pub const FX_SPARK_FOUNTAIN_VERTS_PER_SPARK: u32 = 0x200;
 
 pub const FX_SPARK_FOUNTAIN_INDICES_PER_CELL: u32 = 18;
 
 pub const FX_SPARK_FOUNTAIN_HANDLE_NONE: u16 = 0xffff;
 
-pub const FX_SPARK_FOUNTAIN_CLUSTER_OFF_READY: usize = 4;
 
-pub const FX_SPARK_FOUNTAIN_CLUSTER_OFF_SPARK_N: usize = 5;
 
-pub const FX_SPARK_FOUNTAIN_CLUSTER_OFF_WRITE: usize = 6;
 
-pub const FX_SPARK_FOUNTAIN_CLUSTER_OFF_KEYFRAME: usize = 7;
 
-pub const FX_SPARK_FOUNTAIN_CLUSTER_OFF_MESH_IDX: usize = 8;
 
 pub const FX_SPARK_FOUNTAIN_DEF_SIZE: usize = 52;
 
@@ -86,18 +75,8 @@ pub fn spark_fountain_slot_for_handle(handle: u16) -> Option<usize> {
 }
 
 #[inline]
-pub fn spark_fountain_reserve_verts(spark_count: u32) -> u32 {
-    spark_count << 9
-}
-
-#[inline]
 pub fn spark_fountain_index_count(cells_emitted: u32) -> u32 {
     cells_emitted * FX_SPARK_FOUNTAIN_INDICES_PER_CELL
-}
-
-#[inline]
-pub fn spark_fountain_prim_count(cells_emitted: u32) -> u32 {
-    spark_fountain_index_count(cells_emitted) / 3
 }
 
 #[inline]
@@ -116,11 +95,6 @@ pub const FX_SPARK_FOUNTAIN_RAND_CUBE: f32 = 2.0 / 32767.0;
 pub const FX_SPARK_FOUNTAIN_CONE_DOT_GATE: f32 = 0.0;
 
 pub const FX_SPARK_FOUNTAIN_CONE_FLIP: f32 = -1.0;
-
-#[inline]
-pub fn spark_fountain_draw_clouds_allows(draw_clouds: bool, scale: f32) -> bool {
-    draw_clouds && scale != 0.0
-}
 
 #[inline]
 pub fn spark_fountain_cluster_draw_allows(ready: u8, spark_n: u8, spark_count: i32) -> bool {
@@ -598,22 +572,6 @@ pub const R_PARTICLE_CLOUD_CUSTOM_CAP: u32 = 0x40;
 #[inline]
 pub fn add_particle_cloud_custom_allows(live: u32) -> bool {
     live < R_PARTICLE_CLOUD_CUSTOM_CAP
-}
-
-#[inline]
-pub fn reserve_particle_cloud_verts_allows(
-    used: u32,
-    vert_stride: u32,
-    vert_count: u32,
-    cap: u32,
-) -> bool {
-    let Some(delta) = vert_stride.checked_mul(vert_count) else {
-        return false;
-    };
-    let Some(next) = used.checked_add(delta) else {
-        return false;
-    };
-    next <= cap
 }
 
 const FX_SPARK_FOUNTAIN_HALF: f32 = 0.5;

@@ -76,32 +76,6 @@ pub fn mark_tri_groups_for_staging(tris: &[FxMarkStagingTri]) -> u32 {
     n
 }
 
-pub fn link_scratch_tri_groups(groups: &mut [FxTriGroup]) -> u16 {
-    if groups.is_empty() {
-        return FX_TRI_GROUP_CHAIN_NONE;
-    }
-    groups[0].next = FX_TRI_GROUP_CHAIN_NONE;
-    let mut i = 1usize;
-    while i < groups.len() {
-        groups[i].next = (i - 1) as u16;
-        i += 1;
-    }
-    (groups.len() - 1) as u16
-}
-
-pub fn link_scratch_point_groups(groups: &mut [FxPointGroup]) -> u16 {
-    if groups.is_empty() {
-        return FX_POINT_GROUP_CHAIN_NONE;
-    }
-    groups[0].next = FX_POINT_GROUP_CHAIN_NONE;
-    let mut i = 1usize;
-    while i < groups.len() {
-        groups[i].next = (i - 1) as u16;
-        i += 1;
-    }
-    (groups.len() - 1) as u16
-}
-
 pub fn copy_mark_tris(
     groups: &mut [FxTriGroup],
     mut handle: u16,

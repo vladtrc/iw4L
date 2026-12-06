@@ -118,7 +118,7 @@ pub fn play_script_seats(
                                 .entities
                                 .iter()
                                 .any(|e| e.number == focus.kill_cam_entity)))
-                    .then_some(killcam_iw4::Entity {
+                    .then_some(super::seat::KillcamEntityFocus {
                         entity_number: focus.kill_cam_entity,
                         birthtime: Some(sim::level_time_ms(tick)),
                     })

@@ -28,12 +28,11 @@ pub use client_view::{
 };
 pub use events::{
     EntityEventPayload, EntityEventRecord, EventAudience, EventRecord, PelletFxRecord,
-    SIM_EVENT_ROSTER, SimEvent, SimEventRow, UNRELIABLE_SIM_EVENT_COUNT, sim_event_is_reliable,
+    SIM_EVENT_ROSTER, SimEvent, SimEventRow, sim_event_is_reliable,
 };
 pub use loadout::{
     CLASS_CATALOG_DEATHSTREAKS, CLASS_CATALOG_PERKS, ClassDef, ClassRejectReason, IW4_CAMOS,
-    LoadoutSpec, PERSONAL_CLASS_SLOTS, PersonalClass, iw4_camo_index,
-};
+    LoadoutSpec, PERSONAL_CLASS_SLOTS, PersonalClass, };
 pub fn class_catalog_perk_name(id: u32) -> Option<&'static str> {
     CLASS_CATALOG_PERKS
         .get(id.checked_sub(1)? as usize)

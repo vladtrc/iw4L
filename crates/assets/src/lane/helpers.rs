@@ -199,7 +199,7 @@ pub fn smodel_lighting_samples(
     clip: Option<&asset_world::ClipCollision>,
 ) -> Vec<asset_model::SmodelLightingSample> {
     use asset_model::model_lighting::{
-        build_smodel_lighting_samples_with_sight, census_lit_fragment_tiles,
+        build_smodel_lighting_samples_with_sight,
     };
     use lighting_iw4::LIGHT_GRID_SIGHT_CONTENT_MASK as MASK;
     let origins: Vec<_> = origins
@@ -238,11 +238,5 @@ pub fn smodel_lighting_samples(
             tiles
         }
     };
-    if let Some(frag) = census_lit_fragment_tiles(&tiles) {
-        report.push(format!(
-            "smodel lit_fragment mid-grey: tiles={} lum min={:.4} max={:.4} mean={:.4} (specular=0)",
-            frag.tiles, frag.lum_min, frag.lum_max, frag.lum_mean
-        ));
-    }
     tiles
 }

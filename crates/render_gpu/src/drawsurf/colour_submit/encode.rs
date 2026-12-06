@@ -51,10 +51,6 @@ pub(super) struct RecordCensus {
 }
 
 impl RecordCensus {
-    pub(super) fn total(self) -> u32 {
-        self.group0.saturating_add(self.group1)
-    }
-
     pub(super) fn add(&mut self, other: Self) {
         self.group0 = self.group0.saturating_add(other.group0);
         self.group1 = self.group1.saturating_add(other.group1);
@@ -119,7 +115,6 @@ pub(super) struct ColourPassInputs<'a> {
     pub(super) indirect_args: Option<&'a wgpu::Buffer>,
     pub(super) registry: &'a ExactPipelineRegistry,
     pub(super) constants: [Option<&'a BindGroup>; super::COLOUR_PREPARE_LANES],
-    pub(super) focused_object_id: Option<u16>,
 }
 
 #[derive(Default)]
@@ -128,7 +123,6 @@ pub(super) struct ColourRecordResult {
     pub(super) drop_ms: f32,
     pub(super) bsp_drawn_surfaces: [u32; 4],
     pub(super) bsp_draw_refused_surfaces: [u32; 4],
-    pub(super) focused_drawn: u32,
     pub(super) bindings: RecordCensus,
     pub(super) refused_draws: u32,
     pub(super) encode_not_ready: u32,
@@ -139,7 +133,6 @@ impl ColourRecordResult {
     pub(super) fn add(&mut self, run: Self) {
         self.indexed = self.indexed.saturating_add(run.indexed);
         self.drop_ms += run.drop_ms;
-        self.focused_drawn = self.focused_drawn.saturating_add(run.focused_drawn);
         self.bindings.add(run.bindings);
         self.refused_draws = self.refused_draws.saturating_add(run.refused_draws);
         self.encode_not_ready = self.encode_not_ready.saturating_add(run.encode_not_ready);
@@ -260,7 +253,6 @@ fn record_colour_run<'a>(
     // `wgpu::RenderBundle` via `execute_bundles` in one call.
     let draw_vec: Vec<&'a PreparedExactDraw> = draws.into_iter().collect();
     if input.portal_level.is_none()
-        && input.focused_object_id.is_none()
         && input.exit_clip.is_none()
         && draw_vec.len() >= 16
         && let Some((fingerprint, depth_range)) =
@@ -494,9 +486,6 @@ fn record_colour_run<'a>(
             ),
         }
         result.indexed = result.indexed.saturating_add(1);
-        if draw.owner_object_id == input.focused_object_id && input.focused_object_id.is_some() {
-            result.focused_drawn = result.focused_drawn.saturating_add(1);
-        }
         if draw.bsp_counted
             && let Some(kind) = draw.bsp_kind
         {

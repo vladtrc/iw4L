@@ -3,7 +3,6 @@ use sim::{ClientId, ClientSnapshotMeta, Snapshot};
 
 use crate::transport::wire::{WireError, WireReader, WireWriter};
 
-pub const SVC_SCORES: u8 = b'b';
 
 pub const SCORES_REQUEST_MS: i32 = 2000;
 

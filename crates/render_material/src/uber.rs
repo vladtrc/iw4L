@@ -6,7 +6,6 @@ use crate::{PassProgramAbi, RuntimeShaderStage, SamplerSource};
 
 pub const UBER_VERTEX_CONST_LEN: usize = 8;
 pub const UBER_PIXEL_CONST_LEN: usize = 8;
-pub const UBER_SLOT_ROW_BASE: usize = UBER_VERTEX_CONST_LEN + UBER_PIXEL_CONST_LEN;
 pub const UBER_SLOT_NONE: u32 = 0xFFFF;
 pub const UBER_TS_COLOR_MAP: u8 = 2;
 pub const UBER_TS_NORMAL_MAP: u8 = 5;

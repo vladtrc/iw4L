@@ -101,13 +101,6 @@ impl ShotSampleProvenance {
     }
 }
 
-pub fn lagcomp_rewind_ticks(current: u32, last_acked: Option<u32>) -> u32 {
-    let Some(acked) = last_acked else {
-        return 0;
-    };
-    current.saturating_sub(acked).min(LAGCOMP_MAX_REWIND_TICKS)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AuthorityModelOwner {
     ScriptModel(ScriptModelId),
@@ -1759,76 +1752,6 @@ fn bullet_trace_filtered(
 
     select_player_parts(&mut candidates, rifle_bullet);
     select_first_hit(query, &mut candidates)
-}
-
-pub fn bullet_trace_segments(
-    brushes: &[SimBrush],
-    players: &[PlayerCollisionPose],
-    query: &BulletTraceQuery,
-    pen: BulletPenFacts,
-    table: &PenetrationDepthTable,
-    glass_is_solid: &dyn Fn(u16) -> bool,
-) -> (Vec<BulletTraceSegment>, Option<ColliderId>) {
-    bullet_trace_segments_with_entity_models(
-        crate::world_graph::AtlasClip {
-            brushes,
-            bsp: &SimClipBsp::default(),
-            cmodels: &SimClipCmodels::default(),
-            mesh: &SimClipMesh::default(),
-        },
-        players,
-        &[],
-        query,
-        pen,
-        table,
-        glass_is_solid,
-    )
-}
-
-pub fn bullet_trace_segments_with_entity_models(
-    clip: AtlasClip<'_>,
-    players: &[PlayerCollisionPose],
-    script_models: &[EntityCollisionTraceGeom],
-    query: &BulletTraceQuery,
-    pen: BulletPenFacts,
-    table: &PenetrationDepthTable,
-    glass_is_solid: &dyn Fn(u16) -> bool,
-) -> (Vec<BulletTraceSegment>, Option<ColliderId>) {
-    bullet_trace_segments_filtered(
-        clip,
-        players,
-        script_models,
-        query,
-        pen,
-        table,
-        crate::bullet_collision::GlassTrace {
-            is_solid: glass_is_solid,
-            on_hit: None,
-        },
-    )
-}
-
-pub(crate) fn bullet_trace_segments_filtered(
-    clip: AtlasClip<'_>,
-    players: &[PlayerCollisionPose],
-    script_models: &[EntityCollisionTraceGeom],
-    query: &BulletTraceQuery,
-    pen: BulletPenFacts,
-    table: &PenetrationDepthTable,
-    glass: GlassTrace<'_>,
-) -> (Vec<BulletTraceSegment>, Option<ColliderId>) {
-    let trace = |q: &BulletTraceQuery| {
-        bullet_trace_filtered(
-            clip,
-            players,
-            script_models,
-            q,
-            glass.is_solid,
-            pen.rifle_bullet,
-            EntityTraceSpace::default(),
-        )
-    };
-    bullet_segments_with_trace(query, pen, table, glass, &trace)
 }
 
 pub(crate) fn trace_simulation_ray(

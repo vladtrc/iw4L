@@ -187,7 +187,3 @@ fn class_listing(store: &SessionClassStore, highlight: usize) -> Vec<String> {
     }
     lines
 }
-
-pub fn class_completions(store: &SessionClassStore) -> Vec<String> {
-    store.slots.iter().map(|slot| slot.name.clone()).collect()
-}

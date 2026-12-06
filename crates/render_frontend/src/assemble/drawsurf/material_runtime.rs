@@ -95,7 +95,6 @@ impl RuntimeProgramPort {
                 }
                 module
             };
-            diag::wgsl_dump::dump_pass_wgsl(vertex_name, pixel_name, &module.source);
             module.source.shrink_to_fit();
             let wgpu_layout =
                 super::derive_wgpu_pass_layout(&abi).map_err(ProgramRegistryError::WgpuLayout)?;

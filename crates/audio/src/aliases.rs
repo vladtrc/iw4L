@@ -36,8 +36,6 @@ struct SurfaceBank {
     footstep: [[[[SurfacePick; SURF_N]; 2]; 2]; 4],
     land: [[[SurfacePick; SURF_N]; 2]; 2],
     by_alias: HashMap<&'static str, &'static [&'static str]>,
-    quiet: HashMap<&'static str, &'static str>,
-    world: HashMap<&'static str, &'static str>,
     all_names: Vec<&'static str>,
 }
 
@@ -96,8 +94,6 @@ fn intern_pick(
     alias: String,
     fallback: String,
     names: &mut HashSet<&'static str>,
-    quiet: &mut HashMap<&'static str, &'static str>,
-    world: &mut HashMap<&'static str, &'static str>,
     by_alias: &mut HashMap<&'static str, &'static [&'static str]>,
 ) -> SurfacePick {
     let candidates_owned = build_candidates_owned(&alias, &fallback);
@@ -108,12 +104,6 @@ fn intern_pick(
         let interned = leak_str(name);
         names.insert(interned);
         leaked.push(interned);
-        if let Some(q) = build_quiet_owned(interned) {
-            quiet.insert(interned, leak_str(q));
-        }
-        if let Some(w) = build_world_owned(interned) {
-            world.insert(interned, leak_str(w));
-        }
     }
     let candidates = leak_slice(leaked);
     by_alias.insert(alias, candidates);
@@ -122,15 +112,11 @@ fn intern_pick(
 
 fn build_bank() -> SurfaceBank {
     let mut names = HashSet::new();
-    let mut quiet = HashMap::new();
-    let mut world = HashMap::new();
     let mut by_alias = HashMap::new();
     let dummy = intern_pick(
         "step_run_default".to_owned(),
         "step_run_default".to_owned(),
         &mut names,
-        &mut quiet,
-        &mut world,
         &mut by_alias,
     );
     let mut footstep = [[[[dummy; SURF_N]; 2]; 2]; 4];
@@ -148,14 +134,7 @@ fn build_bank() -> SurfaceBank {
                         alias = build_quiet_owned(&alias).unwrap_or(alias);
                         fallback = build_quiet_owned(&fallback).unwrap_or(fallback);
                     }
-                    footstep[gi][li][qi][si] = intern_pick(
-                        alias,
-                        fallback,
-                        &mut names,
-                        &mut quiet,
-                        &mut world,
-                        &mut by_alias,
-                    );
+                    footstep[gi][li][qi][si] = intern_pick(alias, fallback, &mut names, &mut by_alias);
                 }
             }
         }
@@ -179,14 +158,7 @@ fn build_bank() -> SurfaceBank {
                     alias = build_quiet_owned(&alias).unwrap_or(alias);
                     fallback = build_quiet_owned(&fallback).unwrap_or(fallback);
                 }
-                land[li][qi][si] = intern_pick(
-                    alias,
-                    fallback,
-                    &mut names,
-                    &mut quiet,
-                    &mut world,
-                    &mut by_alias,
-                );
+                land[li][qi][si] = intern_pick(alias, fallback, &mut names, &mut by_alias);
             }
         }
     }
@@ -203,8 +175,6 @@ fn build_bank() -> SurfaceBank {
         footstep,
         land,
         by_alias,
-        quiet,
-        world,
         all_names,
     }
 }
@@ -255,14 +225,6 @@ pub fn footstep_aliases(
 ) -> (&'static str, &'static str) {
     let pick = footstep_pick(gait, surface_flags, local_player, quieter);
     (pick.alias, pick.fallback)
-}
-
-pub fn world_surface_alias(alias: &str) -> Option<&'static str> {
-    BANK.world.get(alias).copied()
-}
-
-pub fn quiet_surface_alias(alias: &str) -> Option<&'static str> {
-    BANK.quiet.get(alias).copied()
 }
 
 pub fn surface_alias_candidates(alias: &str) -> &'static [&'static str] {

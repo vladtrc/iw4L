@@ -2,19 +2,6 @@ use crate::tick::{WeaponCmd, WeaponCombatFacts, WeaponHandState};
 use crate::weaponstate::WeaponState;
 use playerstate_iw4::pm_flags;
 
-pub fn weapon_check_for_sprint(
-    hand: &mut WeaponHandState,
-    facts: &WeaponCombatFacts,
-    pm_flags: u32,
-) {
-    let cmd = WeaponCmd {
-        cmd_weapon: hand.weapon as u16,
-        pm_flags,
-        ..Default::default()
-    };
-    weapon_check_hands_for_sprint(core::slice::from_mut(hand), facts, &cmd);
-}
-
 pub(crate) fn weapon_check_hands_for_sprint(
     hands: &mut [WeaponHandState],
     facts: &WeaponCombatFacts,

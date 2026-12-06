@@ -139,20 +139,11 @@ fn execute_owned_frame(
     layers: &mut NativeFrameLayers,
     presented: &NativePresentedFrames,
 ) {
-    use crate::diag::render_frame_diag::{
-        FrameCpuTimings, begin_native_frame, finish_native_frame, stamp_graph_present,
-    };
-    let started = begin_native_frame(shared.stages.as_ref());
-    let mut metrics = FrameCpuTimings::default();
-    let stage = std::time::Instant::now();
+    let _render_thread = perf::span!("render_thread", "iw4l.render");
     if drawsurf {
         crate::drawsurf::prepare_drawsurf_assets(shared, passes);
     }
-    metrics.prepare_assets = stage.elapsed().as_secs_f32() * 1000.0;
-    let stage = std::time::Instant::now();
     order_frame_cameras(&mut state.views, &mut state.camera_order);
-    metrics.create_views = stage.elapsed().as_secs_f32() * 1000.0;
-    let stage = std::time::Instant::now();
     state.outputs.clear();
     let targeted_window = state.window.0.as_ref().and_then(|window| {
         state
@@ -191,8 +182,6 @@ fn execute_owned_frame(
     for (id, depth) in depths {
         state.views.get_mut(&id).expect("native camera").depth = depth;
     }
-    metrics.prepare_views = stage.elapsed().as_secs_f32() * 1000.0;
-    let stage = std::time::Instant::now();
     if drawsurf {
         crate::drawsurf::prepare_drawsurf_frame(
             shared,
@@ -203,8 +192,6 @@ fn execute_owned_frame(
             &mut state.commands.0,
         );
     }
-    metrics.prepare = stage.elapsed().as_secs_f32() * 1000.0;
-    let stage = std::time::Instant::now();
     {
         let _span = perf::span!("render_render", "iw4l.render");
         {
@@ -229,15 +216,12 @@ fn execute_owned_frame(
         }
         crate::native_surface::render_native_frame(shared, gpu, state, passes, layers, presented);
     }
-    metrics.render = stage.elapsed().as_secs_f32() * 1000.0;
-    stamp_graph_present(shared);
     if drawsurf {
         crate::drawsurf::retire_drawsurf_frame(passes, &gpu.queue);
     }
     if shared.world_ready && shared.present_ack.at.is_none() {
         shared.present_ack.at = Some(std::time::Instant::now());
     }
-    finish_native_frame(shared.stages.as_ref(), started, metrics);
 }
 
 /// Explicit render-frame order. Cached system calls are temporary parameter
@@ -256,7 +240,6 @@ pub(crate) fn render_native_graph(
         .expect("timing recorder")
         .0
         .begin_frame(state.frame_number);
-    let started = std::time::Instant::now();
     let mut shared_encoder = {
         let _span = perf::span!("render_drive_views", "iw4l.render");
         drive_native_views(shared, gpu, state, passes, layers)
@@ -265,9 +248,6 @@ pub(crate) fn render_native_graph(
         state.commands.0.push_encoder(encoder);
     }
     crate::native_capture::record(&gpu.device, state);
-    let render_ms = started.elapsed().as_secs_f32() * 1000.0;
-    let pending = state.commands.0.len() as u32 + u32::from(shared_encoder.is_some());
-    let submit = std::time::Instant::now();
     {
         let _span = perf::span!("render_submit", "iw4l.render");
         submit_native_views(
@@ -280,12 +260,6 @@ pub(crate) fn render_native_graph(
         );
     }
     crate::native_capture::resolve(state);
-    crate::diag::render_frame_diag::native_graph_submitted(
-        shared,
-        render_ms,
-        submit.elapsed().as_secs_f32() * 1000.0,
-        pending,
-    );
 }
 
 fn drive_native_views(
@@ -328,10 +302,6 @@ fn drive_native_views(
             ViewKind::Scene => {
                 for (label, draw) in [
                     ("native scene", passes.scene.as_mut()),
-                    (
-                        "native geometry diagnostic",
-                        passes.geometry_diagnostic.as_mut(),
-                    ),
                     ("native sun", passes.sun.as_mut()),
                     ("native effects", passes.effects.as_mut()),
                     ("native hud", passes.hud.as_mut()),

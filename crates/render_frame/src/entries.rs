@@ -1,8 +1,6 @@
-pub const TRIANGLES_LIST_ENTRY_STRIDE: usize = 0x18;
 
 pub const SMODEL_RIGID_ENTRY_STRIDE: usize = 0x10;
 
-pub const XMODEL_RIGID_ENTRY_STRIDE: usize = 0x10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SmodelPretessRange {

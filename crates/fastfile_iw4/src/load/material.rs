@@ -680,34 +680,18 @@ macro_rules! impl_fastfile_material_loaders {
             }
 
             $crate::fastfile_walk_stage!($family, s, "material.constants");
-            let constants = $crate::fastfile_iw_t5!(
-                $family,
-                {
-                    s.plain_array(
-                        p,
-                        $crate::fastfile_family!(
-                            $family,
-                            { s.layout(88, 104) },
-                            { s.layout(sz::MATERIAL_CONSTANT_TABLE_OFF, 112) },
-                            { sz::MATERIAL_CONSTANT_TABLE_OFF }
-                        ),
-                        16,
-                        sz::MATERIAL_CONSTANT_DEF,
-                        constant_count,
-                    )?
-                },
-                {
-                    s.with_align_site(AlignWasteSite::MatConstants, |s| {
-                        s.plain_array(
-                            p,
-                            sz::MATERIAL_CONSTANT_TABLE_OFF,
-                            16,
-                            sz::MATERIAL_CONSTANT_DEF,
-                            constant_count,
-                        )
-                    })?
-                }
-            );
+            let constants = s.plain_array(
+                p,
+                $crate::fastfile_family!(
+                    $family,
+                    { s.layout(88, 104) },
+                    { s.layout(sz::MATERIAL_CONSTANT_TABLE_OFF, 112) },
+                    { sz::MATERIAL_CONSTANT_TABLE_OFF }
+                ),
+                16,
+                sz::MATERIAL_CONSTANT_DEF,
+                constant_count,
+            )?;
             $crate::fastfile_walk_stage!($family, s, "material.state_bits");
             let state_bits = s.plain_array(
                 p,

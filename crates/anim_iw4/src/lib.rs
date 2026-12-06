@@ -17,7 +17,7 @@ mod xanim_time;
 mod xbone;
 
 pub use channel::{full_quat, half_quat, quantized_trans, quat16};
-pub use compose::{Local, compose_rotation, compose_translation};
+pub use compose::{Local, compose_translation};
 pub use dobj::DObj;
 pub use dobj_bounds::{
     DOBJ_COMPUTE_BOUNDS_MODEL_LIMIT, DOBJ_RADIUS_PARENT_ROOT, compute_bounds_radius,
@@ -35,7 +35,7 @@ pub use goal_weight::{
 pub use hide::{hide_part_bit, or_shift_part_bits, set_hide_part_bit, surface_hidden};
 pub use part_bits::{PartBits, xmodel_no_scale_bit};
 pub use player_anim::{
-    ANIM_BODY_PART_NAMES, ANIM_COND_AKIMBO, ANIM_COND_CROUCHING, ANIM_COND_DAMAGETYPE,
+    ANIM_BODY_PART_NAMES, ANIM_COND_AKIMBO, ANIM_COND_DAMAGETYPE,
     ANIM_COND_FASTMANTLE, ANIM_COND_FIRING, ANIM_COND_HITDIRECTION, ANIM_COND_HITLOCATION,
     ANIM_COND_IS_BITFLAGS, ANIM_COND_MOUNTED, ANIM_COND_MOVETYPE, ANIM_COND_NAMES, ANIM_COND_PERK,
     ANIM_COND_PLAYERANIMTYPE, ANIM_COND_PLAYERANIMTYPEPRIMARY, ANIM_COND_RIOTSHIELDNEXT,
@@ -53,8 +53,7 @@ pub use player_anim::{
     anim_script_hit_location, anim_weapon_position_from_pm_flags, random,
 };
 pub use quat::{
-    QUAT_IDENTITY, Quat, VEC3_ZERO, Vec3, apply_additive, normalize, quat_add_weighted, quat_dot,
-    quat_mul, quat_neg, vec3_add_scaled,
+    QUAT_IDENTITY, Quat, VEC3_ZERO, Vec3, apply_additive, normalize, quat_add_weighted, quat_mul, vec3_add_scaled,
 };
 pub use sample::{FrameKind, sample_quat, sample_vec3, span, time_to_frame};
 pub use skel::{DuplicatePart, Skel};

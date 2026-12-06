@@ -1,4 +1,3 @@
-pub const VISION_SET_VARS_SIZE: usize = 0x70;
 
 pub const VISION_DEF_FIELD_COUNT: usize = 21;
 

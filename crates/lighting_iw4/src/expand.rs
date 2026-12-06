@@ -6,7 +6,6 @@ pub const MODEL_LIGHTING_TILE_TEXELS: usize = 64;
 
 pub const MODEL_LIGHTING_TILE_BYTES: usize = MODEL_LIGHTING_TILE_TEXELS * 4;
 
-pub const LIGHT_GRID_SHELL_DIRS: usize = 56;
 
 pub const LIGHT_GRID_EXPAND_SHELL_TO_TEXEL: [u8; MODEL_LIGHTING_TILE_TEXELS] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0, 3, 21, 22, 12, 15,
@@ -23,19 +22,6 @@ pub struct ModelLightingExpandPitch {
     pub slice_minus_3_rows: i32,
 }
 
-#[inline]
-pub const fn model_lighting_expand_pitch(
-    row_pitch: i32,
-    slice_pitch: i32,
-) -> ModelLightingExpandPitch {
-    ModelLightingExpandPitch {
-        row_pitch,
-        slice_minus_3_rows: slice_pitch.wrapping_sub(row_pitch.wrapping_mul(3)),
-    }
-}
-
-pub const MODEL_LIGHTING_PACKED_ROW_PITCH: i32 = 16;
-pub const MODEL_LIGHTING_PACKED_SLICE_PITCH: i32 = 64;
 
 pub const MODEL_LIGHTING_COORD_BIAS: f64 = 2.0;
 
@@ -43,32 +29,10 @@ pub const MODEL_LIGHTING_INV_ATLAS_WIDTH: f64 = 0.00390625;
 
 pub const MODEL_LIGHTING_VOLUME_W: f32 = 0.5;
 
-pub const MODEL_LIGHTING_PACKED_W: u8 = 0x80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelLightingPackedCoords {
     pub bytes: [u8; 4],
-}
-
-pub const fn model_lighting_packed_coords_from_entry(
-    entry: u32,
-    image_height: u32,
-) -> Option<ModelLightingPackedCoords> {
-    if image_height == 0 || (image_height & (image_height - 1)) != 0 {
-        return None;
-    }
-    if image_height > MODEL_LIGHTING_ATLAS_WIDTH {
-        return None;
-    }
-    let x_pixel = 4 * (entry & 0x3f);
-    let x = x_pixel.wrapping_add(2);
-    let y = ((entry >> 4) & !3).wrapping_add(2 * (MODEL_LIGHTING_ATLAS_WIDTH / image_height));
-    if x > 0xff || y > 0xff {
-        return None;
-    }
-    Some(ModelLightingPackedCoords {
-        bytes: [x as u8, y as u8, MODEL_LIGHTING_PACKED_W, 0],
-    })
 }
 
 #[inline]
@@ -167,79 +131,13 @@ pub struct ModelLightingCapExceeded {
     pub max_client_views: u32,
 }
 
-pub const fn check_smodel_lit_within_cap(
-    lit_slots: u32,
-    max_client_views: u32,
-) -> Result<(), ModelLightingCapExceeded> {
-    match model_lighting_atlas_dims(max_client_views) {
-        None => Err(ModelLightingCapExceeded {
-            lit_slots,
-            smodel_entry_limit: 0,
-            max_client_views,
-        }),
-        Some(d) if lit_slots > d.smodel_entry_limit => Err(ModelLightingCapExceeded {
-            lit_slots,
-            smodel_entry_limit: d.smodel_entry_limit,
-            max_client_views,
-        }),
-        Some(_) => Ok(()),
-    }
-}
-
-#[inline]
-pub const fn model_lighting_atlas_slice_offset(
-    entry: ModelLightingTileIndex,
-    image_height: u32,
-    z: u32,
-) -> Option<usize> {
-    if z >= MODEL_LIGHTING_ATLAS_DEPTH {
-        return None;
-    }
-    let (x, y) = entry.texel_origin();
-    if y + (MODEL_LIGHTING_TILE_DIM as u32) > image_height {
-        return None;
-    }
-    let row_pitch = (MODEL_LIGHTING_ATLAS_WIDTH * 4) as usize;
-    let slice_pitch = row_pitch * (image_height as usize);
-    Some(z as usize * slice_pitch + y as usize * row_pitch + x as usize * 4)
-}
-
-pub fn model_lighting_write_tile_to_atlas(
-    dst: &mut [u8],
-    image_height: u32,
-    entry: ModelLightingTileIndex,
-    tile: &[u8; MODEL_LIGHTING_TILE_BYTES],
-) -> bool {
-    let row_pitch = (MODEL_LIGHTING_ATLAS_WIDTH * 4) as usize;
-    let needed = row_pitch * (image_height as usize) * (MODEL_LIGHTING_ATLAS_DEPTH as usize);
-    if dst.len() < needed {
-        return false;
-    }
-    let mut z = 0u32;
-    while z < MODEL_LIGHTING_ATLAS_DEPTH {
-        let Some(base) = model_lighting_atlas_slice_offset(entry, image_height, z) else {
-            return false;
-        };
-        for y in 0..MODEL_LIGHTING_TILE_DIM {
-            let src = (z as usize * 16 + y * MODEL_LIGHTING_TILE_DIM) * 4;
-            let dst_row = base + y * row_pitch;
-            dst[dst_row..dst_row + MODEL_LIGHTING_TILE_DIM * 4]
-                .copy_from_slice(&tile[src..src + MODEL_LIGHTING_TILE_DIM * 4]);
-        }
-        z += 1;
-    }
-    true
-}
-
 pub const CONST_SRC_CODE_BASE_LIGHTING_COORDS: u8 = 0x3A;
 
-pub const CONST_SRC_CODE_LIGHTING_LOOKUP_SCALE: u8 = 0x22;
 
 pub const TEXTURE_SRC_CODE_MODEL_LIGHTING: u8 = 0x3;
 
 pub const TEXTURE_SRC_CODE_LIGHT_ATTENUATION: u8 = 0xD;
 
-pub const TECHNIQUE_LIT: u8 = 0x9;
 
 pub const MODEL_LIGHTING_LOOKUP_SCALE_U: f32 = 0.005859375;
 
@@ -268,19 +166,6 @@ pub fn model_lighting_lookup_scale(inv_image_height: f32) -> ModelLightingLookup
         v: (MODEL_LIGHTING_LOOKUP_SCALE_V_FACTOR as f32) * inv_image_height,
         w: MODEL_LIGHTING_LOOKUP_SCALE_W,
         q: 0.0,
-    }
-}
-
-#[inline]
-pub fn model_lighting_solid_tile_bgra(ground: u32, out: &mut [u8; MODEL_LIGHTING_TILE_BYTES]) {
-    let bytes = ground.to_le_bytes();
-    let mut i = 0;
-    while i < MODEL_LIGHTING_TILE_BYTES {
-        out[i] = bytes[0];
-        out[i + 1] = bytes[1];
-        out[i + 2] = bytes[2];
-        out[i + 3] = bytes[3];
-        i += 4;
     }
 }
 
@@ -342,11 +227,6 @@ impl ModelLightingTileIndex {
     }
 }
 
-#[inline]
-pub const fn model_lighting_packed_ground_rgbw(r: u8, g: u8, b: u8, weight: u8) -> [u8; 4] {
-    [r, g, b, weight]
-}
-
 pub fn light_grid_expand_shell_to_tile_rgba(colors: &[u8], alpha: u8, out: &mut [u8]) -> bool {
     if colors.len() < LIGHT_GRID_COLORS_BYTE_COUNT || out.len() < MODEL_LIGHTING_TILE_BYTES {
         return false;
@@ -364,22 +244,3 @@ pub fn light_grid_expand_shell_to_tile_rgba(colors: &[u8], alpha: u8, out: &mut 
 
 pub type ModelLightingTileRgba =
     [[[[u8; 4]; MODEL_LIGHTING_TILE_DIM]; MODEL_LIGHTING_TILE_DIM]; MODEL_LIGHTING_TILE_DIM];
-
-pub fn light_grid_expand_shell_to_tile_zyx(
-    colors: &[u8],
-    alpha: u8,
-) -> Option<ModelLightingTileRgba> {
-    if colors.len() < LIGHT_GRID_COLORS_BYTE_COUNT {
-        return None;
-    }
-    let mut tile: ModelLightingTileRgba =
-        [[[[0u8; 4]; MODEL_LIGHTING_TILE_DIM]; MODEL_LIGHTING_TILE_DIM]; MODEL_LIGHTING_TILE_DIM];
-    for (texel, &dir) in LIGHT_GRID_EXPAND_SHELL_TO_TEXEL.iter().enumerate() {
-        let x = texel & 3;
-        let y = (texel >> 2) & 3;
-        let z = texel >> 4;
-        let src = (dir as usize) * 3;
-        tile[z][y][x] = [colors[src], colors[src + 1], colors[src + 2], alpha];
-    }
-    Some(tile)
-}

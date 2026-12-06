@@ -14,18 +14,6 @@ pub fn get_team_name(team: i32) -> &'static str {
     }
 }
 
-pub fn client_state_team_from_sessionteam(team_based: bool, sessionteam: &str) -> i32 {
-    if !team_based {
-        return TEAM_FREE;
-    }
-    match sessionteam {
-        "axis" => TEAM_AXIS,
-        "allies" => TEAM_ALLIES,
-        "spectator" => TEAM_SPECTATOR,
-        _ => TEAM_FREE,
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClientState {
     pub team: i32,
@@ -58,15 +46,6 @@ pub struct ClientState {
 }
 
 pub const CLIENT_STATE_NAME_LEN: usize = 16;
-
-pub fn client_state_name_bytes(name_0: i32, name_4: i32, name_8: i32, name_12: i32) -> [u8; 16] {
-    let mut bytes = [0u8; CLIENT_STATE_NAME_LEN];
-    bytes[0..4].copy_from_slice(&name_0.to_le_bytes());
-    bytes[4..8].copy_from_slice(&name_4.to_le_bytes());
-    bytes[8..12].copy_from_slice(&name_8.to_le_bytes());
-    bytes[12..16].copy_from_slice(&name_12.to_le_bytes());
-    bytes
-}
 
 pub fn client_state_name(bytes: &[u8; CLIENT_STATE_NAME_LEN]) -> Option<&str> {
     let end = bytes

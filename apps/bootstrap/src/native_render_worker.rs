@@ -100,7 +100,6 @@ pub(crate) struct NativeFrameLoop {
     window_controls: ui::WindowControlRuntime,
     audio_worker: Option<audio::AudioWorker>,
     audio_submission: audio::AudioSubmissionRuntime,
-    probe_census: render_frontend::ProbeCensusRuntime,
     overlay_screen: ui::OverlayScreenRuntime,
     menu_strings: ui::MenuStringsRuntime,
     frontend_audio: audio::FrontendAudioRuntime,
@@ -150,7 +149,6 @@ impl NativeFrameLoop {
             window_controls: Default::default(),
             audio_worker: main.audio_worker.take(),
             audio_submission: Default::default(),
-            probe_census: Default::default(),
             overlay_screen: Default::default(),
             menu_strings: Default::default(),
             frontend_audio: Default::default(),
@@ -271,7 +269,6 @@ impl NativeFrameLoop {
             .update(&main.frame, &main.net, &mut main.ui);
         self.audio_submission
             .submit(&main.frame, &main.net, &main.audio);
-        self.probe_census.update(&main.frame, &main.frontend);
         theater::PreviewCaptureRuntime::update(
             &mut main.theater,
             &main.frame,
@@ -384,15 +381,11 @@ pub(crate) fn interrupt_requested() -> bool {
 #[derive(Default)]
 pub(crate) struct NativeFrameSpans {
     enabled: bool,
-    allocations: Option<u64>,
 }
 
 impl NativeFrameSpans {
     pub fn new(enabled: bool) -> Self {
-        Self {
-            enabled,
-            allocations: None,
-        }
+        Self { enabled }
     }
 
     pub fn begin_frame(&mut self) {
@@ -400,17 +393,6 @@ impl NativeFrameSpans {
             return;
         }
         perf::frames::advance();
-        if perf::recording() && diag::counting_enabled() {
-            let total = diag::process_allocations().process_allocations;
-            if let Some(previous) = self.allocations {
-                perf::counter!(
-                    "process_allocations",
-                    "iw4l.frame",
-                    total.saturating_sub(previous) as f64
-                );
-            }
-            self.allocations = Some(total);
-        }
         perf::span!("PreUpdate", "iw4l.frame", begin);
     }
 

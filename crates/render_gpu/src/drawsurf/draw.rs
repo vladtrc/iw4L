@@ -4,8 +4,6 @@ use render_contracts::device::NativeGpuHandles;
 pub(crate) fn new_drawsurf_passes() -> NativeScenePasses {
     NativeScenePasses {
         scene: Some(super::colour_submit::new_pass()),
-        geometry_diagnostic: super::geometry_diagnostic::geometry_diagnostic_enabled()
-            .then(super::geometry_diagnostic::new_pass),
         sun: Some(super::sun_effects::new_pass()),
         effects: Some(super::postfx::new_pass()),
         hud: Some(super::iw_tess::new_pass()),
@@ -41,9 +39,6 @@ pub(crate) fn prepare_drawsurf_frame(
     tiles.upload(&gpu.device, &gpu.queue);
     if let Some(hud) = passes.hud.as_mut() {
         hud.prepare(shared, views, gpu);
-    }
-    if let Some(diagnostic) = passes.geometry_diagnostic.as_mut() {
-        diagnostic.prepare(shared, views, gpu);
     }
     if let Some(effects) = passes.effects.as_mut() {
         effects.prepare(shared, views, gpu);

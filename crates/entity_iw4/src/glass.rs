@@ -518,7 +518,3 @@ pub fn glass_collapse_piece(
     piece.impact_pos = [0; 2];
     Some(GlassStateChange { previous, current })
 }
-
-pub fn glass_should_notify_destroyed(change: GlassStateChange) -> bool {
-    (change.previous as u8) < 2 && (change.current as u8) > 1
-}

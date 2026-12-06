@@ -7,10 +7,6 @@ quinn-proto = { git = "https://github.com/quinn-rs/quinn", rev = "f650e0f213b01e
 [workspace]
 resolver = "3"
 members = [
-    "utils/scenario",
-    "utils/scenario_runtime",
-    "utils/content_gen",
-    "utils/content_tool",
     "extensions/iw5/load",
     "extensions/iw5/gameplay",
     "extensions/iw5/audio",
@@ -66,7 +62,6 @@ members = [
     "crates/iw_gpu",
     "crates/iw_sim",
     "crates/iw4l-master",
-    "crates/killcam_iw4",
     "crates/lighting_iw4",
     "crates/marks_iw4",
     "crates/master_protocol",
@@ -123,7 +118,6 @@ dbg_macro = "warn"
 todo = "warn"
 
 [workspace.dependencies]
-content_gen = { path = "utils/content_gen" }
 ext_iw5_load = { path = "extensions/iw5/load" }
 ext_iw5_gameplay = { path = "extensions/iw5/gameplay" }
 ext_iw5_audio = { path = "extensions/iw5/audio" }
@@ -197,7 +191,6 @@ ext_iw5 = { path = "extensions/iw5" }
 iw_cook = { path = "crates/iw_cook" }
 iw_gpu = { path = "crates/iw_gpu" }
 iw_sim = { path = "crates/iw_sim" }
-killcam_iw4 = { path = "crates/killcam_iw4" }
 lighting_iw4 = { path = "crates/lighting_iw4" }
 lzokay-native = "0.1"
 marks_iw4 = { path = "crates/marks_iw4" }
@@ -219,7 +212,6 @@ render_scene = { path = "crates/render_scene" }
 replay = { path = "crates/replay" }
 serde = { features = ["derive"], version = "1" }
 serde_json = "1"
-serde_yaml_ng = "0.10"
 session = { path = "crates/session" }
 sha2 = "0.10"
 sim = { path = "crates/sim" }

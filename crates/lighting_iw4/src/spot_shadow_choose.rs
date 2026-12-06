@@ -8,11 +8,8 @@ use crate::spot_shadow::{
     spot_shadow_view_parms,
 };
 
-pub const SPOT_SHADOW_HISTORY_STRIDE: usize = 0x58;
 
-pub const SPOT_SHADOW_HISTORY_ENTRY_STRIDE: usize = 0x0c;
 
-pub const SPOT_SHADOW_VIEW_LIGHT_INDEX_BIAS: u32 = 0x3cec;
 
 pub const SPOT_SHADOW_MSEC: f32 = 0.001;
 
@@ -131,11 +128,6 @@ pub fn clear_used_bit(words: &mut [u32; 8], index: u32) {
     if w < 8 {
         words[w] &= !(1 << (index & 31));
     }
-}
-
-#[must_use]
-pub fn generate_primary_light_copy_bytes(primary_count: u32) -> usize {
-    (primary_count as usize) << 6
 }
 
 pub const SM_ENABLE_DEFAULT: bool = true;

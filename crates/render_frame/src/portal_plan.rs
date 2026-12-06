@@ -238,7 +238,7 @@ impl PortalPlan {
         };
         add(root, 0, &mut frontier, &mut out.culled_dpvs);
         let mut used = 1;
-        while let Some((std::cmp::Reverse(distance), _, std::cmp::Reverse(index), depth)) =
+        while let Some((std::cmp::Reverse(_distance), _, std::cmp::Reverse(index), depth)) =
             frontier.pop()
         {
             let o = view.openings[index];
@@ -246,14 +246,6 @@ impl PortalPlan {
             let projection = projections[index];
             let fallback = if view.opening_blocked.get(index).copied().unwrap_or(false) {
                 Some(PortalFallback::Blocked)
-            } else if view
-                .occlusion
-                .as_ref()
-                .is_some_and(|q| q.hidden(&view.query_keys[index]))
-                && f32::from_bits(distance) > 64.0 * 64.0
-            {
-                out.culled_query += 1;
-                Some(PortalFallback::Occluded)
             } else if depth > settings.depth {
                 Some(PortalFallback::Depth)
             } else if used >= settings.max_views {

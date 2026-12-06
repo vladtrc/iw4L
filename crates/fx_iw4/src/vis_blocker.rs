@@ -1,4 +1,3 @@
-pub const FX_VIS_BLOCKER_REC_STRIDE: usize = 0x10;
 
 pub const FX_VIS_BLOCKER_SLOT_CAP: u32 = 0x100;
 
@@ -12,9 +11,7 @@ pub const FX_DISTANCE_FADE_BIAS: f64 = 0.5;
 
 pub const FX_VIS_BLOCKER_BYTE_TO_UNIT: f64 = f64::from_bits(0x3f70_1010_2000_0000);
 
-pub const FX_VIS_MIN_TRACE_DIST_DEFAULT: f32 = 80.0;
 
-pub const FX_CLIENT_VISIBILITY_THRESHOLD: f32 = 0.0001;
 
 pub const FX_ELEM_FLAG_VIS_BLOCKER: i32 = 0x1000;
 
@@ -141,58 +138,4 @@ pub fn vis_blocker_add(
 pub fn vis_blocker_generate_verts(write: &mut FxVisBlockerBuf, read: &mut FxVisBlockerBuf) {
     core::mem::swap(write, read);
     read.count = 0;
-}
-
-#[inline]
-pub fn get_client_visibility(
-    buf: &FxVisBlockerBuf,
-    start: [f32; 3],
-    end: [f32; 3],
-    min_trace_dist: f32,
-) -> f32 {
-    if buf.count == 0 {
-        return 1.0;
-    }
-    let delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
-    let len = libm::sqrtf(crate::vec::vec3_length_sq(delta));
-    if len < min_trace_dist {
-        return 1.0;
-    }
-    let direction = crate::vec::vec3_normalize(delta);
-    let half_len = len * 0.5;
-    let mut visibility = 1.0;
-    let count = buf.count.min(FX_VIS_BLOCKER_SLOT_CAP - 1) as usize;
-
-    for blocker in buf.recs.iter().take(count) {
-        let to_blocker = [
-            blocker.origin[0] - start[0],
-            blocker.origin[1] - start[1],
-            blocker.origin[2] - start[2],
-        ];
-        let projection = to_blocker[0] * direction[0]
-            + to_blocker[1] * direction[1]
-            + to_blocker[2] * direction[2];
-        if (projection - half_len).abs() > half_len {
-            continue;
-        }
-        let nearest = [
-            start[0] + projection * direction[0],
-            start[1] + projection * direction[1],
-            start[2] + projection * direction[2],
-        ];
-        let offset = [
-            nearest[0] - blocker.origin[0],
-            nearest[1] - blocker.origin[1],
-            nearest[2] - blocker.origin[2],
-        ];
-        let distance_sq = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2];
-        let radius = u16::from_ne_bytes(blocker.param3_x16.to_ne_bytes()) as f32
-            / FX_VIS_BLOCKER_PARAM3_SCALE as f32;
-        if distance_sq < radius * radius {
-            let fixed_visibility =
-                u16::from_ne_bytes(blocker.one_minus_param4_x16.to_ne_bytes()) as f32;
-            visibility *= fixed_visibility / FX_VIS_BLOCKER_PARAM4_INV_SCALE as f32;
-        }
-    }
-    visibility
 }

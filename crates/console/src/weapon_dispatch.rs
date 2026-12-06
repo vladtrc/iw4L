@@ -1,5 +1,3 @@
-pub(crate) mod anim;
-
 use std::sync::{Arc, RwLock};
 
 use asset_game::{LoadoutRules, WeaponSelection};
@@ -16,7 +14,6 @@ pub struct WeaponArgCompletions {
     pub camos: Vec<String>,
     pub killstreaks: Vec<String>,
     pub bots: Vec<String>,
-    animation_catalog: Option<(PreparedWeapons, assets::PreparedXAnims)>,
 }
 
 #[derive(Clone, Default)]
@@ -52,7 +49,6 @@ pub(crate) fn register_weapon_commands(
     registry: &mut ConsoleRegistry,
     completions: &CompletionSlot,
 ) {
-    anim::register(registry, completions);
     if registry.resolve("give").is_none() {
         registry.register(
             crate::CommandSpec::new("give")
@@ -139,8 +135,6 @@ pub(crate) fn refresh_weapon_arg_completions(
     };
     completions.publish(Some(WeaponArgCompletions {
         give: weapon_completions(weapons),
-        animation_catalog: animations
-            .map(|content| (weapons.clone(), content.get().animations.clone())),
         attach: if held == 0 {
             Vec::new()
         } else {

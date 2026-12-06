@@ -175,7 +175,6 @@ impl NativeTexture {
         queue: &wgpu::Queue,
         upload: TextureUpload<'_, T>,
     ) -> TextureHandle {
-        let _alloc = diag::alloc_scope(diag::AllocTag::GpuTextures);
         use wgpu::util::DeviceExt;
         let texture = match upload.data.as_ref().map(AsRef::as_ref) {
             Some(bytes) => {
@@ -358,7 +357,6 @@ impl<'a> BatchedTextureUploader<'a> {
         &mut self,
         upload: TextureUpload<'_, T>,
     ) -> TextureHandle {
-        let _alloc = diag::alloc_scope(diag::AllocTag::GpuTextures);
         use wgpu::util::DeviceExt;
         let texture = match upload.data.as_ref().map(AsRef::as_ref) {
             Some(bytes) => {

@@ -695,23 +695,7 @@ pub(super) fn portal_dump_section(
             }
         }
     }
-    if let (Some(scene), Some(timings)) = (scene, timings) {
-        out.push_str(&format!(
-            "smodel_index_upload {}\n",
-            serde_json::json!({
-                "scene_owner": scene.products_id,
-                "uploaded_owner": timings.colour_frame.smodel_index_owner,
-                "revision": timings.colour_frame.smodel_index_revision,
-                "words": timings.colour_frame.smodel_index_words,
-            })
-        ));
-    }
-    if let Some(timings) = timings {
-        out.push_str(&format!(
-            "\n[portal_timings]\nbatch=latest_delivered\nviews={:#?}\n",
-            timings.portal_timings
-        ));
-    }
+    let _ = timings;
     if let Some(scene) = scene {
         out.push_str(&format!(
             "\n[portal_sky]\nworld_count={}\nsky_worlds={:?}\n",

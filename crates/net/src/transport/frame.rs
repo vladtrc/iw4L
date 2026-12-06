@@ -414,14 +414,3 @@ pub fn frame_from_acked_tick_with_reliable(
         svc_game_notifies: Vec::new(),
     }
 }
-
-pub fn authoritative_snapshot_hash(snapshot: &Snapshot) -> u64 {
-    let mut encoder = crate::SnapshotEncoder::new();
-    let frame = frame_from_tick(&mut encoder, snapshot);
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for byte in frame.to_bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
-}

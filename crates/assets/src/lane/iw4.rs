@@ -16,7 +16,7 @@ use asset_core::FamilyId;
 use asset_material::decode_material_color_maps;
 use asset_transport::{LoadProgress, StageId, ZoneImage, ZoneMemory};
 use asset_world::{
-    WorldDrawPolicy, build_clip_collision, census_entity_string_keys, dm_spawn_points,
+    WorldDrawPolicy, build_clip_collision, dm_spawn_points,
     intermission_view, map_ents_entity_string, minimap_corners, worldspawn_north_yaw,
 };
 
@@ -403,23 +403,7 @@ impl Iw4Lane {
                     None
                 }
             };
-            let mut census = asset_world::build_glass_census(&stream, clip.as_ref());
-            if leftover
-                .iter()
-                .any(|(intact, shattered)| !intact.is_empty() || !shattered.is_empty())
-            {
-                census.fx_def_materials = leftover.clone();
-            }
-            clip_report.push(census.report_line());
-            let named = leftover
-                .iter()
-                .filter(|(a, b)| !a.is_empty() || !b.is_empty())
-                .count();
-            clip_report.push(format!(
-            "fx glass def leftover: defs={} named={} (captured during load_fxworld; OFFSET walk is empty)",
-            leftover.len(),
-            named
-        ));
+            let _ = &leftover;
 
             fx_glass = asset_world::build_fx_glass_reset(&stream).map(|mut g| {
                 g.def_materials = leftover;
@@ -521,7 +505,6 @@ impl Iw4Lane {
         let Some(geometry) = stream.gfx_world() else {
             stage.fail();
             report.push("no GfxWorld reached — nothing to draw".into());
-            push_mapents_key_census(&mut report, &stream);
             let dm_spawns = dm_spawn_points(&stream);
 
             let arena_bytes = memory.total_bytes();
@@ -695,7 +678,6 @@ impl Iw4Lane {
                 let north_yaw = worldspawn_north_yaw(&stream);
                 let airstrike_height = asset_world::airstrike_height(&stream);
                 let dm_spawns = dm_spawn_points(&stream);
-                push_mapents_key_census(&mut report, &stream);
 
                 let arena_bytes = memory.total_bytes();
                 drop(memory);
@@ -860,7 +842,6 @@ impl Iw4Lane {
             Err(e) => {
                 report.push(format!("world mesh: {e}"));
                 let dm_spawns = dm_spawn_points(&stream);
-                push_mapents_key_census(&mut report, &stream);
 
                 let arena_bytes = memory.total_bytes();
                 drop(memory);
@@ -1551,13 +1532,6 @@ impl ZoneLane for Iw4Lane {
             cac_tables: sink.stats_tables.into_values().collect(),
             scripts: sink.scripts,
         }
-    }
-}
-
-fn push_mapents_key_census(report: &mut Vec<String>, stream: &fastfile_iw4::ZoneStream<'_>) {
-    match map_ents_entity_string(stream) {
-        Some(text) => report.push(census_entity_string_keys(text).report_line()),
-        None => report.push("mapents keys=none".into()),
     }
 }
 

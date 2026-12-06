@@ -4,7 +4,6 @@ pub const SMODEL_PRETESS_CMD_BYTES: usize = 0xc;
 
 pub const SMODEL_CACHE_INDEX_BANK_MASK: u16 = 0xf000;
 
-pub const SMODEL_CACHED_CMD_MAX_BYTES: usize = (crate::SMODEL_BUCKET_CAP * 2 + 9) & !3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SmodelCmdKind {
@@ -70,26 +69,6 @@ pub fn write_smodel_pretess_cmd(count: u16, first_cache_index: u16, first_index:
     bytes[6..8].copy_from_slice(&first_cache_index.to_le_bytes());
     bytes[8..12].copy_from_slice(&first_index.to_le_bytes());
     bytes
-}
-
-#[must_use]
-pub fn write_smodel_cached_cmd(out: &mut [u8], cache_indices: &[u16]) -> Option<usize> {
-    let count = u32::try_from(cache_indices.len()).ok()?;
-    let size = usize::try_from(smodel_cached_cmd_bytes(count)).ok()?;
-    if out.len() < size {
-        return None;
-    }
-    out[..size].fill(0);
-    let n = u16::try_from(cache_indices.len()).ok()?;
-    out[4..6].copy_from_slice(&n.to_le_bytes());
-    let payload = cache_indices.len().checked_mul(2)?;
-    let dst = out.get_mut(6..6 + payload)?;
-    for (i, index) in cache_indices.iter().enumerate() {
-        let off = i.checked_mul(2)?;
-        dst.get_mut(off..off + 2)?
-            .copy_from_slice(&index.to_le_bytes());
-    }
-    Some(size)
 }
 
 fn pretess_index_count(runs: &[&[u16]]) -> Option<u32> {

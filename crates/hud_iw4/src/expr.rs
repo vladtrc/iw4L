@@ -487,10 +487,6 @@ impl Statement {
     }
 }
 
-pub fn is_expression_true(dump: &str, host: &impl ExprHost) -> Result<bool, ExprError> {
-    Statement::parse(dump)?.is_true(host)
-}
-
 pub fn evaluate(dump: &str, host: &impl ExprHost) -> Result<Operand, ExprError> {
     Statement::parse(dump)?.evaluate(host)
 }

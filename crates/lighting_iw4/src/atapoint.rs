@@ -1,6 +1,5 @@
 pub const LIGHT_GRID_COLORS_STRIDE: u32 = 0xa8;
 
-pub const LIGHT_GRID_SAMPLE_WEIGHT_SCALE: f64 = 255.0;
 
 pub const LIGHT_GRID_ROUND_BIAS: f64 = 0.5;
 
@@ -9,27 +8,8 @@ pub const LIGHT_GRID_FIXED_WEIGHT_SCALE: f64 = 256.0;
 pub const LIGHT_GRID_FIXED_WEIGHT_SUM: u16 = 0x100;
 
 #[inline]
-pub const fn light_grid_colors_byte_offset(index: u32) -> u32 {
-    index.wrapping_mul(LIGHT_GRID_COLORS_STRIDE)
-}
-
-#[inline]
 pub const fn light_grid_default_colors_index(color_count: u32) -> Option<u32> {
     color_count.checked_sub(1)
-}
-
-#[inline]
-pub fn light_grid_encode_sample_weight(weight: f32) -> u8 {
-    let v = libm::floorf(
-        weight * (LIGHT_GRID_SAMPLE_WEIGHT_SCALE as f32) + (LIGHT_GRID_ROUND_BIAS as f32),
-    );
-    if v <= 0.0 {
-        0
-    } else if v >= 255.0 {
-        255
-    } else {
-        v as u8
-    }
 }
 
 pub fn light_grid_fixed_point_blend_weights(

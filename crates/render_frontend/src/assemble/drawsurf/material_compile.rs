@@ -230,7 +230,6 @@ fn compile_jobs_parallel(
             unique
                 .par_chunks(chunk_len)
                 .map(|chunk| {
-                    let _alloc = diag::alloc_scope(diag::AllocTag::Programs);
                     let mut out = Vec::with_capacity(chunk.len());
                     for &(job, count) in chunk {
                         out.push(compile_one_job(&catalog, job));
@@ -312,37 +311,6 @@ fn log_catalog_generation(catalog: &RuntimeMaterialCatalog) {
             family.as_str(),
             diagnostics.selector_census,
             diagnostics.fallback_count
-        );
-    }
-    let coverage = catalog.opcode_surface_coverage();
-    diag::info!(World, "drawsurf {}", coverage.summary_line());
-    {
-        let mut sets = 0u32;
-        let mut with_tex_d = 0u32;
-        let mut hist = std::collections::BTreeMap::<u32, u32>::new();
-        for set in &catalog.parts().technique_sets {
-            let Some(technique) = set.technique(TechType(0x0F)) else {
-                continue;
-            };
-            sets = sets.saturating_add(1);
-            let mut has_d = false;
-            for pass in &technique.passes {
-                for argument in &pass.arguments {
-                    if let super::RuntimeArgumentBinding::CodeTexture { index, .. } = argument {
-                        *hist.entry(*index).or_default() += 1;
-                        if *index == 0xD {
-                            has_d = true;
-                        }
-                    }
-                }
-            }
-            if has_d {
-                with_tex_d = with_tex_d.saturating_add(1);
-            }
-        }
-        diag::info!(
-            World,
-            "drawsurf tech15 CodeTexture: sets={sets} with_attenuation={with_tex_d} hist={hist:?} (type-4 payload)"
         );
     }
 }
@@ -591,13 +559,12 @@ impl MaterialProgramCompile {
             );
             if paced {
                 let task =
-                    assets::spawn_load(diag::tag_future(diag::AllocTag::Programs, async move {
+                    assets::spawn_load(async move {
                         future::yield_now().await;
                         compile_jobs_parallel(catalog, jobs, progress, None)
-                    }));
+                    });
                 self.task = Some(task);
             } else {
-                let _alloc = diag::alloc_scope(diag::AllocTag::Programs);
                 let outcomes =
                     compile_jobs_parallel(catalog, jobs, progress, self.compile_stage.as_ref());
                 let wall_ms = self
@@ -838,7 +805,7 @@ fn start_early_programs(
     let catalog = Arc::new(asset_material::compile_material_catalog(source).ok()?);
     let worker_catalog = Arc::clone(&catalog);
     let progress = progress.clone();
-    let task = assets::spawn_load(diag::tag_future(diag::AllocTag::Programs, async move {
+    let task = assets::spawn_load(async move {
         let mut compile = MaterialProgramCompile::default();
         compile.arm(&worker_catalog, Some(&progress));
         compile.until(&worker_catalog, None);
@@ -847,7 +814,7 @@ fn start_early_programs(
             stage.done();
         }
         compile
-    }));
+    });
     Some(assets::EarlyPrograms::new(EarlyProgramWork {
         catalog,
         task,

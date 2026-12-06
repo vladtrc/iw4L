@@ -9,11 +9,6 @@ pub fn sample_oneshot_spawn_count(base: i32, amplitude: i32, rand16: u16) -> i32
     crate::life::sample_life_span_msec(base, amplitude, rand16)
 }
 
-#[inline]
-pub fn spawn_def_from_bytes(bytes: &[u8; 8]) -> (i32, i32) {
-    crate::life::life_span_range_from_bytes(bytes)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FxLoopingSpawn {
     pub msec: i32,

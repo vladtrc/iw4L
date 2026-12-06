@@ -1,6 +1,5 @@
 use crate::system::FxSystemHost;
 
-pub const LOCAL_ENTITY_SIZE: usize = 100;
 
 pub const LOCAL_ENTITY_POOL_CAPACITY: usize = 128;
 

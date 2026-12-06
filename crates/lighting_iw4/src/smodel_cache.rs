@@ -8,7 +8,6 @@ pub const SMC_INDEX_U16_N: usize = (SMC_VB_VERTS as usize) * 4;
 
 pub const SMC_VERT_STRIDE: u32 = 0x20;
 
-pub const SMC_VB_CREATE_USAGE: u32 = 0x208;
 
 pub const SMC_PATCH_LOCK_NOOVERWRITE: u32 = 0x1000;
 
@@ -98,7 +97,6 @@ pub const SMODEL_BUCKET_STRIDE: i32 = 4;
 pub const SMODEL_BUCKET_RIGID: i32 = 0;
 pub const SMODEL_BUCKET_SKINNED: i32 = 1;
 pub const SMODEL_BUCKET_CACHED: i32 = 2;
-pub const SMODEL_BUCKET_PRETESS: i32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SmodelSurfPath {
@@ -273,12 +271,6 @@ pub const fn smodel_surf_sun_shadow_emits(material_plus_4: u8) -> bool {
     material_plus_4 & 0xc0 != 0
 }
 
-#[inline]
-pub const fn smc_cache_index_offset(lod: u8) -> usize {
-    crate::smodel_lighting::GFX_STATIC_MODEL_DRAW_INST_CACHE_INDEX + (lod as usize) * 2
-}
-
-pub const SMC_BANK_VERTS: u32 = 0x10000;
 
 pub const SMC_BANK_VB_BYTES: u32 = 0x0020_0000;
 
@@ -343,23 +335,6 @@ pub enum SmcDrawCacheIndex {
     Empty,
     Sole(u16),
     Ambiguous,
-}
-
-pub fn smc_draw_cache_index(row: [u16; SMC_CACHE_INDEX_LODS]) -> SmcDrawCacheIndex {
-    let mut found = None;
-    for index in row {
-        if index == 0 {
-            continue;
-        }
-        if found.is_some() {
-            return SmcDrawCacheIndex::Ambiguous;
-        }
-        found = Some(index);
-    }
-    match found {
-        None => SmcDrawCacheIndex::Empty,
-        Some(index) => SmcDrawCacheIndex::Sole(index),
-    }
 }
 
 fn free_sentinel(bank: usize, class: usize) -> u16 {
@@ -540,19 +515,6 @@ pub fn patch_static_model_cache_lock(
         byte_count,
         lock_flags: SMC_PATCH_LOCK_NOOVERWRITE,
     })
-}
-
-pub fn patch_static_model_cache_lock_for_miss(
-    miss: CacheStaticModelSurface,
-) -> Option<SmcPatchLock> {
-    match miss {
-        CacheStaticModelSurface::Miss {
-            base_vert_index,
-            verts,
-            ..
-        } => patch_static_model_cache_lock(base_vert_index, verts),
-        CacheStaticModelSurface::Hit { .. } | CacheStaticModelSurface::Refused => None,
-    }
 }
 
 impl<'a> StaticModelCache<'a> {

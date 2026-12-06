@@ -6,7 +6,6 @@ use render_contracts::{
     capture::CaptureCompletions, device::NativeGpuHandles, layers::NativeFrameLayers,
 };
 use render_frontend::RenderFrontendState;
-use render_gpu::diag::render_frame_diag::SharedRenderStagesSlot;
 use render_gpu::{NativeRenderer, NativeScenePasses, SkinSupport};
 use render_scene::RenderSceneState;
 
@@ -25,10 +24,9 @@ pub struct RenderTransfer {
 }
 
 impl RenderTransfer {
-    pub(crate) fn new_drawsurf(skin: SkinSupport, stages: SharedRenderStagesSlot) -> Self {
+    pub(crate) fn new_drawsurf(skin: SkinSupport) -> Self {
         let mut renderer = NativeRenderer::default();
         renderer.enable_drawsurf(skin);
-        renderer.shared_mut().stages = Some(stages);
         Self {
             renderer,
             scaled_target: ScaledTargetChannel::default(),
@@ -72,10 +70,6 @@ impl RenderTransfer {
         render: &mut RenderState,
         boundaries: ScopeBoundaries,
     ) {
-        use render_gpu::diag::render_frame_diag::{begin_transfer, finish_transfer};
-        let stages = self.renderer.shared_mut().stages.clone();
-        begin_transfer(stages.as_ref());
-        let started = std::time::Instant::now();
         if self.renderer.drawsurf_enabled() {
             self.renderer.apply_scope_boundaries(boundaries);
             self.renderer.transfer_hud(&hud.gpu_frame);
@@ -103,7 +97,6 @@ impl RenderTransfer {
         self.renderer.set_world_ready(ready);
         transfer_products(frontend, render, self.renderer.shared_mut());
         self.scaled_target.update(render, scene);
-        finish_transfer(stages.as_ref(), started.elapsed().as_secs_f32() * 1000.0);
     }
 
     pub fn execute(&mut self, layers: &mut NativeFrameLayers) {
@@ -120,9 +113,6 @@ pub(crate) fn transfer_products(
     crate::extract::extract_exact_colour(render_state, render);
     crate::extract::extract_image_handles(frontend, render);
     crate::extract::extract_postfx(frontend, render_state, render);
-    if render_gpu::geometry_diagnostic_enabled() {
-        crate::extract::extract_geometry(frontend, render);
-    }
 }
 
 fn extract_gpu_load_progress(

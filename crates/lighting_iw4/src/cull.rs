@@ -1,12 +1,8 @@
 use crate::scene_light::GFX_LIGHT_TYPE_SPOT;
 
-pub const COM_PRIMARY_LIGHT_COS_HALF_FOV_EXPANDED: usize = 0x34;
 
-pub const COM_PRIMARY_LIGHT_ORIGIN: usize = 0x1c;
 
-pub const COM_PRIMARY_LIGHT_DIR: usize = 0x10;
 
-pub const COM_PRIMARY_LIGHT_RADIUS: usize = 0x28;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrimaryLightCull {
@@ -364,65 +360,9 @@ pub struct DynEntPrimaryLightLink {
 }
 
 #[must_use]
-pub fn dyn_ent_links_to_primary_light(
-    light: &PrimaryLightCull,
-    region: Option<&[LightRegionHull<'_>]>,
-    box_mid: [f32; 3],
-    box_half: [f32; 3],
-) -> bool {
-    if cull_box_from_primary_light(light, box_mid, box_half) {
-        return false;
-    }
-    let Some(hulls) = region else {
-        return false;
-    };
-    !light_region_culls_box(hulls, light.origin, box_mid, box_half)
-}
-
-#[must_use]
 pub fn dyn_ent_primary_light_link_dist2(origin: [f32; 3], box_mid: [f32; 3]) -> f32 {
     let dx = box_mid[0] - origin[0];
     let dy = box_mid[1] - origin[1];
     let dz = box_mid[2] - origin[2];
     dx * dx + dy * dy + dz * dz
-}
-
-pub fn dyn_ent_primary_light_link(
-    lights: &[PrimaryLightCull],
-    sun_primary: u32,
-    regions: Option<&[LightRegionHulls<'_>]>,
-    box_mid: [f32; 3],
-    box_half: [f32; 3],
-    mut visit: impl FnMut(u32, bool),
-) -> DynEntPrimaryLightLink {
-    let start = sun_primary.saturating_add(1);
-    let count = lights.len() as u32;
-    let mut closest = 0u8;
-    let mut best = DYN_ENT_PRIMARY_LIGHT_LINK_DIST2_INIT;
-    let mut light = start;
-    while light < count {
-        let i = light as usize;
-        let region = regions.and_then(|regs| regs.get(i).copied());
-        let set = dyn_ent_links_to_primary_light(&lights[i], region, box_mid, box_half);
-        visit(light, set);
-        if set {
-            let d2 = dyn_ent_primary_light_link_dist2(lights[i].origin, box_mid);
-            if d2 < best {
-                best = d2;
-                closest = light as u8;
-            }
-        }
-        light += 1;
-    }
-    DynEntPrimaryLightLink { closest }
-}
-
-pub fn non_sun_primary_light_for_box(
-    lights: &[PrimaryLightCull],
-    sun_primary_index: u32,
-    regions: Option<&[LightRegionHulls<'_>]>,
-    box_mid: [f32; 3],
-    box_half: [f32; 3],
-) -> u32 {
-    non_sun_primary_light_walk_trace(lights, sun_primary_index, regions, box_mid, box_half).walk
 }

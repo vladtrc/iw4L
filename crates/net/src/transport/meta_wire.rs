@@ -9,15 +9,13 @@ use sim::{
 };
 
 use super::codec::{
-    Bytes, Len8, Len32, Padded, Sentinel8, Sentinel16, Text8, Via, Wire, put_len, put_slice,
+    Bytes, Len8, Len32, Padded, Sentinel8, Sentinel16, Text8, Via, Wire, put_len,
     wire_enum, wire_newtype, wire_struct,
 };
 use crate::transport::wire::{WireError, WireReader, WireWriter};
 
 pub use super::world_sync::{
-    WORLD_SYNC_PERIOD_TICKS, WorldObjectSyncDecoder, WorldObjectSyncEncoder, decode_snapshot_meta,
-    decode_world_object_sync_wire, encode_world_object_sync,
-};
+    WORLD_SYNC_PERIOD_TICKS, WorldObjectSyncDecoder, WorldObjectSyncEncoder, };
 
 wire_newtype!(
     ClientId,
@@ -162,10 +160,6 @@ wire_enum!(ClientAction, "unknown ClientAction tag" {
     30 => CinematicDone { request_id },
     31 => SetWeaponVisuals { weapon, donor },
 });
-
-pub fn encode_actions(out: &mut WireWriter, actions: &[(ClientId, ClientAction)]) {
-    put_slice(actions, out);
-}
 
 pub(crate) fn encode_action(out: &mut WireWriter, action: &ClientAction) {
     action.put(out);

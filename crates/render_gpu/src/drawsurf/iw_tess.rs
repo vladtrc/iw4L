@@ -16,7 +16,6 @@ use super::backend::{
     copy_tess_vertex_bytes, copy_u16_indices_into_ring, draw_tess_technique, gfx_tess_stream0,
     set_stream_source,
 };
-use crate::diag::render_frame_diag::SharedRenderStagesSlot;
 
 const PARAMS_SIZE: u64 = 32;
 
@@ -528,7 +527,6 @@ impl IwTessRecorder<'_> {
         meta: &IwTessMeta,
         resources: IwTessResources,
         context: &mut RenderContext,
-        stages: Option<&SharedRenderStagesSlot>,
     ) {
         let Some(target) = view.target.as_ref() else {
             return;
@@ -586,12 +584,6 @@ impl IwTessRecorder<'_> {
             return;
         }
         if meta.draws.is_empty() {
-            if let Some(slot) = stages.as_ref()
-                && let Ok(mut guard) = slot.0.lock()
-            {
-                guard.tess_stream_bind_n = Some(0);
-                guard.tess_stream_skip_n = Some(0);
-            }
             return;
         }
         let samples = 1;
@@ -664,12 +656,6 @@ impl IwTessRecorder<'_> {
             prepared.push((id, bind, textures, geom));
         }
         if prepared.is_empty() {
-            if let Some(slot) = stages.as_ref()
-                && let Ok(mut guard) = slot.0.lock()
-            {
-                guard.tess_stream_bind_n = Some(0);
-                guard.tess_stream_skip_n = Some(0);
-            }
             return;
         }
         let attachments = [Some(target.get_unsampled_color_attachment())];
@@ -684,8 +670,6 @@ impl IwTessRecorder<'_> {
                 multiview_mask: None,
             });
         let mut streams = GfxCmdBufStreams::default();
-        let mut bind_n = 0u32;
-        let mut skip_n = 0u32;
         for (id, bind, textures, geom) in &prepared {
             pass.set_pipeline(id);
             pass.set_bind_group(0, bind, &[]);
@@ -700,21 +684,11 @@ impl IwTessRecorder<'_> {
             );
             if action.bind_stream0 {
                 pass.set_vertex_buffer(0, geom.vb.slice(u64::from(geom.stream.offset)..));
-                bind_n = bind_n.saturating_add(1);
-            } else {
-                skip_n = skip_n.saturating_add(1);
             }
             pass.set_index_buffer(geom.ib.slice(..), IndexFormat::Uint16);
             let start = geom.first_index;
             let end = start.saturating_add(geom.index_count);
             pass.draw_indexed(start..end, 0, 0..1);
-        }
-        drop(pass);
-        if let Some(slot) = stages.as_ref()
-            && let Ok(mut guard) = slot.0.lock()
-        {
-            guard.tess_stream_bind_n = Some(bind_n);
-            guard.tess_stream_skip_n = Some(skip_n);
         }
     }
 }
@@ -937,7 +911,6 @@ impl NativeScenePass for HudPass {
                 queue: &gpu.queue,
             },
             context,
-            shared.stages.as_ref(),
         );
     }
 }

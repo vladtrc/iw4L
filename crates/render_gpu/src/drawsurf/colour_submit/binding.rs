@@ -36,10 +36,6 @@ impl ExactColourBindingCache {
             slots.clear();
         }
     }
-
-    pub(super) fn interned_n(&self) -> usize {
-        self.textures.iter().map(HashMap::len).sum()
-    }
 }
 
 impl ExactShadowBindingCache {

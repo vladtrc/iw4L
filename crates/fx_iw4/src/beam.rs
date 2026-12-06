@@ -10,17 +10,12 @@ pub const FX_BEAM_CLIP_PLANE_Z1: f32 = -1.0;
 
 pub const FX_BEAM_CLIP_T_MAX: f32 = f32::MAX;
 
-pub const FX_BEAM_CLIP_DZ_AND: u32 = 0;
 
 pub const FX_BEAM_FLAT_DELTA_MIN_LEN_SQ: f32 = 2e-6;
 
-pub const FX_BEAM_VIEWER_SHUFFLE0: u32 = 0x0405_0607;
 
-pub const FX_BEAM_VIEWER_SHUFFLE1: u32 = 0x0809_0a0b;
 
-pub const FX_BEAM_VIEWER_SHUFFLE2: u32 = 0x0001_0203;
 
-pub const FX_BEAM_VIEWER_SHUFFLE3: u32 = 0x0c0d_0e0f;
 
 pub const FX_BEAM_ADD_CAP: usize = 0x30;
 
@@ -129,24 +124,6 @@ pub fn mat4_mul(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
         c0[0], c0[1], c0[2], c0[3], c1[0], c1[1], c1[2], c1[3], c2[0], c2[1], c2[2], c2[3], c3[0],
         c3[1], c3[2], c3[3],
     ]
-}
-
-#[inline]
-pub fn beam_viewer_pshufb(src: [u8; 16]) -> [u8; 16] {
-    let ctrls = [
-        FX_BEAM_VIEWER_SHUFFLE0,
-        FX_BEAM_VIEWER_SHUFFLE1,
-        FX_BEAM_VIEWER_SHUFFLE2,
-        FX_BEAM_VIEWER_SHUFFLE3,
-    ];
-    let mut dst = [0u8; 16];
-    for (k, ctrl) in ctrls.into_iter().enumerate() {
-        dst[4 * k] = src[(ctrl >> 24) as usize];
-        dst[4 * k + 1] = src[((ctrl >> 16) & 0xff) as usize];
-        dst[4 * k + 2] = src[((ctrl >> 8) & 0xff) as usize];
-        dst[4 * k + 3] = src[(ctrl & 0xff) as usize];
-    }
-    dst
 }
 
 pub fn infinite_perspective_matrix(tan_half_x: f32, tan_half_y: f32, z_near: f32) -> [f32; 16] {

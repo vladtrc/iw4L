@@ -2,23 +2,6 @@ use super::*;
 
 static NEXT_PRODUCTS_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-pub async fn load_prepared_match(
-    zone_ff: Result<PathBuf, String>,
-    common_mp: Result<PathBuf, String>,
-    progress: LoadProgress,
-    families: frame::AssetFamilies,
-) -> MatchLoadOutcome {
-    load_prepared_match_with_atlas(
-        zone_ff,
-        common_mp,
-        progress,
-        families,
-        Default::default(),
-        None,
-    )
-    .await
-}
-
 /// The match load, with the other worlds of a merged map (`atlas_worlds`)
 /// drawn alongside the match's, each at its slab.
 pub async fn load_prepared_match_with_atlas(
@@ -654,22 +637,6 @@ pub async fn load_prepared_match_with_atlas(
         global_memory.images,
         global_memory.decoded_images,
     ));
-    let shader_census = global.shader_source_census();
-    report.push(format!(
-        "shader source corpus: programs={} unresolved_aliases={} byteless={}",
-        shader_census.programs, shader_census.unresolved_aliases, shader_census.byteless,
-    ));
-    let decl_streams = global.vertex_decl_stream_census();
-    report.push(format!(
-        "vertex decls: n={} stream0={} ppcc0t0t0nn n={} streams={}",
-        decl_streams.n,
-        decl_streams.stream0,
-        decl_streams.ppcc_n,
-        decl_streams
-            .ppcc_stream_count
-            .map(|n| n.to_string())
-            .unwrap_or_else(|| "missing".into()),
-    ));
 
     // The donors first, and only then the plan that claims the same names
     // they do. Its claims are resolved against the catalog they leave behind
@@ -977,17 +944,6 @@ pub async fn load_prepared_match_with_atlas(
     report.push(format!(
         "IWD entry reads: payload={payload_reads} header-only={header_reads} (a header answers whether an image is a cubemap; a payload read is the whole entry inflated)"
     ));
-    if let Some(draw) = world.draw.as_ref() {
-        census_image_working_set(
-            draw,
-            &world,
-            &global,
-            &map_ids,
-            &fpv_meshes,
-            &common_tracers,
-            &mut report,
-        );
-    }
     let mut fx = std::mem::take(&mut world.fx).publish();
     fx.set_map_namespace(map_family);
     let destructible_death =
@@ -1419,90 +1375,6 @@ fn decode_fx_colour_maps(
             ));
         }
     }
-}
-
-fn census_image_working_set(
-    draw: &WorldDraw,
-    world: &PreparedWorld,
-    global: &asset_material::MaterialDefinitions,
-    map_ids: &[Option<usize>],
-    fpv_meshes: &asset_model::FpvMeshCatalog,
-    tracers: &asset_game::TracerCatalog,
-    report: &mut Vec<String>,
-) {
-    let world_mats = draw.batches.iter().filter_map(|batch| {
-        let local = batch.material?;
-        map_ids.get(local).copied().flatten().or(Some(local))
-    });
-
-    let smodel_mats = world.static_model_meshes.iter().flat_map(|mesh| {
-        mesh.lod_surfaces.iter().flatten().filter_map(|surface| {
-            let local = surface.material?;
-            map_ids.get(local).copied().flatten()
-        })
-    });
-    let fpv_mats = fpv_meshes.bound_material_indices();
-    let fx_mats = world
-        .fx
-        .unique_bound_hints()
-        .into_iter()
-        .map(|(index, _)| index)
-        .chain(
-            world
-                .fx
-                .unique_decal_mark_hints()
-                .into_iter()
-                .map(|(index, _)| index),
-        )
-        .chain(tracers.defs().filter_map(|def| def.material.bound_index()));
-    let mut set = asset_material::material_images::census_image_working_set(
-        global,
-        world_mats,
-        smodel_mats,
-        fpv_mats,
-        fx_mats,
-    );
-    let (probe_n, probe_bytes) = asset_material::material_images::cpu_image_census(
-        world.reflection_probe_images.iter().flatten(),
-    );
-    let (lightmap_n, lightmap_bytes) = match &draw.lightmap {
-        Ok(pages) => asset_material::material_images::cpu_image_census(
-            pages.iter().flatten().flat_map(|page| {
-                [
-                    page.primary_image.as_ref(),
-                    page.secondary_image.as_ref(),
-                    Some(&page.ambient_image),
-                    Some(&page.directional_image),
-                    Some(&page.sun_mask_image),
-                ]
-                .into_iter()
-                .flatten()
-            }),
-        ),
-        Err(_) => (0, 0),
-    };
-    set.probe_n = probe_n;
-    set.probe_bytes = probe_bytes;
-    set.lightmap_n = lightmap_n;
-    set.lightmap_bytes = lightmap_bytes;
-    asset_material::material_images::store_image_working_set(set);
-    report.push(format!(
-        "image working set: decoded={} ({:.1}MiB) world-batch={} ({:.1}MiB) smodel={} ({:.1}MiB) fpv={} ({:.1}MiB) probe={} ({:.1}MiB) lightmap={} ({:.1}MiB) fx={} ({:.1}MiB); subsets, not a skipped load",
-        set.decoded_n,
-        set.decoded_bytes as f64 / (1024.0 * 1024.0),
-        set.world_n,
-        set.world_bytes as f64 / (1024.0 * 1024.0),
-        set.smodel_n,
-        set.smodel_bytes as f64 / (1024.0 * 1024.0),
-        set.fpv_n,
-        set.fpv_bytes as f64 / (1024.0 * 1024.0),
-        set.probe_n,
-        set.probe_bytes as f64 / (1024.0 * 1024.0),
-        set.lightmap_n,
-        set.lightmap_bytes as f64 / (1024.0 * 1024.0),
-        set.fx_n,
-        set.fx_bytes as f64 / (1024.0 * 1024.0),
-    ));
 }
 
 const FACTION_TABLE: &str = "mp/factionTable.csv";

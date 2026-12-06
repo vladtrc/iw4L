@@ -3,7 +3,6 @@ use std::sync::Arc;
 use asset_audio::SoundCatalog;
 use asset_core::FamilyId;
 use frame::FrameState;
-use glam::prelude::*;
 use net::NetState;
 
 use crate::AudioState;
@@ -109,14 +108,6 @@ fn apply_svc_local_sound(net: &mut NetState, audio: &mut AudioState) {
             );
             continue;
         };
-        if crate::diagnostics::enabled() {
-            crate::diagnostics::emit(format!(
-                "audio diag: authority_local_sound alias={alias} stop={} index={} server_tick={:?}",
-                cmd.stop,
-                cmd.index,
-                net.last_adopted.next().map(|snapshot| snapshot.tick.0)
-            ));
-        }
         if cmd.stop {
             audio.alias_commands.push(AliasCommand::Stop {
                 namespace,
@@ -413,28 +404,6 @@ fn play_surface_alias_chain(
                 .map(|name| (*name).to_owned())
                 .collect(),
         },
-    )
-}
-
-pub fn world_oneshot_pan(ear: Vec3, listener_right: Vec3, emitter: Vec3) -> f32 {
-    crate::spatial::pan(
-        ear.to_array(),
-        listener_right.to_array(),
-        emitter.to_array(),
-    )
-}
-
-pub fn world_oneshot_channel_gains(
-    ear: Vec3,
-    listener_right: Vec3,
-    emitter: Vec3,
-    atten: f32,
-) -> (f32, f32) {
-    crate::spatial::channel_gains(
-        ear.to_array(),
-        listener_right.to_array(),
-        emitter.to_array(),
-        atten,
     )
 }
 

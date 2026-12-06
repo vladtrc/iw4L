@@ -1,33 +1,21 @@
-pub const GFXS1_POLYGON_OFFSET_MASK: u32 = 0x30;
 
-pub const GFXS1_POLYGON_OFFSET_SHIFT: u32 = 4;
 
 pub const GFXS1_POLYGON_OFFSET_SHADOWMAP_LEVEL: u32 = 3;
 
 pub const R_POLYGON_OFFSET_SCALE_DEFAULT: f32 = -1.0;
 
-pub const R_POLYGON_OFFSET_SCALE_MIN: f32 = -4.0;
 
 pub const R_POLYGON_OFFSET_BIAS_DEFAULT: f32 = -1.0;
 
-pub const R_POLYGON_OFFSET_BIAS_MIN: f32 = -16.0;
 
-pub const R_POLYGON_OFFSET_MAX: f32 = 0.0;
 
 pub const SM_POLYGON_OFFSET_SCALE_DEFAULT: f32 = 2.0;
 
-pub const SM_POLYGON_OFFSET_SCALE_MAX: f32 = 8.0;
 
 pub const SM_POLYGON_OFFSET_BIAS_DEFAULT: f32 = 0.125;
 
-pub const SM_POLYGON_OFFSET_BIAS_MAX: f32 = 32.0;
 
 pub const POLYGON_OFFSET_BIAS_TO_D3D: f64 = 1.525_878_906_25e-5;
-
-#[inline]
-pub const fn polygon_offset_level(word1: u32) -> u32 {
-    (word1 & GFXS1_POLYGON_OFFSET_MASK) >> GFXS1_POLYGON_OFFSET_SHIFT
-}
 
 #[inline]
 pub fn polygon_offset_d3d(

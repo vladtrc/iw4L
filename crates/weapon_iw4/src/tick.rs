@@ -678,20 +678,6 @@ enum PreparedWeaponTick {
     Ordinary(OrdinaryWeaponTick),
 }
 
-pub fn weapon_ordinary(
-    hand: &mut WeaponHandState,
-    facts: &WeaponCombatFacts,
-    cmd: &mut WeaponCmd,
-) -> Option<WeaponTickEvent> {
-    match prepare_weapon_tick(hand, facts, cmd) {
-        PreparedWeaponTick::Complete(event) => event,
-        PreparedWeaponTick::Ordinary(tick) => {
-            crate::sprint::weapon_check_for_sprint(hand, facts, cmd.pm_flags);
-            finish_weapon_tick(hand, facts, cmd, tick)
-        }
-    }
-}
-
 fn prepare_weapon_tick(
     hand: &mut WeaponHandState,
     facts: &WeaponCombatFacts,

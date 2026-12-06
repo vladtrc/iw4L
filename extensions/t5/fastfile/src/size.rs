@@ -34,7 +34,6 @@ pub const VERTEX_SHADER: usize = 16;
 
 pub const MATERIAL: usize = 192;
 
-pub const MATERIAL_INFO_SIZE: usize = 40;
 
 pub const MATERIAL_INFO_GAME_FLAGS_OFF: usize = 4;
 
@@ -284,7 +283,6 @@ pub const GFX_WORLD_HERO_LIGHT_TREE_COUNT_OFF: usize = 0x430;
 pub const GFX_WORLD_HERO_LIGHTS_OFF: usize = 0x434;
 pub const GFX_WORLD_HERO_LIGHT_TREE_OFF: usize = 0x438;
 
-pub const GFX_WORLD_STREAM_INFO: usize = 16;
 pub const GFX_STREAMING_AABB_TREE: usize = 32;
 pub const GFX_LIGHT: usize = 368;
 pub const GFX_LIGHT_DEF_OFF: usize = 0x160;
@@ -292,7 +290,6 @@ pub const GFX_LIGHT_CORONA: usize = 32;
 pub const GFX_SHADOW_MAP_VOLUME: usize = 16;
 pub const GFX_EXPOSURE_VOLUME: usize = 24;
 pub const GFX_VOLUME_PLANE: usize = 16;
-pub const GFX_WORLD_DPVS_PLANES: usize = 16;
 pub const GFX_CELL: usize = 56;
 pub const GFX_AABB_TREE: usize = 40;
 pub const GFX_AABB_TREE_SMODEL_INDEX_COUNT_OFF: usize = 0x1e;
@@ -313,7 +310,6 @@ pub const GFX_LIGHT_GRID: usize = 56;
 pub const GFX_LIGHT_GRID_COLORS: usize = 168;
 pub const GFX_BRUSH_MODEL: usize = 60;
 pub const MATERIAL_MEMORY: usize = 8;
-pub const SUNFLARE: usize = 96;
 pub const SUNFLARE_SPRITE_MATERIAL_OFF: usize = 4;
 pub const SUNFLARE_FLARE_MATERIAL_OFF: usize = 8;
 pub const GFX_SCENE_DYN_MODEL: usize = 6;
@@ -322,8 +318,6 @@ pub const GFX_SHADOW_GEOMETRY: usize = 12;
 pub const GFX_LIGHT_REGION: usize = 8;
 pub const GFX_LIGHT_REGION_HULL: usize = 80;
 pub const GFX_LIGHT_REGION_AXIS: usize = 20;
-pub const GFX_WORLD_DPVS_STATIC: usize = 112;
-pub const GFX_WORLD_DPVS_DYNAMIC: usize = 48;
 
 pub const GFX_STATIC_MODEL_INST: usize = 40;
 pub const GFX_STATIC_MODEL_INST_LIGHTING_ORIGIN: usize = 0x18;
@@ -361,7 +355,6 @@ pub const PATH_NODE_LINKS_OFF: usize = 0x40;
 pub const PATH_LINK: usize = 12;
 pub const PATH_BASE_NODE: usize = 16;
 pub const PATH_NODE_TREE: usize = 16;
-pub const PATH_NODE_TREE_NODES: usize = 8;
 
 pub const CLIP_MAP: usize = 332;
 pub const C_STATIC_MODEL: usize = 80;
@@ -407,7 +400,6 @@ pub const SOUND_FILE: usize = 8;
 pub const LOADED_SOUND: usize = 60;
 pub const STREAMED_SOUND: usize = 8;
 pub const PRIMED_SOUND: usize = 12;
-pub const SND_ASSET: usize = 56;
 
 pub const SAT_LOADED: u8 = 1;
 pub const SOUND_FILE_UNION_OFF: usize = 0;
@@ -820,7 +812,6 @@ pub const MENU_LIST: usize = 12;
 pub const MENU_DEF: usize = 400;
 pub const WINDOW_DEF: usize = 164;
 pub const ITEM_DEF: usize = 272;
-pub const EXPRESSION_STATEMENT: usize = 16;
 pub const EXPRESSION_RPN: usize = 12;
 pub const GENERIC_EVENT_HANDLER: usize = 12;
 pub const GENERIC_EVENT_SCRIPT: usize = 44;

@@ -191,7 +191,6 @@ pub fn compass_friendly_size(
     ]
 }
 
-pub const COMPASS_PLAYER_IMAGE: &str = "compassping_player";
 
 pub const COMPASS_ENEMY_FIRING_PING_IMAGE: &str = "compassping_enemyfiring";
 

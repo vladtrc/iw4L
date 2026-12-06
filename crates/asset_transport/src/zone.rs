@@ -168,13 +168,6 @@ pub fn open_zone_shared(path: impl AsRef<Path>) -> Result<Arc<ZoneImage>, ZoneOp
     Ok(image)
 }
 
-pub fn zone_share_counts() -> (u64, u64) {
-    (
-        SHARED_HIT.load(std::sync::atomic::Ordering::Relaxed),
-        SHARED_MISS.load(std::sync::atomic::Ordering::Relaxed),
-    )
-}
-
 static SHARED_HIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static SHARED_MISS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 

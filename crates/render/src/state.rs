@@ -1,10 +1,9 @@
 //! Plain-Rust render domain state owned by the composition root.
-use crate::diag::acceptance::{AcceptanceRun, AcceptanceState};
 use crate::diag::capture::CaptureQueue;
 use crate::native_adapter::RenderTransfer;
 use gpu_core::texture::TextureHandle;
 use render_contracts::capture::CaptureCompletions;
-use render_gpu::diag::render_frame_diag::{RenderFrameDiag, SharedRenderStagesSlot};
+use render_gpu::diag::render_frame_diag::RenderFrameDiag;
 use render_gpu::{
     ColourWorkingSet, NativeCaptureRequests, NativePresentedFrames, NativeSurfaceSource,
     NativeTimingResults, PublishedRenderFrame, SamplerTable,
@@ -21,10 +20,7 @@ pub struct RenderState {
     pub sampler_table: Option<SamplerTable>,
     pub published_render_frame: PublishedRenderFrame,
     pub render_frame_diag: RenderFrameDiag,
-    pub render_stages_slot: SharedRenderStagesSlot,
     pub capture_queue: CaptureQueue,
-    pub acceptance_run: Option<AcceptanceRun>,
-    pub(crate) acceptance_state: AcceptanceState,
     pub(crate) scaled_target_snapshot: Option<TextureHandle>,
 }
 
@@ -49,8 +45,7 @@ impl RenderState {
                 None
             }
         };
-        let stages = SharedRenderStagesSlot::default();
-        let transfer = RenderTransfer::new_drawsurf(skin, stages.clone());
+        let transfer = RenderTransfer::new_drawsurf(skin);
         let state = Self {
             surface_source: None,
             timing_results: transfer.timings(),
@@ -61,10 +56,7 @@ impl RenderState {
             sampler_table,
             published_render_frame: PublishedRenderFrame::default(),
             render_frame_diag: RenderFrameDiag::default(),
-            render_stages_slot: stages,
             capture_queue: CaptureQueue::default(),
-            acceptance_run: None,
-            acceptance_state: AcceptanceState::default(),
             scaled_target_snapshot: None,
         };
         (state, transfer)

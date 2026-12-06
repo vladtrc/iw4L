@@ -93,7 +93,6 @@ pub const MATERIAL_SURFACE_TYPE_BITS: usize = 0x10;
 
 pub const MATERIAL_STATE_BITS_ENTRY: usize = 0x18;
 
-pub const MATERIAL_STATE_BITS_COUNT: usize = 0x4a;
 
 pub const MATERIAL_STATE_FLAGS: usize = 0x4b;
 

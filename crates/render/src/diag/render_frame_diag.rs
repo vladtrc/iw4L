@@ -10,12 +10,10 @@ pub struct RenderDiagRuntime {
 }
 
 impl RenderDiagRuntime {
-    pub fn update(&mut self, frame: &FrameState, render: &mut RenderState) {
+    pub fn update(&mut self, _frame: &FrameState, render: &mut RenderState) {
         render_gpu::diag::render_frame_diag::sample_render_frame_diag(
-            &render.render_stages_slot,
             &mut render.render_frame_diag,
             Some(&render.timing_results),
-            frame.window.as_ref(),
             &mut self.last_gpu_batch,
         );
     }

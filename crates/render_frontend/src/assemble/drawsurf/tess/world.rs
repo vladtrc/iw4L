@@ -122,36 +122,8 @@ impl WorldDrawGpuPlan {
         );
         let vertex_layer = std::mem::take(&mut scene.retained_vertex_layer);
         let n = scene.retained_positions.len();
-        let decoded_share = render_frame::geometry_diagnostic_enabled().then(|| {
-            let mut vertices = Vec::with_capacity(n);
-            for i in 0..n {
-                vertices.push(WorldVertex {
-                    position: scene.retained_positions[i],
-                    normal: scene
-                        .retained_normals
-                        .get(i)
-                        .copied()
-                        .unwrap_or([0.0, 0.0, 1.0]),
-                    tangent: scene
-                        .retained_tangents
-                        .get(i)
-                        .copied()
-                        .unwrap_or([1.0, 0.0, 0.0, 1.0]),
-                    color: scene.retained_colors.get(i).copied().unwrap_or([1.0; 4]),
-                    uv0: scene
-                        .retained_texture_uvs
-                        .get(i)
-                        .copied()
-                        .unwrap_or([0.0; 2]),
-                    uv1: scene
-                        .retained_lightmap_uvs
-                        .get(i)
-                        .copied()
-                        .unwrap_or([0.0; 2]),
-                });
-            }
-            Arc::new(vertices)
-        });
+        let decoded_share: Option<Arc<Vec<WorldVertex>>> = None;
+        let _ = n;
 
         drop(std::mem::take(&mut scene.retained_tangents));
         drop(std::mem::take(&mut scene.retained_colors));

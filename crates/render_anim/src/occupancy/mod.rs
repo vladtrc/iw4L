@@ -20,7 +20,6 @@ pub use fpv_present::{
 };
 pub use missile::MissileEffectsStore;
 pub use remote_body::{RemoteBodies, RemoteBodyEntry, RemoteFxBolts, RemotePlayer};
-pub use script_model::RenderFocus;
 pub use view_kick::{GunOffset, PendingViewHurt, sync_camera_from_presented};
 
 pub fn capture_film_frame(

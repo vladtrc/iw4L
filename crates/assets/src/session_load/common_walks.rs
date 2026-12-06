@@ -1,92 +1,5 @@
 use super::*;
 
-#[derive(Clone, Debug, Default)]
-pub struct MatchMaterialSeed {
-    pub catalog: MaterialCatalog,
-}
-
-pub fn load_match_material_seed(
-    progress: &LoadProgress,
-) -> Result<(MatchMaterialSeed, Vec<String>), String> {
-    let root = games_root()?;
-    let runtime = find_zone_file_version(&root, "common_mp", fastfile_iw4::ZONE_VERSION_PC)?;
-
-    let (catalog, mut report, _, _, _, _) =
-        futures_lite::future::block_on(walk_startup_material_zones(
-            Some(&runtime.path),
-            progress,
-            asset_core::RuntimeProfile::Multiplayer,
-        ));
-    let catalog = walk_supplemental_material_seed(
-        Some(runtime.path.as_path()),
-        progress,
-        catalog,
-        &mut report,
-    );
-    let (catalog, common_report) = walk_material_file(&runtime.path, progress, catalog);
-    report.extend(common_report);
-    report.push(format!(
-        "match material seed: materials={} techsets={} shaders={} decls={} decoded={}",
-        catalog.materials.len(),
-        catalog.technique_set_facts().len(),
-        catalog.shaders.len(),
-        catalog.vertex_decls.len(),
-        catalog.image_memory().decoded_images,
-    ));
-    Ok((MatchMaterialSeed { catalog }, report))
-}
-
-pub fn apply_match_material_map(
-    seed: &MatchMaterialSeed,
-    zone_ff: &Path,
-    progress: &LoadProgress,
-) -> (MaterialCatalog, Vec<String>) {
-    let mut report = Vec::new();
-    let runtime = games_root()
-        .ok()
-        .and_then(|root| find_runtime_common_mp(&root, zone_ff).ok());
-    let (foreign, foreign_report) = walk_foreign_material_population(
-        Some(zone_ff),
-        runtime.as_ref().map(|found| found.path.as_path()),
-        progress,
-    );
-    report.extend(foreign_report);
-    let mut catalog = seed.catalog.clone();
-    catalog.absorb_asset_population(foreign);
-
-    let common_techsets = catalog.technique_set_facts().to_vec();
-    let (mut catalog, map_report) = walk_material_file(zone_ff, progress, catalog);
-    report.extend(map_report);
-    let absorbed = catalog.absorb_technique_set_tables(&common_techsets);
-    let promoted = catalog.promote_fallback_tables();
-    let feature_aliases = catalog.absorb_feature_variant_donors();
-    let stub_routed = catalog.reroute_stub_materials();
-    report.push(format!(
-        "material route (census): absorbed_techsets={absorbed} feature_variant_aliases={feature_aliases} fallback_tables_promoted={promoted} stub_routed={stub_routed} unrouted={}",
-        catalog.unrouted_material_count()
-    ));
-    (catalog, report)
-}
-
-pub fn load_match_material_catalog(
-    zone_ff: &Path,
-    progress: &LoadProgress,
-) -> Result<(MaterialCatalog, Vec<String>), String> {
-    let (seed, mut report) = load_match_material_seed(progress)?;
-    let (catalog, map_report) = apply_match_material_map(&seed, zone_ff, progress);
-    report.extend(map_report);
-    Ok((catalog, report))
-}
-
-fn walk_material_file(
-    path: &Path,
-    progress: &LoadProgress,
-    seed: MaterialCatalog,
-) -> (MaterialCatalog, Vec<String>) {
-    let (_, population) = walk_population_file(path, progress, seed);
-    (population.materials, population.report)
-}
-
 pub(super) fn walk_population_file(
     path: &Path,
     progress: &LoadProgress,
@@ -122,42 +35,6 @@ pub(super) fn walk_population_file(
     }
 }
 
-fn walk_supplemental_material_seed(
-    runtime_common: Option<&Path>,
-    progress: &LoadProgress,
-    mut seed: MaterialCatalog,
-    report: &mut Vec<String>,
-) -> MaterialCatalog {
-    let root = match games_root() {
-        Ok(root) => root,
-        Err(error) => {
-            report.push(format!("supplemental material seed: {error}"));
-            return seed;
-        }
-    };
-    for (family, plan) in crate::plan_common_material_seeds(&root, runtime_common, report) {
-        report.extend(plan.report);
-        if plan.common.is_none() && plan.startup.is_empty() {
-            continue;
-        }
-        let (startup, _, startup_report) = walk_planned_startup_materials(&plan.startup, progress);
-        report.extend(startup_report);
-        let count = startup.materials.len();
-        seed.absorb_missing_reals(startup);
-        report.push(format!(
-            "{} startup material seed: donor={count} host={}",
-            family.as_str(),
-            seed.materials.len()
-        ));
-        if let Some(common) = plan.common {
-            let (catalog, walked) = walk_material_file(&common, progress, seed);
-            report.extend(walked);
-            seed = catalog;
-        }
-    }
-    seed
-}
-
 fn walk_planned_startup_materials(
     sources: &[crate::CommonStartupSource],
     progress: &LoadProgress,
@@ -174,31 +51,6 @@ fn walk_planned_startup_materials(
         seed = population.materials;
     }
     (seed, tables, report)
-}
-
-fn walk_foreign_material_population(
-    zone_ff: Option<&Path>,
-    runtime_common: Option<&Path>,
-    progress: &LoadProgress,
-) -> (MaterialCatalog, Vec<String>) {
-    let mut report = Vec::new();
-    let Some(donor) = resolve_foreign_material_donor(
-        zone_ff,
-        runtime_common,
-        &mut report,
-        frame::AssetFamilies::all_installed(),
-    ) else {
-        return (MaterialCatalog::default(), report);
-    };
-    let (materials, walked) = walk_material_file(&donor, progress, MaterialCatalog::default());
-    report.extend(walked);
-    report.push(format!(
-        "foreign data common: path={} materials={} techsets={} (weapons discarded)",
-        donor.display(),
-        materials.materials.len(),
-        materials.technique_set_facts().len(),
-    ));
-    (materials, report)
 }
 
 pub(super) fn resolve_foreign_material_donor(
@@ -399,7 +251,7 @@ impl HeldImagePlan {
         let Self { label, plan, job } = self;
         let job = job.enqueued();
         let progress = progress.clone();
-        let task = spawn_load(diag::tag_future(diag::AllocTag::Images, async move {
+        let task = spawn_load(async move {
             job.started();
             let stage = progress.begin_scoped(StageId::Images, label, None);
             // The plan splits itself across this same pool. The worker this
@@ -409,7 +261,7 @@ impl HeldImagePlan {
             stage.done();
             job.finished();
             (label, batch)
-        }));
+        });
         PendingImages { job, task }
     }
 

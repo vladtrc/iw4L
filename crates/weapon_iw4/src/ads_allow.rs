@@ -10,9 +10,7 @@ pub struct AdsAllowWeaponFacts {
     pub clip_index: i32,
 }
 
-pub const OTHER_FLAG_PLAYER: u32 = playerstate_iw4::other_flags::PLAYER;
 
-pub const WEAP_FLAG_NO_ADS: u32 = playerstate_iw4::weap_flags::NO_ADS;
 
 pub fn is_ads_allowed(
     ps: &PlayerState,

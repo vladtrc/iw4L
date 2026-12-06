@@ -358,16 +358,6 @@ pub struct SequencedEntityEvent {
     pub event_parm: i32,
 }
 
-pub fn add_entity_event(state: &mut EntityState, event: EntityEventKind, event_parm: i32) {
-    if event == EntityEventKind::NONE {
-        return;
-    }
-    let slot = (state.event_sequence & 3) as usize;
-    state.events[slot] = event.0;
-    state.event_parms[slot] = event_parm;
-    state.event_sequence = state.event_sequence.wrapping_add(1) & EVENT_SEQUENCE_MASK;
-}
-
 pub fn packet_entity_uses_event_ring(e_type: i32) -> bool {
     e_type != 8 && e_type != 9 && e_type < ET_EVENTS
 }

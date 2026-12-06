@@ -19,9 +19,6 @@ pub const WAVELET_BOOK_CROSS_HEAD: [(i16, i16); 4] = [(30, 10), (2, 4), (1, 3), 
 
 pub const WAVELET_BOOK_PLAIN_HEAD: [(i16, i16); 4] = [(WAVELET_ESCAPE, 4), (0, 1), (1, 4), (0, 1)];
 
-pub const WAVELET_BOOK_DETAIL_TAIL: (i16, i16) = (-5, 6);
-pub const WAVELET_BOOK_CROSS_TAIL: (i16, i16) = (0, 2);
-pub const WAVELET_BOOK_PLAIN_TAIL: (i16, i16) = (0, 1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaveletError {

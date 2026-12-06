@@ -2,9 +2,7 @@ extern crate alloc;
 
 use alloc::string::String;
 
-use crate::scrplace::{ALIGN_USER_MAX, ALIGN_USER_MIN};
 
-pub const GAME_MSG_WINDOW_COUNT: usize = 4;
 
 pub const GAME_MSG_WIN0_LINE_COUNT: usize = 4;
 
@@ -13,19 +11,14 @@ pub const GAME_MSG_WIN0_SCROLL_TIME_MS: i32 = 250;
 pub const GAME_MSG_WIN0_FADE_IN_TIME_MS: i32 = 250;
 pub const GAME_MSG_WIN0_FADE_OUT_TIME_MS: i32 = 500;
 
-pub const GAME_MSG_WIN0_X: f32 = 6.0;
 
-pub const GAME_MSG_WIN0_Y: f32 = -60.0;
 
-pub const GAME_MSG_WIN0_HORZ_ALIGN: i32 = ALIGN_USER_MIN;
 
-pub const GAME_MSG_WIN0_VERT_ALIGN: i32 = ALIGN_USER_MAX;
 
 pub const GAME_MSG_WIN0_TEXT_SCALE: f32 = 0.375;
 
 pub const GAME_MSG_WIN0_TEXT_STYLE: i32 = 3;
 
-pub const GAME_MSG_WIN0_MODE: i32 = 1;
 
 pub const KILLICON_BASE_SIZE: f32 = f32::from_bits(0x3fb33333);
 
@@ -57,7 +50,6 @@ pub const KILLICON_SUICIDE: &str = "killiconsuicide";
 
 pub const KILLICON_IMPACT: &str = "killiconimpact";
 
-pub const HITLOC_NONE: u8 = 0;
 pub const HITLOC_HELMET: u8 = 1;
 pub const HITLOC_HEAD: u8 = 2;
 
@@ -67,19 +59,13 @@ pub const MOD_HEAD_SHOT: i32 = 9;
 
 pub const MOD_SUICIDE: i32 = 0xc;
 
-pub const CON_CHANNEL_OBITUARY: i32 = 5;
 
-pub const CON_CHANNEL_GAMENOTIFY: i32 = 2;
 
 pub const EXE_LEFTGAME: &str = "EXE_LEFTGAME";
 
 pub const MP_CONNECTED: &str = "MP_CONNECTED";
 
 pub const ITEM_TYPE_GAME_MESSAGE_WINDOW: i32 = 0x13;
-
-pub fn game_msg_win0_char_height() -> f32 {
-    GAME_MSG_WIN0_TEXT_SCALE * GAME_MSG_CHAR_EM
-}
 
 pub fn killicon_em_size(kill_icon_ratio: i32) -> (f32, f32) {
     let mut width = KILLICON_BASE_SIZE;
@@ -174,8 +160,4 @@ pub fn pack_obituary_event_parm(
     } else {
         weapon as i32
     }
-}
-
-pub fn game_msg_win0_line_y(line_from_newest: usize) -> f32 {
-    GAME_MSG_WIN0_Y - game_msg_win0_char_height() * (line_from_newest as f32 + 1.0)
 }

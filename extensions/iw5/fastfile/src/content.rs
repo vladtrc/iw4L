@@ -1,7 +1,5 @@
 use crate::{AssetType, Ptr, Result, XFILE_BLOCK_VIRTUAL, ZoneError, ZonePtr, ZoneStream};
-use fastfile_iw4::content::{
-    ContentPointer, ContentStream, load_shared_zone, open_shared_asset_table,
-};
+use fastfile_iw4::content::{ContentPointer, ContentStream, load_shared_zone};
 pub use fastfile_iw4::content::{XASSET_ENTRY_LEN, XASSET_LIST_LEN};
 pub type ScriptStrings = fastfile_iw4::content::SharedScriptStrings<Ptr>;
 pub type AssetTable = fastfile_iw4::content::SharedAssetTable<Ptr>;
@@ -20,10 +18,6 @@ pub trait AssetSink {
         ty: AssetType,
         slot: Ptr,
     ) -> Result<()>;
-}
-
-pub fn open_asset_table(s: &mut ZoneStream<'_>) -> Result<AssetTable> {
-    open_shared_asset_table(s)
 }
 
 pub fn load_zone(s: &mut ZoneStream<'_>, sink: &mut dyn AssetSink) -> Result<AssetTable> {

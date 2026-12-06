@@ -478,26 +478,3 @@ impl ClientActionInbox {
         std::mem::take(&mut self.pending)
     }
 }
-
-pub fn run_fixed_authority_stream(
-    world: &mut sim::SimWorld,
-    ticks: u32,
-    mut sample: impl FnMut(u32, i32) -> Vec<(ClientId, UserCmd)>,
-) -> Vec<sim::Snapshot> {
-    let mut clock = AuthorityClock::default();
-    let mut out = Vec::with_capacity(ticks as usize);
-    for _ in 0..ticks {
-        let tick = clock.advance();
-        let cmds = sample(tick, clock.time_ms);
-        out.push(
-            sim::step(
-                world,
-                sim::Tick(tick),
-                &sim::TickInput::from_cmds(cmds),
-                AUTHORITY_MS,
-            )
-            .snapshot,
-        );
-    }
-    out
-}

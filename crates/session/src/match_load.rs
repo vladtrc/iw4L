@@ -125,17 +125,14 @@ impl LoadTaskRuntime {
                 }
                 _ => None,
             };
-            match diag::tag_future(
-                diag::AllocTag::MapAssets,
-                load_prepared_match_with_atlas(
+            match load_prepared_match_with_atlas(
                     zone_ff,
                     common_mp,
                     progress.clone(),
                     families.clone(),
                     atlas,
                     profile,
-                ),
-            )
+                )
             .await
             {
                 MatchLoadOutcome::Ready(mut prepared) => {

@@ -10,20 +10,7 @@ pub const FX_MARK_STAGING_TRI_STRIDE: usize = 0x0e;
 
 pub const FX_MARK_STAGING_POINT_STRIDE: usize = 0x20;
 
-pub const FX_MARK_OFF_FRAME_COUNT_DRAWN: usize = 0x04;
-pub const FX_MARK_OFF_FRAME_COUNT_ALLOCED: usize = 0x08;
-pub const FX_MARK_OFF_ORIGIN: usize = 0x0c;
-pub const FX_MARK_OFF_RADIUS: usize = 0x18;
-pub const FX_MARK_OFF_TEX_COORD_AXIS: usize = 0x1c;
-pub const FX_MARK_OFF_NATIVE_COLOR: usize = 0x28;
-pub const FX_MARK_OFF_MATERIAL: usize = 0x2c;
-pub const FX_MARK_OFF_CONTEXT: usize = 0x30;
-pub const FX_MARK_OFF_TRI_COUNT: usize = 0x38;
-pub const FX_MARK_OFF_POINT_COUNT: usize = 0x3a;
-pub const FX_MARK_OFF_TRIS: usize = 0x3c;
-pub const FX_MARK_OFF_POINTS: usize = 0x3e;
 
-pub const FX_MARKS_INIT_FRAME_COUNT: i32 = 1;
 
 pub const FX_MARKS_INIT_ALLOCED_COUNT: u32 = 0;
 

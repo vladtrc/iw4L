@@ -27,8 +27,7 @@ pub mod transport;
 pub use authority::inbox::{
     AUTHORITY_HZ, AUTHORITY_MS, ActionEnqueueError, AuthorityClock, ClientActionInbox,
     ClientCommandInbox, GatheredCommands, MAX_PENDING_ACTIONS_PER_CLIENT, MAX_REDUNDANT_CMDS,
-    ServerTime, run_fixed_authority_stream,
-};
+    ServerTime, };
 pub use authority::runtime::{
     AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples, DumpDeathLog,
     ListenFanoutCensus, NetDiagnostics, PendingAcks, PendingAuthorityInput, PendingStepResult,
@@ -37,8 +36,7 @@ pub use authority::runtime::{
 pub use client::frame_census::{HUD_STAGE_N, UpdatePhaseCensus};
 pub use client::frame_clock::{FrameClock, GameActive, GameJoinCensus};
 pub use client::input::{
-    ClientActionInput, KEY_FRAME_MSEC_MAX, LookState, build_usercmd, frame_time_msec, idle_usercmd,
-    key_frame_msec, look_angles_from_degrees,
+    ClientActionInput, KEY_FRAME_MSEC_MAX, LookState, build_usercmd, frame_time_msec, key_frame_msec, look_angles_from_degrees,
 };
 pub use client::predict::{
     AckMatch, ClientPrediction, CmdSeq, DEFAULT_HISTORY_CAP, MAX_UNACKED_SNAPSHOTS, MoveHistory,
@@ -86,14 +84,13 @@ pub use client::runtime::{
     reconcile_prediction, sample_client_input, send_pending_commands,
 };
 pub use policy::seat::{
-    ActiveKillcams, KillcamSession, SeatSample, apply_seat_to_snapshot, killcam_seconds_to_ms,
-    sample_killcam_seat, snapshot_and_sample_for_viewer, snapshot_for_viewer,
+    ActiveKillcams, KillcamSession, SeatSample, apply_seat_to_snapshot, sample_killcam_seat, snapshot_and_sample_for_viewer, snapshot_for_viewer,
 };
 pub use session_core::{
     ClientMatchCore, FailStage, HostMatchApply, HostMatchCore, HostMatchEffect, HostMatchEvent,
     HostWorldReady, MatchPhase, PeerAdmission, PeerPhase, ProgressPhase, ProgressWatch,
     SessionApply, SessionCore, SessionEvent, SessionFail, SessionView, class_select_allowed,
-    confirm_keyed_world_ready, map_loaded_matches_host, match_boundary_applies,
+    confirm_keyed_world_ready, match_boundary_applies,
     match_key_boundary_applies,
 };
 pub use signon::{
@@ -106,27 +103,25 @@ pub use svc_gamenotify::{
     client_name_string,
 };
 pub use svc_playercard::{
-    PendingPlayerCard, SVC_CARD_SLOT, SVC_OPEN_MENU, SvcCardSlot, SvcCardSlotCmd, SvcHudSplash,
+    PendingPlayerCard, SvcCardSlot, SvcCardSlotCmd, SvcHudSplash,
     SvcOpenMenu, SvcOpenMenuCmd,
 };
 pub use svc_scores::{
-    PendingScoreboard, SCORES_REQUEST_MS, SVC_SCORES, Scoreboard, format_scoreboard_cmd,
+    PendingScoreboard, SCORES_REQUEST_MS, Scoreboard, format_scoreboard_cmd,
     format_scoreboard_from_snapshot, parse_scoreboard_cmd,
 };
 pub use svc_sound::{PendingSvcSounds, SVC_PLAY_LOCAL, SVC_STOP_LOCAL, SvcLocalSound, SvcSound};
 pub use transport::acked_baseline::AckedBaselineTable;
 pub use transport::archive::{
-    ARCHIVE_BYTE_BUDGET, ARCHIVE_CACHED_SNAPSHOT_CLIENTS, ARCHIVE_LOOKUP_WINDOW_TICKS,
-    ARCHIVE_MAX_TICKS, ARCHIVE_MB_DVAR, ARCHIVE_TICK_MS, ArchiveBudget, ArchiveLookup,
-    ArchiveMetrics, ArchivedFrame, FrameArchive, archive_attainable_ticks,
-};
+    ARCHIVE_BYTE_BUDGET, ARCHIVE_MAX_TICKS, ARCHIVE_MB_DVAR, ARCHIVE_TICK_MS, ArchiveBudget, ArchiveLookup,
+    ArchiveMetrics, ArchivedFrame, FrameArchive, };
 pub use transport::bootstrap::BootstrapAck;
 pub use transport::delta::{
     ProjectileEntityDelta, SnapshotDecoder, SnapshotDelta, SnapshotEncoder,
 };
 pub use transport::frame::{
     Frame, FrameSectionBytes, LoopbackTransport, Transport, TransportError,
-    authoritative_snapshot_hash, frame_from_acked_tick, frame_from_tick,
+    frame_from_acked_tick, frame_from_tick,
 };
 pub use transport::loopback_live::{ListenLoopback, ReceivedTick};
 pub use transport::master::{
@@ -137,8 +132,7 @@ pub use transport::master::{
 };
 pub use transport::meta_wire::{
     SnapshotMetaSectionBytes, WORLD_SYNC_PERIOD_TICKS, WorldObjectSyncDecoder,
-    WorldObjectSyncEncoder, decode_world_object_sync_wire, encode_world_object_sync,
-};
+    WorldObjectSyncEncoder, };
 pub use transport::netfields::{
     Deviation, PS_FIELD_COUNT, PS_NETFIELDS, PsNetField, Replication, Validation,
     adopt_only_fields, compute_state_hash, player_state_diff, ps_deviation,
@@ -146,9 +140,8 @@ pub use transport::netfields::{
 pub use transport::protocol::{
     ClientPacket, ConnectionId, ConnectionTable, ContentFingerprint, HandshakeHello,
     HandshakeReject, IdentityError, MatchDescriptor, PacketHeader, ProtocolLimits, ServerPacket,
-    SnapshotPayload, UDP_IMPLEMENTED, decode_client_packet, decode_server_packet,
-    evaluate_handshake,
-};
+    SnapshotPayload, decode_client_packet, decode_server_packet,
+    };
 pub use transport::reliable::{
     MAX_PENDING_RELIABLE, ReliableEventHub, ReliableEventQueue, ReliablePayload, ReliableRow,
     decode_reliable_payload, encode_reliable_payload,
@@ -161,7 +154,6 @@ pub use svc_script_audio::SvcScriptAudio;
 
 pub const PROTOCOL_VERSION: u32 = 155;
 
-pub use transport::meta_wire::encode_actions;
 
 use frame::clock::prelude::*;
 use frame::{FrameState, RuntimeRole};

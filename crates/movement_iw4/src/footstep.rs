@@ -41,23 +41,10 @@ pub const SURFACE_TYPE_NAMES: [&str; 31] = [
 ];
 
 pub const LADDER_SURFACE_TYPE: u32 = 13;
-pub const LADDER_SURFACE_FLAGS: u32 = LADDER_SURFACE_TYPE << 20;
 
 #[inline]
 pub fn surface_type_index(surface_flags: u32) -> usize {
     ((surface_flags >> 20) & 0x1f) as usize
-}
-
-pub fn surface_type_to_name(index: usize) -> &'static str {
-    if (1..=30).contains(&index) {
-        SURFACE_TYPE_NAMES[index]
-    } else {
-        "default"
-    }
-}
-
-pub fn surface_type_name(surface_flags: u32) -> &'static str {
-    surface_type_to_name(surface_type_index(surface_flags))
 }
 
 #[inline]

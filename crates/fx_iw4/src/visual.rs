@@ -168,13 +168,3 @@ pub fn evaluate_color_bgra(
     }
     Some(out)
 }
-
-#[inline]
-pub fn evaluate_vis_alpha(
-    samples: &[u8],
-    interval_count: u8,
-    norm_time: f32,
-    rand01: f32,
-) -> Option<u8> {
-    Some(evaluate_color_bgra(samples, interval_count, norm_time, rand01)?[3])
-}

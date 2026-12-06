@@ -5,17 +5,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub const TS_2D: u8 = 0;
-pub const TS_FUNCTION: u8 = 1;
 pub const TS_COLOR_MAP: u8 = 2;
 
-pub const TS_DETAIL_MAP: u8 = 3;
 pub const TS_NORMAL_MAP: u8 = 5;
 pub const TS_SPECULAR_MAP: u8 = 8;
 pub const TS_WATER_MAP: u8 = 0x0B;
 
-pub const TS_T5_COLOR0_MAP: u8 = 0x0C;
-pub const TS_T5_COLOR15_MAP: u8 = 0x1B;
-pub const TS_T5_THROW_MAP: u8 = 0x1C;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageVariantId {
@@ -126,51 +121,6 @@ pub struct AuthoredVertexDecl {
     pub stream_count: u8,
     pub has_optional_source: u8,
     pub routing: [[u8; 2]; asset_iw4::vertex_decl::ROUTING_COUNT],
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ShaderSourceCensus {
-    pub programs: usize,
-
-    pub unresolved_aliases: usize,
-
-    pub byteless: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct VertexDeclStreamCensus {
-    pub n: usize,
-    pub stream0: usize,
-    pub ppcc_n: usize,
-    pub ppcc_stream_count: Option<u8>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AssetRefDumpCensus {
-    pub materials: AssetRefCensus,
-    pub images: AssetRefCensus,
-    pub shaders: AssetRefCensus,
-    pub decls: AssetRefCensus,
-
-    pub by_family: BTreeMap<crate::FamilyId, usize>,
-}
-
-impl AssetRefDumpCensus {
-    pub fn from_catalog(catalog: &MaterialDefinitions) -> Self {
-        Self {
-            materials: catalog.material_ref_census(),
-            images: catalog.image_ref_census(),
-            shaders: catalog.shader_ref_census(),
-            decls: catalog.vertex_decl_ref_census(),
-            by_family: catalog
-                .materials
-                .iter()
-                .fold(BTreeMap::new(), |mut counts, material| {
-                    *counts.entry(material.namespace).or_default() += 1;
-                    counts
-                }),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -701,23 +651,6 @@ impl MaterialDefinitions {
         Self::ref_census(self.vertex_decls.iter().map(|decl| &decl.name))
     }
 
-    pub fn vertex_decl_stream_census(&self) -> VertexDeclStreamCensus {
-        let mut census = VertexDeclStreamCensus {
-            n: self.vertex_decls.len(),
-            ..VertexDeclStreamCensus::default()
-        };
-        for decl in &self.vertex_decls {
-            if decl.stream_count == 0 {
-                census.stream0 += 1;
-            }
-            if decl.name.as_str() == "ppcc0t0t0nn" {
-                census.ppcc_n += 1;
-                census.ppcc_stream_count = Some(decl.stream_count);
-            }
-        }
-        census
-    }
-
     pub fn agreed_draw_mode_count(&self) -> usize {
         self.materials
             .iter()
@@ -768,22 +701,6 @@ impl MaterialDefinitions {
             census.push(material.technique_set_edge);
         }
         census
-    }
-
-    pub fn shader_source_census(&self) -> ShaderSourceCensus {
-        ShaderSourceCensus {
-            programs: self.shaders.len(),
-            unresolved_aliases: self
-                .shaders
-                .iter()
-                .filter(|shader| shader.name.is_reference())
-                .count(),
-            byteless: self
-                .shaders
-                .iter()
-                .filter(|shader| shader.program.is_empty())
-                .count(),
-        }
     }
 
     pub fn unrouted_material_count(&self) -> usize {

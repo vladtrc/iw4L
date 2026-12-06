@@ -37,8 +37,6 @@ pub struct ShadowDrawListWork {
     pub smodel_flushes: Vec<SmodelRigidFlush>,
     pub smodel_skinned_flushes: Vec<SmodelRigidFlush>,
     pub smodel_skinned_unconsumed: u32,
-    pub end_restore_n: u32,
-    pub end_depth_range_type: i32,
     pub emit_order: Vec<PackedEmit>,
 }
 
@@ -359,7 +357,7 @@ fn run_packed_work(
     };
     workers.dispatch_registered(&list, &mut ctx, sorted);
     let smodel_skinned_unconsumed = 0u32;
-    let end = if sorted {
+    let _end = if sorted {
         let mut cmd = GfxCmdBufDepthState {
             camera_view: 1,
             ..GfxCmdBufDepthState::default()
@@ -375,8 +373,6 @@ fn run_packed_work(
         smodel_flushes,
         smodel_skinned_flushes,
         smodel_skinned_unconsumed,
-        end_restore_n: end.restore_n,
-        end_depth_range_type: end.depth_range_type,
         emit_order: emit_cell.into_inner(),
     }
 }

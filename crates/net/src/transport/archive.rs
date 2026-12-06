@@ -7,7 +7,6 @@ use crate::authority::inbox::AUTHORITY_MS;
 
 pub const ARCHIVE_TICK_MS: i32 = AUTHORITY_MS;
 
-pub const ARCHIVE_CACHED_SNAPSHOT_CLIENTS: usize = 0x144;
 
 pub const ARCHIVE_MAX_TICKS: usize = 0x4b0;
 
@@ -42,11 +41,6 @@ impl ArchiveBudget {
     }
 }
 
-pub const ARCHIVE_LOOKUP_WINDOW_TICKS: usize = ARCHIVE_MAX_TICKS;
-
-pub const fn archive_attainable_ticks(_clients: usize) -> usize {
-    ARCHIVE_MAX_TICKS
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArchivedFrame {

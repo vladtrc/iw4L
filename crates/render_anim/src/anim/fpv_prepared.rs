@@ -402,7 +402,6 @@ impl FpvPreparationJob {
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
-                let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
                 let prepared = base_layouts
                     .get_or_build(order, || {
                         fpv.get_at(order)
@@ -602,7 +601,6 @@ impl FpvPreparationJob {
                     if cancel.load(Ordering::Relaxed) {
                         return None;
                     }
-                    let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
                     let result =
                         self.prepare_weapon(fpv, xanims, *id, *parent, viewmodel.as_deref());
                     if result.as_ref().is_some_and(|result| result.counted) {
@@ -1168,7 +1166,6 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs<'_>, prepared: &mut Pre
         let (tx, rx) = mpsc::channel();
         prepared.pending = Some(PendingFpvTask { owner, cancel, rx });
         frame::workers::compute_pool().spawn(move || {
-            let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
             let meshes = Arc::clone(&worker_owner.meshes);
             let mut job = FpvPreparationJob::new(worker_owner, &meshes, progress);
             if job.run_to_completion(&worker_cancel, &lighting_copy) {

@@ -2,7 +2,7 @@ use crate::drawsurf::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
 use render_contracts::NativeRenderContext as RenderContext;
 use render_contracts::{NativeDevice, NativeQueue};
 use render_contracts::{NativeMsaa, NativeView};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Instant;
@@ -74,7 +74,7 @@ use render_material::{
     ExecutablePassView, MaterialExecution, MaterialGenerationId, MaterialRefusal,
     PackedCodeConstantLane, PackedCodeConstants, PortId, PreparedMaterialTable, RuntimeCodeSources,
     RuntimeMaterialCatalog, RuntimeShaderPair, RuntimeShaderStage, RuntimeSortedMaterialTable,
-    TechType, prepared_draw_technique,
+    TechType,
 };
 
 pub const CODE_TEXTURE_FLOATZ: u32 = 0x0f;
@@ -105,9 +105,7 @@ mod indirect;
 mod pipeline;
 mod prepare_camera;
 pub(super) use prepare_camera::ColourSubmitScratch;
-mod diagnostics;
 mod record;
-pub(super) use diagnostics::ExactColourSubmitCensus;
 use encode::RecordCensus;
 mod residency;
 mod skinning;
@@ -181,16 +179,12 @@ fn upload_exact_geometry(
     frame: &PublishedRenderFrame,
     geometry: &mut ExactColourGeometry,
     smodel_cache_gpu: &mut SmodelCacheGpu,
-    census: &mut ExactColourSubmitCensus,
     mut skinning: SkinningDispatch<'_>,
     device: &NativeDevice,
     queue: &NativeQueue,
 ) {
-    let result = geometry::upload_exact_geometry(frame, geometry, smodel_cache_gpu, device, queue);
+    let _ = geometry::upload_exact_geometry(frame, geometry, smodel_cache_gpu, device, queue);
     skinning.run(&frame.skin_jobs, &geometry.xmodel.vertex, device, pending);
-    if let Some(kind) = result.code_mesh_gpu_kind {
-        census.preparation.counters.code_mesh_gpu_kind = Some(kind);
-    }
 }
 
 pub const NEUTRAL_VERTEX_LIGHTING: [u8; 4] = [45, 45, 45, 255];
@@ -622,14 +616,6 @@ fn exec_tables(
     ))
 }
 
-fn colour_census_clock(on: bool) -> Option<Instant> {
-    on.then(Instant::now)
-}
-
-fn colour_census_ms(start: Option<Instant>) -> Option<f32> {
-    start.map(|t| t.elapsed().as_secs_f32() * 1000.0)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WorldPretessKey {
     world_products: frame::WorldProducts,
@@ -785,7 +771,6 @@ struct CameraPrepareState {
     prepared_hits: u32,
     prepare_cost: PrepareCost,
     colour_run_census: crate::drawsurf::backend::MaterialRunCensus,
-    focused_object_id: Option<u16>,
     viewmodel_held: usize,
 }
 
@@ -1006,176 +991,6 @@ fn publish_this_frame_spot_shadow_views(
     uploaded.spot_shadow_rt10.is_some() || uploaded.spot_shadow_rt11.is_some()
 }
 
-fn drawsurf_object_id(key: u64) -> u16 {
-    dpvs_iw4::GfxDrawSurf::from_packed(key).object_id()
-}
-
-#[derive(Default)]
-pub struct FocusedOwnerSubmitState {
-    emitted_frame_id: u64,
-}
-
-pub struct FocusedOwnerSubmitReport {
-    pub terminal: &'static str,
-    pub prepared_surfaces: u32,
-    pub prepared_passes: u32,
-    pub drawn_passes: u32,
-}
-
-impl FocusedOwnerSubmitState {
-    pub fn emit(
-        &mut self,
-        products: &ExtractedRenderFrameProducts,
-        material_context: Option<(&[String], &super::gpu_resources::RuntimeImageHandles)>,
-        tables: Option<(&RuntimeMaterialCatalog, &PreparedMaterialTable)>,
-        report: FocusedOwnerSubmitReport,
-    ) {
-        let FocusedOwnerSubmitReport {
-            terminal,
-            prepared_surfaces,
-            prepared_passes,
-            drawn_passes,
-        } = report;
-
-        let Some(focus) = products.0.focus() else {
-            return;
-        };
-        if self.emitted_frame_id == products.0.frame_id {
-            return;
-        }
-        let mut product_surfaces = 0u32;
-        let mut execution_ready_surfaces = 0u32;
-        let mut materials = BTreeSet::new();
-        let mut material_textures = BTreeSet::new();
-        if let Some(object_id) = focus.object_id {
-            for product in [
-                products.0.product(FrameProductKind::Colour),
-                products.0.product(FrameProductKind::Light),
-                products.0.product(FrameProductKind::Emissive),
-            ] {
-                for (index, item) in product.ordered_draws.iter().enumerate() {
-                    if drawsurf_object_id(item.key) != object_id {
-                        continue;
-                    }
-                    product_surfaces = product_surfaces.saturating_add(1);
-                    let resolved = tables.and_then(|(catalog, prepared)| {
-                        let tech = product.draw_tech.get(index).copied()?;
-                        prepared_draw_technique(
-                            catalog,
-                            prepared,
-                            render_material::MaterialDrawKey::new(item.key, item.material_rank)
-                                .with_material_id(item.material_id),
-                            tech,
-                        )
-                        .ok()
-                    });
-                    execution_ready_surfaces =
-                        execution_ready_surfaces.saturating_add(u32::from(resolved.is_some()));
-                    let ordinal = world_material_sorted(item.key);
-                    let material = material_context
-                        .and_then(|(names, _)| names.get(usize::from(ordinal)))
-                        .map_or_else(|| ordinal.to_string(), |name| format!("{ordinal}:{name}"));
-                    materials.insert(material);
-                    if let Some((_, prepared_tech)) = resolved {
-                        for (pass_index, pass) in prepared_tech.passes.iter().enumerate() {
-                            let Some(local) = pass.local_samplers.as_ref() else {
-                                continue;
-                            };
-                            for lane in &local.lanes {
-                                let image_index = lane.texture.image.0 as usize;
-                                let image =
-                                    material_context.map_or_else(String::new, |(_, images)| {
-                                        let image_name = images
-                                            .material_names
-                                            .get(image_index)
-                                            .map(String::as_str)
-                                            .unwrap_or("<out-of-range>");
-                                        let retained = images
-                                            .material_images
-                                            .get(image_index)
-                                            .is_some_and(Option::is_some);
-                                        format!(
-                                            ",image_name={image_name},retained={}",
-                                            u8::from(retained)
-                                        )
-                                    });
-                                material_textures.insert(format!(
-                                "material={ordinal},pass={pass_index},register={},name_hash=0x{:08x},image={},semantic={},sampler=0x{:02x}{image}",
-                                lane.register,
-                                lane.name_hash,
-                                lane.texture.image.0,
-                                lane.texture.semantic,
-                                lane.texture.sampler_state,
-                            ));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let materials =
-            (!materials.is_empty()).then(|| materials.into_iter().collect::<Vec<_>>().join(";"));
-        let material_textures = (!material_textures.is_empty())
-            .then(|| material_textures.into_iter().collect::<Vec<_>>().join(";"));
-        let outcome = if focus.outcome == "planned_empty" {
-            "planned_empty"
-        } else if focus.outcome != "planned" {
-            "plan_refused"
-        } else if terminal != "complete" {
-            terminal
-        } else if product_surfaces == 0 {
-            "product_missing"
-        } else if execution_ready_surfaces == 0 {
-            "material_refused"
-        } else if execution_ready_surfaces < product_surfaces {
-            "material_partial"
-        } else if prepared_surfaces == 0 {
-            "gpu_prepare_refused"
-        } else if prepared_surfaces < execution_ready_surfaces {
-            "gpu_prepare_partial"
-        } else if drawn_passes == 0 {
-            "draw_refused"
-        } else if drawn_passes < prepared_passes {
-            "draw_partial"
-        } else {
-            "drawn"
-        };
-        perf::instant!("render_owner_submit", "iw4l.render", |ctx| {
-            let (frame_id, owner_kind, owner_id, object_id, materials, material_textures): (
-                u64,
-                &str,
-                u32,
-                Option<u16>,
-                Option<&str>,
-                Option<&str>,
-            ) = (
-                products.0.frame_id,
-                "script_model",
-                focus.owner_id,
-                focus.object_id,
-                materials.as_deref(),
-                material_textures.as_deref(),
-            );
-            ctx.arg("frame_id", frame_id as i64);
-            ctx.arg("owner_kind", owner_kind);
-            ctx.arg("owner_id", i64::from(owner_id));
-            ctx.arg("object_id", object_id.map(i64::from));
-            ctx.arg("outcome", outcome);
-            ctx.arg("materials", materials);
-            ctx.arg("material_textures", material_textures);
-            ctx.arg("product_surfaces", i64::from(product_surfaces));
-            ctx.arg(
-                "execution_ready_surfaces",
-                i64::from(execution_ready_surfaces),
-            );
-            ctx.arg("prepared_surfaces", i64::from(prepared_surfaces));
-            ctx.arg("prepared_passes", i64::from(prepared_passes));
-            ctx.arg("drawn_passes", i64::from(drawn_passes));
-        });
-        self.emitted_frame_id = products.0.frame_id;
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct UnsupportedStateCensus {
     unknown_blend_factor: u32,
@@ -1201,31 +1016,6 @@ impl UnsupportedStateCensus {
         self.unknown_blend_operation = self
             .unknown_blend_operation
             .saturating_add(u32::from(fields.unknown_blend_operation));
-        self.stencil = self.stencil.saturating_add(u32::from(fields.stencil));
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct AuthoredStateCensus {
-    non_add_blend: u32,
-    independent_alpha_blend: u32,
-    partial_colour_write: u32,
-    line_fill: u32,
-    stencil: u32,
-}
-
-impl AuthoredStateCensus {
-    fn note(&mut self, fields: super::state::AuthoredStateFields) {
-        self.non_add_blend = self
-            .non_add_blend
-            .saturating_add(u32::from(fields.non_add_blend));
-        self.independent_alpha_blend = self
-            .independent_alpha_blend
-            .saturating_add(u32::from(fields.independent_alpha_blend));
-        self.partial_colour_write = self
-            .partial_colour_write
-            .saturating_add(u32::from(fields.partial_colour_write));
-        self.line_fill = self.line_fill.saturating_add(u32::from(fields.line_fill));
         self.stencil = self.stencil.saturating_add(u32::from(fields.stencil));
     }
 }
@@ -1338,7 +1128,6 @@ struct PreparedExactDraw {
 
     after_scene_resolve: bool,
 
-    owner_object_id: Option<u16>,
 
     depth_min: f32,
     depth_max: f32,
@@ -1478,14 +1267,6 @@ impl DrawRefusalCensus {
         }
     }
 
-    fn taking(
-        on: bool,
-        submit: BTreeMap<(&'static str, &'static str), u32>,
-        exec: BTreeMap<(&'static str, &'static str), u32>,
-    ) -> Self {
-        Self { on, submit, exec }
-    }
-
     fn note_exec(&mut self, kind: &RetainedDrawKind, key: u64, cause: &MaterialRefusal) {
         if !self.on {
             return;
@@ -1581,38 +1362,6 @@ pub fn dump_shader_program_names(catalog: &RuntimeMaterialCatalog) -> Vec<Option
         .iter()
         .map(|slot| slot.as_ref().map(|program| program.name.clone()))
         .collect()
-}
-
-fn rank_count_map(map: &BTreeMap<String, u32>, take: usize) -> Option<String> {
-    if map.is_empty() {
-        return None;
-    }
-    let mut ranked: Vec<(&String, &u32)> = map.iter().collect();
-    ranked.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-    Some(
-        ranked
-            .into_iter()
-            .take(take)
-            .map(|(name, n)| format!("{name}:{n}"))
-            .collect::<Vec<_>>()
-            .join(","),
-    )
-}
-
-fn rank_pair_map(map: &BTreeMap<(&'static str, &'static str), u32>, take: usize) -> Option<String> {
-    if map.is_empty() {
-        return None;
-    }
-    let mut ranked: Vec<_> = map.iter().collect();
-    ranked.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-    Some(
-        ranked
-            .into_iter()
-            .take(take)
-            .map(|((family, cause), n)| format!("{family}:{cause}:{n}"))
-            .collect::<Vec<_>>()
-            .join(","),
-    )
 }
 
 #[derive(Default)]
@@ -2477,7 +2226,6 @@ struct WorldPretessLayout {
     key: WorldPretessKey,
     index: Option<Buffer>,
     ranges: Vec<(u32, u32)>,
-    index_gaps: u32,
     logical_index_count: u32,
     epoch: u64,
 }
@@ -3231,8 +2979,6 @@ impl ExactPrepare<'_> {
                     start,
                     count,
                     tess,
-                    owner_object_id: matches!(kind, RetainedDrawKind::XModel { .. })
-                        .then(|| drawsurf_object_id(key)),
                     depth_min,
                     depth_max,
                     state: GfxPassState::from_prepared(executable.state),
@@ -3356,7 +3102,6 @@ impl super::NativeScenePass for ColourPass {
             &shared.frame,
             &mut self.state.geometry,
             &mut self.state.smodel_cache_gpu,
-            &mut shared.census,
             SkinningDispatch {
                 skin: &mut self.state.skin,
                 support: &shared.skin_support,
@@ -3394,7 +3139,6 @@ impl super::NativeScenePass for ColourPass {
             views,
             &shared.frame,
             &mut self.state,
-            &mut shared.census,
             gpu,
             &shared.uploaded,
         );
@@ -3408,7 +3152,6 @@ impl super::NativeScenePass for ColourPass {
         gpu: &render_contracts::device::NativeGpuHandles,
     ) {
         record::draw_exact_colour(shared, &mut self.state, view, context, gpu);
-        diagnostics::copy_submit_prepare_ms(&shared.census, shared.stages.as_ref());
     }
     fn retire(&mut self, queue: &NativeQueue) {
         skinning::retire_submitted_buffers(&mut self.state.skin, queue);

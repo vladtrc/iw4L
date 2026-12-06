@@ -53,7 +53,6 @@ pub fn alpha_test_cutoff_from_state_bits(load_bits: [u32; 2]) -> Option<f32> {
     })
 }
 
-pub const GFXS0_SRGBWRITEENABLE: u32 = 0x4000_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorMapTransform {

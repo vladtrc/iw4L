@@ -135,7 +135,6 @@ pub enum SimEvent {
     },
 }
 
-pub const UNRELIABLE_SIM_EVENT_COUNT: usize = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimEventRow {

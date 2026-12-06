@@ -6,7 +6,6 @@ pub const GFX_MARK_SURF_INDEX_LIMIT: u32 = GFX_MARK_SURF_LIMIT * 6;
 
 pub const R_MARK_FRAGMENTS_WORLD_SURF_STACK: u32 = 256;
 
-pub const R_MARK_FRAGMENTS_CLIP_SURF_STRIDE: usize = 0x18;
 
 pub const R_MARK_FRAGMENTS_MAX_TRIS: u32 = 0xff;
 
@@ -16,7 +15,6 @@ pub const GFX_WORLD_VERTEX_STRIDE: usize = 0x2c;
 
 pub const GFX_SURFACE_LIGHTMAP_NONE: u8 = 0x1f;
 
-pub const FX_WORLD_MARK_POINT_STRIDE: usize = 0x18;
 
 pub const R_MARK_CHOP_MAX_POINTS: usize = 9;
 

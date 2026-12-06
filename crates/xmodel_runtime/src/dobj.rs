@@ -554,24 +554,6 @@ impl DObj {
     }
 }
 
-pub const AIM_PITCH_CLAMP_RAD: f32 = 85.0 * core::f32::consts::PI / 180.0;
-
-pub fn apply_legs_yaw(dobj: &DObj, locals: &mut [Local], legs_offset: f32) {
-    if legs_offset.abs() < 1e-5 {
-        return;
-    }
-    yaw_bone(dobj, locals, "pelvis", legs_offset);
-    yaw_bone(dobj, locals, "torso_stabilizer", -legs_offset);
-}
-
-pub fn apply_aim_pitches(dobj: &DObj, locals: &mut [Local], torso_pitch: f32, waist_pitch: f32) {
-    let waist = waist_pitch.clamp(-AIM_PITCH_CLAMP_RAD, AIM_PITCH_CLAMP_RAD);
-    let torso = torso_pitch.clamp(-AIM_PITCH_CLAMP_RAD, AIM_PITCH_CLAMP_RAD);
-    let upper = torso - waist;
-    pitch_spine_bone(dobj, locals, "j_spinelower", waist);
-    pitch_spine_bone(dobj, locals, "j_spineupper", upper * 0.5);
-    pitch_spine_bone(dobj, locals, "j_spine4", upper * 0.5);
-}
 
 pub const PLAYER_CONTROLLER_TAGS: [&str; 4] = ["back_low", "back_mid", "back_up", "pelvis"];
 
@@ -754,71 +736,9 @@ fn plan_player_controller(input: PlayerControllerInput) -> ControllerPlan {
     }
 }
 
-pub fn apply_standing_player_controller(
-    dobj: &DObj,
-    locals: &mut [Local],
-    view_pitch_deg: f32,
-) -> u8 {
-    apply_player_controller(
-        dobj,
-        locals,
-        PlayerControllerInput {
-            view_pitch_deg,
-            prone: false,
-            crouch: false,
-            lean_frac: 0.0,
-        },
-    )
-    .tags
-}
-
 fn angle_normalize_180(deg: f32) -> f32 {
     let turns = deg * 0.002_777_777_845_039_964;
     (turns - (turns + 0.5).floor()) * 360.0
-}
-
-pub fn yaw_bone(dobj: &DObj, locals: &mut [Local], name: &str, angle: f32) {
-    let Some(i) = dobj.find(name) else {
-        return;
-    };
-    let (_, bind_rot, _) = dobj.bones[i].bind_world.to_scale_rotation_translation();
-    let axis = (bind_rot.inverse() * Vec3::Z).normalize_or_zero();
-    if axis == Vec3::ZERO {
-        return;
-    }
-    let q = Quat::from_axis_angle(axis, angle);
-    let r = Quat::from_xyzw(
-        locals[i].rotation[0],
-        locals[i].rotation[1],
-        locals[i].rotation[2],
-        locals[i].rotation[3],
-    );
-    let out = (r * q).normalize();
-    locals[i].rotation = [out.x, out.y, out.z, out.w];
-}
-
-pub fn pitch_spine_bone(dobj: &DObj, locals: &mut [Local], name: &str, model_pitch: f32) {
-    if model_pitch.abs() < 1e-6 {
-        return;
-    }
-    let Some(i) = dobj.find(name) else {
-        return;
-    };
-    let (_, bind_rot, _) = dobj.bones[i].bind_world.to_scale_rotation_translation();
-
-    let axis = (bind_rot.inverse() * Vec3::Y).normalize_or_zero();
-    if axis == Vec3::ZERO {
-        return;
-    }
-    let q = Quat::from_axis_angle(axis, -model_pitch);
-    let r = Quat::from_xyzw(
-        locals[i].rotation[0],
-        locals[i].rotation[1],
-        locals[i].rotation[2],
-        locals[i].rotation[3],
-    );
-    let out = (r * q).normalize();
-    locals[i].rotation = [out.x, out.y, out.z, out.w];
 }
 
 pub const TP_WEAPON_ATTACH_TAGS: &[&str] = &["tag_weapon_right", "tag_inhand", "tag_weapon_left"];
@@ -837,43 +757,6 @@ pub fn tp_head_attach_tag(body_bone_names: &[String]) -> Option<&'static str> {
         .iter()
         .any(|n| n == TP_HEAD_ATTACH_TAG)
         .then_some(TP_HEAD_ATTACH_TAG)
-}
-
-pub fn build_body_head_weapon_dobj(
-    body: &ModelPoseSrc,
-    head: Option<&ModelPoseSrc>,
-    weapon: &ModelPoseSrc,
-) -> Option<(DObj, &'static str, Option<usize>)> {
-    let gun_tag = tp_weapon_attach_tag(&body.bone_names)?;
-    let mut models: Vec<(&ModelPoseSrc, Option<Attach>)> = Vec::with_capacity(3);
-    models.push((body, None));
-    if let Some(head) = head {
-        let head_tag = tp_head_attach_tag(&body.bone_names)?;
-        models.push((
-            head,
-            Some(Attach {
-                parent_model: 0,
-                tag: head_tag.into(),
-            }),
-        ));
-    }
-    models.push((
-        weapon,
-        Some(Attach {
-            parent_model: 0,
-            tag: gun_tag.into(),
-        }),
-    ));
-    let dobj = DObj::build(&models).ok()?;
-    let flash = dobj.find("tag_flash");
-    Some((dobj, gun_tag, flash))
-}
-
-pub fn build_body_weapon_dobj(
-    body: &ModelPoseSrc,
-    weapon: &ModelPoseSrc,
-) -> Option<(DObj, &'static str, Option<usize>)> {
-    build_body_head_weapon_dobj(body, None, weapon)
 }
 
 pub struct AnimInstance<'a> {

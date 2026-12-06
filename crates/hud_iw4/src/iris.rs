@@ -197,16 +197,6 @@ pub fn get_weap_reticle_zoom(
 }
 
 #[must_use]
-pub fn draw_weap_reticle_hip_alpha(
-    f_weapon_pos_frac: f32,
-    b_position_to_ads: bool,
-    weap: &WeaponAdsOverlayFacts,
-) -> f32 {
-    let gate = get_weap_reticle_zoom(f_weapon_pos_frac, b_position_to_ads, weap);
-    if gate.active { 1.0 - gate.zoom } else { 1.0 }
-}
-
-#[must_use]
 pub fn viewweapon_drawgun(cubemap_shot: bool, cg_draw_gun: bool, iris: ReticleZoom) -> bool {
     !(cubemap_shot || !cg_draw_gun || iris.active)
 }

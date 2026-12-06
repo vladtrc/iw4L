@@ -9,7 +9,7 @@ use super::shadow_prepare::{ShadowLane, open_shadow_table_epoch, prepare_shadow_
 use super::{
     BTreeMap, COLOUR_PREPARE_LANES, CameraPrepareState, CameraWorldPretess, ColourPackPlan,
     ColourRowPlan, DrawRefusalCensus, ExactColourBindingCache, ExactColourGeometry,
-    ExactColourPipeline, ExactColourSubmitCensus, ExactConstantArena, ExactFloatZResolve,
+    ExactColourPipeline, ExactConstantArena, ExactFloatZResolve,
     ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache,
     ExactTessBind, ExtractedColourRefs, ExtractedRenderFrameProducts, FrameProduct,
     FrameProductKind, FrameProductStatus, GpuSubmitRefusal, Mat4, MaterialExecView,
@@ -20,7 +20,7 @@ use super::{
     ShadowTextureTable, ShadowmapSpotArena, ShadowmapSpotGpu, ShadowmapSunArena, ShadowmapSunGpu,
     SmodelCacheGpu, UnsupportedStateCensus, Vec3, Vec4, ViewTarget, WorldPretessLayout, as_u32,
     bind_world_packed_rows, bsp_draw_source, bsp_kind_index, build_colour_row_plan,
-    colour_census_clock, colour_census_ms, colour_draw_at, colour_pack_key, colour_tech_at,
+    colour_draw_at, colour_pack_key, colour_tech_at,
     draw_surf_list_work_colour, exec_tables, floatz, gather_world_run_indices,
     is_viewmodel_colour_draw, material_refusal_class, pack_sun_shadow_frontend,
     publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view, resolve_arena_base,
@@ -45,7 +45,6 @@ pub(super) fn prepare_colour_lanes(
     views: &NativeFrameViews,
     frame: &PublishedRenderFrame,
     state: &mut super::ColourState,
-    census: &mut ExactColourSubmitCensus,
     gpu: &render_contracts::device::NativeGpuHandles,
     uploaded: &RuntimeUploadedImageRegistry,
 ) {
@@ -67,7 +66,6 @@ pub(super) fn prepare_colour_lanes(
             smodel_cache_gpu: &mut state.smodel_cache_gpu,
             binding_cache: &mut state.binding_cache,
             constant_arena: &mut state.constant_arena,
-            census,
             scratch: &mut state.scratch,
             texture_table: &mut state.texture_table,
             cam: &mut state.cam,
@@ -108,7 +106,6 @@ pub(super) struct CameraLane<'a> {
     pub smodel_cache_gpu: &'a mut SmodelCacheGpu,
     pub binding_cache: &'a mut ExactColourBindingCache,
     pub constant_arena: &'a mut ExactConstantArena,
-    pub census: &'a mut ExactColourSubmitCensus,
     pub scratch: &'a mut ColourSubmitScratch,
     pub texture_table: &'a mut SceneTextureTables,
     pub cam: &'a mut CameraPrepareState,
@@ -130,7 +127,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         smodel_cache_gpu,
         binding_cache,
         constant_arena,
-        census,
         scratch,
         texture_table,
         cam,
@@ -140,8 +136,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let extracted = ExtractedColourRefs::new(frame);
     let products = &extracted.frame.frame_products;
     *cam = CameraPrepareState::default();
-    let census_on = perf::recording();
-    census.begin_prepare(census_on);
+    let census_on = false;
     if !installed.ready {
         return;
     }
@@ -173,7 +168,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let needs_floatz = installed.camera.needs_floatz;
     let needs_resolved_scene = installed.camera.needs_resolved_scene;
 
-    let focused_object_id = products.0.focus().and_then(|focus| focus.object_id);
 
     let world_run_surfs = products.0.world_run_surfs.as_slice();
     let pretess_key = world_pretess_key(
@@ -245,25 +239,14 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         .pack_plan
         .take()
         .expect("colour pack plan is filled");
-    if census_on {
-        census.frame.counters.end_depth_restore_n = Some(pack_plan.work.end_restore_n);
-        census.frame.counters.end_depth_range_type = Some(pack_plan.work.end_depth_range_type);
-    }
-    let gather_started = colour_census_clock(census_on);
     let world_ib_skip = pretess.layout.as_ref().is_some_and(|layout| {
         layout.key == pretess_key && (layout.index.is_some() || layout.logical_index_count == 0)
     });
-    let gathered_index_gaps = if world_ib_skip {
-        pretess
-            .layout
-            .as_ref()
-            .map(|layout| layout.index_gaps)
-            .unwrap_or(0)
-    } else {
+    if !world_ib_skip {
         let prev_layout = pretess.layout.take();
         let reuse = prev_layout.as_ref().and_then(|layout| layout.index.clone());
         let mut ranges = prev_layout.map(|layout| layout.ranges).unwrap_or_default();
-        let index_gaps = gather_world_run_indices(
+        let _ = gather_world_run_indices(
             bind_world_packed_rows(colour, light, emissive, &pack_plan.world_rows).filter_map(
                 |row| {
                     let row = row?;
@@ -282,12 +265,10 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             key: pretess_key,
             index,
             ranges,
-            index_gaps,
             logical_index_count: as_u32(pretess.scratch_indices.len()),
             epoch: pretess.epoch,
         });
-        index_gaps
-    };
+    }
 
     if pack_plan_rebuilt || !world_ib_skip {
         build_colour_row_plan(
@@ -301,26 +282,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             &mut pack_plan.row_plan,
             &mut scratch.row_emitted,
         );
-    }
-    if census_on {
-        census.frame.counters.world_index_gaps = Some(gathered_index_gaps);
-        census.frame.counters.world_run_indices_n = Some(pretess.logical_index_count());
-        census.frame.counters.world_ib_skip = Some(u32::from(world_ib_skip));
-    }
-    if census_on {
-        census.frame.counters.world_gathered = Some(u32::from(pretess.index().is_some()));
-    }
-
-    if census_on {
-        census.frame.counters.smodel_pretess_skip = Some(0);
-        census.frame.counters.smodel_pretess_runs = Some(0);
-        census.frame.counters.smodel_pretess_hits = Some(0);
-        census.frame.counters.smodel_pretess_verts = Some(0);
-        census.frame.counters.smodel_pretess_indices = Some(0);
-        census.frame.counters.smodel_cached_lighting = Some(0);
-        census.frame.counters.smodel_pretess_local = Some(0);
-        census.frame.counters.smodel_pretess_length1 = Some(0);
-        census.frame.counters.submit_gather_ms = colour_census_ms(gather_started);
     }
     let exec_frame = &extracted.frame.exec_frame;
     let camera_cache_key = (!pack_plan_rebuilt
@@ -375,11 +336,9 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         cam.glassmesh_hits = cached.glassmesh_hits;
         cam.prepared_hits = cached.prepared_hits;
         cam.colour_run_census = cached.run_census;
-        cam.focused_object_id = focused_object_id;
-        scratch.pack_plan = Some(pack_plan);
+            scratch.pack_plan = Some(pack_plan);
         return;
     }
-    let prepare_started = colour_census_clock(census_on);
     let exec_view = exec_tables(extracted)
         .map(|(catalog, prepared)| MaterialExecView::camera(catalog, prepared, exec_frame));
     let prepare_target = ExactPrepareTarget {
@@ -530,10 +489,10 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         viewmodel_pipeline_gap,
         cost: prepare_cost,
         run_census: colour_run_census,
-        arena_ms,
-        arena_share,
-        arena_vertex_n,
-        arena_pixel_n,
+        arena_ms: _,
+        arena_share: _,
+        arena_vertex_n: _,
+        arena_pixel_n: _,
     } = tally;
     let viewmodel_held = if viewmodel_pipeline_gap {
         pending_viewmodel_keys.len()
@@ -556,28 +515,13 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         );
         last_refusal = Some(GpuSubmitRefusal::PipelineNotReady);
     }
-    if census_on {
-        census.frame.counters.submit_prepare_ms = colour_census_ms(prepare_started);
-    }
     if !prepared.is_empty() {
-        if census_on {
-            census.frame.counters.submit_arena_ms = Some(arena_ms);
-            census.frame.counters.pack_arena_share_n = Some(arena_share);
-            census.frame.counters.pack_arena_vertex_n = Some(as_u32(arena_vertex_n));
-            census.frame.counters.pack_arena_pixel_n = Some(as_u32(arena_pixel_n));
-        }
         let smodel_ib_skip = smodel_cache_gpu.write_dynamic_indices(
             queue,
             extracted.world.smodel_pretess_indices.as_slice(),
             extracted.world.world_products,
             extracted.world.smodel_index_layout_revision,
         );
-        if census_on {
-            let upload = smodel_cache_gpu.index_upload();
-            census.frame.counters.smodel_index_owner = upload.and_then(|(owner, _, _)| owner.0);
-            census.frame.counters.smodel_index_revision = upload.map(|(_, revision, _)| revision);
-            census.frame.counters.smodel_index_words = upload.map(|(_, _, words)| words);
-        }
         perf::counter!(
             "smodel_ib_skip",
             "iw4l.render",
@@ -631,7 +575,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     );
     cam.prepare_cost = prepare_cost;
     cam.colour_run_census = colour_run_census;
-    cam.focused_object_id = focused_object_id;
     cam.viewmodel_held = viewmodel_held;
     scratch.prepared = prepared;
     scratch.submitted_keys = submitted_keys;

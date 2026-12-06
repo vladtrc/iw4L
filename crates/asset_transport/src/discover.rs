@@ -250,15 +250,6 @@ pub fn map_load_title(key: &str, game: Option<crate::FamilyId>) -> String {
     }
 }
 
-pub fn group_mp_maps(maps: &[String]) -> BTreeMap<FamilyId, Vec<&str>> {
-    let mut groups: BTreeMap<FamilyId, Vec<&str>> = BTreeMap::new();
-    for map in maps {
-        let family = split_zone_key(map).0.unwrap_or(FamilyId::IW4);
-        groups.entry(family).or_default().push(map.as_str());
-    }
-    groups
-}
-
 pub fn find_zone_file(root: &GamesRoot, zone: &str) -> Result<ZoneFile, String> {
     let zone = zone.trim().to_ascii_lowercase();
     if zone.is_empty() {
@@ -318,10 +309,6 @@ pub fn find_runtime_common_mp(root: &GamesRoot, zone_ff: &Path) -> Result<ZoneFi
 
 pub fn find_common_mp_for_envelope(root: &GamesRoot, version: u32) -> Result<ZoneFile, String> {
     find_zone_file_version(root, "common_mp", version)
-}
-
-pub fn find_localized_common_mp_for_zone(zone_ff: &Path) -> Result<ZoneFile, String> {
-    find_named_zone_for_tree(zone_ff, "localized_common_mp")
 }
 
 pub fn find_zone_for_tree(zone_ff: &Path, zone: &str) -> Result<ZoneFile, String> {
@@ -591,12 +578,6 @@ fn map_pack_folder(zone_ff: &Path) -> String {
 
 static ARTIFACTS_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-pub fn install_artifacts_root(path: PathBuf) -> Result<(), &'static str> {
-    ARTIFACTS_ROOT
-        .set(path)
-        .map_err(|_| "artifact root already installed")
-}
-
 pub fn ensure_artifacts_dir() -> Result<PathBuf, String> {
     let dir = ARTIFACTS_ROOT.get().cloned().unwrap_or_else(|| {
         std::env::var_os("IW4L_ARTIFACTS_DIR")
@@ -682,18 +663,6 @@ fn sp_maps_in(
         .into_iter()
         .filter(|stem| !stem.starts_with("mp_") && loads.contains(stem))
         .collect()
-}
-
-pub fn is_campaign_level(root: &GamesRoot, zone: &str) -> bool {
-    let zone = zone.trim().to_ascii_lowercase();
-    let (game, stem) = split_zone_key(&zone);
-    if !matches!(game, None | Some(crate::FamilyId::IW4)) || stem.starts_with("mp_") {
-        return false;
-    }
-    video_dirs(&root.0)
-        .iter()
-        .any(|dir| dir.join(format!("{stem}_load.bik")).is_file())
-        && find_zone_file_version(root, stem, IW4_ZONE_VERSION).is_ok()
 }
 
 pub fn video_dirs(root: &Path) -> Vec<PathBuf> {

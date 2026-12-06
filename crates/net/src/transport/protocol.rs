@@ -10,7 +10,6 @@ use crate::transport::meta_wire::{decode_action, encode_action};
 use crate::transport::segment_delta;
 use crate::transport::wire::{WireError, WireReader, WireWriter};
 
-pub const UDP_IMPLEMENTED: bool = true;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ContentFingerprint {
@@ -163,50 +162,6 @@ impl core::fmt::Display for HandshakeReject {
             Self::Limits => write!(f, "protocol limits mismatch"),
         }
     }
-}
-
-pub fn evaluate_handshake(
-    server: &HandshakeHello,
-    client: &HandshakeHello,
-) -> Result<(), HandshakeReject> {
-    if server.protocol_version != client.protocol_version {
-        return Err(HandshakeReject::ProtocolVersion {
-            ours: server.protocol_version,
-            theirs: client.protocol_version,
-        });
-    }
-
-    if server.content.map == 0
-        || client.content.map == 0
-        || server.content.map != client.content.map
-    {
-        return Err(HandshakeReject::MapContent {
-            ours: server.content.map,
-            theirs: client.content.map,
-        });
-    }
-    if server.content.weapons != client.content.weapons {
-        return Err(HandshakeReject::WeaponRegistry {
-            ours: server.content.weapons,
-            theirs: client.content.weapons,
-        });
-    }
-    if server.content.classes != client.content.classes {
-        return Err(HandshakeReject::ClassRegistry {
-            ours: server.content.classes,
-            theirs: client.content.classes,
-        });
-    }
-    if server.limits.authority_hz != client.limits.authority_hz {
-        return Err(HandshakeReject::TickRate {
-            ours: server.limits.authority_hz,
-            theirs: client.limits.authority_hz,
-        });
-    }
-    if server.limits != client.limits {
-        return Err(HandshakeReject::Limits);
-    }
-    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

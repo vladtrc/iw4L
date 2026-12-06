@@ -6,14 +6,10 @@ use std::sync::Arc;
 use asset_game::{FxDefinitions, OwnedFxVisual, lookup_fx_color_image};
 use dpvs_iw4::pack_mark_mesh_draw_surf;
 use entity_iw4::{is_left_hand_fire_event, is_weapon_fire_last_shot_event};
-use fx::{
-    FxMsec, FxSparkCloudInstance, FxSpriteInstance, FxSystemHost, MarkReceiverEnable, PlayResult,
-    axis_from_hit_normal,
-};
+use fx::{FxMsec, FxSpriteInstance, FxSystemHost, MarkReceiverEnable, PlayResult, axis_from_hit_normal};
 use fx_iw4::{
-    FX_GLASS_SHATTER_FX_PER_FRAME, elem_run_mode, elem_spawn_offset_mode,
-    glass_shatter_fx_fallback, glass_shatter_fx_name, laser_post_light_allows, tail_anchor_origin,
-    tail_sprite_axes, tail_sprite_full_extent,
+    FX_GLASS_SHATTER_FX_PER_FRAME, glass_shatter_fx_fallback, glass_shatter_fx_name,
+    laser_post_light_allows, tail_anchor_origin, tail_sprite_axes, tail_sprite_full_extent,
 };
 use glam::prelude::*;
 use net::{PlayerDrawGate, WeaponFirePing};
@@ -26,7 +22,7 @@ use render_fx::{
 };
 
 use render_fx::combat::{
-    IDENTITY_AXIS, PelletFxPresentation, ShellEjectRequest, explosion_fx_names, log_combat_fx_gaps,
+    IDENTITY_AXIS, PelletFxPresentation, ShellEjectRequest, explosion_fx_names,
     missile_bolt_target, present_weapon_fx_bolted, sync_combat_dump, try_play_weapon_fx_at_origin,
     try_play_weapon_fx_bolted,
 };
@@ -44,8 +40,7 @@ use crate::{
         world_mark::FrontendFxScene,
     },
     assemble::drawsurf::{
-        FxModelDrawPlan, FxParticleCloudPlan, GfxMarkMeshPlan, GfxMarkSubKey, MapOutdoor,
-        MaterialGeneration, tan_half_fov_from_clip,
+        FxModelDrawPlan, GfxMarkMeshPlan, GfxMarkSubKey, MaterialGeneration, tan_half_fov_from_clip,
     },
     prepare::scene::{
         WorldModelLightingAtlas,
@@ -110,21 +105,6 @@ pub(crate) fn finish_fx_transaction(
     fx: &mut render_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
-    commit_fx_transaction(tx, scene, fx, frontend);
-    super::super::motion_tracker::run_draw_motion_tracker(net, audio, anim, fx, frontend);
-}
-
-#[allow(dead_code)]
-pub(crate) fn run_generate_and_commit_fx(
-    scene: &mut render_scene::RenderSceneState,
-    net: &net::NetState,
-    audio: &mut audio::AudioState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
-    frontend: &mut crate::RenderFrontendState,
-    assets: crate::RenderFrontendAssets<'_>,
-) {
-    let tx = generate_fx_transaction(scene, anim, fx, frontend, assets);
     commit_fx_transaction(tx, scene, fx, frontend);
     super::super::motion_tracker::run_draw_motion_tracker(net, audio, anim, fx, frontend);
 }
@@ -491,7 +471,6 @@ pub(crate) fn tick_fx_remaining_update(
 }
 
 struct FxPresentEnv<'w> {
-    outdoor: Option<&'w MapOutdoor>,
     dlights: &'w mut HostFxDlights,
     post_lights: &'w mut HostFxPostLights,
     models: Option<&'w PreparedFxModels>,
@@ -618,7 +597,6 @@ fn commit_fx_transaction(
     let tracer_world = &mut fx.tracer_world;
     let flames = &frontend.flame_streams;
     let mut env = FxPresentEnv {
-        outdoor: frontend.map_outdoor.as_ref(),
         dlights: &mut fx.host_fx_dlights,
         post_lights: &mut fx.host_fx_post_lights,
         models: fx.prepared_models.as_ref(),
@@ -1016,7 +994,6 @@ fn commit_fx_transaction(
     plan.bump();
     plan.publish_share();
 
-    let cam_origin = cam_tf.translation.to_array();
     let first_census = !cursor.draw_logged
         && (sprites_total > 0
             || !out.trail_meshes.is_empty()
@@ -1125,24 +1102,6 @@ fn commit_fx_transaction(
             combat.last_tracer_has_color,
             combat.last_tracer_speed,
             combat.last_tracer_beam_length
-        );
-        log_fx_draw_summary(
-            &out,
-            batches,
-            cam_origin,
-            cam_fwd,
-            dump_req.radius,
-            &spark_plan,
-            env.outdoor.as_ref().and_then(|o| o.image).map(|id| id.0),
-        );
-        log_fx_near_camera(
-            &host.0,
-            &catalog.0,
-            &out.sprites,
-            &out.spark_clouds,
-            cam_origin,
-            cam_fwd,
-            dump_req.radius,
         );
         cursor.draw_logged = true;
         dump_req.pending = false;
@@ -1284,385 +1243,6 @@ impl FxPresentEnv<'_> {
     }
 }
 
-fn log_fx_draw_summary(
-    out: &fx::FxGenerateVertsOut,
-    batches: &HashMap<(usize, bool), Vec<usize>>,
-    cam: [f32; 3],
-    cam_fwd: Vec3,
-    radius: f32,
-    spark_plan: &FxParticleCloudPlan,
-    outdoor_image: Option<u32>,
-) {
-    let spark_clouds = &out.spark_clouds;
-    let spark_cloud = out.skipped_spark_cloud;
-    let cloud = out.skipped_cloud;
-    let spark_hist_empty = out.spark_cloud_history_empty;
-    let spark_tmpl = spark_plan.tmpl_first_xyz;
-    let spark_tmpl_r2 = spark_plan.tmpl_first_r2;
-    let spark_tmpl_holdrand = spark_plan.tmpl_holdrand;
-    let radius = radius.max(1.0);
-    let mut batch_rows: Vec<(f32, String)> = batches
-        .iter()
-        .map(|((mat, viewmodel), list)| {
-            let nearest = list
-                .iter()
-                .map(|&i| sprite_dist(out.sprites[i].origin, cam))
-                .fold(f32::MAX, f32::min);
-            let amax = list
-                .iter()
-                .map(|&i| out.sprites[i].color_rgba[3])
-                .max()
-                .unwrap_or(0);
-            (
-                nearest,
-                format!(
-                    "#{mat} `{}` viewmodel={viewmodel} n={} near={nearest:.0} amax={amax}",
-                    list.first()
-                        .map(|&i| out.sprites[i].material_name.as_ref())
-                        .unwrap_or("?"),
-                    list.len()
-                ),
-            )
-        })
-        .collect();
-    batch_rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    let batch_summary = batch_rows
-        .iter()
-        .take(12)
-        .map(|(_, row)| row.as_str())
-        .collect::<Vec<_>>()
-        .join(" | ");
-    diag::info!(
-        World,
-        "fx_dump cam={:.0},{:.0},{:.0} fwd={:.2},{:.2},{:.2} radius={radius:.0} spark_cloud={spark_cloud} \
-         spark_cpu={} spark_hist_empty={spark_hist_empty} cloud={cloud} outdoor_image={} \
-         spark_tmpl={:.5},{:.5},{:.5} r2={:.5} holdrand=0x{:08x} batches={}",
-        cam[0],
-        cam[1],
-        cam[2],
-        cam_fwd.x,
-        cam_fwd.y,
-        cam_fwd.z,
-        spark_clouds.len(),
-        outdoor_image
-            .map(|id| id.to_string())
-            .unwrap_or_else(|| "NONE".into()),
-        spark_tmpl[0],
-        spark_tmpl[1],
-        spark_tmpl[2],
-        spark_tmpl_r2,
-        spark_tmpl_holdrand,
-        batch_summary
-    );
-}
-
-fn log_fx_near_camera(
-    host: &FxSystemHost,
-    catalog: &FxDefinitions,
-    sprites: &[FxSpriteInstance],
-    spark_clouds: &[FxSparkCloudInstance],
-    cam: [f32; 3],
-    cam_fwd: Vec3,
-    radius: f32,
-) {
-    let radius = radius.max(1.0);
-    let mut near: Vec<&FxSpriteInstance> = sprites.iter().collect();
-    near.sort_by(|a, b| {
-        sprite_dist(a.origin, cam)
-            .partial_cmp(&sprite_dist(b.origin, cam))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let inside = near
-        .iter()
-        .filter(|s| sprite_dist(s.origin, cam) <= radius)
-        .count();
-    diag::info!(
-        World,
-        "fx_dump near_total={} inside_radius={inside}",
-        near.len()
-    );
-    log_fx_run_mode_census(host, sprites, catalog, cam, radius);
-    log_fx_impacts(host, sprites, cam, cam_fwd);
-    for sprite in near.iter().take(12) {
-        log_fx_near_sprite("fx_near", sprite, cam, cam_fwd);
-    }
-
-    for sprite in near.iter().filter(|s| s.atlas.entry_count > 1).take(8) {
-        log_fx_near_sprite("fx_near_cell", sprite, cam, cam_fwd);
-    }
-
-    for sprite in near
-        .iter()
-        .filter(|s| s.atlas.entry_count > 1)
-        .filter(|s| {
-            let delta = Vec3::from_array(s.origin) - Vec3::from_array(cam);
-            delta.dot(cam_fwd) > 0.0
-        })
-        .take(8)
-    {
-        log_fx_near_sprite("fx_near_front_cell", sprite, cam, cam_fwd);
-    }
-    if let Some(sprite) = sprites
-        .iter()
-        .filter(|s| s.atlas.entry_count > 1)
-        .max_by(|a, b| {
-            a.size0
-                .partial_cmp(&b.size0)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
-    {
-        log_fx_near_sprite("fx_near_cell_max", sprite, cam, cam_fwd);
-    }
-    if let Some(sprite) = sprites.iter().max_by(|a, b| {
-        a.size0
-            .partial_cmp(&b.size0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    }) {
-        log_fx_near_sprite("fx_near_size_max", sprite, cam, cam_fwd);
-    }
-
-    let small: Vec<&FxSpriteInstance> = sprites
-        .iter()
-        .filter(|s| s.def_name.contains("firelp_small"))
-        .collect();
-    let small_dist = small
-        .iter()
-        .map(|s| sprite_dist(s.origin, cam))
-        .fold(f32::MAX, f32::min);
-    let (sy_min, sy_max) = small.iter().fold((f32::MAX, f32::MIN), |(mn, mx), s| {
-        (mn.min(s.origin[1]), mx.max(s.origin[1]))
-    });
-    diag::info!(
-        World,
-        "fx_firelp_small n={} dist_min={} y={:.0}..{:.0}",
-        small.len(),
-        if small.is_empty() {
-            "NULL".into()
-        } else {
-            format!("{small_dist:.0}")
-        },
-        if small.is_empty() { 0.0 } else { sy_min },
-        if small.is_empty() { 0.0 } else { sy_max }
-    );
-    for effect in host
-        .live_effects()
-        .filter(|e| e.def_name.contains("firelp_small"))
-    {
-        let pending = (effect.status & fx_iw4::FX_STATUS_HAS_PENDING_LOOP_ELEMS) != 0;
-        let dist = sprite_dist(effect.origin, cam);
-        diag::info!(
-            World,
-            "fx_held_small origin={:.0},{:.0},{:.0} dist={dist:.0} msec_begin={} pending={pending} def={}",
-            effect.origin[0],
-            effect.origin[1],
-            effect.origin[2],
-            effect.msec_begin,
-            effect.def_name
-        );
-    }
-    for sprite in small.iter().take(8) {
-        log_fx_near_sprite("fx_near_small", sprite, cam, cam_fwd);
-    }
-    for spark in spark_clouds.iter().take(8) {
-        let dist = sprite_dist(spark.origin, cam);
-        let mat = spark_elem_material(catalog, spark.catalog_index, spark.def_index)
-            .unwrap_or_else(|| "-".into());
-        let c0 = &spark.clouds[0];
-        let c1 = &spark.clouds[1];
-        let c2 = &spark.clouds[2];
-        diag::info!(
-            World,
-            "fx_spark cpu writeIdx={} size0={:.1} size1={:.1} scale={:.1}/{:.1}/{:.1} flags=0x{:x} \
-             def={} mat={} origin={:.0},{:.0},{:.0} pos1={:.0},{:.0},{:.0} pos2={:.0},{:.0},{:.0} \
-             dist={dist:.0}",
-            spark.write_idx,
-            spark.size0,
-            c0.size1,
-            c0.placement_scale,
-            c1.placement_scale,
-            c2.placement_scale,
-            c0.flags,
-            spark.def_name,
-            mat,
-            spark.origin[0],
-            spark.origin[1],
-            spark.origin[2],
-            c1.pos[0],
-            c1.pos[1],
-            c1.pos[2],
-            c2.pos[0],
-            c2.pos[1],
-            c2.pos[2]
-        );
-    }
-}
-
-fn is_impact_def(name: &str) -> bool {
-    name.contains("impacts/")
-}
-
-fn log_fx_impacts(host: &FxSystemHost, sprites: &[FxSpriteInstance], cam: [f32; 3], cam_fwd: Vec3) {
-    for sprite in sprites
-        .iter()
-        .filter(|sprite| is_impact_def(&sprite.def_name))
-        .take(16)
-    {
-        log_fx_near_sprite("fx_near_impact", sprite, cam, cam_fwd);
-    }
-    for effect in host
-        .live_effects()
-        .filter(|effect| is_impact_def(&effect.def_name))
-    {
-        let dist = sprite_dist(effect.origin, cam);
-        diag::info!(
-            World,
-            "fx_held_impact origin={:?} dist={dist:.0} msec_begin={} status=0x{:x} def={}",
-            effect.origin,
-            effect.msec_begin,
-            effect.status,
-            effect.def_name
-        );
-    }
-    for (elem, effect) in host
-        .live_elems()
-        .filter_map(|elem| {
-            let effect = host.effect_at(elem.owner_effect_slot as usize)?;
-            is_impact_def(&effect.def_name).then_some((elem, effect))
-        })
-        .take(16)
-    {
-        diag::info!(
-            World,
-            "fx_elem_impact stored={:?} run=0x{:x} flags=0x{:x} type={} def={}",
-            elem.origin,
-            elem_run_mode(elem.flags),
-            elem.flags,
-            elem.elem_type,
-            effect.def_name
-        );
-    }
-}
-
-fn log_fx_run_mode_census(
-    host: &FxSystemHost,
-    sprites: &[FxSpriteInstance],
-    catalog: &FxDefinitions,
-    cam: [f32; 3],
-    radius: f32,
-) {
-    let mut run0 = 0u32;
-    let mut run40 = 0u32;
-    let mut run80 = 0u32;
-    let mut run_c0 = 0u32;
-    let mut stored0 = 0u32;
-    for elem in host.live_elems() {
-        match elem_run_mode(elem.flags) {
-            0 => run0 += 1,
-            0x40 => run40 += 1,
-            0x80 => run80 += 1,
-            0xc0 => run_c0 += 1,
-            _ => {}
-        }
-        if elem.origin[0].abs() < 1.0 && elem.origin[1].abs() < 1.0 && elem.origin[2].abs() < 1.0 {
-            stored0 += 1;
-        }
-    }
-    let world0 = sprites
-        .iter()
-        .filter(|s| s.origin[0].abs() < 1.0 && s.origin[1].abs() < 1.0 && s.origin[2].abs() < 1.0)
-        .count();
-    diag::info!(
-        World,
-        "fx_dump run=0:{run0} 0x40:{run40} 0x80:{run80} 0xc0:{run_c0} stored0={stored0} world0={world0}"
-    );
-
-    let dust: Vec<&FxSpriteInstance> = sprites
-        .iter()
-        .filter(|s| s.def_name.contains("dust"))
-        .collect();
-    if dust.is_empty() {
-        return;
-    }
-    let (mut mn, mut mx) = (dust[0].origin, dust[0].origin);
-    for s in &dust {
-        for i in 0..3 {
-            mn[i] = mn[i].min(s.origin[i]);
-            mx[i] = mx[i].max(s.origin[i]);
-        }
-    }
-    let inside = dust
-        .iter()
-        .filter(|s| sprite_dist(s.origin, cam) <= radius)
-        .count();
-    let nearest = dust.iter().min_by(|a, b| {
-        sprite_dist(a.origin, cam)
-            .partial_cmp(&sprite_dist(b.origin, cam))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let (offset_r, offset_h, flags) = nearest
-        .and_then(|s| {
-            let effect = render_fx::present::catalog_lookup(catalog, s.catalog_index)?;
-            let elem = effect.elems.get(s.def_index as usize)?;
-            Some((
-                elem.view.spawn_offset_radius_base,
-                elem.view.spawn_offset_height_base,
-                elem.view.flags,
-            ))
-        })
-        .unwrap_or((0.0, 0.0, 0));
-    let mode = elem_spawn_offset_mode(flags);
-    diag::info!(
-        World,
-        "fx_dump dust n={} inside={inside} spread={:.0}..{:.0},{:.0}..{:.0},{:.0}..{:.0} \
-         nearest_run=0x{:x} offset_r={offset_r:.0} offset_h={offset_h:.0} spawn_off={mode:?}",
-        dust.len(),
-        mn[0],
-        mx[0],
-        mn[1],
-        mx[1],
-        mn[2],
-        mx[2],
-        nearest.map(|s| elem_run_mode(s.flags)).unwrap_or(0),
-    );
-}
-
-fn log_fx_near_sprite(tag: &str, sprite: &FxSpriteInstance, cam: [f32; 3], cam_fwd: Vec3) {
-    let dist = sprite_dist(sprite.origin, cam);
-    let delta = Vec3::from_array(sprite.origin) - Vec3::from_array(cam);
-    let front = delta.dot(cam_fwd) > 0.0;
-    diag::info!(
-        World,
-        "{tag} dist={dist:.0} front={front} rgb={},{},{} alpha={} size0={:.1} type={} def={} mat={} \
-         origin={:.0},{:.0},{:.0} run=0x{:x} flags=0x{:x} atlas={:.3},{:.3},{:.3},{:.3} entry={} idx={}",
-        sprite.color_rgba[0],
-        sprite.color_rgba[1],
-        sprite.color_rgba[2],
-        sprite.color_rgba[3],
-        sprite.size0,
-        sprite.elem_type,
-        sprite.def_name,
-        sprite.material_name,
-        sprite.origin[0],
-        sprite.origin[1],
-        sprite.origin[2],
-        elem_run_mode(sprite.flags),
-        sprite.flags,
-        sprite.atlas.s0,
-        sprite.atlas.ds,
-        sprite.atlas.t0,
-        sprite.atlas.dt,
-        sprite.atlas.entry_count,
-        sprite.atlas.atlas_index
-    );
-}
-
-fn sprite_dist(origin: [f32; 3], cam: [f32; 3]) -> f32 {
-    let dx = origin[0] - cam[0];
-    let dy = origin[1] - cam[1];
-    let dz = origin[2] - cam[2];
-    (dx * dx + dy * dy + dz * dz).sqrt()
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FxPresentSkip {
     NoOrdinal,
@@ -1683,19 +1263,6 @@ fn count_fx_present_skip(cursor: &mut FxJournalCursor, cause: FxPresentSkip) {
             cursor.skipped_no_ordinal = cursor.skipped_no_ordinal.saturating_add(1);
         }
     }
-}
-
-fn spark_elem_material(
-    catalog: &FxDefinitions,
-    catalog_index: u16,
-    def_index: u8,
-) -> Option<String> {
-    let effect = render_fx::present::catalog_lookup(catalog, catalog_index)?;
-    let elem = effect.elems.get(def_index as usize)?;
-    elem.visuals
-        .iter()
-        .find_map(OwnedFxVisual::present_name)
-        .map(str::to_owned)
 }
 
 fn spark_elem_asset_id(
@@ -2052,13 +1619,6 @@ pub fn on_weapon_fire(
         .map(|alias| (alias, player_view))
     });
     if let Some((alias, player_view)) = alias {
-        if audio::audio_diagnostics_enabled() {
-            audio::emit_audio_diagnostic(format!(
-                "audio diag: fire producer weapon={} alias={alias} player_view={player_view} event={:?}",
-                fire.event.payload.weapon,
-                audio::AudioEvent::from_entity(fire.entity, &fire.event, 0).id
-            ));
-        }
         perf::instant!("weapon_fire_audio", "iw4l.sim", |ctx| {
             ctx.arg("entity", fire.entity.to_bits());
             ctx.arg("sequence", i64::from(fire.event.sequence.0));
@@ -2095,13 +1655,6 @@ pub fn on_weapon_fire(
     } else {
         combat.last_fire_alias = None;
         cursor.fire_sound_gap = cursor.fire_sound_gap.saturating_add(1);
-        if audio::audio_diagnostics_enabled() {
-            audio::emit_audio_diagnostic(format!(
-                "audio diag: fire producer gap weapon={} player_view={player_view} event={:?}",
-                fire.event.payload.weapon,
-                audio::AudioEvent::from_entity(fire.entity, &fire.event, 0).id
-            ));
-        }
     }
 }
 
@@ -2307,8 +1860,7 @@ fn drain_weapon_fire_fx(
                 origin_xy: [fire.event.payload.origin[0], fire.event.payload.origin[1]],
             });
         }
-        log_combat_fx_gaps(cursor, combat);
-        sync_combat_dump(cursor, combat);
+            sync_combat_dump(cursor, combat);
     }
 }
 
@@ -2385,7 +1937,6 @@ pub fn on_eject_brass(
             }
         },
     );
-    log_combat_fx_gaps(cursor, combat);
     sync_combat_dump(cursor, combat);
 }
 
@@ -2650,7 +2201,6 @@ pub fn on_explosion(
     } else if !sound_submitted {
         cursor.explosion_sound_gap = cursor.explosion_sound_gap.saturating_add(1);
     }
-    log_combat_fx_gaps(cursor, combat);
     sync_combat_dump(cursor, combat);
 }
 

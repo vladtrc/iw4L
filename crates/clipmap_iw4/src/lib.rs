@@ -33,12 +33,11 @@ pub use layouts::{
 };
 pub use mesh::{
     ClipAabbNode, ClipBorder, ClipMeshRef, ClipMeshTables, ClipPartition, VERTS_PER_SEGMENT,
-    aabb_forest_roots, flatten_tri_material_index, flatten_tri_surface_flags, trace_through_mesh,
-    trace_through_mesh_into,
+    aabb_forest_roots, flatten_tri_material_index, flatten_tri_surface_flags, trace_through_mesh_into,
 };
 pub use temp_box::transformed_temp_capsule_trace;
 pub use world_trace::{
-    ClipWorldWinner, combine_brush_mesh, finish_mesh_forest_fallback, trace_brush_and_mesh,
+    ClipWorldWinner, finish_mesh_forest_fallback, trace_brush_and_mesh,
     trace_brush_and_mesh_with_winner, trace_leaf_brushes_into, trace_leaf_mesh_into,
 };
 pub use xmodel_trace::{

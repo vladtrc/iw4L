@@ -1,23 +1,5 @@
-use crate::flags::elem_spawn_frustum_cull;
 
 pub const FX_ELEM_FLAG_CULL_DRAW_5_PLANES: i32 = 0x400;
-
-#[inline]
-pub fn cull_elem_for_spawn_allows(
-    spawn_range_base: f32,
-    spawn_range_amplitude: f32,
-    camera_distance_inches: f32,
-    flags: i32,
-    sphere_outside_frustum: bool,
-) -> bool {
-    if spawn_range_amplitude != 0.0 {
-        let dist = camera_distance_inches - spawn_range_base;
-        if dist < 0.0 || spawn_range_amplitude < dist {
-            return false;
-        }
-    }
-    !(elem_spawn_frustum_cull(flags) && sphere_outside_frustum)
-}
 
 #[inline]
 pub const fn cull_cloud_plane_count(elem_flags: i32, view_plane_count: u32) -> u32 {

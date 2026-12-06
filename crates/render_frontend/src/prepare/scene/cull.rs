@@ -412,7 +412,7 @@ impl PortalCullFrame<'_> {
 }
 
 pub fn apply_dpvs_cull(
-    frame: &frame::FrameState,
+    _frame: &frame::FrameState,
     net: &net::NetState,
     frontend: &mut crate::RenderFrontendState,
     scene_state: &mut render_scene::RenderSceneState,
@@ -421,13 +421,8 @@ pub fn apply_dpvs_cull(
         return;
     };
     let portal_controls = &scene_state.portal_controls;
-    let time = &frame.time_real;
-    let active = &net.game_active;
-    let time_strategy = &frame.time_strategy;
-    let budget = &mut frontend.dpvs_portal_budget;
     let presented = &net.presented;
     let scratch = &mut frontend.dpvs_portal_scratch;
-    let occlusion = &frontend.dpvs_portal_occlusion;
     let stats = &mut frontend.dpvs_frame_stats;
     let published_vis = &mut scene_state.published_cell_vis;
     let prepared = &scene_state.prepared_scene_view;
@@ -452,7 +447,6 @@ pub fn apply_dpvs_cull(
     let shared = matches!(scene.space, asset_core::world_frame::SceneSpace::Shared(_));
     let portal_space = scene.space.clone();
     let portaled = !scene.portal_pairs.is_empty();
-    let generation = scene.products_id;
     let portal_description = portaled.then(|| {
         (
             scene.portal_pairs.clone(),
@@ -465,27 +459,7 @@ pub fn apply_dpvs_cull(
         .cull
         .as_ref()
         .is_some_and(|cull| cull.batch_count > 0 || !cull.static_model_present.is_empty());
-    let effective_settings = budget.update(
-        generation,
-        time.delta_secs_f64(),
-        matches!(*time_strategy, frame::clock::TimeUpdateStrategy::Automatic)
-            && active.get()
-            && prepared.ready
-            && portaled
-            && cull_ready,
-        portal_controls.0,
-    );
-    perf::counter!(
-        "portal_budget_views",
-        "iw4l.render",
-        effective_settings.max_views as f64
-    );
-    perf::counter!(
-        "portal_budget_depth",
-        "iw4l.render",
-        f64::from(effective_settings.depth)
-    );
-    perf::counter!("portal_laggy", "iw4l.render", f64::from(budget.level()));
+    let effective_settings = portal_controls.0;
     let Some(cull) = scene.cull.as_mut() else {
         return;
     };
@@ -541,38 +515,11 @@ pub fn apply_dpvs_cull(
                 .map_or(&[], |s| {
                     s.meta.world_objects.portal_blocked_exits.as_slice()
                 }),
-            // GPU readbacks belong to the live draw camera, including roll
-            // and its complete depth projection.
-            Some(occlusion.begin(
-                generation,
-                prepared.eye.to_array(),
-                prepared.forward.to_array(),
-                prepared.view_from_world.row(1).truncate().to_array(),
-                prepared.clip_from_view,
-                [
-                    prepared.scene_viewport.x as f32,
-                    prepared.scene_viewport.y as f32,
-                    prepared.scene_viewport.width as f32,
-                    prepared.scene_viewport.height as f32,
-                ],
-            )),
             &mut |view, opening| {
                 portal_cull.admit_aperture(&cull.dpvs, &cull.atlas_layers, view, opening, &pvs)
             },
         )
     });
-    perf::counter!(
-        "portal_culled_query",
-        "iw4l.render",
-        portal_view
-            .as_ref()
-            .and_then(|v| v.plan.as_ref())
-            .map_or(0.0, |p| f64::from(p.culled_query))
-    );
-    budget.previous_views = portal_view
-        .as_ref()
-        .and_then(|v| v.plan.as_ref())
-        .map_or(1, |p| p.selected.iter().filter(|&&v| v).count());
     let mut portal_max_depth = 0u8;
     if let Some(plan) = portal_view.as_ref().and_then(|view| view.plan.as_ref()) {
         portal_counts[4] = plan.culled_dpvs;

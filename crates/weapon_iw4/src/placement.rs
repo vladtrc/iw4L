@@ -315,11 +315,6 @@ pub fn weapon_bob_apply_ads_attenuation(
     bob.roll *= scale;
 }
 
-#[inline]
-pub fn weapon_bob_set_waveform(state: &mut WeaponPlacementState, waveform: WeaponBobState) {
-    state.bob = waveform;
-}
-
 pub fn calculate_weapon_movement_bob(
     state: &mut WeaponPlacementState,
     ps: WeaponPlacementPsInputs,
@@ -818,10 +813,6 @@ pub fn weapon_placement_assemble(
     let origin = weapon_placement_apply_origin(state, ps);
 
     WeaponPlacementContribution { origin, angles }
-}
-
-pub fn weapon_placement_jump_land_ofs() -> [f32; 3] {
-    panic!("jump/land gun path is not modelled; eye bob is the first-person view offset");
 }
 
 pub const DUAL_WIELD_VIEW_MODEL_OFFSET_LEFT_SCALE: f32 = 2.0;

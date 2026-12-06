@@ -3,8 +3,7 @@ use lighting_iw4::{
     GFX_STATIC_MODEL_INST_SIZE, GfxLightGridEntry, LIGHT_GRID_ATPOINT_EMPTY_PRIMARY,
     LIGHT_GRID_COLORS_BYTE_COUNT, LIGHT_GRID_ROW_ABSENT, LIGHT_GRID_ROW_HEADER_SIZE,
     LightGridAtPointEmptyGate, LightGridAtPointPath, LightGridEntryQuad, LightGridLookupCorner,
-    LightGridPickCorner, LightGridRowHeader, MODEL_LIGHTING_TILE_BYTES,
-    decode_model_lighting_sample, light_grid_at_row_last_column,
+    LightGridPickCorner, LightGridRowHeader, MODEL_LIGHTING_TILE_BYTES, light_grid_at_row_last_column,
     light_grid_atapoint_return_primary, light_grid_atapoint_select_path, light_grid_axis_lerps,
     light_grid_column_before_row_start_quad, light_grid_compress_colors,
     light_grid_corner_needs_trace, light_grid_corner_weight_keeps_entry, light_grid_corner_weights,
@@ -16,7 +15,6 @@ use lighting_iw4::{
     light_grid_pick_row_rle_cells, light_grid_primary_light_sun_band,
     light_grid_rle_advance_to_column, light_grid_row_contains_cell, light_grid_sample_cell,
     light_grid_solid_run_entry_quad, light_grid_solid_run_z_base, lighting_origin_from_inst_bytes,
-    lit_albedo, lit_fragment_color,
 };
 
 type ShPacker = Option<fn(&[[f32; 3]; 9]) -> [[f32; 4]; 3]>;
@@ -760,59 +758,6 @@ pub struct SmodelLightingCensus {
     pub corners_sight_suppressed: usize,
 
     pub corners_needing_sight: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LitFragmentTileCensus {
-    pub tiles: usize,
-    pub lum_min: f32,
-    pub lum_max: f32,
-    pub lum_mean: f32,
-}
-
-pub fn mean_tile_rgba01(tile: &[u8; MODEL_LIGHTING_TILE_BYTES]) -> [f32; 3] {
-    let texels = MODEL_LIGHTING_TILE_BYTES / 4;
-    let mut sum = [0.0f32; 3];
-    for i in 0..texels {
-        let o = i * 4;
-        sum[0] += f32::from(tile[o]) / 255.0;
-        sum[1] += f32::from(tile[o + 1]) / 255.0;
-        sum[2] += f32::from(tile[o + 2]) / 255.0;
-    }
-    let n = texels as f32;
-    [sum[0] / n, sum[1] / n, sum[2] / n]
-}
-
-pub fn lit_fragment_mid_grey_from_tile(tile: &[u8; MODEL_LIGHTING_TILE_BYTES]) -> [f32; 3] {
-    let sample = mean_tile_rgba01(tile);
-    let light = decode_model_lighting_sample(sample);
-    let albedo = lit_albedo([0.5, 0.5, 0.5], [1.0, 1.0, 1.0]);
-    lit_fragment_color(albedo, light, [0.0, 0.0, 0.0])
-}
-
-pub fn census_lit_fragment_tiles(
-    samples: &[SmodelLightingSample],
-) -> Option<LitFragmentTileCensus> {
-    if samples.is_empty() {
-        return None;
-    }
-    let mut lum_min = f32::INFINITY;
-    let mut lum_max = 0.0f32;
-    let mut lum_sum = 0.0f32;
-    for sample in samples {
-        let rgb = lit_fragment_mid_grey_from_tile(&sample.tile_rgba);
-        let lum = rgb[0] + rgb[1] + rgb[2];
-        lum_min = lum_min.min(lum);
-        lum_max = lum_max.max(lum);
-        lum_sum += lum;
-    }
-    let n = samples.len() as f32;
-    Some(LitFragmentTileCensus {
-        tiles: samples.len(),
-        lum_min,
-        lum_max,
-        lum_mean: lum_sum / n,
-    })
 }
 
 impl SmodelLightingCensus {

@@ -22,10 +22,8 @@ mod weapon_sounds;
 pub use state::AudioState;
 
 pub use aliases::{
-    StepGait, footstep_aliases, gear_alias, gear_rattle_alias, land_aliases, quiet_surface_alias,
-    select_cg_fire_alias, select_fire_alias, step_prefix, surface_alias_candidates,
-    world_surface_alias,
-};
+    StepGait, footstep_aliases, gear_alias, gear_rattle_alias, land_aliases, select_cg_fire_alias, select_fire_alias, step_prefix, surface_alias_candidates,
+    };
 pub use ambient::{MapAmbientBooted, SoundIwd};
 pub use clip_store::{ClipPath, ClipPathCost, ClipPrepCost, ClipStore, clip_prep_cost};
 pub use frontend::{FrontendAudio, FrontendAudioRuntime};
@@ -34,8 +32,8 @@ pub use messages::{
     AliasCommand, BoundWeaponSound, FlameFire, Footstep, LandSound, PlayAlias, SND_ENT_LOCAL,
     SurfaceSound, ViewmodelNotetrack, ViewmodelNotetracks, WeaponSound, ent_from_number,
 };
-pub use playback::{MissingAliasGaps, SoundBank, world_oneshot_channel_gains, world_oneshot_pan};
-pub use space::{distance_inches, transform_inches};
+pub use playback::{MissingAliasGaps, SoundBank};
+pub use space::{transform_inches};
 pub use start::{
     SoundClass, StartDecision, StartDecisions, StartFailure, StartOutcome, SuppressReason,
 };
@@ -66,8 +64,6 @@ mod cue;
 mod pending;
 pub use cue::CueFailure;
 mod device;
-mod diagnostics;
-pub use diagnostics::{emit as emit_audio_diagnostic, enabled as audio_diagnostics_enabled};
 mod render_core;
 mod runtime;
 mod sources;

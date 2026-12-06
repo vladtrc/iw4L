@@ -9,8 +9,6 @@ pub const MAX_XFILE_COUNT: usize = 7;
 
 pub const XFILE_BLOCK_TEMP: usize = 0;
 pub const XFILE_BLOCK_RUNTIME: usize = 1;
-pub const XFILE_BLOCK_LARGE_RUNTIME: usize = 2;
-pub const XFILE_BLOCK_PHYSICAL_RUNTIME: usize = 3;
 pub const XFILE_BLOCK_VIRTUAL: usize = 4;
 pub const XFILE_BLOCK_LARGE: usize = 5;
 pub const XFILE_BLOCK_PHYSICAL: usize = 6;
@@ -141,78 +139,6 @@ pub fn parse_zone_header(image: &[u8]) -> Result<ZoneHeader> {
     })
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
-pub enum AlignWasteSite {
-    #[default]
-    Unscoped = 0,
-    Verts0 = 1,
-    TriIndices = 2,
-    CollNodes = 3,
-    PhysGeoms = 4,
-    BrushWrapper = 5,
-    MatConstants = 6,
-    OtherA16 = 7,
-    BoneArrays = 8,
-    VertInfo = 9,
-    CollLeafs = 10,
-    VertList = 11,
-    XModelMisc = 12,
-}
-
-pub const ALIGN_WASTE_SITE_COUNT: usize = 13;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct AlignWasteStats {
-    pub allocs: u32,
-    pub pad_bytes: u64,
-    pub allocs_align_2: u32,
-    pub pad_align_2: u64,
-    pub allocs_align_4: u32,
-    pub pad_align_4: u64,
-    pub allocs_align_16: u32,
-    pub pad_align_16: u64,
-    pub allocs_align_other: u32,
-    pub pad_align_other: u64,
-    pub insert_slots: u32,
-    pub insert_pad_bytes: u64,
-
-    pub zero_size_a16_allocs: u32,
-    pub zero_size_a16_pad: u64,
-    pub site_allocs: [u32; ALIGN_WASTE_SITE_COUNT],
-    pub site_pad: [u64; ALIGN_WASTE_SITE_COUNT],
-    pub site_a16_allocs: [u32; ALIGN_WASTE_SITE_COUNT],
-    pub site_a16_pad: [u64; ALIGN_WASTE_SITE_COUNT],
-
-    pub verts0_phase: [u32; 16],
-
-    pub xmodel_entry_phase: [u32; 16],
-}
-
-impl AlignWasteSite {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Unscoped => "unscoped",
-            Self::Verts0 => "verts0",
-            Self::TriIndices => "triIndices",
-            Self::CollNodes => "collNodes",
-            Self::PhysGeoms => "physGeoms",
-            Self::BrushWrapper => "brushWrapper",
-            Self::MatConstants => "matConstants",
-            Self::OtherA16 => "otherA16",
-            Self::BoneArrays => "boneArrays",
-            Self::VertInfo => "vertInfo",
-            Self::CollLeafs => "collLeafs",
-            Self::VertList => "vertList",
-            Self::XModelMisc => "xmodelMisc",
-        }
-    }
-
-    pub const fn index(self) -> usize {
-        self as u8 as usize
-    }
-}
-
 pub struct ZoneStream<'a> {
     data: &'a [u8],
     cursor: usize,
@@ -226,8 +152,6 @@ pub struct ZoneStream<'a> {
     pending_insert: Option<Ptr>,
     unsettled_offsets: usize,
     first_unsettled: Option<(Ptr, usize, usize)>,
-    align_waste: AlignWasteStats,
-    align_waste_site: AlignWasteSite,
 
     header: ZoneHeader,
     xmodel: Option<XModelGeometry>,
@@ -622,8 +546,6 @@ impl<'a> ZoneStream<'a> {
             pending_insert: None,
             unsettled_offsets: 0,
             first_unsettled: None,
-            align_waste: AlignWasteStats::default(),
-            align_waste_site: AlignWasteSite::Unscoped,
 
             header,
             xmodel: None,
@@ -691,8 +613,7 @@ impl<'a> ZoneStream<'a> {
 
     pub fn align_pos(&mut self, align: usize) -> Result<()> {
         let b = self.top()?;
-        let before = self.offsets[b];
-        let pos = align_up(before, align);
+        let pos = align_up(self.offsets[b], align);
         if pos > self.blocks[b].len() {
             return Err(ZoneError::BlockOverflow {
                 block: b,
@@ -701,15 +622,13 @@ impl<'a> ZoneStream<'a> {
                 request: 0,
             });
         }
-        self.record_align_waste(b, align, pos - before, 0);
         self.offsets[b] = pos;
         Ok(())
     }
 
     pub fn alloc_load(&mut self, align: usize, size: usize) -> Result<Ptr> {
         let b = self.top()?;
-        let before = self.offsets[b];
-        let pos = align_up(before, align);
+        let pos = align_up(self.offsets[b], align);
         let end = pos + size;
         if end > self.blocks[b].len() {
             return Err(ZoneError::BlockOverflow {
@@ -719,7 +638,6 @@ impl<'a> ZoneStream<'a> {
                 request: size,
             });
         }
-        self.record_align_waste(b, align, pos - before, size);
 
         if BLOCK_TYPES[b] == BlockType::Runtime {
             self.blocks[b][pos..end].fill(0);
@@ -780,8 +698,7 @@ impl<'a> ZoneStream<'a> {
 
     pub fn insert_pointer_slot(&mut self) -> Result<Ptr> {
         let b = XFILE_BLOCK_VIRTUAL;
-        let before = self.offsets[b];
-        let pos = align_up(before, PTR_SIZE);
+        let pos = align_up(self.offsets[b], PTR_SIZE);
         let end = pos + PTR_SIZE;
         if end > self.blocks[b].len() {
             return Err(ZoneError::BlockOverflow {
@@ -791,11 +708,6 @@ impl<'a> ZoneStream<'a> {
                 request: PTR_SIZE,
             });
         }
-        let pad = (pos - before) as u64;
-        self.align_waste.insert_slots += 1;
-        self.align_waste.insert_pad_bytes += pad;
-
-        self.record_align_waste(b, PTR_SIZE, pos - before, PTR_SIZE);
         self.offsets[b] = end;
         Ok(Ptr {
             block: b as u8,
@@ -837,69 +749,5 @@ impl<'a> ZoneStream<'a> {
             "T5 block index {block} exceeds {MAX_XFILE_COUNT} blocks"
         );
         self.offsets[index].saturating_sub(self.header.block_size[index] as usize)
-    }
-
-    pub fn align_waste(&self) -> AlignWasteStats {
-        self.align_waste
-    }
-
-    pub(crate) fn align_waste_verts0_phase(&mut self, phase: usize) {
-        if let Some(slot) = self.align_waste.verts0_phase.get_mut(phase) {
-            *slot += 1;
-        }
-    }
-
-    pub(crate) fn align_waste_xmodel_entry_phase(&mut self, phase: usize) {
-        if let Some(slot) = self.align_waste.xmodel_entry_phase.get_mut(phase) {
-            *slot += 1;
-        }
-    }
-
-    pub fn with_align_site<R>(
-        &mut self,
-        site: AlignWasteSite,
-        f: impl FnOnce(&mut Self) -> Result<R>,
-    ) -> Result<R> {
-        let prev = self.align_waste_site;
-        self.align_waste_site = site;
-        let out = f(self);
-        self.align_waste_site = prev;
-        out
-    }
-
-    fn record_align_waste(&mut self, block: usize, align: usize, pad: usize, size: usize) {
-        if block != XFILE_BLOCK_VIRTUAL {
-            return;
-        }
-        let pad = pad as u64;
-        let site = self.align_waste_site.index();
-        self.align_waste.allocs += 1;
-        self.align_waste.pad_bytes += pad;
-        self.align_waste.site_allocs[site] += 1;
-        self.align_waste.site_pad[site] += pad;
-        match align {
-            2 => {
-                self.align_waste.allocs_align_2 += 1;
-                self.align_waste.pad_align_2 += pad;
-            }
-            4 => {
-                self.align_waste.allocs_align_4 += 1;
-                self.align_waste.pad_align_4 += pad;
-            }
-            16 => {
-                self.align_waste.allocs_align_16 += 1;
-                self.align_waste.pad_align_16 += pad;
-                self.align_waste.site_a16_allocs[site] += 1;
-                self.align_waste.site_a16_pad[site] += pad;
-                if size == 0 {
-                    self.align_waste.zero_size_a16_allocs += 1;
-                    self.align_waste.zero_size_a16_pad += pad;
-                }
-            }
-            _ => {
-                self.align_waste.allocs_align_other += 1;
-                self.align_waste.pad_align_other += pad;
-            }
-        }
     }
 }

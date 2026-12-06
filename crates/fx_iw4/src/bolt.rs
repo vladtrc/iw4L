@@ -2,13 +2,9 @@ pub const FX_QUAT_TRANSFORM_SCALE: f32 = 2.0;
 
 pub const FX_BOLT_PARENT_IDENTITY_QUAT: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
-pub const FX_BOLT_RECORD_STRIDE: usize = 0x20;
 
-pub const FX_BOLT_RECORD_OFF_PACKED: usize = 0;
 
-pub const FX_BOLT_RECORD_OFF_PARENT: usize = 4;
 
-pub const FX_BOLT_PARENT_DWORDS: usize = 7;
 
 pub const FX_BOLT_INIT_LAST: i32 = 0xfe;
 
@@ -31,7 +27,6 @@ pub const FX_BOLT_CENTITY_LIMIT: u32 = 0x7fe;
 
 pub const FX_BOLT_VIEWMODEL_DOBJ_BASE: u32 = 0x800;
 
-pub const FX_BOLT_CENTITY_STRIDE: usize = 0x204;
 
 pub const FX_BOLT_CENTITY_TELEPORT_MASK: u32 = 2;
 
@@ -187,11 +182,6 @@ pub fn quat_transform_vec(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
 #[inline]
 pub const fn bolt_init_parent_orientation() -> ([f32; 4], [f32; 3]) {
     (FX_BOLT_PARENT_IDENTITY_QUAT, [0.0; 3])
-}
-
-#[inline]
-pub const fn bolt_record_index_from_byte_delta(delta: i32) -> i32 {
-    (delta + ((delta >> 31) & 0x1f)) >> 5
 }
 
 #[inline]

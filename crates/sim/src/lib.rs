@@ -81,10 +81,8 @@ pub use bullet_collision::{
     HitVolumeKind, LAGCOMP_MAX_REWIND_TICKS, LagcompQuery, LinkedBrushCollisionBrush,
     MASK_BULLET_WORLD, MASK_PLAYER_SOLID, MASK_SHOT, PLAYER_MAXS, PLAYER_MINS, PlayerCollisionPose,
     ScriptModelPlayAnim, ShotSampleProvenance, ShotSampleQuality, TraceInvalidReason, TraceOutcome,
-    bullet_trace, bullet_trace_segments, bullet_trace_segments_with_entity_models,
-    bullet_trace_with_entity_models, contents_match_mask, glass_piece_from_hit,
-    lagcomp_rewind_ticks,
-};
+    bullet_trace, bullet_trace_with_entity_models, contents_match_mask, glass_piece_from_hit,
+    };
 pub use carrier::{SimWorld, step, try_step};
 pub use combat::{
     AcceptedShot, Emission, EntityClipKind, OwnerShotEffects, PlayerCollisionRepresentation,
@@ -134,7 +132,7 @@ pub use match_state::{
     MENU_COMMAND_TAIL, MatchEndReason, MenuCommand, MenuCommandKind, PelletFxRecord, PersonalClass,
     PlayerDObjSnapshot, RadarMode, RemoteMissile, SIM_EVENT_ROSTER, ScriptBlur, ScriptControls,
     ScriptDepthOfField, ScriptDvars, ScriptSeat, ScriptWaterSheeting, SimEvent, SimEventRow,
-    SnapshotMeta, TargetBoxDvar, UNRELIABLE_SIM_EVENT_COUNT, ViewEffects, VisionChange,
+    SnapshotMeta, TargetBoxDvar, ViewEffects, VisionChange,
     is_postfx_dvar, sim_event_is_reliable,
 };
 pub use player_anim_script::{
@@ -154,9 +152,7 @@ pub use sound_alias_cs::{
     hud_string_in_occupied, name_in_occupied,
 };
 pub use spawn::{
-    AuthoredSpawnPoint, HostCheats, HostGameModeSelection, MatchBootstrap, SPAWN_BAD_DIST,
-    SPAWN_IDEAL_DIST, SpawnAttemptReport, SpawnDecision, host_game_mode_kind, pick_ffa_spawn,
-    set_host_game_mode_kind, spawn_candidate_indices, spawn_candidate_indices_for,
+    AuthoredSpawnPoint, HostCheats, HostGameModeSelection, MatchBootstrap, SpawnAttemptReport, SpawnDecision, host_game_mode_kind, set_host_game_mode_kind, spawn_candidate_indices_for,
 };
 pub use step::phase_materialize_entity_dobjs;
 

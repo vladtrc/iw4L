@@ -2,7 +2,6 @@ pub const FX_ELEM_USE_COLLISION: i32 = 0x100;
 
 pub const FX_ELEM_DIE_ON_TOUCH: i32 = 0x200;
 
-pub const FX_ELEM_SPAWN_FRUSTUM_CULL: i32 = 0x4;
 
 pub const FX_ELEM_RUNNER_USES_RAND_ROT: i32 = 0x8;
 
@@ -32,11 +31,6 @@ pub const fn elem_uses_collision(flags: i32) -> bool {
 #[inline]
 pub const fn elem_dies_on_touch(flags: i32) -> bool {
     (flags & FX_ELEM_DIE_ON_TOUCH) != 0
-}
-
-#[inline]
-pub const fn elem_spawn_frustum_cull(flags: i32) -> bool {
-    (flags & FX_ELEM_SPAWN_FRUSTUM_CULL) != 0
 }
 
 #[inline]

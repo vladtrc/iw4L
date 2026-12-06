@@ -46,13 +46,6 @@ pub fn pass_fragment_alpha_test_entry(index: usize) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sm3Wgsl {
-    pub source: String,
-
-    pub output_masks: BTreeMap<Sm3Register, u8>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PassWgsl {
     pub source: String,
 
@@ -454,52 +447,6 @@ fn operation_source_mask(
         }
     }
     register_mask
-}
-
-pub fn lower_sm3_to_wgsl(program: &Sm3ProgramIr) -> Result<Sm3Wgsl, Sm3WgslError> {
-    let plan = plan_program(program)?;
-    if plan.uses_relative_float {
-        return Err(Sm3WgslError::RelativeConstantsNeedPassAbi);
-    }
-    if plan.output_masks.is_empty() {
-        return Err(Sm3WgslError::NoProgramOutput);
-    }
-    if !plan.samplers.is_empty() {
-        return Err(Sm3WgslError::SamplersNeedPassAbi);
-    }
-
-    let mut source = String::new();
-    source.push_str("struct Sm3RegisterOutputs {\n");
-    for register in plan.output_masks.keys() {
-        writeln!(source, "    {}: vec4<f32>,", register_name(*register)).unwrap();
-    }
-    source.push_str("}\n\nfn sm3_main(\n");
-    for register in &plan.external {
-        writeln!(source, "    {}: vec4<f32>,", register_name(*register)).unwrap();
-    }
-    source.push_str(") -> Sm3RegisterOutputs {\n");
-
-    let mut defined = BTreeMap::new();
-    emit_prologue(&mut source, &plan, &mut defined);
-    emit_body(
-        &mut source,
-        &program.instructions,
-        &plan.external,
-        &plan.samplers,
-        &BTreeSet::new(),
-        &mut defined,
-        None,
-    )?;
-    source.push_str("    return Sm3RegisterOutputs(\n");
-    for register in plan.output_masks.keys() {
-        writeln!(source, "        {},", register_name(*register)).unwrap();
-    }
-    source.push_str("    );\n}\n");
-
-    Ok(Sm3Wgsl {
-        source,
-        output_masks: plan.output_masks,
-    })
 }
 
 /// Exit-plane clipping preserves the authored projection and depth mapping.

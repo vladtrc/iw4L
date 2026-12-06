@@ -213,12 +213,3 @@ pub fn effect_def_view(bytes: &[u8]) -> Option<FxEffectDefView> {
         emission_count: i32::from_le_bytes(bytes[0x18..0x1c].try_into().ok()?),
     })
 }
-
-pub fn elem_def_gravity_accel_z(view: &FxElemDefView, u01: f32) -> f32 {
-    let authored = view.gravity_base + view.gravity_amplitude * clamp01(u01);
-    crate::gravity::elem_gravity_accel_z(authored)
-}
-
-fn clamp01(x: f32) -> f32 {
-    x.clamp(0.0, 1.0)
-}

@@ -4,7 +4,6 @@ pub mod native_adapter;
 mod resolution;
 pub mod state;
 
-pub use diag::acceptance::update_acceptance;
 pub use extract::RenderProductRuntime;
 pub use native_adapter::{NativeCaptureRequests, RenderTransfer};
 pub use resolution::{ExtractedScaledTarget, ResolutionRuntime};

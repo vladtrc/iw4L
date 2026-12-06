@@ -1,15 +1,10 @@
 use crate::trail::pack_code_mesh_vertex;
 use crate::vec::{perpendicular_vector, vec3_length_sq, vec3_normalize};
 
-pub const FX_POST_LIGHT_DRAW_NAME: &str = "PostLight";
 
 pub const FX_POST_LIGHT_ADD_CAP: usize = 0x60;
 
-pub const FX_POST_LIGHT_STRIDE: usize = 0x24;
 
-pub const FX_POST_LIGHT_VERT_COUNT: u32 = 16;
-pub const FX_POST_LIGHT_INDEX_COUNT: u32 = 0x54;
-pub const FX_POST_LIGHT_ARG_COUNT: u32 = 2;
 
 pub const FX_POST_LIGHT_MIN_DELTA_SQ: f32 = 1.0e-4;
 

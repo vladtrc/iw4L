@@ -289,7 +289,6 @@ pub(crate) fn update(s: &mut EngineState) {
             &mut s.scene,
         );
     }
-    render::update_acceptance(&s.frame, &mut s.scene, &s.frontend, &mut s.render);
     {
         let _s = perf::span!("present_occupy_remote_script", "iw4l.frame");
         let aa = anim_assets!(s);
@@ -437,7 +436,6 @@ pub(crate) fn update(s: &mut EngineState) {
 
     // Ui
     let _ui_span = perf::span!("update_ui", "iw4l.frame");
-    ui::update_gap_hud(&s.frame, &s.session, &mut s.ui);
     {
         let ha = hud_assets!(s);
         hud::update_ui_open(&s.frame, &mut s.hud, ha);

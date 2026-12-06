@@ -4,7 +4,6 @@ mod colour_submit;
 mod draw;
 mod exact_pipeline;
 mod floatz;
-mod geometry_diagnostic;
 mod gpu_prepare;
 mod gpu_resources;
 mod hud_blood;
@@ -52,8 +51,8 @@ pub use gpu_prepare::{
 
 pub use colour_submit::{
     CODE_TEXTURE_FLOATZ, CODE_TEXTURE_RESOLVED_POST_SUN, CODE_TEXTURE_SHADOWMAP_SPOT,
-    CODE_TEXTURE_SHADOWMAP_SUN, ExtractedStaticGeometry, FocusedOwnerSubmitReport,
-    FocusedOwnerSubmitState, InstalledRenderWorld, PublishedRenderFrame, RenderFrameData,
+    CODE_TEXTURE_SHADOWMAP_SUN, ExtractedStaticGeometry, InstalledRenderWorld, PublishedRenderFrame,
+    RenderFrameData,
     RenderWorldData, StaticGeometryIdentity, bind_group_layout_from_entries,
     cached_lighting_port_variant, colour_ports_static, dump_shader_program_names,
     dump_sorted_material_names, surface_bounds, surface_bounds_and_aabbs,
@@ -63,7 +62,6 @@ pub(crate) use draw::{
     initialize_drawsurf, new_drawsurf_passes, prepare_drawsurf_assets, prepare_drawsurf_frame,
     retire_drawsurf_frame,
 };
-pub use geometry_diagnostic::{ExtractedDiagnosticGeometry, geometry_diagnostic_enabled};
 pub use gpu_resources::*;
 pub(crate) use model_lighting_tiles::ModelLightingTileUploads;
 pub use postfx::{ExtractedBlood, ExtractedFilm, ExtractedPostFx};

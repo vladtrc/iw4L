@@ -9,10 +9,6 @@ use render_frame::portal_stencil::{PORTAL_LEVEL_MASK, PortalStencilTransition};
 use std::sync::Arc;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
-mod fallback;
-mod occlusion;
-pub(crate) use fallback::PortalFallbackGpu;
-pub(crate) use occlusion::PortalQueryGpu;
 
 pub fn exit_clip_mode(device: &Device) -> d3d9_sm3::ExitClipMode {
     static FORCE_DISCARD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -280,7 +276,6 @@ fn sealed_depth(v:V) -> f32 {
 "#;
 
 pub(crate) struct PortalMaskPipelines {
-    query: RenderPipeline,
     terminal: RenderPipeline,
     mark: [RenderPipeline; 3],
     fill: RenderPipeline,
@@ -414,14 +409,6 @@ impl PortalMaskPipelines {
                 true,
                 3,
             ),
-            query: make(
-                "portal visibility query",
-                0,
-                StencilOperation::Keep,
-                CompareFunction::GreaterEqual,
-                false,
-                0,
-            ),
             mark: std::array::from_fn(|level| {
                 make(
                     "portal mark",
@@ -483,10 +470,6 @@ struct Aperture {
     rect: [u32; 4],
     fallback: bool,
     occluded: bool,
-    query_index: u32,
-    key: Vec<u32>,
-    plane: [f32; 4],
-    blocked: bool,
 }
 
 struct ApertureFrame {
@@ -497,61 +480,6 @@ struct ApertureFrame {
 }
 
 impl ApertureFrame {
-    fn query(
-        &self,
-        input: &ColourPassInputs<'_>,
-        encoder: &mut CommandEncoder,
-        target: &ColourSurface<'_>,
-        apertures: &[&Aperture],
-        level: u8,
-        queries: &occlusion::QueryBatch,
-    ) {
-        if apertures.is_empty() {
-            return;
-        }
-        let (view, resolve) = target.attachment_views(false);
-        let attachments = [
-            Some(RenderPassColorAttachment {
-                view,
-                resolve_target: resolve,
-                ops: Operations {
-                    load: LoadOp::Load,
-                    store: StoreOp::Store,
-                },
-                depth_slice: None,
-            }),
-            Some(RenderPassColorAttachment {
-                view: input.effect_depth,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Load,
-                    store: StoreOp::Store,
-                },
-                depth_slice: None,
-            }),
-        ];
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("portal visibility probes"),
-            color_attachments: &attachments,
-            depth_stencil_attachment: Some(input.depth.get_attachment(StoreOp::Store)),
-            timestamp_writes: None,
-            occlusion_query_set: Some(&queries.queries),
-            multiview_mask: None,
-        });
-        let [x, y, w, h] = input.viewport;
-        pass.set_viewport(x, y, w, h, 0.0, 1.0);
-        pass.set_pipeline(&self.pipelines.query);
-        pass.set_stencil_reference(u32::from(level) << 6);
-        pass.set_vertex_buffer(0, self.vertices.slice(..));
-        for aperture in apertures {
-            let [x, y, w, h] = aperture.rect;
-            pass.set_scissor_rect(x, y, w, h);
-            pass.begin_occlusion_query(aperture.query_index);
-            pass.draw(aperture.start..aperture.start + aperture.count, 0..1);
-            pass.end_occlusion_query();
-        }
-    }
-
     fn new(
         input: &ColourPassInputs<'_>,
         target: &ColourSurface<'_>,
@@ -645,10 +573,6 @@ impl ApertureFrame {
                 fallback: aperture.fallback.is_some(),
                 occluded: aperture.fallback
                     == Some(render_frame::portal_plan::PortalFallback::Occluded),
-                query_index: apertures.len() as u32,
-                key: view.query_keys[aperture.opening].clone(),
-                plane: aperture.projection.plane,
-                blocked: blocked > 0.,
             });
         }
         let vertices = input.device.create_buffer_init(&BufferInitDescriptor {
@@ -780,36 +704,6 @@ impl PortalScene<'_, '_> {
         let target = self.target;
         let samples = self.samples;
         let masks = ApertureFrame::new(input, target, frame, samples);
-        let mut history = input
-            .registry
-            .portal_fallback
-            .lock()
-            .expect("portal image history");
-        history.begin(frame.portal.as_ref().and_then(|v| {
-            Some(fallback::Camera {
-                generation: v.occlusion.as_ref()?.generation,
-                frame: v.occlusion.as_ref()?.frame,
-                time: frame.float_time,
-                clip: frame.clip_from_world?,
-                eye: frame.view_origin,
-                viewport: input.viewport,
-                tint: v.plan.as_ref()?.settings.tint,
-            })
-        }));
-        let keys = masks
-            .as_ref()
-            .map(|masks| masks.apertures.iter().map(|a| a.key.clone()).collect())
-            .unwrap_or(Vec::new());
-        let queries = input
-            .registry
-            .portal_queries
-            .lock()
-            .expect("portal query ring")
-            .begin(
-                input.device,
-                frame.portal.as_ref().and_then(|v| v.occlusion.as_ref()),
-                keys,
-            );
         let exit_groups: Vec<_> = frame
             .world_cameras
             .iter()
@@ -835,30 +729,16 @@ impl PortalScene<'_, '_> {
             .portal
             .as_ref()
             .map(|p| p.plan.as_ref().map_or(p.camera_world, |plan| plan.root));
-        let result = PortalViewRecorder {
+        PortalViewRecorder {
             scene: &self,
             encoder,
             masks: masks.as_ref(),
-            queries: queries.as_ref(),
-            history: &mut history,
             exit_groups: &exit_groups,
             root,
             camera_overlay: root == frame.portal.as_ref().map(|p| p.camera_world),
             resolve,
         }
-        .render_view(input, root, 0);
-        if let Some(queries) = queries {
-            input
-                .registry
-                .portal_queries
-                .lock()
-                .expect("portal query ring")
-                .finish(encoder, queries);
-        } else {
-            perf::counter!("portal_query_submitted", "iw4l.render", 0.0);
-        }
-        history.finish();
-        result
+        .render_view(input, root, 0)
     }
 }
 
@@ -866,8 +746,6 @@ struct PortalViewRecorder<'r, 'a, 'input, F> {
     scene: &'r PortalScene<'a, 'input>,
     encoder: &'r mut CommandEncoder,
     masks: Option<&'r ApertureFrame>,
-    queries: Option<&'r occlusion::QueryBatch>,
-    history: &'r mut PortalFallbackGpu,
     exit_groups: &'r [Option<BindGroup>],
     root: Option<usize>,
     camera_overlay: bool,
@@ -884,10 +762,8 @@ impl<F: FnMut(&mut CommandEncoder) -> bool> PortalViewRecorder<'_, '_, '_, F> {
         let target = self.scene.target;
         let binds = self.scene.binds;
         let draws = self.scene.draws;
-        let samples = self.scene.samples;
         let diagnostics = self.scene.diagnostics;
         let masks = self.masks;
-        let queries = self.queries;
         let exit_groups = self.exit_groups;
         let root = self.root;
         let camera_overlay = self.camera_overlay;
@@ -924,21 +800,8 @@ impl<F: FnMut(&mut CommandEncoder) -> bool> PortalViewRecorder<'_, '_, '_, F> {
                 .iter()
                 .filter(|a| a.parent == view)
                 .collect();
-            if let Some(queries) = queries {
-                masks.query(&input, self.encoder, target, &children, level, queries);
-            }
             for aperture in children {
                 if aperture.occluded {
-                    continue;
-                }
-                if aperture.fallback && !aperture.blocked {
-                    let span = diagnostics.time_span(
-                        self.encoder,
-                        format!("portal_v{}_cached_fallback", aperture.child),
-                    );
-                    self.history
-                        .fallback(&input, self.encoder, self.scene, masks, aperture, level);
-                    span.end(self.encoder);
                     continue;
                 }
                 if level == 3 {
@@ -958,13 +821,6 @@ impl<F: FnMut(&mut CommandEncoder) -> bool> PortalViewRecorder<'_, '_, '_, F> {
                     let mut child_input = input;
                     child_input.scissor = Some(aperture.rect);
                     result.add(self.render_view(&child_input, Some(aperture.child), level + 1));
-                    let span = diagnostics.time_span(
-                        self.encoder,
-                        format!("portal_v{}_cache_capture", aperture.child),
-                    );
-                    self.history
-                        .capture(&input, self.encoder, target, aperture, samples);
-                    span.end(self.encoder);
                 }
                 let restore_span = diagnostics
                     .time_span(self.encoder, format!("portal_v{}_restore", aperture.child));

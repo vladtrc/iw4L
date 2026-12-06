@@ -165,10 +165,6 @@ pub trait ContentSlot: Copy {
     fn content_offset(self, delta: usize) -> Self;
 }
 
-pub fn open_asset_table(s: &mut ZoneStream<'_>) -> Result<AssetTable> {
-    open_shared_asset_table(s)
-}
-
 pub fn open_shared_asset_table<S: ContentStream>(
     s: &mut S,
 ) -> core::result::Result<SharedAssetTable<S::Pointer>, S::Error> {

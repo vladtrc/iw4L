@@ -79,7 +79,6 @@ pub const WEAPON_COMPLETE: usize = 184;
 pub const WEAPON_DEF: usize = 1956;
 
 pub const WEAPON_ANIM_COUNT: usize = 42;
-pub const WEAPON_ANIM_BLAST_FRONT: usize = 0x23;
 pub const WEAPON_ANIM_ADS_UP: usize = 0x27;
 pub const WEAPON_ANIM_ADS_DOWN: usize = 0x28;
 pub const WEAPON_HIDE_TAG_COUNT: usize = 32;
@@ -107,7 +106,6 @@ pub const ATTACH_FLAGS_OFF: usize = 160;
 pub const ATTACH_MODEL_COUNT: usize = 16;
 pub const ATTACH_RETICLE_COUNT: usize = 8;
 
-pub const WEAPON_COMPLETE_SCOPES_OFF: usize = 16;
 
 pub const WEAPON_COMPLETE_HIDE_TAGS_OFF: usize = 0x0c;
 
@@ -334,10 +332,8 @@ pub const WEAPON_DEF_SND_PUTAWAY_PLAYER_OFF: usize = 260;
 pub const SURF_TYPE_COUNT: usize = 31;
 pub const HITLOC_COUNT: usize = 20;
 pub const VEHICLE_DEF: usize = 1020;
-pub const VEHICLE_PHYS_DEF: usize = 180;
 pub const VEHICLE_SURFACE_SND_COUNT: usize = 31;
 pub const TRACER_DEF: usize = 112;
-pub const ADS_OVERLAY: usize = 36;
 
 pub const ADS_OVERLAY_SHADER_OFF: usize = 0;
 
@@ -362,9 +358,6 @@ pub const ATT_LOCATION_DAMAGE: usize = 76;
 pub const ATT_IDLE_SETTINGS: usize = 24;
 pub const ATT_ADS_SETTINGS: usize = 56;
 
-pub const ATT_ADS_ZOOM_FOV_OFF: usize = 28;
-pub const ATT_ADS_ZOOM_IN_FRAC_OFF: usize = 32;
-pub const ATT_ADS_ZOOM_OUT_FRAC_OFF: usize = 36;
 pub const ATT_HIP_SPREAD: usize = 48;
 pub const ATT_GUN_KICK: usize = 80;
 pub const ATT_VIEW_KICK: usize = 40;
@@ -397,28 +390,18 @@ pub const RELOAD_STATE_TIMER_ENTRY: usize = 12;
 pub const WEAPON_COMPLETE_RELOAD_OVERRIDE_COUNT_OFF: usize = 56;
 pub const WEAPON_COMPLETE_RELOAD_OVERRIDES_OFF: usize = 60;
 
-pub const RELOAD_STATE_TIMER_ADD_TIME_OFF: usize = 4;
 
 pub const MENU_LIST: usize = 12;
 pub const MENU_DEF: usize = 176;
 pub const MENU_DATA: usize = 212;
 pub const WINDOW_DEF: usize = 164;
 pub const ITEM_DEF: usize = 384;
-pub const ITEM_DEF_DATA: usize = 4;
 pub const EXPRESSION_SUPPORTING_DATA: usize = 24;
-pub const UI_FUNCTION_LIST: usize = 8;
 pub const STATEMENT: usize = 80;
 pub const EXPRESSION_ENTRY: usize = 12;
-pub const ENTRY_INTERNAL_DATA: usize = 8;
-pub const OPERAND: usize = 8;
-pub const OPERAND_INTERNAL: usize = 4;
-pub const EXPRESSION_STRING: usize = 4;
-pub const STATIC_DVAR_LIST: usize = 8;
 pub const STATIC_DVAR: usize = 8;
-pub const STRING_LIST: usize = 8;
 pub const MENU_EVENT_HANDLER_SET: usize = 8;
 pub const MENU_EVENT_HANDLER: usize = 8;
-pub const EVENT_DATA: usize = 4;
 pub const CONDITIONAL_SCRIPT: usize = 8;
 pub const SET_LOCAL_VAR_DATA: usize = 8;
 pub const ITEM_KEY_HANDLER: usize = 12;
@@ -448,12 +431,8 @@ pub const SND_ALIAS_PITCH_MIN_OFF: usize = 40;
 pub const SND_ALIAS_PITCH_MAX_OFF: usize = 44;
 pub const SND_ALIAS_DIST_MIN_OFF: usize = 48;
 pub const SND_ALIAS_DIST_MAX_OFF: usize = 52;
-pub const SND_ALIAS_VELOCITY_MIN_OFF: usize = 56;
 pub const SND_ALIAS_FLAGS_OFF: usize = 60;
-pub const SND_ALIAS_SLAVE_PERCENTAGE_OFF: usize = 72;
 pub const SND_ALIAS_PROBABILITY_OFF: usize = 76;
-pub const SND_ALIAS_LFE_PERCENTAGE_OFF: usize = 80;
-pub const SND_ALIAS_CENTER_PERCENTAGE_OFF: usize = 84;
 pub const SND_ALIAS_START_DELAY_OFF: usize = 88;
 pub const SND_ALIAS_VOLUME_FALLOFF_CURVE_OFF: usize = 92;
 pub const SND_ALIAS_ENVELOP_MIN_OFF: usize = 96;
@@ -522,11 +501,6 @@ pub mod mtl_arg {
 }
 
 pub const WATER: usize = 68;
-pub const WATER_H0_OFF: usize = 4;
-pub const WATER_WTERM_OFF: usize = 8;
-pub const WATER_M_OFF: usize = 12;
-pub const WATER_N_OFF: usize = 16;
-pub const WATER_IMAGE_OFF: usize = 64;
 
 pub const FX_EFFECT_DEF: usize = 0x34;
 pub const FX_EFFECT_LOOPING_OFF: usize = 0x10;
@@ -596,7 +570,6 @@ pub const MAP_TRIGGERS: usize = 0x18;
 pub const TRIGGER_MODEL: usize = 8;
 pub const TRIGGER_HULL: usize = 0x20;
 pub const TRIGGER_SLAB: usize = 0x14;
-pub const CLIENT_TRIGGERS: usize = 0x3c;
 pub const CLIENT_TRIGGER_AABB_NODE: usize = 0x1c;
 pub const DYN_ENTITY_DEF: usize = 0x60;
 pub const DYN_ENTITY_POSE: usize = 0x20;
@@ -633,12 +606,9 @@ pub const GFX_LIGHT_REGION: usize = 8;
 pub const GFX_LIGHT_REGION_HULL: usize = 0x50;
 pub const GFX_HERO_ONLY_LIGHT: usize = 0x44;
 
-pub const GFX_DPVS_STATIC: usize = 0x6c;
-pub const GFX_DPVS_DYNAMIC: usize = 0x30;
 pub const MATERIAL_MEMORY: usize = 8;
 
 pub const FX_WORLD: usize = 0x74;
-pub const FX_GLASS_SYSTEM: usize = 0x70;
 pub const FX_GLASS_DEF: usize = 0x24;
 pub const FX_GLASS_DEF_MATERIAL_OFF: usize = 0x18;
 pub const FX_GLASS_DEF_MATERIAL_SHATTERED_OFF: usize = 0x1c;

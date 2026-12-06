@@ -175,19 +175,6 @@ pub fn finish_mesh_forest_fallback(
     }
 }
 
-pub fn combine_brush_mesh(mut brush: Trace, mesh: Option<Trace>) -> (Trace, ClipWorldWinner) {
-    let mut winner = if brush.fraction < 1.0 {
-        ClipWorldWinner::Brush
-    } else {
-        ClipWorldWinner::Open
-    };
-    if let Some(mesh_hit) = mesh {
-        absorb_hit(&mut brush, &mesh_hit, ClipWorldWinner::Mesh, &mut winner);
-    }
-    finalize_winner(&brush, &mut winner);
-    (brush, winner)
-}
-
 fn absorb_hit(best: &mut Trace, other: &Trace, src: ClipWorldWinner, winner: &mut ClipWorldWinner) {
     let startsolid = best.startsolid | other.startsolid;
     let allsolid = best.allsolid | other.allsolid;

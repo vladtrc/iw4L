@@ -9,9 +9,8 @@ mod native_window;
 pub mod run_manifest;
 mod showcase;
 
-pub use args::{AcceptanceLaunch, LaunchMode, parse_cli};
+pub use args::{LaunchMode, parse_cli};
 pub use engine_state::EngineState;
-pub use engine_state::assemble_listen_engine;
 pub use launch::launch;
 
 /// Assemble the selected families and platform services once per process.
@@ -35,6 +34,3 @@ pub fn initialize_runtime() {
 }
 
 pub const FONT_LICENSE: (&str, &str) = ("OFL-OpenMono.txt", ui::FONT_LICENSE);
-
-#[doc(hidden)]
-pub use native_window::smoke_native_window;
