@@ -4025,9 +4025,11 @@ dependencies = [
  "net",
  "perf",
  "playerstate_iw4",
+ "rayon",
  "render_frame",
  "render_material",
  "render_scene",
+ "runtime_contracts",
  "serde_json",
  "sim",
  "weapon_iw4",
@@ -4162,6 +4164,7 @@ dependencies = [
  "asset_core",
  "asset_iw4",
  "asset_material",
+ "asset_transport",
  "asset_world",
  "async-task",
  "bytemuck",
@@ -4195,6 +4198,7 @@ dependencies = [
  "d3d9_state",
  "dpvs_iw4",
  "lighting_iw4",
+ "rayon",
 ]
 
 [[package]]

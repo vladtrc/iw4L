@@ -331,9 +331,10 @@ impl MarkLightingSource<'_> {
     }
 }
 
-pub fn rebuild_fx_draw_lane(
+pub(crate) fn rebuild_fx_draw_lane_into(
     fx_state: &render_fx::RenderFxState,
-    frontend: &mut crate::RenderFrontendState,
+    frontend: &crate::RenderFrontendState,
+    lane: &mut FxDrawLane,
     scene_state: &render_scene::RenderSceneState,
 ) {
     let fx = Some(&fx_state.code_mesh_plan);
@@ -353,7 +354,6 @@ pub fn rebuild_fx_draw_lane(
         .as_ref()
         .and_then(|scene| scene.cull.as_ref())
         .and_then(|cull| cull.sort_key_distortion);
-    let lane = &mut frontend.fx_draw_lane;
     let layout = lane_layout_hash(fx, particle_cloud, mark_mesh, glass_mesh);
     let payload = mix_fx_payload_revision(fx, particle_cloud, mark_mesh, glass_mesh);
     let context = FxMembershipContext {

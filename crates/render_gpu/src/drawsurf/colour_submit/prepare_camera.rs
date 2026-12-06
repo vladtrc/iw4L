@@ -22,7 +22,7 @@ use super::{
     ShadowmapSunArena, ShadowmapSunGpu, SmodelCacheGpu, UnsupportedStateCensus, Vec3, Vec4,
     ViewTarget, WorldPretessLayout, as_u32, bind_world_packed_rows, bsp_draw_source,
     bsp_kind_index, build_colour_row_plan, colour_census_clock, colour_census_ms, colour_draw_at,
-    colour_pack_key, colour_tech_at, draw_surf_list_work_colour, empty_world_run_gather,
+    colour_pack_key, colour_tech_at, draw_surf_list_work_colour,
     exec_tables, floatz, gather_world_run_indices, is_viewmodel_colour_draw,
     material_refusal_class, pack_sun_shadow_frontend, prepare_constant_bases,
     publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view, smodel_skinned,
@@ -246,16 +246,17 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let world_ib_skip = pretess.layout.as_ref().is_some_and(|layout| {
         layout.key == pretess_key && (layout.index.is_some() || layout.logical_index_count == 0)
     });
-    let gathered = if world_ib_skip {
-        empty_world_run_gather(Vec::new(), {
-            pretess
-                .layout
-                .as_ref()
-                .map(|layout| layout.index_gaps)
-                .unwrap_or(0)
-        })
+    let gathered_index_gaps = if world_ib_skip {
+        pretess
+            .layout
+            .as_ref()
+            .map(|layout| layout.index_gaps)
+            .unwrap_or(0)
     } else {
-        let gathered = gather_world_run_indices(
+        let prev_layout = pretess.layout.take();
+        let reuse = prev_layout.as_ref().and_then(|layout| layout.index.clone());
+        let mut ranges = prev_layout.map(|layout| layout.ranges).unwrap_or_default();
+        let index_gaps = gather_world_run_indices(
             bind_world_packed_rows(colour, light, emissive, &pack_plan.world_rows).filter_map(
                 |row| {
                     let row = row?;
@@ -265,19 +266,25 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             ),
             &geometry.world_cpu_indices,
             &geometry.world_surface_ranges,
+            &mut pretess.scratch_indices,
+            &mut ranges,
         );
-        let reuse = pretess.layout.take().and_then(|layout| layout.index);
-        let index = world_pretess_dest_ib(device, queue, reuse, gathered.indices.as_slice());
+        let index = world_pretess_dest_ib(
+            device,
+            queue,
+            reuse,
+            pretess.scratch_indices.as_slice(),
+        );
         pretess.epoch = pretess.epoch.wrapping_add(1);
         pretess.layout = Some(WorldPretessLayout {
             key: pretess_key,
             index,
-            ranges: gathered.ranges.clone(),
-            index_gaps: gathered.index_gaps,
-            logical_index_count: as_u32(gathered.indices.len()),
+            ranges,
+            index_gaps,
+            logical_index_count: as_u32(pretess.scratch_indices.len()),
             epoch: pretess.epoch,
         });
-        gathered
+        index_gaps
     };
 
     if pack_plan_rebuilt || !world_ib_skip {
@@ -292,7 +299,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         );
     }
     if census_on {
-        census.frame.world_index_gaps = Some(gathered.index_gaps);
+        census.frame.world_index_gaps = Some(gathered_index_gaps);
         census.frame.world_run_indices_n = Some(pretess.logical_index_count());
         census.frame.world_ib_skip = Some(u32::from(world_ib_skip));
     }
@@ -322,7 +329,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         forward_z: false,
         use_world_pretess: true,
     };
-    let textures = std::sync::Mutex::new(SceneTextureState {
+    let textures = std::sync::RwLock::new(SceneTextureState {
         slots: std::mem::take(&mut binding_cache.textures),
         tables: std::mem::take(&mut texture_table.0),
     });
@@ -833,7 +840,7 @@ struct CameraRowsInput<'a> {
     queue: &'a NativeQueue,
     uploaded: &'a RuntimeUploadedImageRegistry,
     sampler_table: &'a SamplerTable,
-    textures: &'a std::sync::Mutex<SceneTextureState>,
+    textures: &'a std::sync::RwLock<SceneTextureState>,
     skinned: &'a std::sync::Mutex<smodel_skinned::SmodelSkinnedTess>,
     exec_view: Option<MaterialExecView<'a>>,
     prepare_target: ExactPrepareTarget,

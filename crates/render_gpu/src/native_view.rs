@@ -10,7 +10,7 @@ use render_contracts::native_camera::NativeViewId;
 use render_contracts::native_camera::order_frame_cameras;
 use render_contracts::native_outputs::prepare_native_outputs;
 use render_contracts::native_view_alloc::prepare_native_view_targets;
-use render_contracts::presentation::{clear_native_view, present_native_view};
+use render_contracts::presentation::{clear_native_view_into, present_native_view_into};
 use render_contracts::surface::prepare_native_surface;
 use render_contracts::{NativeCommands, NativeTimingRecorder, NativeTimingResults};
 use render_contracts::{NativeDevice, NativeQueue};
@@ -248,13 +248,14 @@ pub(crate) fn render_native_graph(
         .0
         .begin_frame(state.frame_number);
     let started = std::time::Instant::now();
-    drive_native_views(shared, gpu, state, passes, layers);
+    let shared_encoder = drive_native_views(shared, gpu, state, passes, layers);
     crate::native_capture::record(&gpu.device, state);
     let render_ms = started.elapsed().as_secs_f32() * 1000.0;
-    let pending = state.commands.0.len() as u32;
+    let pending = state.commands.0.len() as u32 + u32::from(shared_encoder.is_some());
     let submit = std::time::Instant::now();
     submit_native_views(
         &mut state.commands,
+        shared_encoder,
         state.timing.as_ref().expect("timing recorder"),
         &state.timing_results,
         &gpu.device,
@@ -275,8 +276,9 @@ fn drive_native_views(
     state: &mut NativeFrameState,
     passes: &mut NativeScenePasses,
     layers: &mut NativeFrameLayers,
-) {
+) -> Option<wgpu::CommandEncoder> {
     let mut covered = std::collections::HashSet::new();
+    let mut shared_encoder: Option<wgpu::CommandEncoder> = None;
     for entry in &state.camera_order {
         let entity = entry.id;
         let Some(frame_view) = state.views.get(&entity) else {
@@ -291,12 +293,18 @@ fn drive_native_views(
             Some(NormalizedRenderTarget::Window(window)) => Some(window),
             _ => None,
         };
-        let encoder = clear_native_view(
+        let enc = shared_encoder.get_or_insert_with(|| {
+            gpu.device
+                .wgpu_device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("native frame"),
+                })
+        });
+        clear_native_view_into(
             target,
-            gpu.device.wgpu_device(),
+            enc,
             state.timing.as_ref().expect("timing recorder").0.as_ref(),
         );
-        state.commands.0.push_encoder(encoder);
         match kind {
             ViewKind::Scene => {
                 for (label, draw) in [
@@ -310,15 +318,14 @@ fn drive_native_views(
                     ("native hud", passes.hud.as_mut()),
                 ] {
                     if let Some(draw) = draw {
-                        let mut context = render_contracts::NativeRenderContext::new(
+                        let mut context = render_contracts::NativeRenderContext::with_encoder(
                             gpu.device.clone(),
                             state.timing.clone(),
                             label,
+                            shared_encoder.take(),
                         );
                         draw.record(shared, entity, frame_view, &mut context, gpu);
-                        if let Some(encoder) = context.into_encoder() {
-                            state.commands.0.push_encoder(encoder);
-                        }
+                        shared_encoder = context.into_encoder();
                     }
                 }
             }
@@ -330,6 +337,9 @@ fn drive_native_views(
                         device: &gpu.device,
                         queue: &gpu.queue,
                     }) {
+                        if let Some(prev) = shared_encoder.take() {
+                            state.commands.0.push_encoder(prev);
+                        }
                         state.commands.0.push_encoder(encoder);
                     }
                 }
@@ -342,11 +352,21 @@ fn drive_native_views(
                 device: &gpu.device,
                 queue: &gpu.queue,
             }) {
+                if let Some(prev) = shared_encoder.take() {
+                    state.commands.0.push_encoder(prev);
+                }
                 state.commands.0.push_encoder(encoder);
             }
         }
         {
-            if let Some(encoder) = present_native_view(
+            let enc = shared_encoder.get_or_insert_with(|| {
+                gpu.device
+                    .wgpu_device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("native frame"),
+                    })
+            });
+            present_native_view_into(
                 target,
                 camera,
                 &frame_view.view,
@@ -355,9 +375,8 @@ fn drive_native_views(
                 &state.outputs,
                 state.timing.as_ref().expect("timing recorder").0.as_ref(),
                 &mut state.presenter,
-            ) {
-                state.commands.0.push_encoder(encoder);
-            }
+                enc,
+            );
         }
         if let Some(window) = window
             && camera
@@ -375,11 +394,11 @@ fn drive_native_views(
         .as_ref()
         .map(|(entity, frame)| (*entity, frame.view.clone()))
     else {
-        return;
+        return shared_encoder;
     };
     if covered.contains(&entity) {
         state.surface.ready_to_present = true;
-        return;
+        return shared_encoder;
     }
     let initial = state
         .window
@@ -387,14 +406,16 @@ fn drive_native_views(
         .as_ref()
         .is_some_and(|window| window.id == entity && window.initial_present);
     if !initial {
-        return;
+        return shared_encoder;
     }
     let clear = gpu_clear_color(state.clear.0, gpu_core::present::SourceColour::Linear);
     let device = gpu.device.wgpu_device();
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("native uncovered output"),
+    let enc = shared_encoder.get_or_insert_with(|| {
+        device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("native uncovered output"),
+        })
     });
-    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+    drop(enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("native uncovered clear"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: &view,
@@ -407,23 +428,25 @@ fn drive_native_views(
         })],
         ..Default::default()
     }));
-    state.commands.0.push_encoder(encoder);
     state.surface.ready_to_present = true;
+    shared_encoder
 }
 
 fn submit_native_views(
     native: &mut NativeCommands,
+    shared_encoder: Option<wgpu::CommandEncoder>,
     recorder: &NativeTimingRecorder,
     completed: &NativeTimingResults,
     device: &NativeDevice,
     queue: &NativeQueue,
 ) {
-    let mut encoder =
+    let mut encoder = shared_encoder.unwrap_or_else(|| {
         device
             .wgpu_device()
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("native timing resolve"),
-            });
+            })
+    });
     let readback = recorder.0.finish(&mut encoder);
     native.0.push_encoder(encoder);
     native.0.submit(queue);

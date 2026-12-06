@@ -1233,6 +1233,21 @@ pub(crate) struct StaticSunCasters {
 }
 
 pub fn bake_static_sun_shadow_casters(frontend: &mut crate::RenderFrontendState) {
+    let mut casters = std::mem::take(&mut frontend.sun_shadow_caster_plan);
+    let mut staged = std::mem::take(&mut frontend.static_sun_casters);
+    let mut sun_staging = std::mem::take(&mut frontend.sun_shadow_staging);
+    bake_static_sun_shadow_casters_into(frontend, &mut casters, &mut staged, &mut sun_staging);
+    frontend.sun_shadow_caster_plan = casters;
+    frontend.static_sun_casters = staged;
+    frontend.sun_shadow_staging = sun_staging;
+}
+
+pub(crate) fn bake_static_sun_shadow_casters_into(
+    frontend: &crate::RenderFrontendState,
+    casters: &mut super::SunShadowCasterPlan,
+    staged: &mut StaticSunCasters,
+    sun_staging: &mut super::SunShadowStaging,
+) {
     let _static = perf::span!("static_sun", "iw4l.render");
     let generation = &frontend.material_generation;
     let frame = &frontend.material_frame_inputs;
@@ -1243,9 +1258,6 @@ pub fn bake_static_sun_shadow_casters(frontend: &mut crate::RenderFrontendState)
     let smc_cache = frontend.world_static_model_cache.as_ref();
     let pretess = &frontend.pretess_dvar;
     let smodel_lighting = frontend.world_smodel_lighting.as_ref();
-    let casters = &mut frontend.sun_shadow_caster_plan;
-    let staged = &mut frontend.static_sun_casters;
-    let sun_staging = &mut frontend.sun_shadow_staging;
     let camera_view = frame.view_from_world;
     staged.partitions = None;
     let super::SunShadowStaging {

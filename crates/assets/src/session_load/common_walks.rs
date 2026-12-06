@@ -656,91 +656,109 @@ pub(super) fn walk_supplemental_common(
             return products;
         }
     };
-    for (family, policy) in crate::common_source_families() {
-        if !enabled.enabled(family.as_str()) || policy.material_seed.is_some() {
-            continue;
-        }
-        let Some(planner) = policy.supplemental else {
-            continue;
-        };
-        let plan = match planner(&root, runtime) {
-            Ok(plan) => plan,
-            Err(error) => {
-                products
-                    .report
-                    .push(format!("{} common sources: {error}", family.as_str()));
-                continue;
-            }
-        };
-        products.report.extend(plan.report);
-        let mut startup = MaterialCatalog::default();
-        let mut startup_light_defs = Vec::new();
-        let mut tables = Vec::new();
-        for source in plan.startup {
-            let (owner, population) = walk_population_file(&source.path, progress, startup);
-            products.report.extend(population.report);
-            startup = population.materials;
-            startup_light_defs.extend(population.light_defs);
-            if source.collect_tables {
-                tables.push(CommonTables::capture(owner, population.cac_tables));
-            }
-        }
-        let path = plan.common;
-        let captured = path.as_deref().and_then(|path| {
-            capture_common_zone(
-                path,
-                Some(family),
-                "supplemental common",
-                "supplemental common",
-                progress,
-                &mut products.report,
-            )
-        });
-        let mut captured_census = None;
-        if let Some((owner, mut census)) = captured {
-            if owner != family {
-                products.report.push(format!(
-                    "common source owner mismatch: planned {}, captured {}",
-                    family.as_str(),
-                    owner.as_str()
-                ));
-            } else {
-                for source in &tables {
-                    if source.owner() == Some(owner) {
-                        census.weapons.apply_stats_tables(&source.tables);
+    let entries: Vec<_> = crate::common_source_families()
+        .filter(|(family, policy)| {
+            enabled.enabled(family.as_str())
+                && policy.material_seed.is_none()
+                && policy.supplemental.is_some()
+        })
+        .collect();
+    use rayon::prelude::*;
+    let per_family: Vec<_> = load_pool().install(|| {
+        entries
+            .into_par_iter()
+            .map(|(family, policy)| {
+                let mut report = Vec::new();
+                let planner = policy.supplemental.expect("filtered supplemental planner");
+                let plan = match planner(&root, runtime) {
+                    Ok(plan) => plan,
+                    Err(error) => {
+                        report.push(format!("{} common sources: {error}", family.as_str()));
+                        return (None, None, report);
+                    }
+                };
+                report.extend(plan.report);
+                let mut startup = MaterialCatalog::default();
+                let mut startup_light_defs = Vec::new();
+                let mut tables = Vec::new();
+                for source in plan.startup {
+                    let (owner, population) = walk_population_file(&source.path, progress, startup);
+                    report.extend(population.report);
+                    startup = population.materials;
+                    startup_light_defs.extend(population.light_defs);
+                    if source.collect_tables {
+                        tables.push(CommonTables::capture(owner, population.cac_tables));
                     }
                 }
-                tables.push(CommonTables::capture(
-                    Some(owner),
-                    std::mem::take(&mut census.cac_tables),
-                ));
-                match asset_game::supplemental_weapon_tables(owner, &root) {
-                    Ok(extra) => {
-                        products.report.extend(extra.report);
-                        census.weapons.apply_stats_tables(&extra.tables);
-                        tables.push(CommonTables::capture(Some(owner), extra.tables));
+                let path = plan.common;
+                let captured = path.as_deref().and_then(|path| {
+                    capture_common_zone(
+                        path,
+                        Some(family),
+                        "supplemental common",
+                        "supplemental common",
+                        progress,
+                        &mut report,
+                    )
+                });
+                let mut captured_census = None;
+                let mut held_image = None;
+                if let Some((owner, mut census)) = captured {
+                    if owner != family {
+                        report.push(format!(
+                            "common source owner mismatch: planned {}, captured {}",
+                            family.as_str(),
+                            owner.as_str()
+                        ));
+                    } else {
+                        for source in &tables {
+                            if source.owner() == Some(owner) {
+                                census.weapons.apply_stats_tables(&source.tables);
+                            }
+                        }
+                        tables.push(CommonTables::capture(
+                            Some(owner),
+                            std::mem::take(&mut census.cac_tables),
+                        ));
+                        match asset_game::supplemental_weapon_tables(owner, &root) {
+                            Ok(extra) => {
+                                report.extend(extra.report);
+                                census.weapons.apply_stats_tables(&extra.tables);
+                                tables.push(CommonTables::capture(Some(owner), extra.tables));
+                            }
+                            Err(error) => report.push(error.into()),
+                        }
+                        report.append(&mut census.report);
+                        if let Some(plan) = hold_image_plan(
+                            "supplemental common",
+                            census.pending_images.take(),
+                            load_jobs::open(JobKind::ImageDecode).namespace(owner.as_str()),
+                        ) {
+                            held_image = Some((owner.as_str(), plan));
+                        }
+                        captured_census = Some(census);
                     }
-                    Err(error) => products.report.push(error.into()),
                 }
-                products.report.append(&mut census.report);
-                if let Some(plan) = hold_image_plan(
-                    "supplemental common",
-                    census.pending_images.take(),
-                    load_jobs::open(JobKind::ImageDecode).namespace(owner.as_str()),
-                ) {
-                    products.images.push((owner.as_str(), plan));
-                }
-                captured_census = Some(census);
-            }
+                let source = SupplementalCommonSource {
+                    family,
+                    path,
+                    census: captured_census,
+                    startup,
+                    startup_light_defs,
+                    tables,
+                };
+                (Some(source), held_image, report)
+            })
+            .collect()
+    });
+    for (source, image, report) in per_family {
+        products.report.extend(report);
+        if let Some(image) = image {
+            products.images.push(image);
         }
-        products.sources.push(SupplementalCommonSource {
-            family,
-            path,
-            census: captured_census,
-            startup,
-            startup_light_defs,
-            tables,
-        });
+        if let Some(source) = source {
+            products.sources.push(source);
+        }
     }
     products
 }

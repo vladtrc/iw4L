@@ -120,6 +120,7 @@ pub(crate) fn update(s: &mut EngineState) {
 
     // Present: wake, admission, physics, camera, HUD, FPV
     {
+        let _s = perf::span!("present_dyn_ent_phys", "iw4l.frame");
         let fa = render_frontend::RenderFrontendAssets {
             weapons: s.session.prepared_weapons.as_ref(),
             models: s.session.prepared_model_content.as_ref(),
@@ -134,15 +135,13 @@ pub(crate) fn update(s: &mut EngineState) {
             &mut s.frontend,
             fa,
         );
-    }
-    session::plugin::update_admission(
-        &mut s.frame,
-        &mut s.net,
-        &s.audio,
-        &s.frontend,
-        &mut s.session,
-    );
-    {
+        session::plugin::update_admission(
+            &mut s.frame,
+            &mut s.net,
+            &s.audio,
+            &s.frontend,
+            &mut s.session,
+        );
         let aa = render_anim::RenderAnimAssets {
             weapons: s.session.prepared_weapons.as_ref(),
             models: s.session.prepared_model_content.as_ref(),
@@ -176,6 +175,7 @@ pub(crate) fn update(s: &mut EngineState) {
         );
     }
     {
+        let _s = perf::span!("present_hud_primary", "iw4l.frame");
         let ha = hud::HudAssets {
             frontend: s.session.frontend_content.as_ref(),
             session: s.session.session_presentation.as_ref(),
@@ -228,6 +228,7 @@ pub(crate) fn update(s: &mut EngineState) {
     }
     render_frontend::schedule::update_size_scene_ent_cell_bits(&s.frame, &mut s.frontend);
     {
+        let _s = perf::span!("present_fpv_early", "iw4l.frame");
         let aa = render_anim::RenderAnimAssets {
             weapons: s.session.prepared_weapons.as_ref(),
             models: s.session.prepared_model_content.as_ref(),
@@ -243,6 +244,7 @@ pub(crate) fn update(s: &mut EngineState) {
         );
     }
     {
+        let _s = perf::span!("present_hud_secondary", "iw4l.frame");
         let ha = hud::HudAssets {
             frontend: s.session.frontend_content.as_ref(),
             session: s.session.session_presentation.as_ref(),
@@ -334,6 +336,7 @@ pub(crate) fn update(s: &mut EngineState) {
     }
     render::update_acceptance(&s.frame, &mut s.scene, &s.frontend, &mut s.render);
     {
+        let _s = perf::span!("present_occupy_remote_script", "iw4l.frame");
         let aa = render_anim::RenderAnimAssets {
             weapons: s.session.prepared_weapons.as_ref(),
             models: s.session.prepared_model_content.as_ref(),
@@ -381,15 +384,22 @@ pub(crate) fn update(s: &mut EngineState) {
         };
         render_anim::update_occupy_fpv_and_remote(&s.frame, &s.scene, &s.net, &mut s.anim, aa);
     }
-    render_frontend::schedule::update_gfx_scene_and_brushes(
-        &s.frame,
-        &s.net,
-        &s.anim,
-        &mut s.frontend,
-        &mut s.scene,
-    );
-    render_anim::update_begin_remote_body_tess(&s.frame);
-    render_frontend::schedule::update_scene_ent_visibility(&s.frame, &mut s.scene, &mut s.frontend);
+    {
+        let _s = perf::span!("present_gfx_and_vis", "iw4l.frame");
+        render_frontend::schedule::update_gfx_scene_and_brushes(
+            &s.frame,
+            &s.net,
+            &s.anim,
+            &mut s.frontend,
+            &mut s.scene,
+        );
+        render_anim::update_begin_remote_body_tess(&s.frame);
+        render_frontend::schedule::update_scene_ent_visibility(
+            &s.frame,
+            &mut s.scene,
+            &mut s.frontend,
+        );
+    }
     {
         let aa = render_anim::RenderAnimAssets {
             weapons: s.session.prepared_weapons.as_ref(),
@@ -417,6 +427,7 @@ pub(crate) fn update(s: &mut EngineState) {
     }
     render::update_overhead_posed_players(&s.frame, &s.anim, &s.net, &mut s.hud);
     {
+        let _s = perf::span!("present_fx_and_glass", "iw4l.frame");
         let fa = render_frontend::RenderFrontendAssets {
             weapons: s.session.prepared_weapons.as_ref(),
             models: s.session.prepared_model_content.as_ref(),
@@ -440,23 +451,27 @@ pub(crate) fn update(s: &mut EngineState) {
             &mut s.scene.spot_shadow_origin_track,
         );
     }
-    render_frontend::schedule::update_smodel_lighting_and_cache(
-        &s.frame,
-        &mut s.frontend,
-        &mut s.scene,
-    );
+    {
+        let _s = perf::span!("present_smodel_lighting", "iw4l.frame");
+        render_frontend::schedule::update_smodel_lighting_and_cache(
+            &s.frame,
+            &mut s.frontend,
+            &mut s.scene,
+        );
+    }
     render::update_overhead_posed_models(&s.frame, &s.anim, &mut s.hud);
     render_anim::update_publish_missile_poses(&s.frame, &mut s.anim);
-    render_frontend::schedule::update_fx_remaining(
-        &s.frame,
-        &s.net,
-        &s.anim,
-        &mut s.fx,
-        &s.frontend,
-    );
-    render_anim::update_enqueue_remote_body_lighting(&s.frame, &mut s.scene, &mut s.anim);
-    render_frontend::schedule::update_drain_cell_dyn_model_cmds(&s.frame, &mut s.frontend);
     {
+        let _s = perf::span!("present_fx_rem_and_dyn_draw", "iw4l.frame");
+        render_frontend::schedule::update_fx_remaining(
+            &s.frame,
+            &s.net,
+            &s.anim,
+            &mut s.fx,
+            &s.frontend,
+        );
+        render_anim::update_enqueue_remote_body_lighting(&s.frame, &mut s.scene, &mut s.anim);
+        render_frontend::schedule::update_drain_cell_dyn_model_cmds(&s.frame, &mut s.frontend);
         let aa = render_anim::RenderAnimAssets {
             weapons: s.session.prepared_weapons.as_ref(),
             models: s.session.prepared_model_content.as_ref(),
@@ -465,12 +480,18 @@ pub(crate) fn update(s: &mut EngineState) {
         };
         render_anim::update_dyn_ent_draw(&s.frame, &mut s.scene, &mut s.anim, aa);
     }
-    render_frontend::schedule::update_ingest_and_model_lighting(
-        &s.frame,
-        &mut s.frontend,
-        &mut s.scene,
-    );
-    render_anim::update_submit_remote_bodies(&s.frame, &s.scene, &mut s.anim);
+    {
+        let _s = perf::span!("present_ingest_lighting", "iw4l.frame");
+        render_frontend::schedule::update_ingest_and_model_lighting(
+            &s.frame,
+            &mut s.frontend,
+            &mut s.scene,
+        );
+    }
+    {
+        let _s = perf::span!("present_submit_remote_bodies", "iw4l.frame");
+        render_anim::update_submit_remote_bodies(&s.frame, &s.scene, &mut s.anim);
+    }
     {
         let fa = render_frontend::RenderFrontendAssets {
             weapons: s.session.prepared_weapons.as_ref(),
@@ -489,6 +510,7 @@ pub(crate) fn update(s: &mut EngineState) {
         );
     }
     {
+        let _s = perf::span!("present_hud_flush", "iw4l.frame");
         let ha = hud::HudAssets {
             frontend: s.session.frontend_content.as_ref(),
             session: s.session.session_presentation.as_ref(),
@@ -502,6 +524,7 @@ pub(crate) fn update(s: &mut EngineState) {
     net::schedule::update_edge_7(&s.frame);
 
     // Ui
+    let _ui_span = perf::span!("update_ui", "iw4l.frame");
     ui::update_gap_hud(&s.frame, &s.session, &mut s.ui);
     {
         let ha = hud::HudAssets {
@@ -538,6 +561,7 @@ pub(crate) fn update(s: &mut EngineState) {
     ui::update_menu_stores(&mut s.frame, &s.session, &mut s.ui);
     hud::update_ui_visibility(&s.frame, &mut s.net, &mut s.hud);
     net::schedule::update_edge_8(&s.frame);
+    drop(_ui_span);
 
     // Effects
     audio::update_eq(&s.frame, &s.net, &mut s.audio);

@@ -2,7 +2,7 @@
 
 Direct C calls use libc. On Unix with `perf/native`, `perfetto-sdk` also calls
 the C ABI of a C++ Perfetto implementation. Other platform calls are behind
-Rust libraries such as Bevy/wgpu/winit and the Windows allocator.
+Rust libraries such as wgpu/winit/cpal/gilrs and the Windows allocator.
 
 | Interface | Creates data | Owns data | Valid until | Frees memory | Null | Size / error | Types / calling convention |
 |---|---|---|---|---|---|---|---|

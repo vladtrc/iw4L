@@ -64,7 +64,7 @@ pub(crate) struct WeaponFireFx(pub(crate) net::EntityWeaponFire);
 
 pub(crate) struct BulletHitFx(pub(crate) net::DispatchedEntityEvent);
 
-struct FxFrameTransaction {
+pub(crate) struct FxFrameTransaction {
     outcome: FxFrameOutcome,
     _present_span: perf::SpanGuard,
 }
@@ -102,6 +102,20 @@ pub(crate) fn run_tick_fx_remaining_update(
     tick_fx_remaining_update(net, anim, fx, frontend);
 }
 
+pub(crate) fn finish_fx_transaction(
+    tx: FxFrameTransaction,
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
+    audio: &mut audio::AudioState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+) {
+    commit_fx_transaction(tx, scene, fx, frontend);
+    super::super::motion_tracker::run_draw_motion_tracker(net, audio, anim, fx, frontend);
+}
+
+#[allow(dead_code)]
 pub(crate) fn run_generate_and_commit_fx(
     scene: &mut render_scene::RenderSceneState,
     net: &net::NetState,
@@ -485,7 +499,7 @@ struct FxPresentEnv<'w> {
     staged_models: &'w mut render_fx::FxModelStaging,
 }
 
-fn generate_fx_transaction(
+pub(crate) fn generate_fx_transaction(
     scene: &render_scene::RenderSceneState,
     anim: &render_anim::RenderAnimState,
     fx: &mut render_fx::RenderFxState,

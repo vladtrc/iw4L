@@ -9,6 +9,7 @@ use lighting_iw4::{
     MODEL_LIGHTING_TILE_DIM, ModelLightingAtlasDims, ModelLightingTileIndex,
 };
 
+#[derive(Clone)]
 pub struct WorldModelLightingAtlas {
     pub image: TextureHandle,
     pub dims: ModelLightingAtlasDims,

@@ -787,6 +787,14 @@ fn run_map(
         artifacts,
     };
     start_perf(Some(zone.clone()), role_name(config.role));
+    let bare_zone = zone.rsplit_once(':').map_or(zone.as_str(), |(_, z)| z);
+    if bare_zone.starts_with("mp_") || bare_zone == "random-door" {
+        assets::prewarm_match_common(
+            zone_ff.as_ref().ok().cloned(),
+            common_mp.as_ref().ok().cloned(),
+            families.value.clone(),
+        );
+    }
     let (mut menus, menu_report) = load_ui_menu_catalog(&games);
     ui::install_frontend_menus(&mut menus).unwrap_or_else(|error| fatal(&error));
     for line in &menu_report {

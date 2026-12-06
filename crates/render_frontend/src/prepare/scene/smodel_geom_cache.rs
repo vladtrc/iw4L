@@ -336,8 +336,13 @@ pub fn cache_visible_smodel_surfaces(
     cache.pending_ib.clear();
     cache.pending_skin.clear();
     let _ = worker_cmds.queues.reset_type(WORKER_CMD_SMODELCACHE);
+    let Some(lighting) = lighting else {
+        return;
+    };
     let eyes = cull_view.eyes(&scene);
+    let lod_args = cull_view.lod_args();
     let cull = scene.cull.as_ref();
+    let smodel_vis = cull.map(|c| c.smodel_vis.as_slice()).unwrap_or(&[]);
     let cull_dists = cull
         .map(|c| c.static_model_cull_dists.as_slice())
         .unwrap_or(&[]);
@@ -345,19 +350,12 @@ pub fn cache_visible_smodel_surfaces(
         let Some(authored) = placement.lighting_slot else {
             continue;
         };
-        let vis = cull
-            .and_then(|c| c.smodel_vis.get(authored).copied())
-            .unwrap_or(0)
-            != 0;
-        if !vis {
+        if smodel_vis.get(authored).copied().unwrap_or(0) == 0 {
             continue;
         }
         if cull_view.distance_skips(cull_dists, authored, placement.origin, &eyes) {
             continue;
         }
-        let Some(lighting) = lighting else {
-            continue;
-        };
         let packed_light = lighting
             .packed_lighting
             .get(authored)
@@ -376,7 +374,7 @@ pub fn cache_visible_smodel_surfaces(
             placement.origin,
             placement.scale,
             eyes.at(placement.origin),
-            &cull_view.lod_args(),
+            &lod_args,
         ) else {
             continue;
         };

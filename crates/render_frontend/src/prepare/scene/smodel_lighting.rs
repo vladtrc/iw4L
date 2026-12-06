@@ -197,17 +197,18 @@ pub fn update_smodel_lighting(
     );
 
     let portal = scene.portal_view.as_ref();
-    let mut visible: Vec<usize> = Vec::new();
+    let mut visible: Vec<usize> = Vec::with_capacity(lighting.tiles.len().min(1024));
     let eyes = cull_view.eyes(&scene);
-    for slot in 0..lighting.tiles.len() {
-        if lighting.tiles.get(slot).is_none_or(|t| t.is_none()) {
+    let smodel_vis = cull.smodel_vis.as_slice();
+    let n = lighting.tiles.len().min(smodel_vis.len()).min(lighting.lit_slots.len());
+    for slot in 0..n {
+        if smodel_vis[slot] == 0 {
             continue;
         }
-        if !lighting.lit_slots.get(slot).copied().unwrap_or(false) {
+        if !lighting.lit_slots[slot] {
             continue;
         }
-        let seen = cull.smodel_vis.get(slot).copied().unwrap_or(0) != 0;
-        if !seen {
+        if lighting.tiles[slot].is_none() {
             continue;
         }
         let origin = scene

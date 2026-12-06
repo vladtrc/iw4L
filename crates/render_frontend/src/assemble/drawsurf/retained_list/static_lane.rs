@@ -581,12 +581,12 @@ fn restore_held_smodel_census(dst: &mut RetainedRebuildCensus, src: &RetainedReb
     dst.smodel_bucket_context_refused_n = src.smodel_bucket_context_refused_n;
 }
 
-pub fn rebuild_static_draw_lane(
-    frontend: &mut crate::RenderFrontendState,
+pub(crate) fn rebuild_static_draw_lane_into(
+    frontend: &crate::RenderFrontendState,
+    list: &mut StaticDrawLane,
     scene_state: &render_scene::RenderSceneState,
 ) {
     let _post_rebuild = perf::span!("post_rebuild", "iw4l.render");
-    let list = &mut frontend.static_draw_lane;
     let world_list = &frontend.drawsurf_list;
     let world_plan = frontend.world_draw_gpu_plan.as_ref();
     let scene = frontend.world_scene.as_ref();

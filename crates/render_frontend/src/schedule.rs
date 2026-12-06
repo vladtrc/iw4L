@@ -241,22 +241,40 @@ pub fn update_assemble_and_publish(
     if !frame.in_match() {
         return;
     }
-    crate::assemble::drawsurf::tess::xmodel::apply_resolved_xmodel_lighting(anim, scene);
-    crate::assemble::drawsurf::tess::glass::enqueue_glass_model_lighting(frontend, scene);
-    crate::prepare::scene::model_lighting_cache::update_glass_dyn_lighting(frontend, scene);
-    crate::assemble::drawsurf::tess::glass::apply_glass_model_lighting(frontend, scene);
-    crate::assemble::drawsurf::update_command_context_code_sources(frontend, net, scene);
+    {
+        let _s = perf::span!("assemble_pre_sun", "iw4l.render");
+        crate::assemble::drawsurf::tess::xmodel::apply_resolved_xmodel_lighting(anim, scene);
+        crate::assemble::drawsurf::tess::glass::enqueue_glass_model_lighting(frontend, scene);
+        crate::prepare::scene::model_lighting_cache::update_glass_dyn_lighting(frontend, scene);
+        crate::assemble::drawsurf::tess::glass::apply_glass_model_lighting(frontend, scene);
+        crate::assemble::drawsurf::update_command_context_code_sources(frontend, net, scene);
+    }
     crate::assemble::prepare_static_sun_and_fx(scene, net, audio, anim, fx, frontend, assets);
-    crate::assemble::drawsurf::open_frame_products(fx, frontend, scene);
-    crate::prepare::scene::model_lighting_cache::update_fx_dyn_lighting(frontend, scene);
-    crate::assemble::drawsurf::tess::xmodel::apply_resolved_fx_model_lighting(fx, scene);
-    crate::assemble::rebuild_draw_lanes(frame, net, anim, fx, frontend, scene);
-    crate::assemble::drawsurf::bake_spot_shadow_casters(frontend, scene);
-    crate::assemble::drawsurf::execute_spot_product(frontend);
-    crate::assemble::drawsurf::bake_sun_shadow_casters(frontend);
-    crate::assemble::drawsurf::execute_sun_product(frontend);
+    {
+        let _s = perf::span!("assemble_open_fx_light", "iw4l.render");
+        crate::assemble::drawsurf::open_frame_products(fx, frontend, scene);
+        crate::prepare::scene::model_lighting_cache::update_fx_dyn_lighting(frontend, scene);
+        crate::assemble::drawsurf::tess::xmodel::apply_resolved_fx_model_lighting(fx, scene);
+    }
+    {
+        let _s = perf::span!("assemble_rebuild_lanes", "iw4l.render");
+        crate::assemble::rebuild_draw_lanes(frame, net, anim, fx, frontend, scene);
+    }
+    {
+        let _s = perf::span!("assemble_spot_shadow", "iw4l.render");
+        crate::assemble::drawsurf::bake_spot_shadow_casters(frontend, scene);
+        crate::assemble::drawsurf::execute_spot_product(frontend);
+    }
+    {
+        let _s = perf::span!("assemble_sun_shadow", "iw4l.render");
+        crate::assemble::drawsurf::bake_sun_shadow_casters(frontend);
+        crate::assemble::drawsurf::execute_sun_product(frontend);
+    }
     crate::assemble::drawsurf::execute_camera_products(frontend, scene);
-    crate::assemble::drawsurf::publish_frame_products(anim, frontend, scene);
+    {
+        let _s = perf::span!("assemble_publish", "iw4l.render");
+        crate::assemble::drawsurf::publish_frame_products(anim, frontend, scene);
+    }
 }
 
 pub fn update_missile_present_state(

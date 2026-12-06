@@ -48,6 +48,19 @@ impl NativeRenderContext {
             encoder: None,
         }
     }
+    pub fn with_encoder(
+        device: crate::device::NativeDevice,
+        diagnostics: Option<NativeTimingRecorder>,
+        label: &'static str,
+        encoder: Option<gpu_core::wgpu::CommandEncoder>,
+    ) -> Self {
+        Self {
+            device,
+            diagnostics,
+            label,
+            encoder,
+        }
+    }
     pub fn render_device(&self) -> &crate::device::NativeDevice {
         &self.device
     }

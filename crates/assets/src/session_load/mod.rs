@@ -37,7 +37,9 @@ mod match_walk;
 use common_cache::*;
 use common_walks::*;
 
-pub use common_cache::{CommonKey, CommonSet, ShellCommon, load_shell_common};
+pub use common_cache::{
+    CommonKey, CommonSet, ShellCommon, load_shell_common, prewarm_match_common,
+};
 pub use common_walks::{
     MatchMaterialSeed, apply_match_material_map, load_match_material_catalog,
     load_match_material_seed,

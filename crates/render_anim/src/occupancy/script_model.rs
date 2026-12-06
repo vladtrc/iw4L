@@ -40,6 +40,7 @@ struct PersistentScriptDobj {
     dobj: std::sync::Arc<xmodel_runtime::DObj>,
     reuse_key: xmodel_runtime::DObjReuseKey,
     gaze: Option<gaze::ClientGaze>,
+    last_asset_index: Option<usize>,
 }
 
 const SPAWNED_PRESENCE: std::ops::Range<u32> = 0x4000_0000..0x8000_0000;
@@ -132,6 +133,7 @@ struct ScriptPosedAsset {
     key: asset_world::MapXModelAssetKey,
     dobj_state: xmodel_runtime::DObjSemanticState,
     camera_lods: Vec<Option<u8>>,
+    skin_entries: Vec<dpvs_iw4::SceneEntSkinEntry>,
     gpu: gpu_skin::Pose,
 }
 
@@ -144,12 +146,44 @@ impl ScriptModelPoseProduct {
         gpu: Option<&gpu_skin::Pose>,
     ) -> Option<usize> {
         self.assets.iter().position(|asset| {
-            &asset.key == key
+            gpu.map_or(asset.gpu.gaze_pose.is_none(), |gpu| {
+                asset.gpu.geometry.id == gpu.geometry.id && asset.gpu.gaze_pose == gpu.gaze_pose
+            }) && asset.camera_lods == camera_lods
+                && &asset.key == key
                 && &asset.dobj_state == dobj_state
+        })
+    }
+
+    fn asset_matches_before_pose(
+        &self,
+        index: usize,
+        key: &asset_world::MapXModelAssetKey,
+        dobj_state: &xmodel_runtime::DObjSemanticState,
+        camera_lods: &[Option<u8>],
+        skin_entries: &[dpvs_iw4::SceneEntSkinEntry],
+    ) -> bool {
+        self.assets.get(index).is_some_and(|asset| {
+            asset.gpu.gaze_pose.is_none()
                 && asset.camera_lods == camera_lods
-                && gpu.map_or(asset.gpu.gaze_pose.is_none(), |gpu| {
-                    asset.gpu.geometry.id == gpu.geometry.id && asset.gpu.gaze_pose == gpu.gaze_pose
-                })
+                && asset.skin_entries.as_slice() == skin_entries
+                && &asset.key == key
+                && &asset.dobj_state == dobj_state
+        })
+    }
+
+    fn asset_index_before_pose(
+        &self,
+        key: &asset_world::MapXModelAssetKey,
+        dobj_state: &xmodel_runtime::DObjSemanticState,
+        camera_lods: &[Option<u8>],
+        skin_entries: &[dpvs_iw4::SceneEntSkinEntry],
+    ) -> Option<usize> {
+        self.assets.iter().position(|asset| {
+            asset.gpu.gaze_pose.is_none()
+                && asset.camera_lods == camera_lods
+                && asset.skin_entries.as_slice() == skin_entries
+                && &asset.key == key
+                && &asset.dobj_state == dobj_state
         })
     }
 
@@ -790,14 +824,6 @@ fn pose_script_models(
                 continue;
             }
             live_ids.insert(id);
-            let Ok(request) = owner.dobj_state.resolve_request(|name| {
-                xanims
-                    .map(|state| &state.animations)?
-                    .0
-                    .clip(asset_core::FamilyId::IW4, name)
-            }) else {
-                continue;
-            };
             let Some(slot_dobj) = persist.by_id.get(&id) else {
                 continue;
             };
@@ -806,46 +832,90 @@ fn pose_script_models(
             } else {
                 slot.as_ref().map(|slot| slot.skin_entries).unwrap_or(&[])
             };
-            let keys: Vec<_> = owner
-                .dobj_state
-                .composition
-                .models
-                .iter()
-                .map(|model| model.model.as_str())
-                .collect();
-            let Some(gpu) = gpu_skin::pose(
-                gpu_cache,
-                &scene_models.0,
-                &skels,
-                &keys,
-                &slot_dobj.dobj,
-                &request,
-                slot_dobj
-                    .gaze
-                    .as_ref()
-                    .and_then(|gaze| gaze.pose.as_ref().zip(gaze.bones.as_deref())),
-                lod_view,
-                skin_entries,
-            ) else {
-                continue;
-            };
-            let index = if let Some(index) = product.asset_index(
-                &owner.current_model,
-                &owner.dobj_state,
-                &camera_lods,
-                Some(&gpu),
-            ) {
+            let gaze = slot_dobj
+                .gaze
+                .as_ref()
+                .and_then(|gaze| gaze.pose.as_ref().zip(gaze.bones.as_deref()));
+            let hint = slot_dobj.last_asset_index;
+            let index = if gaze.is_none()
+                && let Some(idx) = hint.filter(|&idx| {
+                    product.asset_matches_before_pose(
+                        idx,
+                        &owner.current_model,
+                        &owner.dobj_state,
+                        &camera_lods,
+                        skin_entries,
+                    )
+                })
+            {
+                idx
+            } else if gaze.is_none()
+                && let Some(index) = product.asset_index_before_pose(
+                    &owner.current_model,
+                    &owner.dobj_state,
+                    &camera_lods,
+                    skin_entries,
+                )
+            {
                 index
             } else {
-                append_or_overwrite_script_pose(
-                    product,
-                    live_assets,
-                    owner.current_model.clone(),
-                    owner.dobj_state.clone(),
-                    camera_lods.clone(),
-                    gpu,
-                )
+                let Ok(request) = owner.dobj_state.resolve_request(|name| {
+                    xanims
+                        .map(|state| &state.animations)?
+                        .0
+                        .clip(asset_core::FamilyId::IW4, name)
+                }) else {
+                    continue;
+                };
+                let keys: Vec<_> = owner
+                    .dobj_state
+                    .composition
+                    .models
+                    .iter()
+                    .map(|model| model.model.as_str())
+                    .collect();
+                let Some(pre) = gpu_skin::precompute_pose(
+                    &skels,
+                    &keys,
+                    &slot_dobj.dobj,
+                    &request,
+                    gaze,
+                    &camera_lods,
+                    skin_entries,
+                ) else {
+                    continue;
+                };
+                let Some(gpu) = gpu_skin::finish_pose(
+                    gpu_cache,
+                    &scene_models.0,
+                    &skels,
+                    &slot_dobj.dobj,
+                    pre,
+                ) else {
+                    continue;
+                };
+                if let Some(index) = product.asset_index(
+                    &owner.current_model,
+                    &owner.dobj_state,
+                    &camera_lods,
+                    Some(&gpu),
+                ) {
+                    index
+                } else {
+                    append_or_overwrite_script_pose(
+                        product,
+                        live_assets,
+                        owner.current_model.clone(),
+                        owner.dobj_state.clone(),
+                        camera_lods,
+                        skin_entries.to_vec(),
+                        gpu,
+                    )
+                }
             };
+            if let Some(slot_mut) = persist.by_id.get_mut(&id) {
+                slot_mut.last_asset_index = Some(index);
+            }
             live_assets.push(index);
             let clip = owner.dobj_state.tree.as_ref().and_then(|tree| {
                 tree.nodes
@@ -934,6 +1004,11 @@ fn pose_script_models(
         if let Some(index) = remap.get(row.asset_index).copied().flatten() {
             row.asset_index = index;
         }
+    }
+    for slot in persist.by_id.values_mut() {
+        slot.last_asset_index = slot
+            .last_asset_index
+            .and_then(|idx| remap.get(idx).copied().flatten());
     }
 }
 
@@ -1170,6 +1245,7 @@ fn append_or_overwrite_script_pose(
     key: asset_world::MapXModelAssetKey,
     dobj_state: xmodel_runtime::DObjSemanticState,
     camera_lods: Vec<Option<u8>>,
+    skin_entries: Vec<dpvs_iw4::SceneEntSkinEntry>,
     gpu: gpu_skin::Pose,
 ) -> usize {
     if let Some(index) = product
@@ -1188,6 +1264,7 @@ fn append_or_overwrite_script_pose(
             key,
             dobj_state,
             camera_lods,
+            skin_entries,
             gpu,
         };
         return index;
@@ -1197,6 +1274,7 @@ fn append_or_overwrite_script_pose(
         key,
         dobj_state,
         camera_lods,
+        skin_entries,
         gpu,
     });
     index
@@ -1333,6 +1411,7 @@ fn compose_or_reuse_script_dobj(
             dobj,
             reuse_key: key,
             gaze: None,
+            last_asset_index: None,
         },
     );
     Some(())

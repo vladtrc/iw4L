@@ -244,12 +244,23 @@ impl NativeWindowRunner {
         }
     }
 
+    fn uncapped_present(&self) -> bool {
+        matches!(
+            self.runtime.window.present_mode,
+            frame::window::PresentMode::AutoNoVsync
+                | frame::window::PresentMode::Immediate
+                | frame::window::PresentMode::Mailbox
+        )
+    }
+
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
         if self.frames.exit_requested() {
             event_loop.exit();
             return;
         }
-        if let Some(window) = &self.window {
+        if !self.uncapped_present()
+            && let Some(window) = &self.window
+        {
             window.pre_present_notify();
         }
         let pads = self.controllers.poll().clone();
@@ -389,7 +400,7 @@ impl ApplicationHandler for NativeWindowRunner {
         if !unrestricted && !due {
             return;
         }
-        if self.occluded {
+        if self.occluded || (unrestricted && self.uncapped_present()) {
             self.frame(event_loop);
         } else if let Some(window) = &self.window {
             window.request_redraw();

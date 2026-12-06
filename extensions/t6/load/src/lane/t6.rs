@@ -2778,20 +2778,50 @@ impl ZoneLane for T6Lane {
         }
         let captured = catalog.len();
         let content_stage = progress.begin_scoped(StageId::CommonAssets, "t6_content", None);
-        let patch = patch_zone(path, &mut report);
-        let ipaks = open_ipaks(path, &mut report);
-        let others: Vec<_> = patch
-            .into_iter()
-            .chain(hands_zone(path, &mut report))
-            .collect();
-        let mut content = capture_content(path, &load, &others, &ipaks);
-        capture_xanims(&load, &others, &mut content);
-        let player_anim_sources =
-            capture_player_animation(&load, &others, &mut content.xanims, &mut report);
+        let ((patch, patch_report), ((ipaks, ipak_report), (hands, hands_report))) = rayon::join(
+            || {
+                let mut r = Vec::new();
+                let z = patch_zone(path, &mut r);
+                (z, r)
+            },
+            || {
+                rayon::join(
+                    || {
+                        let mut r = Vec::new();
+                        let p = open_ipaks(path, &mut r);
+                        (p, r)
+                    },
+                    || {
+                        let mut r = Vec::new();
+                        let h = hands_zone(path, &mut r);
+                        (h, r)
+                    },
+                )
+            },
+        );
+        report.extend(patch_report);
+        report.extend(ipak_report);
+        report.extend(hands_report);
+        let others: Vec<_> = patch.into_iter().chain(hands).collect();
         let icon_loads: Vec<_> = others.iter().chain(std::iter::once(&load)).collect();
-        let icons = capture_weapon_icons(path, &icon_loads, &ipaks, &mut report);
-
-        capture_sounds(path, &load, sound_claim, &mut content);
+        let ((content, player_anim_sources, anim_report), (icons, icon_report)) = rayon::join(
+            || {
+                let mut r = Vec::new();
+                let mut content = capture_content(path, &load, &others, &ipaks);
+                capture_xanims(&load, &others, &mut content);
+                let player_anim_sources =
+                    capture_player_animation(&load, &others, &mut content.xanims, &mut r);
+                capture_sounds(path, &load, sound_claim, &mut content);
+                (content, player_anim_sources, r)
+            },
+            || {
+                let mut r = Vec::new();
+                let icons = capture_weapon_icons(path, &icon_loads, &ipaks, &mut r);
+                (icons, r)
+            },
+        );
+        report.extend(anim_report);
+        report.extend(icon_report);
         content_stage.done();
         report.extend(content.report.iter().cloned());
         let weapons = catalog.into_build();

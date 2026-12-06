@@ -1,7 +1,7 @@
 # IW4L
 
-IW4L is an open-source IW4-compatible engine, written in Rust with
-[Bevy](https://bevy.org/). Point it at an IW4-compatible installation you already own
+IW4L is an open-source IW4-compatible engine, written in Rust with a native
+`winit` + `wgpu` runtime. Point it at an IW4-compatible installation you already own
 and it loads that installation's maps, models, textures and weapons. You
 can try implemented movement and combat on multiplayer maps, then inspect or change how
 those systems work.
@@ -60,7 +60,7 @@ This builds the optimized `play` profile and starts a local match with three bot
 | Assets | Native FastFile readers convert game data into a shared intermediate representation. |
 | Shaders | Retail Direct3D 9 Shader Model 3 bytecode is translated to WGSL. |
 | Rendering | World geometry, models and effects feed one sorted draw-surface list. |
-| Simulation | Server authority, client prediction and replay share one simulation step over explicit Bevy ECS state. |
+| Simulation | Server authority, client prediction and replay share one simulation step over explicit native `SimWorld` state. |
 | Networking | Custom UDP traffic; a QUIC master provides browsing and relaying. The host simulates the match. |
 
 ## Where to go next

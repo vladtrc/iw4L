@@ -292,7 +292,71 @@ fn create_exact_shader_module(device: &wgpu::Device, label: &str, wgsl: &str) ->
     })
 }
 
+const SPV_CACHE_FORMAT: u32 = 1;
+const SPV_CACHE_MAGIC: &[u8; 8] = b"IWLSPV1\n";
+
+fn spv_cache_key(wgsl: &str) -> String {
+    let mut hash = asset_transport::fnv1a64(&SPV_CACHE_FORMAT.to_le_bytes());
+    hash = asset_transport::fnv1a64_more(hash, &(wgsl.len() as u64).to_le_bytes());
+    hash = asset_transport::fnv1a64_more(hash, wgsl.as_bytes());
+    format!("{hash:016x}")
+}
+
+fn decode_spv_cache(bytes: &[u8]) -> Option<(Vec<u32>, Vec<String>)> {
+    if bytes.len() < SPV_CACHE_MAGIC.len() + 12 || &bytes[..8] != SPV_CACHE_MAGIC {
+        return None;
+    }
+    let mut pos = 8;
+    let read_u32 = |p: &mut usize| -> Option<u32> {
+        let slice = bytes.get(*p..*p + 4)?;
+        *p += 4;
+        Some(u32::from_le_bytes(slice.try_into().ok()?))
+    };
+    if read_u32(&mut pos)? != SPV_CACHE_FORMAT {
+        return None;
+    }
+    let ep_count = read_u32(&mut pos)? as usize;
+    let mut entry_points = Vec::with_capacity(ep_count);
+    for _ in 0..ep_count {
+        let len = read_u32(&mut pos)? as usize;
+        let name_bytes = bytes.get(pos..pos + len)?;
+        pos += len;
+        entry_points.push(std::str::from_utf8(name_bytes).ok()?.to_owned());
+    }
+    let word_count = read_u32(&mut pos)? as usize;
+    let word_bytes = bytes.get(pos..pos + word_count.checked_mul(4)?)?;
+    if pos + word_bytes.len() != bytes.len() {
+        return None;
+    }
+    let words = word_bytes
+        .chunks_exact(4)
+        .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect();
+    Some((words, entry_points))
+}
+
+fn encode_spv_cache(words: &[u32], entry_points: &[String]) -> Vec<u8> {
+    let ep_bytes: usize = entry_points.iter().map(|s| 4 + s.len()).sum();
+    let mut out = Vec::with_capacity(SPV_CACHE_MAGIC.len() + 12 + ep_bytes + words.len() * 4);
+    out.extend_from_slice(SPV_CACHE_MAGIC);
+    out.extend_from_slice(&SPV_CACHE_FORMAT.to_le_bytes());
+    out.extend_from_slice(&(entry_points.len() as u32).to_le_bytes());
+    for ep in entry_points {
+        out.extend_from_slice(&(ep.len() as u32).to_le_bytes());
+        out.extend_from_slice(ep.as_bytes());
+    }
+    out.extend_from_slice(&(words.len() as u32).to_le_bytes());
+    out.extend_from_slice(bytemuck::cast_slice(words));
+    out
+}
+
 fn compile_wgsl_to_spirv(wgsl: &str) -> Option<(Vec<u32>, Vec<String>)> {
+    let key = spv_cache_key(wgsl);
+    if let Some(bytes) = asset_transport::cache_get("spv", &key)
+        && let Some(cached) = decode_spv_cache(&bytes)
+    {
+        return Some(cached);
+    }
     let module = wgpu::naga::front::wgsl::parse_str(wgsl).ok()?;
     let info = wgpu::naga::valid::Validator::new(
         wgpu::naga::valid::ValidationFlags::empty(),
@@ -300,7 +364,7 @@ fn compile_wgsl_to_spirv(wgsl: &str) -> Option<(Vec<u32>, Vec<String>)> {
     )
     .validate(&module)
     .ok()?;
-    let entry_points = module
+    let entry_points: Vec<String> = module
         .entry_points
         .iter()
         .map(|ep| ep.name.clone())
@@ -313,6 +377,8 @@ fn compile_wgsl_to_spirv(wgsl: &str) -> Option<(Vec<u32>, Vec<String>)> {
         ..Default::default()
     };
     let words = wgpu::naga::back::spv::write_vec(&module, &info, &options, None).ok()?;
+    let encoded = encode_spv_cache(&words, &entry_points);
+    let _ = asset_transport::cache_put("spv", &key, &encoded);
     Some((words, entry_points))
 }
 

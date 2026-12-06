@@ -249,7 +249,7 @@ struct ExactConstantArena {
     gpu: [GpuConstantArena; COLOUR_PREPARE_LANES],
 }
 
-const COLOUR_PREPARE_LANES: usize = 4;
+const COLOUR_PREPARE_LANES: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ExactColourPipelineKey {
@@ -1877,25 +1877,41 @@ impl ExactPrepare<'_> {
                 .map_err(GpuSubmitRefusal::TextureBind)?;
             texture_slot_words(device, table, &textures)
         };
-        let mut shared_guard;
-        let (texture_slots, table) = match &mut self.textures {
+        match &mut self.textures {
             PrepareTextureTables::SceneShared(shared) => {
-                shared_guard = shared
-                    .lock()
+                {
+                    let guard = shared
+                        .read()
+                        .expect("scene texture tables are never poisoned");
+                    if let Some(slots) = guard.slots[scene_index].get(&key) {
+                        self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
+                        return Ok(Arc::clone(slots));
+                    }
+                }
+                let mut guard = shared
+                    .write()
                     .expect("scene texture tables are never poisoned");
-                let refs = &mut *shared_guard;
-                (&mut refs.slots[scene_index], &mut refs.tables[scene_index])
+                if let Some(slots) = guard.slots[scene_index].get(&key) {
+                    self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
+                    return Ok(Arc::clone(slots));
+                }
+                self.cost.tex_bind_miss_n = self.cost.tex_bind_miss_n.saturating_add(1);
+                let refs = &mut *guard;
+                let slots = resolve(&mut refs.tables[scene_index])?;
+                refs.slots[scene_index].insert(key, Arc::clone(&slots));
+                Ok(slots)
             }
-            PrepareTextureTables::Shadow { slots, table } => (&mut **slots, &mut **table),
-        };
-        if let Some(slots) = texture_slots.get(&key) {
-            self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
-            return Ok(Arc::clone(slots));
+            PrepareTextureTables::Shadow { slots, table } => {
+                if let Some(slots) = slots.get(&key) {
+                    self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
+                    return Ok(Arc::clone(slots));
+                }
+                self.cost.tex_bind_miss_n = self.cost.tex_bind_miss_n.saturating_add(1);
+                let resolved = resolve(table)?;
+                slots.insert(key, Arc::clone(&resolved));
+                Ok(resolved)
+            }
         }
-        self.cost.tex_bind_miss_n = self.cost.tex_bind_miss_n.saturating_add(1);
-        let slots = resolve(table)?;
-        texture_slots.insert(key, Arc::clone(&slots));
-        Ok(slots)
     }
 }
 
@@ -1934,7 +1950,7 @@ struct SceneTextureState {
 }
 
 enum PrepareTextureTables<'a> {
-    SceneShared(&'a std::sync::Mutex<SceneTextureState>),
+    SceneShared(&'a std::sync::RwLock<SceneTextureState>),
     Shadow {
         slots: &'a mut HashMap<BoundTextureKey, Arc<[u32]>>,
         table: &'a mut ExactTextureTable,
@@ -2003,22 +2019,6 @@ impl PrepareCost {
     }
 }
 
-#[derive(Default)]
-struct WorldRunGather {
-    indices: Vec<u32>,
-    ranges: Vec<(u32, u32)>,
-
-    index_gaps: u32,
-}
-
-fn empty_world_run_gather(ranges: Vec<(u32, u32)>, index_gaps: u32) -> WorldRunGather {
-    WorldRunGather {
-        indices: Vec::new(),
-        ranges,
-        index_gaps,
-    }
-}
-
 fn world_submit_ranges_for_pass<'a>(
     geometry: &'a ExactColourGeometry,
     pretess: Option<&'a CameraWorldPretess>,
@@ -2034,9 +2034,12 @@ fn gather_world_run_indices(
     hits: impl IntoIterator<Item = (u16, u64, super::SurfaceSamplerInputs)>,
     src_indices: &[u32],
     src_ranges: &[(u32, u32)],
-) -> WorldRunGather {
-    let mut ranges = vec![(0, 0); src_ranges.len()];
-    let mut indices = Vec::new();
+    indices: &mut Vec<u32>,
+    ranges: &mut Vec<(u32, u32)>,
+) -> u32 {
+    ranges.clear();
+    ranges.resize(src_ranges.len(), (0, 0));
+    indices.clear();
     let mut prev: Option<(u64, super::SurfaceSamplerInputs, u32)> = None;
     let mut index_gaps = 0u32;
     for (surf, key, samplers) in hits {
@@ -2067,11 +2070,7 @@ fn gather_world_run_indices(
         }
         prev = Some((key, samplers, start.saturating_add(count)));
     }
-    WorldRunGather {
-        indices,
-        ranges,
-        index_gaps,
-    }
+    index_gaps
 }
 
 fn colour_tech_at(
@@ -2441,7 +2440,7 @@ struct WorldPretessLayout {
 #[derive(Default)]
 struct CameraWorldPretess {
     layout: Option<WorldPretessLayout>,
-
+    scratch_indices: Vec<u32>,
     epoch: u64,
 }
 

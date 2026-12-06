@@ -157,20 +157,24 @@ fn sort_xmodel_lane(items: &mut [RetainedDrawItem], sources: &mut [u32], order: 
     }
 }
 
-pub fn rebuild_xmodel_draw_lane(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Explicit split borrows for parallel draw lane rebuild."
+)]
+pub(crate) fn rebuild_xmodel_draw_lane_into(
     frame: &frame::FrameState,
     net: &net::NetState,
     anim: &render_anim::RenderAnimState,
     fx: &render_fx::RenderFxState,
-    frontend: &mut crate::RenderFrontendState,
+    frontend: &crate::RenderFrontendState,
+    xmodel: &mut crate::assemble::drawsurf::tess::xmodel::XModelDrawPlan,
+    lane: &mut XModelDrawLane,
     scene_state: &render_scene::RenderSceneState,
 ) {
-    let xmodel = &mut frontend.xmodel_draw_plan;
     let sky = frontend.sky_model_draw_plan.as_ref();
     let world = frontend.world_scene.as_ref();
     let prepared = &scene_state.prepared_scene_view;
     let runtime = &frontend.material_generation;
-    let lane = &mut frontend.xmodel_draw_lane;
     XModelProducers {
         fpv: &anim.fpv_draw_plan,
         bodies: &anim.remote_body_draw_plan,

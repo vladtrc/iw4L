@@ -363,18 +363,27 @@ pub struct PreparedTableCensus {
 impl PreparedMaterialTable {
     pub fn from_catalog(
         catalog: &RuntimeMaterialCatalog,
-        mut admit: impl FnMut(&RuntimePass, u8) -> Option<AdmittedPortFacts>,
+        admit: impl Fn(&RuntimePass, u8) -> Option<AdmittedPortFacts> + Sync,
     ) -> Self {
-        let mut materials = Vec::with_capacity(catalog.parts().materials.len());
-        let mut shared = SharedPacks::default();
-        for material in &catalog.parts().materials {
-            materials.push(prepare_one_material(
-                catalog,
-                &mut admit,
-                &mut shared,
-                material,
-            ));
-        }
+        use rayon::prelude::*;
+        let raw = &catalog.parts().materials;
+        let chunk_len = raw.len().div_ceil((rayon::current_num_threads() * 4).max(1)).max(64);
+        let materials: Vec<PreparedMaterial> = raw
+            .par_chunks(chunk_len)
+            .flat_map(|chunk| {
+                let mut shared = SharedPacks::default();
+                let mut local = Vec::with_capacity(chunk.len());
+                for material in chunk {
+                    local.push(prepare_one_material(
+                        catalog,
+                        &mut |pass, vt| admit(pass, vt),
+                        &mut shared,
+                        material,
+                    ));
+                }
+                local
+            })
+            .collect();
         let census = count_prepared_table(&materials);
         Self {
             generation_id: catalog.generation_id(),
