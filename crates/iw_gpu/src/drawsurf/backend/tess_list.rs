@@ -1,4 +1,4 @@
-use render_frame::{ShadowWorldSpan, triangles_list_run_continues};
+use crate::contracts::{ShadowWorldSpan, triangles_list_run_continues};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SmodelRigidFlush {

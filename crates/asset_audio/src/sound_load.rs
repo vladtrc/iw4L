@@ -7,9 +7,9 @@ use fastfile_iw4::{
 };
 
 use crate::FamilyId;
-use crate::discover::{GamesRoot, find_runtime_zone, find_zone_file, find_zone_file_version};
+use asset_transport::{GamesRoot, find_runtime_zone, find_zone_file, find_zone_file_version};
 use crate::sound_catalog::SoundCatalog;
-use crate::zone::{ZoneMemory, open_zone_shared};
+use asset_transport::{ZoneMemory, open_zone_shared};
 use crate::zone_sound::{ZoneSoundOrigin, ensure_zone_sound, prefetch_zone_sound};
 
 struct SoundSink {

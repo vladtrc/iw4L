@@ -15,7 +15,7 @@ use asset_material::material_bindings::MaterialBindingFamily;
 use asset_material::material_compile::compiler::MaterialCompiler;
 use asset_model::ModelFamily;
 use asset_transport::zone::ZoneDecoder;
-use render_material::MaterialAdapter;
+use asset_material::runtime::MaterialAdapter;
 use sim::model_behaviors::ModelBehavior;
 use sim::script::families::ScriptFamily;
 
@@ -120,7 +120,7 @@ impl GameFamily for Iw4Family {
         asset_material::material_bindings::REFERENCE_MATERIAL_BINDINGS
     }
     fn material_adapter(&self) -> Option<&'static dyn MaterialAdapter> {
-        Some(&render_material::Sm3MaterialAdapter)
+        Some(&asset_material::runtime::Sm3MaterialAdapter)
     }
     fn audio(&self) -> AudioFamily {
         asset_audio::REFERENCE_AUDIO_FAMILY
@@ -156,7 +156,7 @@ pub fn install(families: &[&'static dyn GameFamily]) -> Result<(), &'static str>
     let mut weapons = asset_game::WeaponPolicies::default();
     let mut compilers = asset_material::material_compile::compiler::MaterialCompilers::default();
     let mut bindings = asset_material::material_bindings::MaterialBindingFamilies::default();
-    let mut adapters = render_material::MaterialAdapters::default();
+    let mut adapters = asset_material::runtime::MaterialAdapters::default();
     let mut audio = asset_audio::AudioFamilies::default();
     let mut animation = asset_anim::AnimationFamilies::default();
     let mut scripts = sim::script::families::ScriptFamilies::default();
@@ -209,7 +209,7 @@ pub fn install(families: &[&'static dyn GameFamily]) -> Result<(), &'static str>
     asset_game::install_weapon_policies(weapons)?;
     asset_material::material_compile::compiler::install_material_compilers(compilers)?;
     asset_material::material_bindings::install_material_binding_families(bindings)?;
-    render_material::install_material_adapters(adapters)?;
+    asset_material::runtime::install_material_adapters(adapters)?;
     asset_audio::install_audio_families(audio)?;
     asset_anim::install_animation_families(animation)?;
     sim::script::families::install_script_families(scripts)?;
@@ -312,7 +312,7 @@ macro_rules! extension_family {
             ) -> asset_material::material_bindings::MaterialBindingFamily {
                 $root::material::material_bindings::POLICY
             }
-            fn material_adapter(&self) -> Option<&'static dyn render_material::MaterialAdapter> {
+            fn material_adapter(&self) -> Option<&'static dyn asset_material::runtime::MaterialAdapter> {
                 $adapter
             }
             fn audio(&self) -> asset_audio::AudioFamily {

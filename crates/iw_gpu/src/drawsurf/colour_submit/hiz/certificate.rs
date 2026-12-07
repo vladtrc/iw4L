@@ -1,7 +1,7 @@
 //! Conservative position dataflow proof for the straight-line SM3 WGSL emitter.
 //! Unknown expressions lose provenance; unknown control flow rejects the port.
 use crate::drawsurf::AdmittedExactPort;
-use render_material::sm3_abi::ConstantSource;
+use asset_material::runtime::sm3_abi::ConstantSource;
 use asset_iw4::vertex_decl::{D3dDeclType, Semantic};
 use std::collections::HashMap;
 

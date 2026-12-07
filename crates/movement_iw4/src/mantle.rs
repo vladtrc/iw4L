@@ -1,6 +1,6 @@
 use math_iw4::{angle_normalize_360, angle_subtract};
 use playerstate_iw4::{PlayerState, pm_flags};
-use trace_iw4::Trace;
+use clipmap_iw4::trace::Trace;
 
 use crate::add_predictable_event;
 

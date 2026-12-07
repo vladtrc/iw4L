@@ -1224,7 +1224,7 @@ pub(crate) fn contact_point(
         let body = body.ok_or("volume entity has no retained contact geometry")?;
         let trace = body.clip(
             &world.content(),
-            trace_iw4::Trace {
+            clipmap_iw4::trace::Trace {
                 fraction: 1.0,
                 ..Default::default()
             },

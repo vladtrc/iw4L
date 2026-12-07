@@ -6,9 +6,8 @@ license.workspace = true
 description = "Client UI state, settings and loading overlays."
 
 [dependencies]
-gpu_core.workspace = true
 render_frontend.workspace = true
-render_frame.workspace = true
+render_gpu.workspace = true
 ab_glyph = "0.2.32"
 async-task.workspace = true
 futures-lite.workspace = true

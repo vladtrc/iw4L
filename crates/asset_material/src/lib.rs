@@ -1,3 +1,4 @@
+pub mod runtime;
 mod reference_codes;
 pub use reference_codes::*;
 mod reference_techniques;
@@ -16,10 +17,7 @@ pub mod material_draw;
 pub mod material_images;
 mod ui_material_images;
 pub use ui_material_images::{UiImageBuild, UiImagePublication};
-pub mod vertex_layout {
-    pub use render_material::{IW4_VERTEX_LAYOUT, VertexLayout, WORLD_LAYER_HOST_STRIDE};
-}
-pub use vertex_layout::*;
+pub use runtime::{IW4_VERTEX_LAYOUT, VertexLayout, WORLD_LAYER_HOST_STRIDE};
 
 pub use asset_core::*;
 pub use asset_transport::{
@@ -29,12 +27,6 @@ pub use material_catalog::*;
 pub use material_draw::*;
 pub use material_images::*;
 
-pub mod asset_graph {
-    pub use asset_core::*;
-}
-pub mod progress {
-    pub use asset_transport::progress::*;
-}
 
 pub use material_compile::compile_material_state;
 

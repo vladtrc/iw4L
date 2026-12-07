@@ -266,7 +266,7 @@ pub struct RemoteSkinCache {
 
 #[derive(Clone, Default)]
 pub struct CpuBodyGeom {
-    pub skin_jobs: Vec<render_frame::skinning::PackedSkinJob>,
+    pub skin_jobs: Vec<render_gpu::contracts::skinning::PackedSkinJob>,
     pub packed: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
     pub indices: Vec<u32>,
     pub decoded_n: usize,

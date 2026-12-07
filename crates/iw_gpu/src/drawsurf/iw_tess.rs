@@ -1,12 +1,12 @@
-use render_frame::NativeRenderContext as RenderContext;
-use render_frame::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
-use render_frame::{NativeDevice, NativeQueue};
+use crate::contracts::NativeRenderContext as RenderContext;
+use crate::contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
+use crate::contracts::{NativeDevice, NativeQueue};
 use std::num::NonZeroU64;
 
 use super::{NativeRenderShared, NativeScenePass};
 use hud_iw4::{cmd_buf_set_2d_projection, set_2d_clip_coeffs};
-use render_frame::device::NativeGpuHandles;
-use render_frame::hud_frame::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
+use crate::contracts::device::NativeGpuHandles;
+use crate::contracts::hud_frame::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
 use std::collections::HashMap;
 use wgpu::*;
 
@@ -100,7 +100,7 @@ struct ExtractedTessFrame {
     surface_h: f32,
     visible: bool,
     saved_screen_sequence: u64,
-    shellshock_screen: Option<render_frame::hud_frame::ShellshockScreen>,
+    shellshock_screen: Option<crate::contracts::hud_frame::ShellshockScreen>,
 }
 
 #[derive(Default)]
@@ -132,7 +132,7 @@ struct IwTessPipeline {
 struct IwTessPipelineKey {
     target: TextureFormat,
     samples: u32,
-    state: Option<render_material::CompiledPassState>,
+    state: Option<asset_material::runtime::CompiledPassState>,
 }
 
 impl IwTessPipeline {
@@ -511,8 +511,8 @@ struct IwTessRecorder<'w> {
 impl IwTessResources<'_> {
     fn image<'a>(
         &self,
-        handle: &'a gpu_core::texture::TextureHandle,
-    ) -> Option<&'a gpu_core::texture::NativeTexture> {
+        handle: &'a crate::resources::texture::TextureHandle,
+    ) -> Option<&'a crate::resources::texture::NativeTexture> {
         handle
             .belongs_to(self.device.wgpu_device())
             .then_some(handle.as_ref())

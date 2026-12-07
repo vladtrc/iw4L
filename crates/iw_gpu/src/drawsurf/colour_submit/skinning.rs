@@ -1,10 +1,10 @@
-use render_frame::{NativeDevice, NativeQueue};
+use crate::contracts::{NativeDevice, NativeQueue};
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::sync::{Arc, Weak};
 
-use gpu_core::commands::CommandBatch;
-use render_frame::skinning::{PackedSkinJob, PackedSkinShape, SkinBatchLimits, plan_skin_batches};
+use crate::resources::commands::CommandBatch;
+use crate::contracts::skinning::{PackedSkinJob, PackedSkinShape, SkinBatchLimits, plan_skin_batches};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
 

@@ -23,7 +23,7 @@ pub use allow::{
 pub use bounds::{
     MarkWorldBoundsHits, mark_model_local_box, mark_sorted_bit_surf, mark_sphere_hits_bounds, };
 pub use box_surfaces::{
-    MarkBoxSurfaces, MarkBoxSurfacesCensus, MarkCellAabbTree, mark_box_surfaces,
+    MarkBoxSurfaces, MarkCellAabbTree, mark_box_surfaces,
     mark_box_surfaces_words,
 };
 pub use clip::{

@@ -1,4 +1,4 @@
-use render_frame::{NativeDevice, NativeQueue};
+use crate::contracts::{NativeDevice, NativeQueue};
 use wgpu::{Buffer, Texture, TextureView};
 use wgpu::{
     BufferDescriptor, BufferUsages, Extent3d, TextureDescriptor, TextureDimension, TextureFormat,
@@ -6,7 +6,7 @@ use wgpu::{
 };
 
 use super::backend::partition::D3dScissorRect;
-use render_frame::SUN_SHADOW_FORCED_PROFILE;
+use crate::contracts::SUN_SHADOW_FORCED_PROFILE;
 
 pub const SHADOWMAP_SUN_COLOR_FORMAT: TextureFormat = TextureFormat::R32Float;
 

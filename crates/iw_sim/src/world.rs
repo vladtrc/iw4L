@@ -1359,7 +1359,7 @@ impl SimState {
         mins: [f32; 3],
         maxs: [f32; 3],
         mask: u32,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         self.trace_clip(start, end, mins, maxs, mask)
     }
 
@@ -1369,7 +1369,7 @@ impl SimState {
         end: [f32; 3],
         mask: u32,
         exclude: Option<crate::AuthorityModelOwner>,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         self.trace_world_hull_except(
             movement_iw4::GroundTraceInput {
                 start,
@@ -1386,7 +1386,7 @@ impl SimState {
         &self,
         input: movement_iw4::GroundTraceInput,
         exclude: Option<crate::AuthorityModelOwner>,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         self.trace_scene(input, false, exclude)
     }
 
@@ -1394,7 +1394,7 @@ impl SimState {
         &self,
         input: movement_iw4::GroundTraceInput,
         exclude: Option<crate::AuthorityModelOwner>,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         crate::collision_scene::trace_native_scene(
             &self.content,
             &self.rows.world_objects,
@@ -1402,7 +1402,7 @@ impl SimState {
             input,
             false,
             exclude.as_slice(),
-            trace_iw4::TraceShape::box_from_bounds(input.mins, input.maxs),
+            clipmap_iw4::trace::TraceShape::box_from_bounds(input.mins, input.maxs),
         )
     }
 
@@ -1413,13 +1413,13 @@ impl SimState {
         mins: [f32; 3],
         maxs: [f32; 3],
         mask: u32,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         clip_trace(
             self.content.clip_brushes(),
             self.content.clip_bsp(),
             self.content.clip_mesh(),
             &clipmap_iw4::TraceExtents {
-                shape: trace_iw4::TraceShape::Capsule,
+                shape: clipmap_iw4::trace::TraceShape::Capsule,
                 start,
                 end,
                 mins,
@@ -1441,7 +1441,7 @@ impl SimState {
         mins: [f32; 3],
         maxs: [f32; 3],
         mask: u32,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         self.trace_scene(
             movement_iw4::GroundTraceInput {
                 start,
@@ -1464,7 +1464,7 @@ impl SimState {
         mins: [f32; 3],
         maxs: [f32; 3],
         mask: u32,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         self.trace_scene(
             movement_iw4::GroundTraceInput {
                 start,
@@ -1483,7 +1483,7 @@ impl SimState {
         input: movement_iw4::GroundTraceInput,
         ignore_glass: bool,
         exclude: Option<crate::AuthorityModelOwner>,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         crate::collision_scene::trace_native_scene(
             &self.content,
             &self.rows.world_objects,
@@ -1491,7 +1491,7 @@ impl SimState {
             input,
             ignore_glass,
             exclude.as_slice(),
-            trace_iw4::TraceShape::Capsule,
+            clipmap_iw4::trace::TraceShape::Capsule,
         )
     }
 
@@ -1499,7 +1499,7 @@ impl SimState {
         &self,
         input: movement_iw4::GroundTraceInput,
         exclude: &[crate::AuthorityModelOwner],
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         crate::collision_scene::trace_native_scene(
             &self.content,
             &self.rows.world_objects,
@@ -1507,7 +1507,7 @@ impl SimState {
             input,
             false,
             exclude,
-            trace_iw4::TraceShape::Capsule,
+            clipmap_iw4::trace::TraceShape::Capsule,
         )
     }
 
@@ -2962,23 +2962,23 @@ fn player_controller_input(ps: &PlayerState) -> xmodel_runtime::PlayerController
 }
 
 pub(crate) fn clip_move_to_model_brushes(
-    hit: trace_iw4::Trace,
+    hit: clipmap_iw4::trace::Trace,
     brushes: &[SimBrush],
     input: movement_iw4::GroundTraceInput,
-) -> trace_iw4::Trace {
-    clip_move_to_model_brushes_shape(hit, brushes, input, trace_iw4::TraceShape::Capsule)
+) -> clipmap_iw4::trace::Trace {
+    clip_move_to_model_brushes_shape(hit, brushes, input, clipmap_iw4::trace::TraceShape::Capsule)
 }
 
 pub(crate) fn clip_move_to_model_brushes_shape(
-    mut hit: trace_iw4::Trace,
+    mut hit: clipmap_iw4::trace::Trace,
     brushes: &[SimBrush],
     input: movement_iw4::GroundTraceInput,
-    shape: trace_iw4::TraceShape,
-) -> trace_iw4::Trace {
+    shape: clipmap_iw4::trace::TraceShape,
+) -> clipmap_iw4::trace::Trace {
     if hit.fraction == 0.0 || brushes.is_empty() {
         return hit;
     }
-    let other = trace_iw4::trace_shape(
+    let other = clipmap_iw4::trace::trace_shape(
         brushes.iter().map(clipmap_iw4::brush_ref),
         input.start,
         input.end,
@@ -2998,13 +2998,13 @@ pub(crate) fn clip_move_to_model_brushes_shape(
 }
 
 pub(crate) fn clip_move_to_bmodels<'a>(
-    hit: trace_iw4::Trace,
+    hit: clipmap_iw4::trace::Trace,
     cmodels: &[clipmap_iw4::ClipCmodel],
     leafbrushes: &[u16],
     brushes: &[SimBrush],
     linked: impl IntoIterator<Item = &'a LinkedBrushCollisionBrush>,
     input: movement_iw4::GroundTraceInput,
-) -> trace_iw4::Trace {
+) -> clipmap_iw4::trace::Trace {
     clip_move_to_bmodels_shape(
         hit,
         cmodels,
@@ -3012,19 +3012,19 @@ pub(crate) fn clip_move_to_bmodels<'a>(
         brushes,
         linked,
         input,
-        trace_iw4::TraceShape::Capsule,
+        clipmap_iw4::trace::TraceShape::Capsule,
     )
 }
 
 pub(crate) fn clip_move_to_bmodels_shape<'a>(
-    mut hit: trace_iw4::Trace,
+    mut hit: clipmap_iw4::trace::Trace,
     cmodels: &[clipmap_iw4::ClipCmodel],
     leafbrushes: &[u16],
     brushes: &[SimBrush],
     linked: impl IntoIterator<Item = &'a LinkedBrushCollisionBrush>,
     input: movement_iw4::GroundTraceInput,
-    shape: trace_iw4::TraceShape,
-) -> trace_iw4::Trace {
+    shape: clipmap_iw4::trace::TraceShape,
+) -> clipmap_iw4::trace::Trace {
     if hit.fraction == 0.0 {
         return hit;
     }
@@ -3075,7 +3075,7 @@ pub(crate) fn clip_trace(
     mesh: &SimClipMesh,
     ext: &clipmap_iw4::TraceExtents,
     glass_is_solid: &dyn Fn(u16) -> bool,
-) -> trace_iw4::Trace {
+) -> clipmap_iw4::trace::Trace {
     use std::cell::Cell;
 
     let map = clipmap_iw4::ClipMapRef {
@@ -3096,10 +3096,10 @@ pub(crate) fn clip_trace(
         aabb_roots: &mesh.tables.aabb_roots,
     };
 
-    let open = || trace_iw4::Trace {
+    let open = || clipmap_iw4::trace::Trace {
         fraction: 1.0,
         endpos: ext.end,
-        ..trace_iw4::Trace::default()
+        ..clipmap_iw4::trace::Trace::default()
     };
 
     let no_brushes = map.brushes.is_empty();
@@ -3174,7 +3174,7 @@ pub fn trace_world_clip(
     bsp: &SimClipBsp,
     mesh: &SimClipMesh,
     ext: &clipmap_iw4::TraceExtents,
-) -> trace_iw4::Trace {
+) -> clipmap_iw4::trace::Trace {
     clip_trace(brushes, bsp, mesh, ext, &|_| true)
 }
 

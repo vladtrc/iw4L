@@ -1,18 +1,10 @@
 pub mod pack;
 pub use fastfile_iw4::zone_struct;
-pub use asset_transport::cooked_bundle::CookedBundle;
-pub use asset_transport::iwpack::IwPack;
 
 mod cooked_entities;
 mod common_sources;
 pub use common_sources::*;
-mod artifact_cache {
-    pub use asset_transport::{cache_flight, cache_get, cache_put, fnv1a64, fnv1a64_more};
-}
 mod asset_graph;
-mod iwd {
-    pub use asset_transport::{IwdSoundIndex, NamespaceSoundIwd, NamespaceTree, NamespaceTrees};
-}
 mod lane;
 mod lane_capability;
 pub mod loading_screen;
@@ -35,7 +27,7 @@ mod match_load;
 pub mod prepared;
 pub mod session_load;
 
-pub use artifact_cache::{cache_flight, cache_get, cache_put, fnv1a64, fnv1a64_more};
+pub use asset_transport::{cache_flight, cache_get, cache_put, fnv1a64, fnv1a64_more};
 pub(crate) use asset_graph::stamp_match_destructible_death;
 pub use asset_graph::{
     AssetEdge, AssetEdgeReason, AssetGraphLinker,
@@ -47,7 +39,7 @@ pub use asset_graph::{
     WorldWeaponSpace, XAnimIndex, XAnimSpace,
 };
 pub use fastfile_iw4::GlyphCapture;
-pub use iwd::{IwdSoundIndex, NamespaceSoundIwd, NamespaceTree, NamespaceTrees};
+pub use asset_transport::{IwdSoundIndex, NamespaceSoundIwd, NamespaceTree, NamespaceTrees};
 mod lanes;
 mod zone_lane;
 pub use lane::{REFERENCE_ZONE_LANE, shared_lane, shared_sink};

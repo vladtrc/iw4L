@@ -1041,7 +1041,7 @@ fn capture_weapon_icons(
 fn capture_ui_state(
     load: &ZoneLoad,
     material: &LoadedAsset,
-) -> Option<render_material::CompiledPassState> {
+) -> Option<asset_material::runtime::CompiledPassState> {
     let header = &material.header;
     let row = *header.get(MATERIAL_STATE_BITS_ENTRY + 2)?;
     if row == u8::MAX || row >= *header.get(86)? {

@@ -1,8 +1,7 @@
 //! Material-id indexed cooked storage-buffer rows. Texture and constant ranges
 //! retain exact authored hashes, image IDs and literal bits.
 use asset_transport::cooked_bundle::{CookedBundle, CookedRows};
-use render_material::{RemapResolution, RuntimeMaterialCatalog};
-use std::sync::Arc;
+use crate::runtime::{RemapResolution, RuntimeMaterialCatalog};
 
 const KIND: &str = "gpu_materials";
 const VERSION: u32 = 1;
@@ -52,11 +51,11 @@ pub struct GpuMaterialTable {
 }
 impl GpuMaterialTable {
     fn open(key: &str, material_count: usize) -> Option<Self> {
-        let bundle = Arc::new(CookedBundle::open_cached(KIND, key, VERSION)?);
+        let bundle = CookedBundle::open_cached(KIND, key, VERSION)?;
         let table = Self {
-            materials: CookedRows::from_section(bundle.clone(), 1)?,
-            textures: CookedRows::from_section(bundle.clone(), 2)?,
-            constants: CookedRows::from_section(bundle, 3)?,
+            materials: CookedRows::from_section(&bundle, 1)?,
+            textures: CookedRows::from_section(&bundle, 2)?,
+            constants: CookedRows::from_section(&bundle, 3)?,
         };
         if table.materials.len() != material_count {
             return None;

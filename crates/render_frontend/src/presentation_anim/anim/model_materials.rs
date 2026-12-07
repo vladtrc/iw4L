@@ -2,7 +2,7 @@ use crate::scene::TextureHandle;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use render_material::RuntimeMaterialCatalog;
+use asset_material::runtime::RuntimeMaterialCatalog;
 use crate::scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
 
 struct ModelMaterialsOwner {

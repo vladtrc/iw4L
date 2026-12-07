@@ -71,7 +71,7 @@ pub(crate) fn sight(
     end: [f32; 3],
     mask: u32,
     ignored: &[u64],
-) -> trace_iw4::Trace {
+) -> clipmap_iw4::trace::Trace {
     capsule(
         world,
         movement_iw4::GroundTraceInput {
@@ -89,7 +89,7 @@ pub(crate) fn capsule(
     world: &mut crate::SimWorld,
     input: movement_iw4::GroundTraceInput,
     ignored: &[u64],
-) -> trace_iw4::Trace {
+) -> clipmap_iw4::trace::Trace {
     super::presence::settle_collision(world);
     capsule_settled(world, input, ignored)
 }
@@ -100,7 +100,7 @@ pub(crate) fn capsule_settled(
     world: &mut crate::SimWorld,
     input: movement_iw4::GroundTraceInput,
     ignored: &[u64],
-) -> trace_iw4::Trace {
+) -> clipmap_iw4::trace::Trace {
     let (owners, clients) = {
         let runtime = &world.round_script;
         (

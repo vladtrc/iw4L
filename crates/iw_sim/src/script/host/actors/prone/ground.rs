@@ -1,5 +1,5 @@
 use crate::vec3::{add, lerp, scale, sub};
-use trace_iw4::Trace;
+use clipmap_iw4::trace::Trace;
 
 type V3 = [f32; 3];
 

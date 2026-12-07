@@ -383,19 +383,19 @@ impl ExprHost for MenuHost<'_> {
             .iter()
             .zip(path)
             .map(|(name, operand)| match operand {
-                Operand::Int(index) => structured_data_iw4::Key::Index(*index),
-                _ => structured_data_iw4::Key::Name(name),
+                Operand::Int(index) => asset_core::structured_data::Key::Index(*index),
+                _ => asset_core::structured_data::Key::Name(name),
             })
             .collect();
         match data
             .read(&keys)
             .map_err(|_| ExprError::Host("player data path"))?
         {
-            structured_data_iw4::Value::Int(n) => Ok(Operand::Int(n)),
-            structured_data_iw4::Value::Bool(n) => Ok(Operand::Int(n.into())),
-            structured_data_iw4::Value::Float(n) => Ok(Operand::Float(n)),
-            structured_data_iw4::Value::String(s) => Ok(Operand::Str(s.into())),
-            structured_data_iw4::Value::Bytes(s) => {
+            asset_core::structured_data::Value::Int(n) => Ok(Operand::Int(n)),
+            asset_core::structured_data::Value::Bool(n) => Ok(Operand::Int(n.into())),
+            asset_core::structured_data::Value::Float(n) => Ok(Operand::Float(n)),
+            asset_core::structured_data::Value::String(s) => Ok(Operand::Str(s.into())),
+            asset_core::structured_data::Value::Bytes(s) => {
                 Ok(Operand::Str(String::from_utf8_lossy(s).into_owned()))
             }
         }

@@ -3,7 +3,7 @@ use crate::presentation_anim::anim::xmodel_pose::{
     PosedSmodelSurface, SkinSurfaceLayout, build_skin_layout, packed_skin_shape,
     script_model_surfaces,
 };
-use render_frame::skinning::{PackedSkinShape, SkinVertexRange};
+use render_gpu::contracts::skinning::{PackedSkinShape, SkinVertexRange};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]

@@ -21,7 +21,7 @@ entity_iw4.workspace = true
 movement_iw4 = { workspace = true }
 weapon_iw4 = { workspace = true }
 math_iw4 = { workspace = true }
-trace_iw4.workspace = true
+clipmap_iw4.workspace = true
 gamemode_iw4.workspace = true
 
 [lints]

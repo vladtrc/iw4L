@@ -1,5 +1,5 @@
 use crate::WorldPipelineWarmup;
-use render_frame::native_camera::NativeFrameViews;
+use crate::contracts::native_camera::NativeFrameViews;
 
 use super::*;
 
@@ -205,7 +205,7 @@ impl ExactPipelineKickCache {
     fn schedule_admitted_pipelines(
         &mut self,
         extracted: ExtractedColourRefs<'_>,
-        prepared_table: &render_material::PreparedMaterialTable,
+        prepared_table: &asset_material::runtime::PreparedMaterialTable,
         view_sig: &[(TextureFormat, u32)],
         registry: &mut ExactPipelineRegistry,
         pipeline: &ExactColourPipeline,

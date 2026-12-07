@@ -1,9 +1,9 @@
 //! Native frame ownership. The window loop owns frame transfer, execution and
 //! shutdown explicitly over [`EngineState`].
 use frame::render_runtime::ScopeBoundaries;
-use gpu_core::worker::FrameWorker;
+use render_gpu::resources::worker::FrameWorker;
 use render::RenderTransfer;
-use render_frame::layers::NativeFrameLayers;
+use render_gpu::contracts::layers::NativeFrameLayers;
 
 use crate::engine_state::EngineState;
 
@@ -339,7 +339,7 @@ impl NativeFrameLoop {
         drop(self.audio_worker.take());
         drop(self.render.take());
         if let Some(gpu) = &self.gpu {
-            let _ = gpu.0.device.poll(gpu_core::wgpu::PollType::Wait {
+            let _ = gpu.0.device.poll(render_gpu::resources::wgpu::PollType::Wait {
                 submission_index: None,
                 timeout: Some(std::time::Duration::from_secs(15)),
             });

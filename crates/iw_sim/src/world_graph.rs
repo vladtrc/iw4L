@@ -165,7 +165,7 @@ impl Atlas {
         to: [f32; 3],
         bounds: movement_iw4::MoveBounds,
         blocked: &[[bool; 2]],
-        trace: impl Fn(movement_iw4::GroundTraceInput) -> trace_iw4::Trace,
+        trace: impl Fn(movement_iw4::GroundTraceInput) -> clipmap_iw4::trace::Trace,
     ) -> Option<(PortalId, bool, WorldId)> {
         let mut start_center = from;
         let mut end_center = to;
@@ -201,7 +201,7 @@ impl Atlas {
             maxs: bounds.maxs,
             tracemask: bounds.tracemask,
         };
-        let mut last_hit = trace_iw4::Trace::default();
+        let mut last_hit = clipmap_iw4::trace::Trace::default();
         let mut safe = false;
         // Door bases describe geometry, not the capsule's ground contact. The
         // destination floor may be a fraction higher; use the walking step

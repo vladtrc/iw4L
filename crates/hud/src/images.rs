@@ -1,4 +1,4 @@
-use gpu_core::texture::{NativeTexture, TextureHandle, TextureUpload};
+use render_gpu::resources::texture::{NativeTexture, TextureHandle, TextureUpload};
 use render_frontend::scene::{NativeDevice, NativeQueue};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use asset_game::{BloodOverlayAssets, HUD_CHROME_MENUS, MenuCatalog};
 use asset_material::{TS_2D, TS_COLOR_MAP};
 use assets::{NamespaceTrees, SessionCompass};
 use gamemode_iw4::DAMAGE_FEEDBACK_SHADER;
-use gpu_core::wgpu::{Extent3d, TextureDimension, TextureFormat};
+use render_gpu::resources::wgpu::{Extent3d, TextureDimension, TextureFormat};
 use hud_iw4::{COMPASS_ENEMY_FIRING_PING_IMAGE, COMPASS_RADAR_LINE_IMAGE};
 
 pub const HUD_CHROME_NAMESPACE: FamilyId = FamilyId::IW4;
@@ -62,7 +62,7 @@ fn iwd_key(ns: FamilyId, name: &str, sampling: HudSampling, sampler: Option<u8>)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BloodMaterialBinding {
     pub assets: BloodOverlayAssets,
-    pub state: render_material::CompiledPassState,
+    pub state: asset_material::runtime::CompiledPassState,
     pub color_sampler: u8,
     pub mask_sampler: u8,
 }
@@ -124,7 +124,7 @@ pub struct HudImages {
     zone_rgba: HashMap<String, (u32, u32, Arc<Vec<u8>>)>,
     zone_image_name: HashMap<String, String>,
     material_images: HashMap<String, String>,
-    zone_states: HashMap<String, Option<render_material::CompiledPassState>>,
+    zone_states: HashMap<String, Option<asset_material::runtime::CompiledPassState>>,
     zone_srgb_reads: HashMap<String, bool>,
     zone_samplers: HashMap<String, u8>,
     blood_plan: Option<Result<BloodMaterialBinding, String>>,
@@ -391,7 +391,7 @@ impl HudImages {
         &self,
         ns: FamilyId,
         name: &str,
-    ) -> Option<render_material::CompiledPassState> {
+    ) -> Option<asset_material::runtime::CompiledPassState> {
         if ns == HUD_CHROME_NAMESPACE {
             self.zone_states.get(&cache_key(name)).copied().flatten()
         } else {

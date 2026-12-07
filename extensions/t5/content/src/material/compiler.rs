@@ -2,12 +2,12 @@ use asset_material::material_compile::{
     compiler::{MaterialCompiler, MaterialDrawInputs},
     state,
 };
-use render_material::PassColorSpace;
+use asset_material::runtime::PassColorSpace;
 
 pub struct T5Compiler;
 
 impl MaterialCompiler for T5Compiler {
-    fn vertex_layout(&self) -> render_material::VertexLayout {
+    fn vertex_layout(&self) -> asset_material::runtime::VertexLayout {
         super::vertex_layout::LAYOUT
     }
     fn alternate_techset_name(&self, name: &str) -> String {
@@ -29,8 +29,8 @@ impl MaterialCompiler for T5Compiler {
         &self,
         material: &MaterialDrawInputs,
         _unlit: bool,
-    ) -> render_material::MaterialDrawRules {
-        render_material::MaterialDrawRules {
+    ) -> asset_material::runtime::MaterialDrawRules {
+        asset_material::runtime::MaterialDrawRules {
             colour_camera_region: if material.camera_region == 3 {
                 asset_iw4::CAMERA_REGION_NONE
             } else {
@@ -44,11 +44,11 @@ impl MaterialCompiler for T5Compiler {
             postfx_host_supported: false,
         }
     }
-    fn compile_state(&self, words: [u32; 2]) -> render_material::CompiledPassState {
+    fn compile_state(&self, words: [u32; 2]) -> asset_material::runtime::CompiledPassState {
         state::packed_state(
             words,
             ext_t5_fastfile::state_bits::alpha_test(words[0])
-                .map(|(func, reference)| d3d9_state::AlphaTest::from_raw(func, reference)),
+                .map(|(func, reference)| d3d9_sm3::state::AlphaTest::from_raw(func, reference)),
         )
     }
     fn color_space(&self, slot: u8) -> PassColorSpace {

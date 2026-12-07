@@ -20,7 +20,7 @@ use std::sync::Arc;
 use rayon::{ThreadPool, prelude::*};
 use wgpu_types::{TextureDataOrder, TextureDimension, TextureFormat};
 
-use crate::progress::StageHandle;
+use asset_transport::StageHandle;
 use crate::{AuthoredImage, ImageVariantId, MaterialDefinitions, TS_NORMAL_MAP, TS_WATER_MAP};
 
 #[derive(Clone, Debug, Default)]
@@ -637,7 +637,7 @@ pub type ZoneUiRgba = (u32, u32, Arc<Vec<u8>>);
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ZoneUiImage {
     pub iwi: Arc<[u8]>,
-    pub state: Option<render_material::CompiledPassState>,
+    pub state: Option<crate::runtime::CompiledPassState>,
 }
 
 pub fn decode_iwi_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {

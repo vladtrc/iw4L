@@ -84,11 +84,8 @@ impl ProductReference {
         let end = range.offset.checked_add(range.len)
             .and_then(|end| usize::try_from(end).ok())
             .ok_or("cooked range length overflow")?;
-        let product = if crate::iwpack::selected_pack_active() {
-            MappedCache::open_selected(&range.kind, &range.key)
-        } else {
-            MappedCache::open(&range.kind, &range.key)
-        }.ok_or("missing cooked range product")?;
+        let product = MappedCache::open_product(&range.kind, &range.key, crate::iwpack::ProductRead::Reference)
+            .ok_or("missing cooked range product")?;
         let mapped = product.view(start..end).ok_or("cooked range outside product")?;
         if blake3::hash(&mapped).as_bytes() != &self.checksum {
             return Err("cooked range checksum mismatch".into());
@@ -116,10 +113,22 @@ pub struct MappedCache {
 
 impl MappedCache {
     pub fn open(kind: &str, key: &str) -> Option<Self> {
-        if let Some(bytes) = Self::open_selected(kind, key) {
-            return Some(bytes);
-        }
-        Some(Self::from_file(&crate::cache_open(kind, key)?)?.with_product(kind, key))
+        Self::open_product(kind, key, crate::iwpack::ProductRead::Required)
+    }
+
+    /// Optional cooked outcome: an absent key is not a failed pack lookup.
+    /// A selected pack remains the sole source, including for optional reads.
+    pub fn open_optional(kind: &str, key: &str) -> Option<Self> {
+        Self::open_product(kind, key, crate::iwpack::ProductRead::Optional)
+    }
+
+    fn open_product(kind: &str, key: &str, read: crate::iwpack::ProductRead) -> Option<Self> {
+        use crate::iwpack::ProductSource;
+        let mapped = match crate::iwpack::product_source(kind, key, read) {
+            ProductSource::Pack(bytes) => bytes?,
+            ProductSource::Loose => Self::from_file(&crate::artifact_cache::open_loose(kind, key)?)?,
+        };
+        Some(mapped.with_product(kind, key))
     }
 
     /// Resolve exclusively from the selected pack (no loose-cache fallback).
@@ -343,7 +352,7 @@ impl<T: bytemuck::Pod> From<Vec<T>> for CookedRows<T> {
 }
 
 impl<T: bytemuck::Pod> CookedRows<T> {
-    pub fn from_section(bundle: std::sync::Arc<CookedBundle>, id: u64) -> Option<Self> {
+    pub fn from_section(bundle: &CookedBundle, id: u64) -> Option<Self> {
         let slot = bundle.sections.binary_search_by_key(&id, |s| s.id).ok()?;
         let section = &bundle.sections[slot];
         bytemuck::try_cast_slice::<u8, T>(bundle.section_bytes(section)?).ok()?;

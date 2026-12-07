@@ -110,6 +110,7 @@ pub struct RenderFrontendState {
     pub(crate) bullet_hit_fx: Vec<BulletHitFx>,
 
     pub static_draw_lane: StaticDrawLane,
+    pub(crate) model_lod_publication: crate::scene::ModelLodPublication,
     pub xmodel_draw_lane: XModelDrawLane,
     pub fx_draw_lane: FxDrawLane,
     pub render_frame_products: RenderFrameProducts,
@@ -221,6 +222,7 @@ impl RenderFrontendState {
         retiring.hand_over(std::mem::take(&mut self.sun_product));
         retiring.hand_over(std::mem::take(&mut self.spot_product));
         retiring.hand_over(std::mem::take(&mut self.static_draw_lane));
+        retiring.hand_over(std::mem::take(&mut self.model_lod_publication));
         retiring.hand_over(std::mem::take(&mut self.xmodel_draw_lane));
         retiring.hand_over(std::mem::take(&mut self.fx_draw_lane));
         retiring.hand_over(std::mem::take(&mut self.sun_shadow_caster_plan));

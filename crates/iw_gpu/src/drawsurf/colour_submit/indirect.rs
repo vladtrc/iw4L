@@ -1,7 +1,7 @@
-use render_frame::{NativeDevice, NativeQueue};
+use crate::contracts::{NativeDevice, NativeQueue};
 use wgpu::BufferUsages;
 
-use gpu_core::BufferStream;
+use crate::resources::BufferStream;
 
 const ARG_WORDS: usize = 5;
 

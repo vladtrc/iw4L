@@ -29,7 +29,7 @@ use hud_iw4::{
 };
 use math_iw4::angle_vectors;
 use playerstate_iw4::PlayerState;
-use render_material::RuntimeMaterialCatalog;
+use asset_material::runtime::RuntimeMaterialCatalog;
 use crate::scene::scene_quat_from_viewmodel_axes;
 use weapon_iw4::{
     GunRecoilResponse, PLACEMENT_ASSEMBLE_STEP_COUNT, StanceTransitionFadeGlobals, WeaponBobInputs,

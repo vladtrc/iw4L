@@ -1,7 +1,7 @@
 //! Archive central-directory products: immutable names and entry metadata.
 use super::{IwdFile, IwdIndex, IwdSoundIndex};
 use crate::cooked_bundle::{CookedBundle, CookedRows};
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 const IMAGE_KIND: &str = "iwd_image_index";
 const SOUND_KIND: &str = "iwd_sound_index";
@@ -56,15 +56,15 @@ fn archive(directory: &Path, strings: &[u8], span: [u32; 2]) -> Option<std::path
 }
 
 pub(super) fn open_images(directory: &Path, revision: u64) -> Option<IwdIndex> {
-    let bundle = Arc::new(CookedBundle::open_cached(
+    let bundle = CookedBundle::open_cached(
         IMAGE_KIND,
         &key(IMAGE_KIND, directory, revision),
         VERSION,
-    )?);
-    let rows = CookedRows::<ImageRow>::from_section(bundle.clone(), 1)?;
+    )?;
+    let rows = CookedRows::<ImageRow>::from_section(&bundle, 1)?;
     let strings = bundle.section(2)?;
     let archives =
-        usize::try_from(*CookedRows::<u64>::from_section(bundle.clone(), 3)?.first()?).ok()?;
+        usize::try_from(*CookedRows::<u64>::from_section(&bundle, 3)?.first()?).ok()?;
     let mut index = IwdIndex {
         images: Default::default(),
         archives,
@@ -119,12 +119,12 @@ pub(super) fn store_images(directory: &Path, revision: u64, index: &IwdIndex) ->
 }
 
 pub(super) fn open_sounds(directory: &Path, revision: u64) -> Option<IwdSoundIndex> {
-    let bundle = Arc::new(CookedBundle::open_cached(
+    let bundle = CookedBundle::open_cached(
         SOUND_KIND,
         &key(SOUND_KIND, directory, revision),
         VERSION,
-    )?);
-    let rows = CookedRows::<SoundRow>::from_section(bundle.clone(), 1)?;
+    )?;
+    let rows = CookedRows::<SoundRow>::from_section(&bundle, 1)?;
     let strings = bundle.section(2)?;
     let mut index = IwdSoundIndex {
         dir: directory.to_owned(),

@@ -163,7 +163,7 @@ fn capture_vertex_decl(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Opt
         .unwrap_or_else(|| AssetRef::Real(String::new()));
     Some(capture_native_vertex_decl(
         catalog,
-        render_material::IW4_VERTEX_LAYOUT,
+        asset_material::runtime::IW4_VERTEX_LAYOUT,
         name,
         geometry.stream_count,
         geometry.has_optional_source,

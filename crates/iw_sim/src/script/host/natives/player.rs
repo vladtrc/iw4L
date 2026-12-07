@@ -116,7 +116,7 @@ pub(crate) fn send_menu_command(world: &mut World, client: u32, kind: crate::Men
         .push_menu_command(kind);
 }
 
-fn data_keys(values: &[Value]) -> Result<Vec<structured_data_iw4::Key<'_>>, String> {
+fn data_keys(values: &[Value]) -> Result<Vec<asset_core::structured_data::Key<'_>>, String> {
     values
         .iter()
         .map(|value| match value {
@@ -127,10 +127,10 @@ fn data_keys(values: &[Value]) -> Result<Vec<structured_data_iw4::Key<'_>>, Stri
                     .position(|byte| *byte == 0)
                     .unwrap_or(bytes.len());
                 std::str::from_utf8(&bytes[..end])
-                    .map(structured_data_iw4::Key::Name)
+                    .map(asset_core::structured_data::Key::Name)
                     .map_err(|_| "player data key is not a schema name".to_owned())
             }
-            Value::Int(index) => Ok(structured_data_iw4::Key::Index(*index)),
+            Value::Int(index) => Ok(asset_core::structured_data::Key::Index(*index)),
             other => Err(format!(
                 "player data key must be a string or int, not {}",
                 kind(other)
@@ -144,7 +144,7 @@ fn cast_data_keys(
     client: ClientId,
     values: &[Value],
 ) -> Result<Vec<Value>, String> {
-    use structured_data_iw4::DataType as T;
+    use asset_core::structured_data::DataType as T;
     let mut converted = Vec::with_capacity(values.len());
     for (index, value) in values.iter().enumerate() {
         let keys = data_keys(&converted)?;
@@ -164,7 +164,7 @@ fn cast_data_keys(
             },
             _ => {
                 return Err(data_error(crate::PersistentDataError::Field(
-                    structured_data_iw4::Error::ExtraKey,
+                    asset_core::structured_data::Error::ExtraKey,
                 )));
             }
         };
@@ -174,10 +174,10 @@ fn cast_data_keys(
 }
 
 fn data_value<'a>(
-    ty: structured_data_iw4::DataType,
+    ty: asset_core::structured_data::DataType,
     value: &'a Value,
-) -> Result<structured_data_iw4::Value<'a>, String> {
-    use structured_data_iw4::{DataType as T, Value as V};
+) -> Result<asset_core::structured_data::Value<'a>, String> {
+    use asset_core::structured_data::{DataType as T, Value as V};
     match (ty, value) {
         (T::Int | T::Byte | T::Short, Value::Int(n)) => Ok(V::Int(*n)),
         (T::Bool, Value::Int(n)) => Ok(V::Bool(*n != 0)),
@@ -383,7 +383,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                     "gsc: invalid player data enum index {index}; using index zero"
                 );
             }
-            use structured_data_iw4::Value as V;
+            use asset_core::structured_data::Value as V;
             Ok(match store.read(client, &keys).map_err(data_error)? {
                 V::Int(n) => Value::Int(n),
                 V::Bool(n) => Value::Int(n.into()),
@@ -408,7 +408,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 .map_err(data_error)?;
             let value = if matches!(
                 ty,
-                structured_data_iw4::DataType::String(_) | structured_data_iw4::DataType::Enum(_)
+                asset_core::structured_data::DataType::String(_) | asset_core::structured_data::DataType::Enum(_)
             ) {
                 Value::String(super::super::args::byte_string(args, args.len() - 1)?)
             } else {

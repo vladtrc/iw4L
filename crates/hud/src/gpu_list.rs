@@ -2,13 +2,13 @@ use std::hash::{Hash, Hasher};
 
 use crate::draw2d::{DRAW2D_QUAD_INDICES, Draw2dQuad};
 use crate::images::{HudGpuAccess, HudImages};
-use gpu_core::texture::TextureHandle;
+use render_gpu::resources::texture::TextureHandle;
 
-pub use render_frame::hud_frame::{
+pub use render_gpu::contracts::hud_frame::{
     HudTessBatch, HudTessTechnique, HudTessVertex, ShellshockScreen,
 };
 
-pub use render_frame::hud_frame::HudTessGpuFrame;
+pub use render_gpu::contracts::hud_frame::HudTessGpuFrame;
 
 fn append_packed(frame: &mut HudTessGpuFrame, packed: &PackedList) {
     let vert_base = frame.vertices.len() as u16;
@@ -315,7 +315,7 @@ fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
 
 struct Prepared {
     texture: TextureHandle,
-    state: Option<render_material::CompiledPassState>,
+    state: Option<asset_material::runtime::CompiledPassState>,
     quad: Draw2dQuad,
 }
 
@@ -469,7 +469,7 @@ pub(crate) fn pack_splatter_alt(
     quad: &Draw2dQuad,
     color: TextureHandle,
     mask: TextureHandle,
-    state: render_material::CompiledPassState,
+    state: asset_material::runtime::CompiledPassState,
 ) -> PackedList {
     let mut packed = PackedList::default();
     packed.vertices.extend(pack_quad_verts(quad));

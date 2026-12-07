@@ -139,7 +139,6 @@ pub(crate) fn update_flash_whiteout(
                 0,
             )],
         })
-        .0
         .into_iter()
         .next()
     };

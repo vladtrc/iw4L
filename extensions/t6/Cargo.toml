@@ -20,7 +20,6 @@ ext_t6_fastfile.workspace = true
 ext_t6_gameplay.workspace = true
 ext_t6_load.workspace = true
 game_family.workspace = true
-render_material.workspace = true
 sim.workspace = true
 
 [lints]

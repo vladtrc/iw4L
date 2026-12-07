@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct ScriptSources {
     sources: BTreeMap<String, ScriptSource>,
     tables: BTreeMap<String, ScriptTable>,
-    schemas: BTreeMap<String, std::sync::Arc<structured_data_iw4::DefinitionSet>>,
+    schemas: BTreeMap<String, std::sync::Arc<asset_core::structured_data::DefinitionSet>>,
     entities: Option<std::sync::Arc<crate::cooked_entities::CookedEntityData>>,
     // Only the cook-time foreign map policy needs the authored text.
     entity_text: Option<std::sync::Arc<str>>,
@@ -179,11 +179,11 @@ impl ScriptSources {
         references
     }
 
-    pub fn schemas(&self) -> &BTreeMap<String, std::sync::Arc<structured_data_iw4::DefinitionSet>> {
+    pub fn schemas(&self) -> &BTreeMap<String, std::sync::Arc<asset_core::structured_data::DefinitionSet>> {
         &self.schemas
     }
 
-    pub fn capture_schema(&mut self, name: String, schema: structured_data_iw4::DefinitionSet) {
+    pub fn capture_schema(&mut self, name: String, schema: asset_core::structured_data::DefinitionSet) {
         self.schemas
             .insert(normalize(&name), std::sync::Arc::new(schema));
     }

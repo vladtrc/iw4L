@@ -69,7 +69,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             crate::EventAudience::All,
             entity_iw4::EntityEventKind::PHYS_EXPLOSION_SPHERE,
             crate::EntityEventPayload {
-                number: i32::from(trace_iw4::ENTITYNUM_WORLD),
+                number: i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD),
                 origin: center,
                 origin2: [outer, inner, magnitude],
                 ..Default::default()

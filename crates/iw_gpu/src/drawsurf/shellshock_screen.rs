@@ -14,7 +14,7 @@ impl TemporalScreenPipeline {
         self.pipelines
             .entry(format)
             .or_insert_with(|| {
-                gpu_core::pipeline::fullscreen_pipeline(
+                crate::resources::pipeline::fullscreen_pipeline(
                     device,
                     "shellshock_screen",
                     &self.layout,
@@ -59,7 +59,7 @@ pub(super) struct TemporalScreenGpu {
 }
 
 pub(super) struct TemporalScreenDraw<'a> {
-    pub frame: Option<render_frame::hud_frame::ShellshockScreen>,
+    pub frame: Option<crate::contracts::hud_frame::ShellshockScreen>,
     pub texture: &'a Texture,
     pub view: &'a TextureView,
     pub format: TextureFormat,

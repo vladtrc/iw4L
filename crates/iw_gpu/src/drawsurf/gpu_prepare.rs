@@ -1,7 +1,7 @@
-use render_frame::{WgpuBindLayoutEntry, WgpuPassLayout};
-use render_material::{
-    ConstantBinding, ConstantSource, ExecutablePassView, PackedCodeConstantLane, PackedLocalBanks,
-    PortId, RuntimeShaderStage,
+use crate::contracts::{WgpuBindLayoutEntry, WgpuPassLayout};
+use asset_material::runtime::{
+    ConstantBinding, ConstantSource, PackedCodeConstantLane,
+    RuntimeShaderStage,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,31 +26,75 @@ pub enum ConstantPackRefusal {
     },
 }
 
-pub(super) fn overlay_lane_bytes(
-    lane: &PackedCodeConstantLane,
-    span: &mut [u8],
+/// The numeric patch contract used by packed CPU banks and resident GPU
+/// constant spans. A site identifies the original code row without changing
+/// any shader arithmetic or interpreting its bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ConstantPatchSite {
+    pub stage: RuntimeShaderStage,
+    pub destination: u16,
+    pub source_index: u16,
+    pub source_row: u8,
+    pub row_count: u8,
+}
+
+impl ConstantPatchSite {
+    pub fn from_lane(lane: &PackedCodeConstantLane) -> Self {
+        Self {
+            stage: lane.stage, destination: lane.destination, source_index: lane.index,
+            source_row: lane.first_row, row_count: lane.row_count,
+        }
+    }
+
+    pub fn source_rows<'a>(&self, lane: &'a PackedCodeConstantLane) -> Option<&'a [[u32; 4]]> {
+        let first = usize::from(self.source_row);
+        lane.rows.get(first..first + usize::from(self.row_count))
+    }
+}
+
+pub(super) fn visit_constant_patches(
+    lanes: &[PackedCodeConstantLane],
     vertex_len: usize,
     pixel_len: usize,
-) -> Result<(), ConstantPackRefusal> {
-    let (bank_off, bank_len) = match lane.stage {
-        RuntimeShaderStage::Vertex => (0usize, vertex_len),
-        RuntimeShaderStage::Pixel => (vertex_len, pixel_len),
-    };
-    let first = usize::from(lane.first_row);
-    let rows = &lane.rows[first..first.saturating_add(usize::from(lane.row_count))];
-    for (row, words) in rows.iter().enumerate() {
-        let register = usize::from(lane.destination).saturating_add(row);
-        if register >= bank_len {
+    mut write: impl FnMut(ConstantPatchSite, &[[u32; 4]]),
+) -> Result<u32, ConstantPackRefusal> {
+    let mut written = 0u32;
+    for lane in lanes {
+        let site = ConstantPatchSite::from_lane(lane);
+        let bank_len = match site.stage {
+            RuntimeShaderStage::Vertex => vertex_len,
+            RuntimeShaderStage::Pixel => pixel_len,
+        };
+        let rows = site.source_rows(lane).ok_or(ConstantPackRefusal::MissingConstantRegister {
+            stage: site.stage, register: site.destination,
+            source: ConstantSource::Code { index: site.source_index, row: site.source_row },
+        })?;
+        let end = usize::from(site.destination) + rows.len();
+        if end > bank_len || end > u16::MAX as usize + 1 {
             return Err(ConstantPackRefusal::DestinationPastConstantBlock {
-                stage: lane.stage,
-                destination: u16::try_from(register).unwrap_or(u16::MAX),
+                stage: site.stage,
+                destination: u16::try_from(end.saturating_sub(1)).unwrap_or(u16::MAX),
                 block_len: bank_len,
             });
         }
-        let at = (bank_off + register) * 16;
-        span[at..at + 16].copy_from_slice(bytemuck::bytes_of(words));
+        write(site, rows);
+        written = written.saturating_add(u32::from(site.row_count));
     }
-    Ok(())
+    Ok(written)
+}
+
+pub(super) fn overlay_packed_code_in_bytes(
+    lanes: &[PackedCodeConstantLane], span: &mut [u8], vertex_len: usize, pixel_len: usize,
+) -> Result<(), ConstantPackRefusal> {
+    visit_constant_patches(lanes, vertex_len, pixel_len, |site, rows| {
+        let bank_off = match site.stage {
+            RuntimeShaderStage::Vertex => 0,
+            RuntimeShaderStage::Pixel => vertex_len,
+        };
+        let at = (bank_off + usize::from(site.destination)) * 16;
+        let bytes: &[u8] = bytemuck::cast_slice(rows);
+        span[at..at + bytes.len()].copy_from_slice(bytes);
+    }).map(|_| ())
 }
 
 pub(super) fn require_abi_rows_with_lanes(
@@ -74,7 +118,14 @@ pub(super) fn require_abi_rows_with_lanes(
         if index >= seed_written.len() || seed_written[index] {
             continue;
         }
-        if index >= 256 || covered[index / 64] & (1u64 << (index % 64)) == 0 {
+        let covered = if index < 256 {
+            covered[index / 64] & (1u64 << (index % 64)) != 0
+        } else {
+            lanes.iter().any(|lane| lane.stage == stage
+                && usize::from(lane.destination) <= index
+                && index < usize::from(lane.destination) + usize::from(lane.row_count))
+        };
+        if !covered {
             return Err(ConstantPackRefusal::MissingConstantRegister {
                 stage,
                 register: binding.register,
@@ -83,42 +134,6 @@ pub(super) fn require_abi_rows_with_lanes(
         }
     }
     Ok(())
-}
-
-pub(super) fn pack_code_on_seed(
-    expected_port: PortId,
-    vertex_constants: &[ConstantBinding],
-    pixel_constants: &[ConstantBinding],
-    seed: &PackedLocalBanks,
-    pass: ExecutablePassView<'_>,
-) -> Result<PassConstantBuffers, ConstantPackRefusal> {
-    if pass.port != expected_port || !expected_port.matches_shader_pair(pass.shader_pair) {
-        return Err(ConstantPackRefusal::ExecutablePairMismatch);
-    }
-    let mut vertex = seed.vertex.clone();
-    let mut pixel = seed.pixel.clone();
-    let mut written_vertex = seed.written_vertex.clone();
-    let mut written_pixel = seed.written_pixel.clone();
-    for lane in pass.code_constants {
-        let start = usize::from(lane.first_row);
-        let end = start.saturating_add(usize::from(lane.row_count));
-        write_rows(
-            lane.stage,
-            lane.destination,
-            &lane.rows[start..end],
-            &mut vertex,
-            &mut pixel,
-            &mut written_vertex,
-            &mut written_pixel,
-        )?;
-    }
-    require_abi_rows(
-        RuntimeShaderStage::Vertex,
-        vertex_constants,
-        &written_vertex,
-    )?;
-    require_abi_rows(RuntimeShaderStage::Pixel, pixel_constants, &written_pixel)?;
-    Ok(PassConstantBuffers { vertex, pixel })
 }
 
 pub fn overlay_packed_code_on_banks(
@@ -126,111 +141,14 @@ pub fn overlay_packed_code_on_banks(
     pixel: &mut [[u32; 4]],
     lanes: &[PackedCodeConstantLane],
 ) -> Result<u32, ConstantPackRefusal> {
-    let mut written = 0u32;
-    for lane in lanes {
-        let start = usize::from(lane.first_row);
-        let end = start.saturating_add(usize::from(lane.row_count));
-        overlay_write_rows(
-            lane.stage,
-            lane.destination,
-            &lane.rows[start..end],
-            vertex,
-            pixel,
-        )?;
-        written = written.saturating_add(u32::from(lane.row_count));
-    }
-    Ok(written)
-}
-
-fn overlay_write_rows(
-    stage: RuntimeShaderStage,
-    destination: u16,
-    rows: &[[u32; 4]],
-    vertex: &mut [[u32; 4]],
-    pixel: &mut [[u32; 4]],
-) -> Result<(), ConstantPackRefusal> {
-    let bank = match stage {
-        RuntimeShaderStage::Vertex => &mut *vertex,
-        RuntimeShaderStage::Pixel => &mut *pixel,
-    };
-    for (row, words) in rows.iter().enumerate() {
-        let register = destination
-            .checked_add(u16::try_from(row).expect("row index fits u16"))
-            .ok_or(ConstantPackRefusal::DestinationPastConstantBlock {
-                stage,
-                destination,
-                block_len: bank.len(),
-            })?;
-        let index = usize::from(register);
-        if index >= bank.len() {
-            return Err(ConstantPackRefusal::DestinationPastConstantBlock {
-                stage,
-                destination: register,
-                block_len: bank.len(),
-            });
-        }
-        bank[index] = *words;
-    }
-    Ok(())
-}
-
-fn write_rows(
-    stage: RuntimeShaderStage,
-    destination: u16,
-    rows: &[[u32; 4]],
-    vertex: &mut [[u32; 4]],
-    pixel: &mut [[u32; 4]],
-    written_vertex: &mut [bool],
-    written_pixel: &mut [bool],
-) -> Result<(), ConstantPackRefusal> {
-    let (bank, written) = match stage {
-        RuntimeShaderStage::Vertex => (&mut *vertex, &mut *written_vertex),
-        RuntimeShaderStage::Pixel => (&mut *pixel, &mut *written_pixel),
-    };
-    for (row, words) in rows.iter().enumerate() {
-        let register = destination
-            .checked_add(u16::try_from(row).expect("row index fits u16"))
-            .ok_or(ConstantPackRefusal::DestinationPastConstantBlock {
-                stage,
-                destination,
-                block_len: bank.len(),
-            })?;
-        let index = usize::from(register);
-        if index >= bank.len() {
-            return Err(ConstantPackRefusal::DestinationPastConstantBlock {
-                stage,
-                destination: register,
-                block_len: bank.len(),
-            });
-        }
-        bank[index] = *words;
-        written[index] = true;
-    }
-    Ok(())
-}
-
-fn require_abi_rows(
-    stage: RuntimeShaderStage,
-    bindings: &[ConstantBinding],
-    written: &[bool],
-) -> Result<(), ConstantPackRefusal> {
-    for binding in bindings {
-        if binding.source == ConstantSource::ProgramDefined {
-            continue;
-        }
-        let index = usize::from(binding.register);
-        if index >= written.len() {
-            continue;
-        }
-        if !written[index] {
-            return Err(ConstantPackRefusal::MissingConstantRegister {
-                stage,
-                register: binding.register,
-                source: binding.source,
-            });
-        }
-    }
-    Ok(())
+    visit_constant_patches(lanes, vertex.len(), pixel.len(), |site, rows| {
+        let bank = match site.stage {
+            RuntimeShaderStage::Vertex => &mut *vertex,
+            RuntimeShaderStage::Pixel => &mut *pixel,
+        };
+        let start = usize::from(site.destination);
+        bank[start..start + rows.len()].copy_from_slice(rows);
+    })
 }
 
 pub fn split_bind_layout(

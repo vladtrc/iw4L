@@ -20,7 +20,6 @@ wgpu-types.workspace = true
 ext_t6_content.workspace = true
 ext_t6_fastfile.workspace = true
 ext_t6_gameplay.workspace = true
-render_material.workspace = true
 xmodel_runtime.workspace = true
 
 [lints]

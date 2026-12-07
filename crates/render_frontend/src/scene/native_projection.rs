@@ -73,4 +73,4 @@ impl ProjectionRuntime {
     }
 }
 
-pub use render_frame::publish_projection;
+pub use render_gpu::contracts::publish_projection;

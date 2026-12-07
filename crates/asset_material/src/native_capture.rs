@@ -335,7 +335,7 @@ pub fn capture_native_shader<P: Copy>(
 
 pub fn capture_native_vertex_decl(
     catalog: &mut MaterialCatalog,
-    layout: render_material::VertexLayout,
+    layout: crate::runtime::VertexLayout,
     name: crate::AssetRef,
     stream_count: u8,
     has_optional_source: u8,

@@ -13,7 +13,12 @@ Set `IW4L_PACK_DIR` for a different directory or `IW4L_PACK` for a specific
 pack. Set `IW4L_PACK_STRICT=1` to refuse raw source access. The source-loader
 remains available for uncooked workloads.
 
-The pack validates its directory and each accessed product. Numeric geometry,
+The cooker verifies the full pack directory and every product checksum before
+publication. For a standalone check without launching the renderer, run
+`target/play/iw4l verify-pack path/to/map.iwpack`. Older packs with the legacy
+checksum marker must be recooked.
+
+The runtime validates the directory and each accessed product. Numeric geometry,
 texture and PCM rows and compiled WGSL borrow the immutable mapping; 128px
 mip tails have separate products so accessing them need not read high mips.
 The cooker also records compiled material ABI/source rows. Driver-specific

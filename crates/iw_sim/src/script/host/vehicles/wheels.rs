@@ -89,7 +89,7 @@ pub(super) fn update(world: &mut World, id: u64) {
             exclude,
         );
         if hit.fraction < 1.0 || hit.startsolid != 0 {
-            surfaces[wheel] = trace_iw4::surface_type_from_flags(hit.surface_flags);
+            surfaces[wheel] = clipmap_iw4::trace::surface_type_from_flags(hit.surface_flags);
         }
     }
     if let Some(vehicle) = world.round_script.vehicles.get_mut(&id) {

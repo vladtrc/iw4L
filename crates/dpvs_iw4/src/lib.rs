@@ -113,7 +113,7 @@ pub use scene_ent_skin::{
 pub use sort_key_uses::MATERIAL_SORT_KEY_ROW_MASK;
 pub use sun_shadow_bsp::{add_bsp_draw_surfs_range_sun_shadow_fast};
 pub use sun_shadow_smodel::{
-    GfxStaticModelDrawInstShadow, STATIC_MODEL_FLAG_NO_CAST_SHADOW, sun_shadow_smodel_slots,
+    GfxStaticModelDrawInstShadow, STATIC_MODEL_FLAG_NO_CAST_SHADOW, sun_shadow_smodel_slots, sun_shadow_smodel_admits,
     smodel_cull_dist_hides,
 };
 pub use vis::{MsbBitIter, MsbBits, VisBits, msb_get, msb_iter, msb_set, words_for_bits};

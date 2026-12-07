@@ -9,7 +9,8 @@ use asset_core::{FamilyId, ZoneOwner};
 use asset_material::{MaterialCatalog, MaterialDefinitions};
 use fastfile_iw4::ScriptStrings;
 
-use crate::asset_graph::{AssetEdge, capture_xmodel_material_slots, stamp_xmodel_material_edges};
+use asset_core::AssetEdge;
+use crate::link::{capture_xmodel_material_slots, stamp_xmodel_material_edges};
 use crate::model_skel::ModelSkel;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

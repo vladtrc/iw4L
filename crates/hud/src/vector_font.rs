@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont, point};
-use gpu_core::texture::{NativeTexture, TextureHandle, TextureUpload};
-use gpu_core::wgpu::{
+use render_gpu::resources::texture::{NativeTexture, TextureHandle, TextureUpload};
+use render_gpu::resources::wgpu::{
     AddressMode, Extent3d, FilterMode, MipmapFilterMode, Origin3d, SamplerDescriptor,
     TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect, TextureDescriptor,
     TextureDimension, TextureFormat, TextureUsages,

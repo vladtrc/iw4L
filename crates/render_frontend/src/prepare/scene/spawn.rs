@@ -1,7 +1,7 @@
 use crate::scene::TextureHandle;
 use crate::scene::WorldPresentAck;
 
-use gpu_core::wgpu::TextureFormat;
+use render_gpu::resources::wgpu::TextureFormat;
 
 use crate::prepare::scene::world::WorldScene;
 use frame::LaunchReport;

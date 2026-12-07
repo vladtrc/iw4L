@@ -1,4 +1,4 @@
-use structured_data_iw4::{DataType, Definition, Error, Key, Lookup, Value};
+use asset_core::structured_data::{DataType, Definition, Error, Key, Lookup, Value};
 
 use crate::{PLAYER_DATA_BUFFER_BYTES, PersistentDataError};
 

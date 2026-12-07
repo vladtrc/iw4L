@@ -106,12 +106,12 @@ fn append_scene_lifetimes(
     ));
     if let Some(scene) = frontend.world_scene.as_ref() {
         let mut drawn = std::collections::BTreeMap::<u32, usize>::new();
-        for item in &frontend
+        for item in frontend
             .render_frame_products
-            .product(render_frame::FrameProductKind::Colour)
-            .ordered_draws
+            .product(render_gpu::contracts::FrameProductKind::Colour)
+            .camera_items()
         {
-            if let render_frame::RetainedDrawKind::Smodel {
+            if let render_gpu::contracts::RetainedDrawKind::Smodel {
                 visibility_slot, ..
             } = item.kind
             {
@@ -136,7 +136,7 @@ fn append_scene_lifetimes(
             out.push_str(&format!("slot={slot} mesh={} model={name:?} origin={:?} visible={visible:?} draws={} handle={:?} tile={} packed={:?}\n",
                 instance.mesh, instance.origin, drawn.get(&(slot as u32)).copied().unwrap_or(0),
                 lighting.and_then(|l| l.handles.get(slot)),
-                lighting.and_then(|l| l.tiles.get(slot)).is_some_and(Option::is_some),
+                lighting.and_then(|l| l.packed_lighting.get(slot)).is_some_and(Option::is_some),
                 lighting.and_then(|l| l.packed_lighting.get(slot))));
         }
     }
@@ -532,11 +532,11 @@ pub(super) fn portal_dump_section(
                 portal.pairs.len()
             ));
             let mut seen = std::collections::BTreeSet::new();
-            for item in &products
-                .product(render_frame::FrameProductKind::Colour)
-                .ordered_draws
+            for item in products
+                .product(render_gpu::contracts::FrameProductKind::Colour)
+                .camera_items()
             {
-                if let render_frame::RetainedDrawKind::XModel {
+                if let render_gpu::contracts::RetainedDrawKind::XModel {
                     scene_entnum: Some(entity),
                     object_id,
                     ..
@@ -583,14 +583,14 @@ pub(super) fn portal_dump_section(
     if let Some(products) = products {
         // The producer moves the caster plan into published GPU products.
         // Read the exact published list, not the now-empty staging vector.
-        let spot = products.product(render_frame::FrameProductKind::SpotShadow);
+        let spot = products.product(render_gpu::contracts::FrameProductKind::SpotShadow);
         let sliced = spot
             .ordered_draws
             .iter()
             .filter(|item| {
                 matches!(
                     item.kind,
-                    render_frame::RetainedDrawKind::XModel {
+                    render_gpu::contracts::RetainedDrawKind::XModel {
                         portal_slice: Some(_),
                         ..
                     }
@@ -605,12 +605,12 @@ pub(super) fn portal_dump_section(
                 slot.emitted.slot_index, slot.emitted.light_index, slot.emitted.view_parms
             ));
         }
-        let sun = products.product(render_frame::FrameProductKind::SunShadow);
-        let surfaces: Vec<_> = sun
-            .ordered_draws
-            .iter()
+        let sun = products.product(render_gpu::contracts::FrameProductKind::SunShadow);
+        let sun_items = || sun.sun_items(0).chain(sun.sun_items(1));
+        let sun_near_n = sun.sun_items(0).count();
+        let surfaces: Vec<_> = sun_items()
             .filter_map(|item| match item.kind {
-                render_frame::RetainedDrawKind::World { surf, .. } => Some(surf),
+                render_gpu::contracts::RetainedDrawKind::World { surf, .. } => Some(surf),
                 _ => None,
             })
             .collect();
@@ -618,15 +618,15 @@ pub(super) fn portal_dump_section(
         let mut worlds = std::collections::BTreeMap::<usize, [usize; 3]>::new();
         let mut foreign = 0;
         let mut unknown = 0;
-        for item in &sun.ordered_draws {
+        for item in sun_items() {
             let (world, kind) = match item.kind {
-                render_frame::RetainedDrawKind::World { surf, .. } => (
+                render_gpu::contracts::RetainedDrawKind::World { surf, .. } => (
                     portal.map_or(0, |p| {
                         usize::from(p.surface_tag(u32::from(surf))).saturating_sub(1)
                     }),
                     0,
                 ),
-                render_frame::RetainedDrawKind::Smodel {
+                render_gpu::contracts::RetainedDrawKind::Smodel {
                     owner_world_from_local,
                     ..
                 } => (
@@ -638,7 +638,7 @@ pub(super) fn portal_dump_section(
                     }),
                     1,
                 ),
-                render_frame::RetainedDrawKind::XModel {
+                render_gpu::contracts::RetainedDrawKind::XModel {
                     world_from_local, ..
                 } => (
                     portal.map_or(0, |p| {
@@ -657,16 +657,16 @@ pub(super) fn portal_dump_section(
         }
         out.push_str(&format!("\n[root_sun_casters]\nsource=published_frame_products frame_id={} camera_world={} eye={:?} status={:?}\nitems={} near={} foreign={} unknown={} world_surfaces={} surface_min={:?} surface_max={:?}\nworld_counts_bsp_smodel_xmodel={worlds:?}\n",
             products.frame_id, products.camera_world, products.view_origin, sun.status,
-            sun.ordered_draws.len(), sun.sun_near_n, foreign, unknown, surfaces.len(), surfaces.iter().min(), surfaces.iter().max()));
-        for (row, item) in sun.ordered_draws.iter().enumerate() {
-            if let render_frame::RetainedDrawKind::XModel {
+            sun.sun_draw_count(), sun_near_n, foreign, unknown, surfaces.len(), surfaces.iter().min(), surfaces.iter().max()));
+        for (row, item) in sun_items().enumerate() {
+            if let render_gpu::contracts::RetainedDrawKind::XModel {
                 world_from_local,
                 portal_slice: Some(plane),
                 scene_entnum,
                 ..
             } = item.kind
             {
-                out.push_str(&format!("sun_entity_slice row={row} near={} entity={scene_entnum:?} origin={:?} plane={plane:?}\n", row < sun.sun_near_n, world_from_local.w_axis.truncate().to_array()));
+                out.push_str(&format!("sun_entity_slice row={row} near={} entity={scene_entnum:?} origin={:?} plane={plane:?}\n", row < sun_near_n, world_from_local.w_axis.truncate().to_array()));
             }
         }
         if let Some(cull) = scene.and_then(|s| s.cull.as_ref()) {

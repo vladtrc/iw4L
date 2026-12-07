@@ -8,7 +8,7 @@
 //! rectangle, and, for the far cascade, the seam where the near one ends.
 
 use glam::{Vec2, Vec3};
-use render_frame::SunShadowClipPlanes;
+use render_gpu::contracts::SunShadowClipPlanes;
 
 /// Below this, a cross product between neighbouring frustum rays is treated as
 /// zero and the edge counts as neither turning left nor right.

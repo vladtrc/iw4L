@@ -117,7 +117,7 @@ impl CollisionScene {
         mins: [f32; 3],
         maxs: [f32; 3],
         mask: u32,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         self.trace(start, end, mins, maxs, mask, false)
     }
 
@@ -176,7 +176,7 @@ impl CollisionScene {
         mins: [f32; 3],
         maxs: [f32; 3],
         mask: u32,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         self.trace(start, end, mins, maxs, mask, true)
     }
 
@@ -188,7 +188,7 @@ impl CollisionScene {
         maxs: [f32; 3],
         mask: u32,
         ignore_glass: bool,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         let input = movement_iw4::GroundTraceInput {
             start,
             end,
@@ -197,7 +197,7 @@ impl CollisionScene {
             tracemask: mask,
         };
         let space = SceneCollision::of(&self.content, &self.world_objects);
-        let mut hit = space.trace_static(input, ignore_glass, trace_iw4::TraceShape::Capsule);
+        let mut hit = space.trace_static(input, ignore_glass, clipmap_iw4::trace::TraceShape::Capsule);
         if !space.skips_dynamic(start) {
             hit = clip_move_to_bmodels(
                 hit,
@@ -224,7 +224,7 @@ impl CollisionScene {
         mins: [f32; 3],
         maxs: [f32; 3],
         mask: u32,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         SceneCollision::of(&self.content, &self.world_objects).trace_static(
             movement_iw4::GroundTraceInput {
                 start,
@@ -234,7 +234,7 @@ impl CollisionScene {
                 tracemask: mask,
             },
             false,
-            trace_iw4::TraceShape::Capsule,
+            clipmap_iw4::trace::TraceShape::Capsule,
         )
     }
 }
@@ -327,8 +327,8 @@ impl<'a> SceneCollision<'a> {
         self,
         input: movement_iw4::GroundTraceInput,
         ignore_glass: bool,
-        shape: trace_iw4::TraceShape,
-    ) -> trace_iw4::Trace {
+        shape: clipmap_iw4::trace::TraceShape,
+    ) -> clipmap_iw4::trace::Trace {
         match self {
             Self::Shared {
                 content,
@@ -373,14 +373,14 @@ pub(crate) fn trace_shared_geometry(
     frames: &[asset_core::world_frame::WorldFrame],
     input: movement_iw4::GroundTraceInput,
     ignore_glass: bool,
-) -> trace_iw4::Trace {
+) -> clipmap_iw4::trace::Trace {
     trace_shared_geometry_shape(
         content,
         world_objects,
         frames,
         input,
         ignore_glass,
-        trace_iw4::TraceShape::Capsule,
+        clipmap_iw4::trace::TraceShape::Capsule,
     )
 }
 
@@ -390,11 +390,11 @@ fn trace_shared_geometry_shape(
     frames: &[asset_core::world_frame::WorldFrame],
     input: movement_iw4::GroundTraceInput,
     ignore_glass: bool,
-    shape: trace_iw4::TraceShape,
-) -> trace_iw4::Trace {
+    shape: clipmap_iw4::trace::TraceShape,
+) -> clipmap_iw4::trace::Trace {
     let atlas = content.atlas().expect("shared geometry requires atlas");
     assert_eq!(frames.len(), atlas.worlds.len());
-    let mut best = trace_iw4::Trace {
+    let mut best = clipmap_iw4::trace::Trace {
         fraction: 1.0,
         endpos: input.end,
         ..Default::default()
@@ -473,7 +473,7 @@ impl NativePlacement {
         }
     }
 
-    pub(crate) fn hit_to_native(self, mut hit: trace_iw4::Trace) -> trace_iw4::Trace {
+    pub(crate) fn hit_to_native(self, mut hit: clipmap_iw4::trace::Trace) -> clipmap_iw4::trace::Trace {
         hit.normal = self.frame.vector_to_local(hit.normal);
         hit.endpos = asset_core::world_frame::LocalPoint::new(
             self.world,
@@ -492,8 +492,8 @@ pub(crate) fn trace_native_scene(
     input: movement_iw4::GroundTraceInput,
     ignore_glass: bool,
     exclude: &[crate::AuthorityModelOwner],
-    shape: trace_iw4::TraceShape,
-) -> trace_iw4::Trace {
+    shape: clipmap_iw4::trace::TraceShape,
+) -> clipmap_iw4::trace::Trace {
     let scene = |input, shape| {
         trace_scene_geometry(
             content,
@@ -511,7 +511,7 @@ pub(crate) fn trace_native_scene(
                 frames,
                 asset_core::world_frame::SimPoint::from_slab(input.start).world(),
             ) else {
-                return trace_iw4::Trace {
+                return clipmap_iw4::trace::Trace {
                     fraction: 0.0,
                     startsolid: 1,
                     endpos: input.start,
@@ -548,8 +548,8 @@ fn trace_scene_geometry(
     input: movement_iw4::GroundTraceInput,
     ignore_glass: bool,
     exclude: &[crate::AuthorityModelOwner],
-    shape: trace_iw4::TraceShape,
-) -> trace_iw4::Trace {
+    shape: clipmap_iw4::trace::TraceShape,
+) -> clipmap_iw4::trace::Trace {
     let space = SceneCollision::of(content, world_objects);
     let world_hit = space.trace_static(input, ignore_glass, shape);
     if space.skips_dynamic(input.start) {

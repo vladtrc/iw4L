@@ -28,14 +28,14 @@ pub use crate::drawsurf::backend::overlay::{
     CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0, code_transpose_matrix_row4, code_transpose_matrix_rows,
 };
 pub use admitted::AdmittedExactPort;
-pub use render_frame::{
+pub use crate::contracts::{
     RetainedDrawItem, RetainedDrawKind, SUN_SHADOW_CASTER_TECH, SUN_SHADOW_PARTITION_COUNT,
     SurfaceSamplerInputs,
 };
-pub use render_material::{PackedCodeSamplerLane, RuntimeTextureBinding, TechType};
-pub use render_material::{SamplerSource, SamplerTextureDimension};
+pub use asset_material::runtime::{PackedCodeSamplerLane, RuntimeTextureBinding, TechType};
+pub use asset_material::runtime::{SamplerSource, SamplerTextureDimension};
 pub mod gpu_contract {
-    pub use render_frame::{
+    pub use crate::contracts::{
         TEXTURE_TABLE_2D_CAPACITY, TEXTURE_TABLE_3D_CAPACITY, TEXTURE_TABLE_CUBE_CAPACITY,
         TEXTURE_TABLE_SAMPLER_CAPACITY, WgpuBindLayoutEntry, WgpuBindingKind, WgpuLayoutRefusal,
         WgpuPassLayout, WgpuShaderVisibility, WgpuVertexAttribute, WgpuVertexBufferLayout,
@@ -70,13 +70,13 @@ pub use state::{ChangeState0Host, ChangeState1Host, GfxPassState};
 pub use colour_submit::exit_clip_mode;
 
 pub use d3d9_sm3::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY, PassWgsl};
-pub use render_material::alpha_test_fragment_entry;
+pub use asset_material::runtime::alpha_test_fragment_entry;
 
-pub type ValidatedPassWgsl = render_frame::CompiledPassWgsl;
+pub type ValidatedPassWgsl = crate::contracts::CompiledPassWgsl;
 
 use std::sync::Arc;
 
-use render_frame::FrameProductsSnapshot;
+use crate::contracts::FrameProductsSnapshot;
 
 #[derive(Clone, Debug)]
 pub struct ExtractedRenderFrameProducts(pub Arc<FrameProductsSnapshot>);

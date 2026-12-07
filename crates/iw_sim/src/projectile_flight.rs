@@ -273,7 +273,7 @@ pub fn projectile_step(
                     ColliderId::World { surface_flags, .. }
                     | ColliderId::EntityDObjBone { surface_flags, .. }
                     | ColliderId::EntityLinkedBrush { surface_flags, .. } => {
-                        trace_iw4::surface_type_from_flags(surface_flags)
+                        clipmap_iw4::trace::surface_type_from_flags(surface_flags)
                     }
                     ColliderId::Player { .. } => 0,
                     ColliderId::EntityBody { .. } => weapon_iw4::SURF_TYPE_FLESH as u8,

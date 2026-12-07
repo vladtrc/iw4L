@@ -1,6 +1,6 @@
 use dpvs_iw4::GfxDrawSurf;
 use dpvs_iw4::material_sort_key_row;
-use render_frame::{RetainedDrawItem, RetainedDrawKind};
+use render_gpu::contracts::{RetainedDrawItem, RetainedDrawKind};
 
 pub(super) fn with_catalog(
     key: u64,
@@ -19,7 +19,7 @@ pub(super) fn with_catalog(
         surface_samplers,
         camera_region: crate::assemble::drawsurf::material_runtime::resolve_sorted_material(
             catalog,
-            render_material::MaterialDrawKey::new(key, material_rank),
+            asset_material::runtime::MaterialDrawKey::new(key, material_rank),
         )
         .ok()
         .map(|material| material.draw_rules.colour_camera_region),
@@ -50,16 +50,7 @@ pub(super) fn push_direct_lane_item(
 }
 
 pub(crate) fn retained_draw_order_tie(kind: &RetainedDrawKind) -> u32 {
-    match kind {
-        RetainedDrawKind::World { surf, .. } => u32::from(*surf),
-        RetainedDrawKind::Smodel { surface, .. } | RetainedDrawKind::XModel { surface, .. } => {
-            *surface
-        }
-        RetainedDrawKind::CodeMesh { draw, .. }
-        | RetainedDrawKind::ParticleCloud { draw, .. }
-        | RetainedDrawKind::MarkMesh { draw, .. }
-        | RetainedDrawKind::Glass { draw, .. } => *draw,
-    }
+    kind.order_tie()
 }
 
 pub(crate) fn mix_draw_membership(id: &mut u64, item: &RetainedDrawItem) {
@@ -86,6 +77,9 @@ pub(crate) fn mix_draw_membership(id: &mut u64, item: &RetainedDrawItem) {
                 .map(|value| value.0),
         ),
     );
+    if let RetainedDrawKind::Smodel { lod_surfaces: Some(surfaces), .. } = item.kind {
+        for surface in surfaces { crate::assemble::drawsurf::list::mix_content_id(id, u64::from(surface)); }
+    }
     let (kind_tag, a, b, c) = match item.kind {
         RetainedDrawKind::World {
             surf,
@@ -103,6 +97,7 @@ pub(crate) fn mix_draw_membership(id: &mut u64, item: &RetainedDrawItem) {
             placement,
             surface,
             lighting_handle,
+            lod,
             stream,
             ..
         } => {
@@ -115,7 +110,7 @@ pub(crate) fn mix_draw_membership(id: &mut u64, item: &RetainedDrawItem) {
                 1,
                 u64::from(placement),
                 u64::from(surface) ^ u64::from(lighting_handle).rotate_left(16),
-                stream_tag,
+                stream_tag | (u64::from(lod) << 8),
             )
         }
         RetainedDrawKind::XModel {

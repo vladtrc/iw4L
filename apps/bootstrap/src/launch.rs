@@ -1,6 +1,6 @@
 use frame::window::Window;
 use frame::window::WindowPlugin;
-use gpu_core::colour::Rgba;
+use render_gpu::resources::colour::Rgba;
 use render_frontend::scene::camera_state::ClearColor;
 use std::path::PathBuf;
 

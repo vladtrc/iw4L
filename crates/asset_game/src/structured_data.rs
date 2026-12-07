@@ -1,5 +1,5 @@
 use fastfile_iw4::{Ptr, ZonePtr, ZoneStream};
-use structured_data_iw4::{
+use asset_core::structured_data::{
     DataType, Definition, DefinitionSet, Enum, EnumArray, EnumEntry, IndexedArray, Property, Struct,
 };
 

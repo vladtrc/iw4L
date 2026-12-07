@@ -594,46 +594,8 @@ impl<'a> ZoneStream<'a> {
             (Ok(_), Ok(_)) => return Err(ZoneError::AmbiguousWireFormat),
             (Err(x86), Err(x64)) => return Err(ZoneError::InvalidWireTable { x86, x64 }),
         };
-        let header = parse_zone_header(image)?;
-        for (i, b) in blocks.iter().enumerate() {
-            let want = header.block_size[i] as usize;
-            if b.len() < want {
-                return Err(ZoneError::BlockOverflow {
-                    block: i,
-                    end: want,
-                    size: b.len(),
-                });
-            }
-        }
-        let needed = Self::insert_map_len(&header);
-        if insert_map.len() < needed {
-            return Err(ZoneError::InsertMapTooSmall {
-                needed,
-                got: insert_map.len(),
-            });
-        }
-        insert_map.fill(0);
-        Ok(ZoneStream {
-            data: image,
-            format,
-            cursor: XFILE_HEADER_LEN,
-            blocks,
-            offsets: [0; MAX_XFILE_COUNT],
-            stack: [0; BLOCK_STACK_CAP],
-            stack_depth: 0,
-            temp_saved: [0; BLOCK_STACK_CAP],
-            temp_depth: 0,
-            insert_map,
-            pending_insert: None,
-            unsettled_offsets: 0,
-            first_unsettled: None,
-            header,
-            xmodel: None,
-            latest_xmodel_surfs: None,
-            latest_xmodel_surfs_name: None,
-            last_insert_binding: None,
-            gfx_world: None,
-            com_world: None,
+        fastfile_iw4::initialize_zone_stream!(image, blocks, insert_map, [];
+            format: format,
             light_defs: [GfxLightDefGeometry {
                 name: None,
                 lmap_lookup_start: 0,
@@ -642,23 +604,14 @@ impl<'a> ZoneStream<'a> {
                 attenuation_image_name: None,
                 attenuation_sampler: 0,
             }; MAX_LIGHT_DEFS],
-            light_def_count: 0,
-            clip_map: None,
-            map_ents: None,
-            latest_image: None,
-            latest_material: None,
-            latest_technique_set: None,
-            technique_graph: TechniqueGraphGeometry::default(),
-            technique_graph_seen: false,
-            latest_shader: None,
-            latest_vertex_decl: None,
-            weapon: None,
-            image_serial: 0,
+            latest_xmodel_surfs: None,
+            latest_xmodel_surfs_name: None,
+            last_insert_binding: None,
             attachment_names: [AttachmentNameRec::EMPTY; ATTACHMENT_NAME_CAP],
             attachment_name_n: 0,
             latest_attachment_name: None,
             walk_stage: "",
-        })
+        )
     }
 
     fn bad_offset(&self, block: usize, offset: usize, size: usize) -> ZoneError {

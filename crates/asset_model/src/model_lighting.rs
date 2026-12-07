@@ -94,7 +94,7 @@ impl OwnedLightGrid {
     /// Persist the native grid as independent mapped sections. The metadata
     /// is self-contained; opening it needs no ZoneStream or pointer fixups.
     pub fn open_cooked(key: &str) -> Option<Self> {
-        let bundle = std::sync::Arc::new(CookedBundle::open_cached("light_grid", key, 1)?);
+        let bundle = CookedBundle::open_cached("light_grid", key, 1)?;
         let meta = bundle.section(1)?;
         let [mins0, mins1, mins2, maxs0, maxs1, maxs2, row_axis, col_axis,
             color_count, regions, sun] = <[u32; 11]>::try_from(
@@ -106,7 +106,7 @@ impl OwnedLightGrid {
         }
         let mins = [u16::try_from(mins0).ok()?, u16::try_from(mins1).ok()?, u16::try_from(mins2).ok()?];
         let maxs = [u16::try_from(maxs0).ok()?, u16::try_from(maxs1).ok()?, u16::try_from(maxs2).ok()?];
-        let rows = |id| CookedRows::<u8>::from_section(bundle.clone(), id);
+        let rows = |id| CookedRows::<u8>::from_section(&bundle, id);
         let row_data_start = rows(2)?;
         let raw_row_data = rows(3)?;
         let entries = rows(4)?;
@@ -386,25 +386,9 @@ pub enum BlockedReason {
 #[derive(Clone, Debug)]
 pub struct SampledLighting {
     pub live_corners: usize,
-    pub weights: [f32; 8],
     pub path: LightGridAtPointPath,
-    pub sample_count: u32,
-    pub matching_primary: f32,
-    pub traced_influence: f32,
-    pub total: f32,
     pub picked_primary: u8,
-
     pub picked_before_remap: u8,
-
-    pub corner_primaries: [Option<u8>; 8],
-
-    pub needs_trace_flag: bool,
-
-    pub corners_needing_sight: u8,
-
-    pub corners_sight_cleared: u8,
-
-    pub corners_sight_suppressed: u8,
     pub colors: [u8; LIGHT_GRID_COLORS_BYTE_COUNT],
     pub compressed: [u8; 3],
     pub tile: [u8; MODEL_LIGHTING_TILE_BYTES],
@@ -469,7 +453,6 @@ fn sample_light_grid_at(
             BlockedReason::UnmodelledRowBranch
         });
     };
-    let needs_trace_flag = !(low_quad.clear_needs_trace || high_quad.clear_needs_trace);
     let slots = light_grid_pick_merge_entry_quads(low_quad, high_quad);
 
     let mut entries: [Option<GfxLightGridEntry>; 8] = [None; 8];
@@ -483,9 +466,6 @@ fn sample_light_grid_at(
     }
 
     let baked_visibility = grid.codec.baked_visibility;
-    let mut corners_needing_sight = 0u8;
-    let mut corners_sight_cleared = 0u8;
-    let mut corners_sight_suppressed = 0u8;
     let corners: [LightGridPickCorner; 8] = core::array::from_fn(|i| {
         let entry = entries[i];
         let needs_trace = if baked_visibility {
@@ -500,8 +480,7 @@ fn sample_light_grid_at(
         let is_valid_if_traced = if !asks {
             false
         } else {
-            corners_needing_sight = corners_needing_sight.saturating_add(1);
-            let valid = match sight_clear {
+            match sight_clear {
                 Some(clear) => light_grid_isvalid_sample(
                     cell,
                     i as u32,
@@ -513,13 +492,7 @@ fn sample_light_grid_at(
                 .unwrap_or(false),
 
                 None => false,
-            };
-            if valid {
-                corners_sight_cleared = corners_sight_cleared.saturating_add(1);
-            } else {
-                corners_sight_suppressed = corners_sight_suppressed.saturating_add(1);
             }
-            valid
         };
         LightGridPickCorner {
             primary_light: entry.map(|entry| entry.primary_light_index),
@@ -712,19 +685,9 @@ fn sample_light_grid_at(
 
     Ok(SampledLighting {
         live_corners: live.len(),
-        weights,
         path,
-        sample_count: accum.count,
-        matching_primary: buckets.matching_primary,
-        traced_influence: buckets.traced_influence,
-        total: buckets.total,
         picked_primary: light_grid_atapoint_return_primary(path, selected_primary),
         picked_before_remap: picked.primary_light,
-        corner_primaries: core::array::from_fn(|i| corners[i].primary_light),
-        needs_trace_flag,
-        corners_needing_sight,
-        corners_sight_cleared,
-        corners_sight_suppressed,
         colors,
         compressed: [compressed.r, compressed.g, compressed.b],
         tile,
@@ -824,98 +787,43 @@ pub fn grid_palette_lighting(
     })
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SmodelLightingCensus {
-    pub candidates: usize,
-    pub lit: usize,
-    pub blocked_unmodelled_row: usize,
-    pub blocked_truncated: usize,
-    pub blocked_no_live_corner: usize,
-
-    pub corners_sight_suppressed: usize,
-
-    pub corners_needing_sight: usize,
-}
-
-impl SmodelLightingCensus {
-    fn absorb(&mut self, other: Self) {
-        self.lit += other.lit;
-        self.blocked_unmodelled_row += other.blocked_unmodelled_row;
-        self.blocked_truncated += other.blocked_truncated;
-        self.blocked_no_live_corner += other.blocked_no_live_corner;
-        self.corners_sight_suppressed += other.corners_sight_suppressed;
-        self.corners_needing_sight += other.corners_needing_sight;
-    }
-
-    fn record_block(&mut self, reason: BlockedReason) {
-        match reason {
-            BlockedReason::UnmodelledRowBranch => self.blocked_unmodelled_row += 1,
-            BlockedReason::TruncatedZoneData => self.blocked_truncated += 1,
-            BlockedReason::NoLiveCorner => self.blocked_no_live_corner += 1,
-        }
-    }
-}
-
 pub fn build_smodel_lighting_samples_with_sight(
     grid: &GridView<'_>,
     origins: &[(usize, [f32; 3])],
     sight_clear: Option<&(dyn Fn([f32; 3], [f32; 3]) -> bool + Sync)>,
-) -> (Vec<SmodelLightingSample>, SmodelLightingCensus) {
-    let mut census = SmodelLightingCensus {
-        candidates: origins.len(),
-        ..SmodelLightingCensus::default()
-    };
-    if origins.is_empty() {
-        return (Vec::new(), census);
-    }
-
+) -> Vec<SmodelLightingSample> {
     use rayon::prelude::*;
 
-    let worker_count = rayon::current_num_threads().max(1);
-    let chunk_size = origins.len().div_ceil(worker_count);
-
-    let per_chunk: Vec<_> = origins
+    if origins.is_empty() {
+        return Vec::new();
+    }
+    let chunk_size = origins.len().div_ceil(rayon::current_num_threads().max(1));
+    let chunks: Vec<_> = origins
         .par_chunks(chunk_size)
         .map(|chunk| {
-            let mut tiles = Vec::with_capacity(chunk.len());
-            let mut census = SmodelLightingCensus::default();
-            for &(authored_slot, lighting_origin) in chunk {
-                let sight_clear =
-                    sight_clear.map(|clear| clear as &dyn Fn([f32; 3], [f32; 3]) -> bool);
-                match sample_light_grid_with_sight(grid, lighting_origin, sight_clear) {
-                    Ok(sample) => {
-                        census.lit += 1;
-                        census.corners_needing_sight += usize::from(sample.corners_needing_sight);
-                        census.corners_sight_suppressed +=
-                            usize::from(sample.corners_sight_suppressed);
-                        tiles.push(SmodelLightingSample {
-                            authored_slot,
-                            lighting_origin,
-                            tile_rgba: sample.tile,
-                            colors: sample.colors,
-                            packed_lighting: [
-                                sample.compressed[0],
-                                sample.compressed[1],
-                                sample.compressed[2],
-                                0xff,
-                            ],
-                            path: sample.path,
-                            lighting_sh: sample.lighting_sh,
-                            vertex_lighting: None,
-                        });
-                    }
-                    Err(reason) => census.record_block(reason),
-                }
-            }
-            (tiles, census)
+            let sight_clear =
+                sight_clear.map(|clear| clear as &dyn Fn([f32; 3], [f32; 3]) -> bool);
+            chunk.iter().filter_map(|&(authored_slot, lighting_origin)| {
+                let sample = sample_light_grid_with_sight(grid, lighting_origin, sight_clear).ok()?;
+                Some(SmodelLightingSample {
+                    authored_slot,
+                    lighting_origin,
+                    tile_rgba: sample.tile,
+                    colors: sample.colors,
+                    packed_lighting: [
+                        sample.compressed[0],
+                        sample.compressed[1],
+                        sample.compressed[2],
+                        0xff,
+                    ],
+                    path: sample.path,
+                    lighting_sh: sample.lighting_sh,
+                    vertex_lighting: None,
+                })
+            }).collect::<Vec<_>>()
         })
         .collect();
-    let mut tiles = Vec::new();
-    for (chunk_tiles, chunk_census) in per_chunk {
-        tiles.extend(chunk_tiles);
-        census.absorb(chunk_census);
-    }
-    (tiles, census)
+    chunks.into_iter().flatten().collect()
 }
 
 pub fn collect_smodel_lighting_origins(

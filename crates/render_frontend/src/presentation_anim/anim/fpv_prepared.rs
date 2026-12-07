@@ -10,7 +10,7 @@ use asset_game::{WEAPON_ANIM_SLOTS, WeaponAnimations, WeaponFpvFacts};
 use asset_material::TS_COLOR_MAP;
 use asset_model::FpvMeshCatalog;
 use assets::{AssetEdge, FpvMeshIndex, PreparedWeapons};
-use render_material::{RuntimeMaterialCatalog, RuntimeSortedMaterialTable};
+use asset_material::runtime::{RuntimeMaterialCatalog, RuntimeSortedMaterialTable};
 use crate::scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
 
 use crate::presentation_anim::anim::fpv_rig::{

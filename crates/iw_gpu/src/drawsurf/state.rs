@@ -1,24 +1,24 @@
-use d3d9_state::BlendFactor;
+use d3d9_sm3::state::BlendFactor;
 use wgpu::{
     BlendComponent, BlendFactor as WgpuBlendFactor, BlendOperation, BlendState, ColorWrites,
 };
 
-pub use render_material::state::{
+pub use asset_material::runtime::state::{
     AuthoredStateFields, DrawBlendComponent, DrawBlendOperation, UnsupportedStateFields,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct DrawBlend(render_material::state::DrawBlend);
+pub struct DrawBlend(asset_material::runtime::state::DrawBlend);
 
 impl DrawBlend {
     pub fn blend_state(self) -> Option<BlendState> {
         let (color, alpha) = match self.0 {
-            render_material::state::DrawBlend::Opaque => return None,
-            render_material::state::DrawBlend::Factors { colour, alpha } => {
+            asset_material::runtime::state::DrawBlend::Opaque => return None,
+            asset_material::runtime::state::DrawBlend::Factors { colour, alpha } => {
                 (blend_component(colour), blend_component(alpha))
             }
 
-            render_material::state::DrawBlend::Multiply { alpha } => (
+            asset_material::runtime::state::DrawBlend::Multiply { alpha } => (
                 BlendComponent {
                     src_factor: WgpuBlendFactor::Zero,
                     dst_factor: WgpuBlendFactor::Src,
@@ -87,7 +87,7 @@ pub struct ChangeState0Host {
     pub colour_write: u8,
     pub line_fill: bool,
 
-    pub alpha_test: Option<d3d9_state::AlphaTest>,
+    pub alpha_test: Option<d3d9_sm3::state::AlphaTest>,
 }
 
 impl ChangeState0Host {
@@ -115,10 +115,10 @@ pub struct ChangeState1Host {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GfxPassState(render_material::CompiledPassState);
+pub struct GfxPassState(asset_material::runtime::CompiledPassState);
 
 impl GfxPassState {
-    pub fn from_prepared(state: render_material::CompiledPassState) -> Self {
+    pub fn from_prepared(state: asset_material::runtime::CompiledPassState) -> Self {
         Self(state)
     }
     pub fn authored_words(self) -> [u32; 2] {

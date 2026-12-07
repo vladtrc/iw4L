@@ -1,7 +1,7 @@
 use super::smodel::{SmodelGpuPlan, SmodelPassMaterial, pack_smodel_meshes, runtime_maps};
 use super::xmodel::XModelSurfaceDraw;
 use glam::prelude::*;
-use render_frame::SourceRevisions;
+use render_gpu::contracts::SourceRevisions;
 
 #[derive(Default)]
 pub struct SkyModelDrawPlan {
@@ -123,7 +123,7 @@ impl SkyModelDrawPlan {
     pub fn draws_at<'a>(
         &'a self,
         eye: Vec3,
-        view: Option<&'a render_frame::PortalView>,
+        view: Option<&'a render_gpu::contracts::PortalView>,
     ) -> impl Iterator<Item = XModelSurfaceDraw> + 'a {
         self.draws
             .iter()

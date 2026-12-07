@@ -1,6 +1,6 @@
 use asset_core::FamilyId;
 use asset_iw4::vertex_decl as iw4;
-use render_material::vertex_layout::{VertexLayout, layout_rows};
+use asset_material::runtime::vertex_layout::{VertexLayout, layout_rows};
 pub const VERTEX_LIGHTING_SOURCE: u8 = iw4::STREAM_SOURCE_COUNT as u8;
 pub const VERTEX_LIGHTING_STREAM: u8 = 1;
 const fn sources()

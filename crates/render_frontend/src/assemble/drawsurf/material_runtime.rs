@@ -2,10 +2,10 @@ use frame::collections::HashMap;
 
 use super::TechType;
 
-pub use render_frame::{
+pub use render_gpu::contracts::{
     SurfaceLightmapId, SurfaceReflectionProbeId, SurfaceSamplerInputs, TextureBindIdentity,
 };
-pub use render_material::{
+pub use asset_material::runtime::{
     AdmittedPortFacts, CatalogBuildError, CodeSourceError, CodeSourceLookup,
     ExecutableArgumentBinding, ExecutablePass, ExecutablePassView, LayeredCodeSources,
     MaterialAssetId, MaterialExecution, MaterialGenerationId, MaterialRefusal, PackedCodeArg,
@@ -30,7 +30,7 @@ type MaterialPassIdentityMap = HashMap<
         RuntimeShaderPair,
         u8,
         u8,
-        render_material::PassColorSpace,
+        asset_material::runtime::PassColorSpace,
         bool,
         bool,
         Vec<RuntimeArgumentBinding>,
@@ -49,23 +49,23 @@ pub struct RuntimeProgramPort {
     hardware_shadow_compare: bool,
     abi: std::sync::Arc<super::PassProgramAbi>,
     module: std::sync::Arc<super::shader_wgsl::ValidatedPassWgsl>,
-    clipped: [Option<render_frame::CompiledShaderVariant>; 2],
+    clipped: [Option<render_gpu::contracts::CompiledShaderVariant>; 2],
     wgpu_layout: std::sync::Arc<super::WgpuPassLayout>,
-    uber_class: Option<render_material::uber::UberClass>,
+    uber_class: Option<asset_material::runtime::uber::UberClass>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CookedProgramPort {
-    abi: render_material::sm3_abi::CookedPassAbi,
+    abi: asset_material::runtime::sm3_abi::CookedPassAbi,
     module: std::sync::Arc<super::shader_wgsl::ValidatedPassWgsl>,
-    clipped: [Option<render_frame::CompiledShaderVariant>; 2],
-    uber_class: Option<render_material::uber::UberClass>,
+    clipped: [Option<render_gpu::contracts::CompiledShaderVariant>; 2],
+    uber_class: Option<asset_material::runtime::uber::UberClass>,
 }
 
 impl CookedProgramPort {
     pub(crate) fn capture(port: &RuntimeProgramPort) -> Self {
         Self {
-            abi: render_material::sm3_abi::CookedPassAbi::capture(&port.abi),
+            abi: asset_material::runtime::sm3_abi::CookedPassAbi::capture(&port.abi),
             module: port.module.clone(),
             clipped: port.clipped.clone(),
             uber_class: port.uber_class,
@@ -86,7 +86,7 @@ impl CookedProgramPort {
         let layout = catalog.vertex_decl(pair.vertex_decl_slot)?.layout;
         let abi = self.abi.restore(layout);
         let wgpu_layout = if let Some(class) = self.uber_class {
-            render_frame::uber_wgpu_pass_layout(class)
+            render_gpu::contracts::uber_wgpu_pass_layout(class)
         } else {
             super::derive_wgpu_pass_layout(&abi).ok()?
         };
@@ -112,24 +112,24 @@ impl RuntimeProgramPort {
         pass: &RuntimePass,
         vertex_type: u8,
     ) -> Result<Self, ProgramRegistryError> {
-        let prepared = render_material::prepare_program_abi(catalog, pass, vertex_type)
+        let prepared = asset_material::runtime::prepare_program_abi(catalog, pass, vertex_type)
             .map_err(ProgramRegistryError::Preparation)?;
         let id = prepared.id();
         let pair = prepared.pair();
         let (vertex_name, pixel_name) = prepared.names();
         let (abi, programs) = prepared.into_programs();
         let uber_class =
-            render_material::uber::classify_uber_class(vertex_name, pixel_name, vertex_type, &abi);
+            asset_material::runtime::uber::classify_uber_class(vertex_name, pixel_name, vertex_type, &abi);
         let (module, wgpu_layout) = if let Some(class) = uber_class {
-            let module = std::sync::Arc::new(render_frame::CompiledPassWgsl::from_native(
-                render_material::uber::uber_pass_wgsl(class)));
-            let layout = render_frame::uber_wgpu_pass_layout(class);
+            let module = std::sync::Arc::new(render_gpu::contracts::CompiledPassWgsl::from_native(
+                asset_material::runtime::uber::uber_pass_wgsl(class)));
+            let layout = render_gpu::contracts::uber_wgpu_pass_layout(class);
             (module, layout)
         } else {
             let module = programs.lower(&abi).map_err(ProgramRegistryError::Lowering)?;
             super::shader_wgsl::validate_wgsl(&module.source)
                 .map_err(ProgramRegistryError::Wgsl)?;
-            let module = render_frame::CompiledPassWgsl::from_native(std::sync::Arc::new(module));
+            let module = render_gpu::contracts::CompiledPassWgsl::from_native(std::sync::Arc::new(module));
             let wgpu_layout =
                 super::derive_wgpu_pass_layout(&abi).map_err(ProgramRegistryError::WgpuLayout)?;
             (std::sync::Arc::new(module), wgpu_layout)
@@ -139,8 +139,8 @@ impl RuntimeProgramPort {
             d3d9_sm3::ExitClipMode::FragmentDiscard,
         ].map(|mode| programs.lower_exit_clip(&abi, mode).ok()
             .filter(|module| super::shader_wgsl::validate_wgsl(&module.source).is_ok())
-            .map(|module| render_frame::CompiledShaderVariant::new(
-                render_frame::CompiledPassWgsl::from_native(std::sync::Arc::new(module)))));
+            .map(|module| render_gpu::contracts::CompiledShaderVariant::new(
+                render_gpu::contracts::CompiledPassWgsl::from_native(std::sync::Arc::new(module)))));
         Ok(Self {
             id,
             pair,
@@ -194,7 +194,7 @@ impl RuntimeProgramPort {
             && self.abi.vertex_type == other.abi.vertex_type
     }
 
-    pub fn clipped_modules(&self) -> [Option<render_frame::CompiledShaderVariant>; 2] {
+    pub fn clipped_modules(&self) -> [Option<render_gpu::contracts::CompiledShaderVariant>; 2] {
         self.clipped.clone()
     }
 
@@ -210,7 +210,7 @@ impl RuntimeProgramPort {
         &self.wgpu_layout
     }
 
-    pub fn uber_class(&self) -> Option<render_material::uber::UberClass> {
+    pub fn uber_class(&self) -> Option<asset_material::runtime::uber::UberClass> {
         self.uber_class
     }
 
@@ -223,7 +223,7 @@ impl RuntimeProgramPort {
                 .map(|c| usize::from(c.register) + 1)
                 .max()
                 .unwrap_or(0)
-                .max(render_material::uber::UBER_VERTEX_CONST_LEN);
+                .max(asset_material::runtime::uber::UBER_VERTEX_CONST_LEN);
             let plen = self
                 .abi
                 .pixel_constants
@@ -231,7 +231,7 @@ impl RuntimeProgramPort {
                 .map(|c| usize::from(c.register) + 1)
                 .max()
                 .unwrap_or(0)
-                .max(render_material::uber::UBER_PIXEL_CONST_LEN);
+                .max(asset_material::runtime::uber::UBER_PIXEL_CONST_LEN);
             return AdmittedPortFacts {
                 id: self.id,
                 vertex_constant_len: vlen,
@@ -409,8 +409,8 @@ impl ProgramRegistryError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProgramRegistryError {
-    Preparation(render_material::ProgramAbiRefusal),
-    Lowering(render_material::ProgramLoweringError),
+    Preparation(asset_material::runtime::ProgramAbiRefusal),
+    Lowering(asset_material::runtime::ProgramLoweringError),
     Wgsl(super::shader_wgsl::WgslValidationError),
     WgpuLayout(super::WgpuLayoutRefusal),
     DuplicatePort {

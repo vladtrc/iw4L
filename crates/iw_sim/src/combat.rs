@@ -1085,7 +1085,7 @@ fn fire_weapon_melee(
         ),
         _ => (
             entity_iw4::EntityEventKind::MELEE_MISS,
-            i32::from(trace_iw4::ENTITYNUM_WORLD),
+            i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD),
         ),
     };
     world.push_entity_event(

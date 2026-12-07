@@ -1,10 +1,10 @@
 use crate::native_view::NativeFrameState;
-use render_frame::NativeDevice;
-use render_frame::capture::{
+use crate::contracts::NativeDevice;
+use crate::contracts::capture::{
     CaptureRequests, CaptureResult, finish_capture, prepare_capture, resolve_capture,
 };
 
-pub use gpu_core::readback::RgbaFrame;
+pub use crate::resources::readback::RgbaFrame;
 
 #[derive(Clone, Default)]
 pub struct NativeCaptureRequests(CaptureRequests);

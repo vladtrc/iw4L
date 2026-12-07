@@ -3,7 +3,7 @@
 use crate::MaterialDefinitions;
 use asset_transport::cooked_bundle::CookedBundle;
 use bincode::Options;
-use render_material::{
+use crate::runtime::{
     NativeMaterialDiagnostics, RuntimeMaterial, RuntimeMaterialBuild, RuntimeMaterialCatalog,
     RuntimeShaderProgram, RuntimeShaderProgramId, RuntimeShaderStage, RuntimeSortedMaterialTable,
     RuntimeTechniqueSet, RuntimeVertexDecl,

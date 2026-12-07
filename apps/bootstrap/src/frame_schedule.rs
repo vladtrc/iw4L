@@ -369,14 +369,6 @@ pub(crate) fn update(s: &mut EngineState) {
             &mut s.scene.spot_shadow_origin_track,
         );
     }
-    {
-        let _s = perf::span!("present_smodel_lighting", "iw4l.frame");
-        render_frontend::schedule::update_smodel_lighting_and_cache(
-            &s.frame,
-            &mut s.frontend,
-            &mut s.scene,
-        );
-    }
     render::update_overhead_posed_models(&s.frame, &s.anim, &mut s.hud);
     if s.frame.in_match() {
         missile::run_publish_missile_dobj_poses(&mut s.anim);

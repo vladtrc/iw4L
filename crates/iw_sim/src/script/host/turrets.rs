@@ -841,7 +841,7 @@ pub(crate) fn fire_bullet(
     let surf_type = if matches!(collider, ColliderId::Player { .. }) {
         weapon_iw4::SURF_TYPE_FLESH as u8
     } else {
-        trace_iw4::surface_type_from_flags(surface_flags) as u8
+        clipmap_iw4::trace::surface_type_from_flags(surface_flags) as u8
     };
     let tick = world.step_request.as_ref().expect("step_request").tick;
     let correlation = world.alloc_shot_id().0;

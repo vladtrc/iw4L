@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
-use render_frame::CompiledPassWgsl;
-use render_frame::WgpuPassLayout;
-use render_material::{
+use crate::contracts::CompiledPassWgsl;
+use crate::contracts::WgpuPassLayout;
+use asset_material::runtime::{
     ExecutablePassView, PassProgramAbi, PortId, RuntimeShaderStage,
 };
 
 use super::gpu_prepare::{
-    ConstantPackRefusal, PassConstantBuffers, overlay_lane_bytes, pack_code_on_seed,
+    ConstantPackRefusal, PassConstantBuffers, overlay_packed_code_in_bytes, overlay_packed_code_on_banks,
     require_abi_rows_with_lanes,
 };
 
@@ -17,8 +17,70 @@ pub struct AdmittedExactPort {
     pub abi: Arc<PassProgramAbi>,
     pub module: Arc<CompiledPassWgsl>,
     pub layout: Arc<WgpuPassLayout>,
-    pub clipped: [Option<render_frame::CompiledShaderVariant>; 2],
-    pub uber_class: Option<render_material::uber::UberClass>,
+    pub clipped: [Option<crate::contracts::CompiledShaderVariant>; 2],
+    pub uber_class: Option<asset_material::runtime::uber::UberClass>,
+}
+
+/// The exact numeric destination recipe is shared by CPU seeding and the
+/// resident constant program. Conditional color assignments retain authored
+/// order; the last acceptable row wins, otherwise the seed is white.
+pub(super) fn uber_material_color_valid(words: [u32; 4]) -> bool {
+    let v: [f32; 4] = bytemuck::cast(words);
+    v[0].is_finite() && v[0] <= 16.0 && v[1] <= 16.0 && v[2] <= 16.0
+}
+
+pub(super) fn visit_uber_code_rows(
+    uber_class: asset_material::runtime::uber::UberClass,
+    lanes: &[asset_material::runtime::PackedCodeConstantLane],
+    mut visit: impl FnMut(u32, &asset_material::runtime::PackedCodeConstantLane, u16, bool),
+) -> Result<(), ConstantPackRefusal> {
+    let mut have_specific_wvp = false;
+    let mut have_any_wvp = false;
+    for lane in lanes {
+        let first = usize::from(lane.first_row);
+        let count = usize::from(lane.row_count);
+        if asset_material::runtime::uber::is_wvp_code_index(lane.stage, lane.index) {
+            if lane.index != 0x56 || !have_specific_wvp {
+                for row in first..first + count {
+                    if row < 4 && lane.rows.get(row).is_some() {
+                        visit(row as u32, lane, row as u16, false);
+                        have_any_wvp = true;
+                    }
+                }
+                if lane.index != 0x56 {
+                    have_specific_wvp = true;
+                }
+            }
+        } else if asset_material::runtime::uber::is_world_code_index(lane.stage, lane.index) {
+            for row in first..first + count {
+                if row < 3 && lane.rows.get(row).is_some() {
+                    visit(4 + row as u32, lane, row as u16, false);
+                }
+            }
+        } else if lane.rows.get(first).is_some() {
+            let dst = match lane.index {
+                0x25 => 7,
+                0x00 => 8,
+                0x01 => 9,
+                0x02 => 10,
+                0x26 => 11,
+                0x3a => 12,
+                0x22 => 13,
+                0x3b if !uber_class.is_unlit() => 14,
+                0x24 if uber_class.is_unlit() => 14,
+                _ => continue,
+            };
+            visit(dst, lane, first as u16, lane.index == 0x24);
+        }
+    }
+    if !have_any_wvp {
+        return Err(ConstantPackRefusal::MissingConstantRegister {
+            stage: RuntimeShaderStage::Vertex,
+            register: 0,
+            source: asset_material::runtime::ConstantSource::Code { index: 0x6a, row: 0 },
+        });
+    }
+    Ok(())
 }
 
 impl AdmittedExactPort {
@@ -48,7 +110,7 @@ impl AdmittedExactPort {
 
     fn pack_uber_rows(
         &self,
-        uber_class: render_material::uber::UberClass,
+        uber_class: asset_material::runtime::uber::UberClass,
         pass: ExecutablePassView<'_>,
     ) -> Result<[[f32; 4]; 16], ConstantPackRefusal> {
         if !self.accepts_pass(pass) {
@@ -76,67 +138,14 @@ impl AdmittedExactPort {
             },                       // 14: LIGHT_PROBE_AMBIENT / MATERIAL_COLOR
             [0.0, 0.0, 0.0, 0.0],    // 15: UBER_SAMPLER_MAP (packed u32x4)
         ];
-        let mut have_specific_wvp = false;
-        let mut have_any_wvp = false;
-        for lane in pass.code_constants.iter() {
-            let first = usize::from(lane.first_row);
-            let count = usize::from(lane.row_count);
-            if render_material::uber::is_wvp_code_index(lane.stage, lane.index) {
-                if lane.index != 0x56 || !have_specific_wvp {
-                    for r in 0..count {
-                        let dst = first + r;
-                        if dst < 4
-                            && let Some(words) = lane.rows.get(dst)
-                        {
-                            rows[dst] = bytemuck::cast(*words);
-                            have_any_wvp = true;
-                        }
-                    }
-                    if lane.index != 0x56 {
-                        have_specific_wvp = true;
-                    }
-                }
-            } else if render_material::uber::is_world_code_index(lane.stage, lane.index) {
-                for r in 0..count {
-                    let dst = first + r;
-                    if dst < 3
-                        && let Some(words) = lane.rows.get(dst)
-                    {
-                        rows[4 + dst] = bytemuck::cast(*words);
-                    }
-                }
-            } else if let Some(words) = lane.rows.get(first) {
-                let v: [f32; 4] = bytemuck::cast(*words);
-                match lane.index {
-                    0x25 => rows[7] = v,  // CODE_FOG
-                    0x00 => rows[8] = v,  // CODE_LIGHT_POSITION
-                    0x01 => rows[9] = v,  // CODE_LIGHT_DIFFUSE
-                    0x02 => rows[10] = v, // CODE_LIGHT_SPECULAR
-                    0x26 => rows[11] = v, // CODE_FOG_COLOR_LINEAR
-                    0x3a => rows[12] = v, // CODE_BASE_LIGHTING_COORDS
-                    0x22 => rows[13] = v, // CODE_LIGHTING_LOOKUP_SCALE
-                    0x3b if !uber_class.is_unlit() => rows[14] = v,
-                    0x24 if uber_class.is_unlit()
-                        && v[0].is_finite()
-                        && v[0] <= 16.0
-                        && v[1] <= 16.0
-                        && v[2] <= 16.0 =>
-                    {
-                        rows[14] = v;
-                    }
-                    _ => {}
-                }
+        visit_uber_code_rows(uber_class, pass.code_constants, |dst, lane, row, conditional| {
+            let words = lane.rows[row as usize];
+            if !conditional || uber_material_color_valid(words) {
+                rows[dst as usize] = bytemuck::cast(words);
             }
-        }
-        if !have_any_wvp {
-            return Err(ConstantPackRefusal::MissingConstantRegister {
-                stage: RuntimeShaderStage::Vertex,
-                register: 0,
-                source: render_material::ConstantSource::Code { index: 0x6a, row: 0 },
-            });
-        }
+        })?;
 
-        let none = render_material::uber::UBER_SLOT_NONE;
+        let none = asset_material::runtime::uber::UBER_SLOT_NONE;
         let mut color_slot = none;
         let mut normal_slot = none;
         let mut spec_slot = none;
@@ -150,29 +159,29 @@ impl AdmittedExactPort {
         for (idx, binding) in self.abi.samplers.iter().enumerate() {
             let slot_u32 = idx as u32;
             match binding.source {
-                render_material::SamplerSource::SurfacePrimaryLightmap => {
+                asset_material::runtime::SamplerSource::SurfacePrimaryLightmap => {
                     if lm_prim_slot == none {
                         lm_prim_slot = slot_u32;
                     }
                 }
-                render_material::SamplerSource::SurfaceSecondaryLightmap => {
+                asset_material::runtime::SamplerSource::SurfaceSecondaryLightmap => {
                     if lm_sec_slot == none {
                         lm_sec_slot = slot_u32;
                     }
                 }
-                render_material::SamplerSource::CodeTexture { index }
+                asset_material::runtime::SamplerSource::CodeTexture { index }
                     if index == u32::from(lighting_iw4::TEXTURE_SRC_CODE_MODEL_LIGHTING) =>
                 {
                     if ml3d_slot == none {
                         ml3d_slot = slot_u32;
                     }
                 }
-                render_material::SamplerSource::SurfaceReflectionProbe => {
+                asset_material::runtime::SamplerSource::SurfaceReflectionProbe => {
                     if probe_slot == none {
                         probe_slot = slot_u32;
                     }
                 }
-                render_material::SamplerSource::MaterialTexture { name_hash }
+                asset_material::runtime::SamplerSource::MaterialTexture { name_hash }
                     if binding.dimension == d3d9_sm3::SamplerTextureDimension::D2 =>
                 {
                     if first_mat_2d == none {
@@ -183,13 +192,13 @@ impl AdmittedExactPort {
                         .find(|l| l.register == binding.register || l.name_hash == name_hash)
                     {
                         match local.texture.semantic {
-                            render_material::uber::UBER_TS_COLOR_MAP if color_slot == none => {
+                            asset_material::runtime::uber::UBER_TS_COLOR_MAP if color_slot == none => {
                                 color_slot = slot_u32;
                             }
-                            render_material::uber::UBER_TS_NORMAL_MAP if normal_slot == none => {
+                            asset_material::runtime::uber::UBER_TS_NORMAL_MAP if normal_slot == none => {
                                 normal_slot = slot_u32;
                             }
-                            render_material::uber::UBER_TS_SPECULAR_MAP if spec_slot == none => {
+                            asset_material::runtime::uber::UBER_TS_SPECULAR_MAP if spec_slot == none => {
                                 spec_slot = slot_u32;
                             }
                             _ => {}
@@ -225,39 +234,16 @@ impl AdmittedExactPort {
                 pixel: words[8..16].to_vec(),
             });
         }
-        let Some(seed) = pass.local_banks.map(Arc::as_ref) else {
-            return Err(ConstantPackRefusal::MissingLocalBanks);
-        };
-        if seed.vertex.len() == self.module.vertex_constant_len
-            && seed.pixel.len() == self.module.pixel_constant_len
-            && seed.written_vertex.len() == seed.vertex.len()
-            && seed.written_pixel.len() == seed.pixel.len()
-        {
-            return pack_code_on_seed(
-                self.id,
-                &self.abi.vertex_constants,
-                &self.abi.pixel_constants,
-                seed,
-                pass,
-            );
-        }
-        Err(ConstantPackRefusal::DestinationPastConstantBlock {
-            stage: RuntimeShaderStage::Vertex,
-            destination: 0,
-            block_len: seed.vertex.len(),
-        })
+        let seed = self.validated_constant_seed(pass)?;
+        let mut vertex = seed.vertex.clone();
+        let mut pixel = seed.pixel.clone();
+        overlay_packed_code_on_banks(&mut vertex, &mut pixel, pass.code_constants)?;
+        Ok(PassConstantBuffers { vertex, pixel })
     }
 
-    pub fn pack_hit_into(
-        &self,
-        pass: ExecutablePassView<'_>,
-        out: &mut Vec<u8>,
-    ) -> Result<(), ConstantPackRefusal> {
-        if let Some(uber_class) = self.uber_class {
-            let rows = self.pack_uber_rows(uber_class, pass)?;
-            out.extend_from_slice(bytemuck::cast_slice(&rows));
-            return Ok(());
-        }
+    fn validated_constant_seed<'a>(
+        &self, pass: ExecutablePassView<'a>,
+    ) -> Result<&'a asset_material::runtime::PackedLocalBanks, ConstantPackRefusal> {
         let Some(seed) = pass.local_banks.map(Arc::as_ref) else {
             return Err(ConstantPackRefusal::MissingLocalBanks);
         };
@@ -276,26 +262,33 @@ impl AdmittedExactPort {
             return Err(ConstantPackRefusal::ExecutablePairMismatch);
         }
         require_abi_rows_with_lanes(
-            RuntimeShaderStage::Vertex,
-            &self.abi.vertex_constants,
-            &seed.written_vertex,
-            pass.code_constants,
+            RuntimeShaderStage::Vertex, &self.abi.vertex_constants,
+            &seed.written_vertex, pass.code_constants,
         )?;
         require_abi_rows_with_lanes(
-            RuntimeShaderStage::Pixel,
-            &self.abi.pixel_constants,
-            &seed.written_pixel,
-            pass.code_constants,
+            RuntimeShaderStage::Pixel, &self.abi.pixel_constants,
+            &seed.written_pixel, pass.code_constants,
         )?;
+        Ok(seed)
+    }
+
+    pub fn pack_hit_into(
+        &self,
+        pass: ExecutablePassView<'_>,
+        out: &mut Vec<u8>,
+    ) -> Result<(), ConstantPackRefusal> {
+        if let Some(uber_class) = self.uber_class {
+            let rows = self.pack_uber_rows(uber_class, pass)?;
+            out.extend_from_slice(bytemuck::cast_slice(&rows));
+            return Ok(());
+        }
+        let seed = self.validated_constant_seed(pass)?;
         let start = out.len();
         out.extend_from_slice(bytemuck::cast_slice(seed.vertex.as_slice()));
         out.extend_from_slice(bytemuck::cast_slice(seed.pixel.as_slice()));
-        let result = pass
-            .code_constants
-            .iter()
-            .try_for_each(|lane| {
-                overlay_lane_bytes(lane, &mut out[start..], seed.vertex.len(), seed.pixel.len())
-            });
+        let result = overlay_packed_code_in_bytes(
+            pass.code_constants, &mut out[start..], seed.vertex.len(), seed.pixel.len(),
+        );
         if result.is_err() {
             out.truncate(start);
         }

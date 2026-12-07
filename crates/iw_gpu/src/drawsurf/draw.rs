@@ -1,5 +1,5 @@
 use super::{NativeRenderShared, NativeScenePasses};
-use render_frame::device::NativeGpuHandles;
+use crate::contracts::device::NativeGpuHandles;
 
 pub(crate) fn new_drawsurf_passes() -> NativeScenePasses {
     NativeScenePasses {
@@ -22,11 +22,11 @@ pub(crate) fn prepare_drawsurf_assets(
 }
 pub(crate) fn prepare_drawsurf_frame(
     shared: &mut NativeRenderShared,
-    views: &render_frame::native_camera::NativeFrameViews,
+    views: &crate::contracts::native_camera::NativeFrameViews,
     tiles: &mut super::ModelLightingTileUploads,
     passes: &mut NativeScenePasses,
     gpu: &NativeGpuHandles,
-    pending: &mut gpu_core::commands::CommandBatch,
+    pending: &mut crate::resources::commands::CommandBatch,
 ) {
     super::gpu_resources::prepare_uploaded_image_registry(
         &gpu.device,
@@ -49,7 +49,7 @@ pub(crate) fn prepare_drawsurf_frame(
 }
 pub(crate) fn retire_drawsurf_frame(
     passes: &mut NativeScenePasses,
-    queue: &render_frame::NativeQueue,
+    queue: &crate::contracts::NativeQueue,
 ) {
     if let Some(scene) = passes.scene.as_mut() {
         scene.retire(queue);

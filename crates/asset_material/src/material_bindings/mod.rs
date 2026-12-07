@@ -1,5 +1,5 @@
 use glam::{Mat4, Vec3};
-use render_material::{
+use crate::runtime::{
     MaterialGenerationId, RuntimeArgumentBinding, RuntimeCodeSources, RuntimeMaterialCatalog,
 };
 pub mod fog;

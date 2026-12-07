@@ -10,11 +10,9 @@ asset_core.workspace = true
 glam.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 diag.workspace = true
-gpu_core.workspace = true
 fx.workspace = true
 hud = { workspace = true }
 frame.workspace = true
-render_frame.workspace = true
 render_frontend.workspace = true
 render_gpu.workspace = true
 net = { workspace = true }

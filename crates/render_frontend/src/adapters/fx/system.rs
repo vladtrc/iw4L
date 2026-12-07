@@ -1121,7 +1121,7 @@ fn fill_mark_mesh_plan(
         let sub_key = GfxMarkSubKey::from_context(&surf.context);
         let packed = pack_mark_mesh_draw_surf(
             sort_key,
-            render_material::sort_band(ordinal),
+            asset_material::runtime::sort_band(ordinal),
             0,
             sub_key.lmap,
             sub_key.primary_light,

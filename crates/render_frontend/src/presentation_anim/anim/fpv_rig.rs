@@ -30,7 +30,7 @@ pub enum FpvSurfaceVerdict {
 
 pub(super) struct FpvMaterialAdmission {
     meshes: Arc<FpvMeshCatalog>,
-    material_catalog: Arc<render_material::RuntimeMaterialCatalog>,
+    material_catalog: Arc<asset_material::runtime::RuntimeMaterialCatalog>,
     pub(super) materials: Vec<SmodelPassMaterial>,
     pub(super) by_authored: HashMap<usize, u32>,
     verdicts: HashMap<usize, Vec<(usize, FpvSurfaceVerdict)>>,
@@ -39,7 +39,7 @@ pub(super) struct FpvMaterialAdmission {
 impl FpvMaterialAdmission {
     pub(super) fn new(
         meshes: Arc<FpvMeshCatalog>,
-        material_catalog: Arc<render_material::RuntimeMaterialCatalog>,
+        material_catalog: Arc<asset_material::runtime::RuntimeMaterialCatalog>,
     ) -> Self {
         Self {
             meshes,
@@ -52,7 +52,7 @@ impl FpvMaterialAdmission {
 
     pub(super) fn owns_materials(
         &self,
-        materials: &render_material::RuntimeMaterialCatalog,
+        materials: &asset_material::runtime::RuntimeMaterialCatalog,
     ) -> bool {
         std::ptr::eq(self.material_catalog.as_ref(), materials)
     }
@@ -86,7 +86,7 @@ pub struct PreparedFpvModel {
     posed_surface_n: usize,
     packed_ok: bool,
     layout: SkinLayout,
-    skin_shape: std::sync::OnceLock<Arc<render_frame::skinning::PackedSkinShape>>,
+    skin_shape: std::sync::OnceLock<Arc<render_gpu::contracts::skinning::PackedSkinShape>>,
     surfaces: Vec<PreparedFpvSurface>,
     refusal: Option<FpvMandatoryRefusal>,
 }
@@ -842,8 +842,8 @@ impl PreparedFpvRig {
     pub fn gpu_skin_jobs(
         &self,
         poses: &[Option<FpvHandPose>; 2],
-    ) -> Option<Vec<render_frame::skinning::PackedSkinJob>> {
-        use render_frame::skinning::PackedSkinJob;
+    ) -> Option<Vec<render_gpu::contracts::skinning::PackedSkinJob>> {
+        use render_gpu::contracts::skinning::PackedSkinJob;
         let mut jobs = Vec::with_capacity(self.plan.slots.len());
         for slot in &self.plan.slots {
             let pose = poses[slot.hand].as_ref()?;
@@ -886,7 +886,7 @@ impl PreparedFpvRig {
             }
             jobs.push(PackedSkinJob {
                 ranges: if model.layout.surfaces.is_empty() {
-                    vec![render_frame::skinning::SkinVertexRange {
+                    vec![render_gpu::contracts::skinning::SkinVertexRange {
                         start: 0,
                         count: model.layout.dest_vertex_n as u32,
                         rigid: false,
@@ -898,7 +898,7 @@ impl PreparedFpvRig {
                         .surfaces
                         .iter()
                         .filter(|surface| surface.visible && surface.index_count != 0)
-                        .map(|surface| render_frame::skinning::SkinVertexRange {
+                        .map(|surface| render_gpu::contracts::skinning::SkinVertexRange {
                             start: surface.dest_first_vertex as u32,
                             count: surface.vertex_count as u32,
                             rigid: false,

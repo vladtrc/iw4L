@@ -3,7 +3,7 @@ use super::{ExactTessBind, PreparedExactDraw};
 use crate::drawsurf::backend::{D3dScissorRect, SHADOWMAP_CLEAR_Z};
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::shadowmap_sun_gpu::scissor_xywh;
-use render_frame::SunShadowViewport;
+use crate::contracts::SunShadowViewport;
 use wgpu::{BindGroup, Buffer, TextureView};
 use wgpu::{
     CommandEncoder, IndexFormat, LoadOp, Operations, RenderPassColorAttachment,
@@ -42,6 +42,8 @@ impl<'a> ShadowGeometry<'a> {
 
 pub(super) struct StaticIndirect<'a> {
     pub(super) buffer: &'a Buffer,
+    pub(super) counts: &'a Buffer,
+    pub(super) groups: &'a [super::gpu_cull::SunGroup],
     pub(super) base: u32,
     pub(super) world_count: usize,
     pub(super) dynamic_count: usize,
@@ -150,18 +152,45 @@ pub(super) fn record_shadowmap_draws<'a>(
     let mut constants_bound = false;
     let mut bound_slice = None;
     let mut indexed = 0u32;
-    // Bindless static rows already carry their individual constant base in
-    // the indirect command. Preserve order and owner bounds, but issue each
-    // contiguous compatible run once rather than recording thousands of calls.
-    let mut indirect_batch: Option<(&wgpu::Buffer, u64, u32)> = None;
-    macro_rules! flush_indirect {
-        () => {
-            if let Some((buffer, offset, count)) = indirect_batch.take() {
-                pass.multi_draw_indexed_indirect(buffer, offset, count);
+    // Only the first owner in each GPU compacted group binds render state.
+    // All remaining owners share that state and are emitted by the count draw.
+    let mut groups = static_indirect.as_ref().map_or(&[][..], |lane| lane.groups).iter();
+    let mut draws = draws.into_iter();
+    let mut draw_index = 0;
+    while let Some(draw) = draws.next() {
+        let index = draw_index;
+        draw_index += 1;
+        let indirect = if let Some(lane) = static_indirect.as_ref() {
+            let slot = if index < lane.world_count {
+                Some(index)
+            } else if index >= lane.world_count + lane.dynamic_count {
+                Some(index - lane.dynamic_count)
+            } else {
+                None
+            };
+            if let Some(slot) = slot {
+                let row = lane.base + slot as u32;
+                let Some(group) = groups.next().filter(|group| group.first == row) else {
+                    diag::warn_once!(World, "resident sun group ownership mismatch");
+                    break;
+                };
+                // The source is a chain of resident slices, so nth skips
+                // the remaining group owners without inspecting their state.
+                let skip = group.count as usize - 1;
+                if skip != 0 {
+                    if draws.nth(skip - 1).is_none() {
+                        diag::warn_once!(World, "resident sun group outside draw list");
+                        break;
+                    }
+                    draw_index += skip;
+                }
+                Some((lane, group))
+            } else {
+                None
             }
+        } else {
+            None
         };
-    }
-    for (draw_index, draw) in draws.into_iter().enumerate() {
         let Some(gpu_pipeline) = registry.ready(draw.pipeline) else {
             diag::warn_once!(World, "shadow pipeline not ready");
             continue;
@@ -180,27 +209,11 @@ pub(super) fn record_shadowmap_draws<'a>(
             diag::warn_once!(World, "shadow tess buffer missing");
             continue;
         };
-        let indirect = static_indirect.as_ref().and_then(|lane| {
-            let index = if draw_index < lane.world_count {
-                draw_index
-            } else if draw_index >= lane.world_count + lane.dynamic_count {
-                draw_index - lane.dynamic_count
-            } else {
-                return None;
-            };
-            Some((lane.buffer, (lane.base as usize + index) as u64 * 20))
-        });
         let bind_changed = bound_pipeline != Some(draw.pipeline)
             || bound_tess != Some(draw.tess)
             || bound_epoch != Some(draw.ring_epoch);
         let depth_changed = bound_depth != Some((draw.depth_min, draw.depth_max));
         let slice = draw.slice_clip.as_deref();
-        let contiguous = indirect_batch.is_some_and(|(buffer, offset, count)| {
-            indirect.is_some_and(|(next, at)| buffer == next && at == offset + u64::from(count) * 20)
-        });
-        if bind_changed || depth_changed || bound_slice != slice || !contiguous {
-            flush_indirect!();
-        }
         if bind_changed {
             pass.set_pipeline(gpu_pipeline);
             pass.set_vertex_buffer(0, vertex.slice(..));
@@ -245,22 +258,22 @@ pub(super) fn record_shadowmap_draws<'a>(
             pass.set_bind_group(1, Some(textures_bind), &[]);
             constants_bound = true;
         }
-        if let Some((buffer, offset)) = indirect {
-            if let Some((_, _, count)) = indirect_batch.as_mut() {
-                *count += 1;
-            } else {
-                indirect_batch = Some((buffer, offset, 1));
-            }
+        if let Some((lane, group)) = indirect {
+            pass.multi_draw_indexed_indirect_count(
+                lane.buffer, u64::from(group.first) * 20,
+                lane.counts, u64::from(group.first) * 4,
+                group.count,
+            );
+            indexed = indexed.saturating_add(group.count);
         } else {
             pass.draw_indexed(
                 draw.start..draw.start.saturating_add(draw.count),
                 0,
                 constant_base..constant_base.saturating_add(1),
             );
+            indexed = indexed.saturating_add(1);
         }
-        indexed = indexed.saturating_add(1);
     }
-    flush_indirect!();
     drop(pass);
     result.indexed = indexed;
     result

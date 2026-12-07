@@ -34,8 +34,7 @@ GPU modules live in `render_gpu/src/drawsurf/colour_submit/`:
 * `record.rs`, `encode.rs`, `shadow_encode.rs` and `indirect.rs` record draws. The mandatory indirect path merges adjacent compatible commands while preserving order.
 
 `extract.rs` replaces `InstalledRenderWorld` when geometry, ports or SMC maps
-change and publishes `PublishedRenderFrame` each frame. `d3d9_decl`, `d3d9_sm3`
-and `d3d9_state` describe D3D9 semantics; GPU adapters convert them to wgpu.
+change and publishes `PublishedRenderFrame` each frame. `d3d9_sm3` (including its `decl` and `state` modules) describes D3D9 semantics; GPU adapters convert them to wgpu.
 `session` installs matches; `assets` supplies bytes. Runtime switches use env
 variables (`IW4L_SINGLE_CELL`, `IW4L_SUN_SHADOW_*`); observation uses
 [`PERF.md`](PERF.md).

@@ -3,7 +3,7 @@ use entity_iw4::{
     evaluate_trajectory,
 };
 use playerstate_iw4::{GENTITY_SPAWN_BASE, buttons};
-use trace_iw4::ENTITYNUM_WORLD;
+use clipmap_iw4::trace::ENTITYNUM_WORLD;
 
 use crate::identities::ScriptModelId;
 

@@ -5,7 +5,7 @@ use glam::prelude::*;
 
 use crate::prepare::scene::world::WorldStaticModelMesh;
 
-pub use render_frame::{PackedVertexRefusal, SmodelVertex};
+pub use render_gpu::contracts::{PackedVertexRefusal, SmodelVertex};
 pub use crate::scene::{
     AuthoredMaps, LodRampArgs, SmodelPassMaterial, runtime_maps, smodel_camera_lod,
 };
@@ -430,7 +430,7 @@ pub fn pack_smodel_meshes(
 fn register_shadow_only_material(
     plan: &mut SmodelGpuPlan,
     authored: Option<assets::MaterialIndex>,
-    catalog: &render_material::RuntimeMaterialCatalog,
+    catalog: &asset_material::runtime::RuntimeMaterialCatalog,
     exact: &[Option<TextureHandle>],
     material_sorted_index: Option<u32>,
 ) -> bool {
@@ -541,13 +541,7 @@ pub fn build_smodel_gpu_plan(frontend: &mut crate::RenderFrontendState) {
     let sorted_ordinal = |asset_id: Option<assets::MaterialIndex>| {
         asset_id.and_then(|id| sorted_ordinals.get(id.order()).copied().flatten())
     };
-    let lighting = scene.model_lighting_dims.and_then(|dims| {
-        crate::prepare::scene::smodel_lighting::prepare_smodel_lighting(
-            dims,
-            &scene.smodel_lighting_samples,
-            slot_count,
-        )
-    });
+    let lighting = frontend.world_smodel_lighting.as_ref();
     let atlas_image = scene.model_lighting_image.clone();
     let mut slot_lighting_sh = vec![None; slot_count];
     for sample in &scene.smodel_lighting_samples {
@@ -578,13 +572,7 @@ pub fn build_smodel_gpu_plan(frontend: &mut crate::RenderFrontendState) {
         if authored_row.is_empty() {
             continue;
         }
-        let wants_atlas = crate::prepare::scene::smodel_lighting::surfaces_take_model_lighting(
-            authored_row.iter().copied(),
-            &scene.runtime_material_catalog,
-        );
-        let lit = lighting.as_ref().is_some_and(|l| {
-            crate::prepare::scene::smodel_lighting::slot_is_lit_candidate(l, index, wants_atlas)
-        });
+        let lit = lighting.and_then(|l| l.handles.get(index)).is_some_and(|&handle| handle != 0);
         if lit {
             let probe_index = instance.reflection_probe_index;
             for &authored in authored_row {

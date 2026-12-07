@@ -3,15 +3,6 @@ use crate::{
     words_for_bits,
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MarkBoxSurfacesCensus {
-    pub cell_n: u32,
-    pub cell_hit: u32,
-    pub trees_walked: u32,
-    pub aabb_bit_n: u32,
-    pub smodel_bit_n: u32,
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct MarkCellAabbTree<'a> {
     pub nodes: &'a [AabbNodeView],
@@ -30,14 +21,10 @@ pub struct MarkBoxSurfaces<'a> {
     pub cell_bits: &'a mut [u32],
 }
 
-pub fn mark_box_surfaces(q: &mut MarkBoxSurfaces<'_>) -> MarkBoxSurfacesCensus {
+pub fn mark_box_surfaces(q: &mut MarkBoxSurfaces<'_>) {
     let cell_n = q.planes.cell_count;
-    let mut census = MarkBoxSurfacesCensus {
-        cell_n,
-        ..MarkBoxSurfacesCensus::default()
-    };
     if cell_n == 0 {
-        return census;
+        return;
     }
     for w in q.cell_bits.iter_mut() {
         *w = 0;
@@ -50,7 +37,7 @@ pub fn mark_box_surfaces(q: &mut MarkBoxSurfaces<'_>) -> MarkBoxSurfacesCensus {
             *w = 0;
         }
     }
-    census.cell_hit = q
+    q
         .planes
         .cells_overlapping_sphere(q.origin, q.radius, q.cell_bits);
     let radius_sq = q.radius * q.radius;
@@ -61,7 +48,6 @@ pub fn mark_box_surfaces(q: &mut MarkBoxSurfaces<'_>) -> MarkBoxSurfacesCensus {
         let Some(tree) = q.trees.get(cell) else {
             continue;
         };
-        census.trees_walked = census.trees_walked.saturating_add(1);
         let mut span = AabbSphereBits {
             nodes: tree.nodes,
             origin,
@@ -74,13 +60,7 @@ pub fn mark_box_surfaces(q: &mut MarkBoxSurfaces<'_>) -> MarkBoxSurfacesCensus {
         };
         aabb_tree_set_sorted_span_bits(&mut span);
     }
-    census.aabb_bit_n = q.surf_bits.iter().map(|w| w.count_ones()).sum();
-    census.smodel_bit_n = q
-        .smodel_bits
-        .as_ref()
-        .map(|b| b.iter().map(|w| w.count_ones()).sum())
-        .unwrap_or(0);
-    census
+
 }
 
 #[inline]

@@ -2,7 +2,7 @@ use super::common::with_catalog;
 use crate::assemble::drawsurf::tess::smodel::{SmodelGpuPlan, SmodelMeshSurfaces};
 use dpvs_iw4::{GfxDrawSurfFields, material_sort_key_row, pack};
 use glam::prelude::Mat4;
-use render_frame::{RetainedDrawItem, RetainedDrawKind};
+use render_gpu::contracts::{RetainedDrawItem, RetainedDrawKind};
 
 fn smodel_drawsurf_key(
     sort_key: u8,
@@ -17,7 +17,7 @@ fn smodel_drawsurf_key(
         reflection_probe_index,
         scene_light_index,
         surf_type: lighting_iw4::smodel_surf_type(stream),
-        material_sorted_index: render_material::sort_band(material_sorted_index),
+        material_sorted_index: asset_material::runtime::sort_band(material_sorted_index),
         primary_sort_key: material_sort_key_row(sort_key),
         ..Default::default()
     })
@@ -52,12 +52,6 @@ fn smodel_sun_shadow_emits(
         .derived(id)
         .map(|material| lighting_iw4::smodel_surf_sun_shadow_emits(material.info_game_flags))
         .unwrap_or(true)
-}
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct SmodelExpandStats {
-    pub(super) emitted: u32,
-    pub(super) skipped_custom: u32,
 }
 
 pub(super) fn smodel_vis_skips_slot(smodel_vis: &[u8], slot: usize) -> bool {
@@ -105,6 +99,7 @@ pub(super) struct SmodelDestinationRecord {
     lighting_handle: u32,
     pub(super) packed_lighting: Option<[u8; 4]>,
     placement: u32,
+    lod: u8,
     visibility_slot: u32,
     stream: Option<lighting_iw4::SmodelSurfPath>,
     surface_samplers: crate::assemble::drawsurf::SurfaceSamplerInputs,
@@ -126,6 +121,8 @@ impl SmodelDestinationRecord {
                 lighting_handle: self.lighting_handle,
                 packed_lighting: self.packed_lighting,
                 placement: self.placement,
+                lod: self.lod,
+                lod_surfaces: None,
                 visibility_slot: self.visibility_slot,
                 owner_world_from_local: self.world_from_local,
                 stream: self.stream,
@@ -147,16 +144,15 @@ impl SmodelDestinationWriter<'_> {
         &mut self,
         source: SmodelBucketEmitSource,
         source_path: Option<lighting_iw4::SmodelSurfPath>,
-    ) -> SmodelExpandStats {
+    ) {
         let smodel_plan = self.smodel_plan;
         let catalog = self.catalog;
         let out = &mut *self.out;
-        let mut stats = SmodelExpandStats::default();
         let Some(placement) = smodel_plan.placements.get(source.placement as usize) else {
-            return stats;
+            return;
         };
         let Some(mesh) = smodel_plan.meshes.get(placement.mesh) else {
-            return stats;
+            return;
         };
         let lod_surfs = mesh
             .surfaces_by_lod
@@ -168,14 +164,13 @@ impl SmodelDestinationWriter<'_> {
             .checked_add(1)
             .and_then(|id| u16::try_from(id).ok())
         else {
-            return stats;
+            return;
         };
         for &(surface, authored) in lod_surfs {
             if !smodel_colour_emits(source.pass, catalog, authored) {
                 continue;
             }
             if !smodel_sun_shadow_emits(source.pass, catalog, authored) {
-                stats.skipped_custom = stats.skipped_custom.saturating_add(1);
                 continue;
             }
             let material = match source.pass {
@@ -227,6 +222,7 @@ impl SmodelDestinationWriter<'_> {
                 lighting_handle: source.lighting_handle,
                 packed_lighting: source.packed_lighting,
                 placement: source.placement,
+                lod: source.lod,
                 visibility_slot: placement.lighting_slot.unwrap_or(source.placement as usize)
                     as u32,
                 stream: Some(stream),
@@ -237,9 +233,7 @@ impl SmodelDestinationWriter<'_> {
                     ..Default::default()
                 },
             });
-            stats.emitted = stats.emitted.saturating_add(1);
         }
-        stats
     }
 
 }

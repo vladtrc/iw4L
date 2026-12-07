@@ -1,6 +1,6 @@
 use glam::Mat4;
 use glam::prelude::*;
-pub use render_frame::code_math::{
+pub use render_gpu::contracts::code_math::{
     camera_relative_view_projection, code_transpose_matrix_row4, code_transpose_matrix_rows,
     float4_bits,
 };
@@ -135,7 +135,7 @@ pub struct MapOutdoor {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MapSunEffects {
-    pub def: Option<render_frame::SunEffectsDef>,
+    pub def: Option<render_gpu::contracts::SunEffectsDef>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -723,7 +723,7 @@ pub fn update_command_context_code_sources(
                         .as_vec4()
                         .to_array()
                 });
-                render_frame::WorldCamera {
+                render_gpu::contracts::WorldCamera {
                     sun_shadow: portal.worlds.get(world).copied() == Some(portal.camera_world)
                         && mat_frame.sun_shadow.is_some(),
                     exit_plane_clip,

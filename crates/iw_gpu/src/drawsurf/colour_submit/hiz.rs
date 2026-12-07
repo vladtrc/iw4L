@@ -1,9 +1,9 @@
 use super::{ExactColourPipeline, ExactTessBind, PreparedExactDraw, d3d_zfunc_to_reverse_z, gpu_cull::DrawCullBounds};
 use glam::Mat4;
-use render_frame::{NativeDevice, scene_depth::{SceneDepthTexture, SCENE_DEPTH_FORMAT}};
-use gpu_core::texture::{ColourSurface, DepthTarget};
+use crate::contracts::{NativeDevice, scene_depth::{SceneDepthTexture, SCENE_DEPTH_FORMAT}};
+use crate::resources::texture::{ColourSurface, DepthTarget};
 use std::{collections::HashMap, ops::Range};
-use render_material::{MaterialGenerationId, PortId};
+use asset_material::runtime::{MaterialGenerationId, PortId};
 mod certificate;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
@@ -282,7 +282,7 @@ pub(super) struct HiZCuller {
 fn opaque_static(draw: &PreparedExactDraw) -> bool {
     let state = draw.state.apply_change_state_1_host();
     let colour = draw.state.apply_change_state_0_host(false);
-    let range = render_frame::reverse_z_viewport_depth(render_frame::GFX_DEPTH_RANGE_SCENE);
+    let range = crate::contracts::reverse_z_viewport_depth(crate::contracts::GFX_DEPTH_RANGE_SCENE);
     !draw.after_scene_resolve
         && matches!(draw.tess, ExactTessBind::World | ExactTessBind::Smodel)
         && draw.slice_clip.is_none() && draw.portal_tag == 0
@@ -578,7 +578,7 @@ impl HiZCuller {
         indirect: &Buffer, dev: &Device, encoder: &mut CommandEncoder) {
         let resources = self.resources.as_ref().expect("Hi-Z resources");
         let pyramid = self.pyramid.as_ref().expect("Hi-Z pyramid");
-        let depth_range = render_frame::reverse_z_viewport_depth(render_frame::GFX_DEPTH_RANGE_SCENE);
+        let depth_range = crate::contracts::reverse_z_viewport_depth(crate::contracts::GFX_DEPTH_RANGE_SCENE);
         let params = Params { clip: clip.to_cols_array_2d(), viewport,
             depth_range: [depth_range.0, depth_range.1], end: range.end as u32,
             first: range.start as u32, mode, pad: [0; 3] };

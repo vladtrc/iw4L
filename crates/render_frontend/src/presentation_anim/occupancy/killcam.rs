@@ -61,7 +61,7 @@ fn look_angles(direction: Vec3) -> [f32; 3] {
 #[derive(Default)]
 pub struct AtlasClips {
     pub clips: Vec<Option<Arc<ClipCollision>>>,
-    pub doors: Vec<render_frame::PortalPair>,
+    pub doors: Vec<render_gpu::contracts::PortalPair>,
     pub flight: Option<(
         Arc<sim::world_graph::Atlas>,
         Arc<sim::world_graph::AtlasWorld>,
@@ -79,11 +79,11 @@ impl<'a> KillcamWorld<'a> {
         Self { own_clip, atlas }
     }
 
-    fn portals(&self, origin: Vec3) -> Option<render_frame::PortalView> {
+    fn portals(&self, origin: Vec3) -> Option<render_gpu::contracts::PortalView> {
         let atlas = self.atlas;
         atlas.filter(|atlas| !atlas.doors.is_empty()).map(|atlas| {
-            render_frame::PortalView::new(
-                render_frame::PortalAtlas {
+            render_gpu::contracts::PortalView::new(
+                render_gpu::contracts::PortalAtlas {
                     pairs: &atlas.doors,
                     world_count: atlas.clips.len(),
                     surfaces: Default::default(),
@@ -97,7 +97,7 @@ impl<'a> KillcamWorld<'a> {
 
     fn clip<'b>(
         &'b self,
-        portals: Option<&'b render_frame::PortalView>,
+        portals: Option<&'b render_gpu::contracts::PortalView>,
     ) -> Option<KillcamClip<'b>> {
         let atlas = self.atlas;
         let own_clip = self.own_clip;
@@ -174,7 +174,7 @@ pub struct KillcamClip<'a> {
     clip: &'a ClipCollision,
     offset: [f32; 3],
     doors: Option<(
-        &'a render_frame::PortalView,
+        &'a render_gpu::contracts::PortalView,
         &'a AtlasClips,
         Option<&'a ClipCollision>,
     )>,

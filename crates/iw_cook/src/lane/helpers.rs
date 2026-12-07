@@ -130,8 +130,8 @@ pub fn smodel_lighting_samples(
     match clip {
         Some(clip_map) => {
             let clear = |start, end| clip_map.box_sight_clear(start, end, MASK);
-            build_smodel_lighting_samples_with_sight(&grid.view(), &origins, Some(&clear)).0
+            build_smodel_lighting_samples_with_sight(&grid.view(), &origins, Some(&clear))
         }
-        None => build_smodel_lighting_samples_with_sight(&grid.view(), &origins, None).0,
+        None => build_smodel_lighting_samples_with_sight(&grid.view(), &origins, None),
     }
 }

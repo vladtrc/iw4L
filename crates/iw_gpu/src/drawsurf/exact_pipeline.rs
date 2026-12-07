@@ -1,9 +1,9 @@
-use render_frame::NativeDevice;
+use crate::contracts::NativeDevice;
 use std::sync::{Arc, Mutex};
 
 use async_task::Task;
 use futures_lite::future;
-use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
+use crate::resources::pipeline::VertexLayout as VertexBufferLayout;
 use std::collections::HashMap;
 use wgpu::{
     ColorTargetState, DepthStencilState, FragmentState, MultisampleState,
@@ -101,7 +101,7 @@ pub(super) struct ExactPipelineRegistry {
     >,
     jobs: Vec<Task<PortBuild>>,
 
-    layouts: Mutex<HashMap<gpu_core::pipeline::BindingLayout, wgpu::BindGroupLayout>>,
+    layouts: Mutex<HashMap<crate::resources::pipeline::BindingLayout, wgpu::BindGroupLayout>>,
 
     portal_masks: Mutex<
         HashMap<
@@ -115,7 +115,7 @@ impl ExactPipelineRegistry {
     pub(super) fn bind_group_layout(
         &self,
         device: &NativeDevice,
-        descriptor: &gpu_core::pipeline::BindingLayout,
+        descriptor: &crate::resources::pipeline::BindingLayout,
     ) -> wgpu::BindGroupLayout {
         self.layouts
             .lock()

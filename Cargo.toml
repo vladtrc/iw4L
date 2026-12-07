@@ -33,9 +33,7 @@ members = [
     "crates/clipmap_iw4",
     "crates/community",
     "crates/console",
-    "crates/d3d9_decl",
     "crates/d3d9_sm3",
-    "crates/d3d9_state",
     "crates/diag",
     "crates/dpvs_iw4",
     "crates/entity_iw4",
@@ -60,15 +58,10 @@ members = [
     "crates/perf",
     "crates/playerstate_iw4",
     "crates/render",
-    "crates/render_frame",
     "crates/render_frontend",
-    "crates/gpu_core",
-    "crates/render_material",
     "crates/replay",
     "crates/session",
-    "crates/structured_data_iw4",
     "crates/theater",
-    "crates/trace_iw4",
     "crates/ui",
     "crates/weapon_iw4",
     "crates/xmodel_runtime",
@@ -136,9 +129,7 @@ bots = { path = "crates/bots" }
 clipmap_iw4 = { path = "crates/clipmap_iw4" }
 community = { path = "crates/community" }
 console = { path = "crates/console" }
-d3d9_decl = { path = "crates/d3d9_decl" }
 d3d9_sm3 = { path = "crates/d3d9_sm3" }
-d3d9_state = { path = "crates/d3d9_state" }
 desktop = { path = "apps/desktop" }
 diag = { path = "crates/diag" }
 dotenvy = "0.15"
@@ -151,7 +142,8 @@ ext_t5_fastfile = { path = "extensions/t5/fastfile" }
 ext_t6_fastfile = { path = "extensions/t6/fastfile" }
 flate2 = { default-features = false, features = ["zlib-rs"], version = "1.1" }
 frame = { path = "crates/frame" }
-gpu_core = { path = "crates/gpu_core" }
+# Theater retains its existing dependency spelling; there is no separate package.
+gpu_core = { package = "iw_gpu", path = "crates/iw_gpu" }
 fx = { path = "crates/fx" }
 fx_iw4 = { path = "crates/fx_iw4" }
 game_family = { path = "crates/game_family" }
@@ -171,21 +163,17 @@ perf = { path = "crates/perf" }
 playerstate_iw4 = { path = "crates/playerstate_iw4" }
 png = "0.18"
 render = { path = "crates/render" }
-render_frame = { path = "crates/render_frame" }
 render_frontend = { path = "crates/render_frontend" }
 render_gpu = { package = "iw_gpu", path = "crates/iw_gpu" }
-render_material = { path = "crates/render_material" }
 replay = { path = "crates/replay" }
 serde = { features = ["derive", "rc"], version = "1" }
 serde_json = "1"
 session = { path = "crates/session" }
 sha2 = "0.10"
 sim = { package = "iw_sim", path = "crates/iw_sim" }
-structured_data_iw4 = { path = "crates/structured_data_iw4" }
 ext_t5 = { path = "extensions/t5" }
 ext_t6 = { path = "extensions/t6" }
 theater = { path = "crates/theater" }
-trace_iw4 = { path = "crates/trace_iw4" }
 ui = { path = "crates/ui" }
 updater = { path = "crates/updater" }
 weapon_iw4 = { path = "crates/weapon_iw4" }

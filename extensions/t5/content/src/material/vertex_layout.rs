@@ -1,9 +1,9 @@
 use asset_core::FamilyId;
 use asset_iw4::vertex_decl as iw4;
 use ext_t5_fastfile::vertex_decl as native;
-use render_material::vertex_layout::{VertexLayout, layout_rows};
+use asset_material::runtime::vertex_layout::{VertexLayout, layout_rows};
 const VERTEX_COUNT: usize = native::SOURCE_LAYOUT_TABLE.len();
-pub use render_material::WORLD_LAYER_HOST_STRIDE;
+pub use asset_material::runtime::WORLD_LAYER_HOST_STRIDE;
 const fn sources() -> [[Option<iw4::StreamSourceLayout>; 10]; VERTEX_COUNT] {
     let mut rows = [[None; 10]; VERTEX_COUNT];
     let mut vertex = 0;

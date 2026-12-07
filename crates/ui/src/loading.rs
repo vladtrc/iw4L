@@ -1,5 +1,5 @@
 use frame::FrameState;
-use gpu_core::colour::Rgba;
+use render_gpu::resources::colour::Rgba;
 use render_frontend::scene::camera_state::ClearColorConfig;
 use render_frontend::scene::{OverlayCameraSlot, RenderSceneState, SceneCameras};
 use std::time::Duration;
@@ -12,8 +12,8 @@ use crate::native_ui::{
     TextureHandle,
     canvas::{Canvas, text_width},
 };
-use gpu_core::texture::{NativeTexture, TextureUpload};
-use gpu_core::wgpu as rr;
+use render_gpu::resources::texture::{NativeTexture, TextureUpload};
+use render_gpu::resources::wgpu as rr;
 use std::sync::Arc;
 
 pub use asset_transport::LoadProgress;

@@ -417,7 +417,7 @@ impl crate::nav::BakeTraces for sim::CollisionScene {
     }
 }
 
-fn hull(hit: trace_iw4::Trace) -> HullTrace {
+fn hull(hit: clipmap_iw4::trace::Trace) -> HullTrace {
     HullTrace {
         normal: hit.normal,
         fraction: hit.fraction,

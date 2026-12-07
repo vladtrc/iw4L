@@ -1,7 +1,7 @@
 use super::{ExactTessBind, PreparedExactDraw, indirect};
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::scene_depth::SceneDepthTexture;
-use gpu_core::texture::ColourSurface;
+use crate::resources::texture::ColourSurface;
 use wgpu::{BindGroup, Buffer};
 use wgpu::{
     CommandEncoder, IndexFormat, LoadOp, RenderPassColorAttachment, RenderPassDescriptor, StoreOp,

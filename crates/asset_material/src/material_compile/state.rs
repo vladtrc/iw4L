@@ -1,4 +1,4 @@
-use render_material::CompiledPassState;
+use crate::runtime::CompiledPassState;
 
 pub fn iw_state(words: [u32; 2]) -> CompiledPassState {
     packed_state(
@@ -7,13 +7,13 @@ pub fn iw_state(words: [u32; 2]) -> CompiledPassState {
     )
 }
 
-pub fn packed_state(words: [u32; 2], alpha: Option<d3d9_state::AlphaTest>) -> CompiledPassState {
+pub fn packed_state(words: [u32; 2], alpha: Option<d3d9_sm3::state::AlphaTest>) -> CompiledPassState {
     let cull = match asset_iw4::cull_face_from_state_bits(words) {
         asset_iw4::Gfxs0CullFace::Back => 1,
         asset_iw4::Gfxs0CullFace::Front => 2,
         asset_iw4::Gfxs0CullFace::None => 0,
     };
-    render_material::compile_packed_state(words, alpha, cull)
+    crate::runtime::compile_packed_state(words, alpha, cull)
 }
 
 pub fn compile_material_state(

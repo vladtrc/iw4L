@@ -7,7 +7,7 @@ use asset_core::FamilyId;
 use asset_game::{FpvSideAssemblies, WeaponAnimations, WeaponFpvFacts, WeaponRegistry};
 use asset_model::{FpvHands, FpvMeshCatalog};
 use assets::FpvMeshIndex;
-use render_material::RuntimeMaterialCatalog;
+use asset_material::runtime::RuntimeMaterialCatalog;
 use crate::scene::SmodelPassMaterial;
 use crate::scene::TextureHandle;
 use std::borrow::Cow;

@@ -1,6 +1,6 @@
 use super::compiler::MaterialCompiler;
 use crate::{MaterialDefinitions, OwnedTechnique};
-use render_material::{
+use crate::runtime::{
     RuntimeArgumentBinding, RuntimePass, RuntimeShaderPair, RuntimeShaderProgramId,
     RuntimeShaderStage, RuntimeTechnique, sort_pass_args,
 };

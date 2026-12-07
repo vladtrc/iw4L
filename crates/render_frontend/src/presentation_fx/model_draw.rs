@@ -1,4 +1,4 @@
-use render_frame::{SmodelVertex, SourceRevisions};
+use render_gpu::contracts::{SmodelVertex, SourceRevisions};
 use crate::presentation_anim::draw::finalize_surface_draws_lighting;
 use crate::scene::{SmodelPassMaterial, XModelSurfaceDraw};
 use std::sync::Arc;
@@ -78,7 +78,7 @@ impl FxModelDrawPlan {
             self.revisions.topology = self.geometry.rows.topology();
             self.revisions.bump_packed_write(&mut self.revision);
         }
-        if render_frame::publish_rows(&mut self.draws, &mut staged.draws) || geometry {
+        if render_gpu::contracts::publish_rows(&mut self.draws, &mut staged.draws) || geometry {
             self.revisions.bump_draws();
         }
     }

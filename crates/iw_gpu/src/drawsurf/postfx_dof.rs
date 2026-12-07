@@ -1,6 +1,6 @@
 use crate::drawsurf::backend::overlay::CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0;
 use glam::prelude::*;
-use render_material::RuntimeCodeSources;
+use asset_material::runtime::RuntimeCodeSources;
 
 pub const POSTFX_MATERIALS: &[&str] = &[
     "postfx_color2",
@@ -75,7 +75,7 @@ pub fn film_sources(
             1.0 / height as f32,
         ])],
     );
-    render_frame::film::set_film_vision(&mut sources, vision);
+    crate::contracts::film::set_film_vision(&mut sources, vision);
     sources
         .set_texture(CODE_TEXTURE_RESOLVED_SCENE, RESOLVED_SCENE_SAMPLER)
         .map_err(|cause| format!("postfx code source: {cause:?}"))?;

@@ -1,13 +1,13 @@
-pub use render_frame::{SkinFailure, SkinSupport, WorldPresentAck};
+pub use render_gpu::contracts::{SkinFailure, SkinSupport, WorldPresentAck};
 pub mod camera;
 pub mod dpvs_cells;
 pub mod dyn_atpoint;
 pub use frame::frustum;
-pub use render_frame::film;
+pub use render_gpu::contracts::film;
 pub mod gfx_scene;
 pub mod host;
 pub mod model_lighting;
-pub use render_frame::model_lighting_atlas;
+pub use render_gpu::contracts::model_lighting_atlas;
 pub mod present;
 pub mod smodel;
 pub mod view_parms;
@@ -41,16 +41,17 @@ pub use model_lighting::{
     ResolvedModelLightingTable,
 };
 pub use present::{TessMaterials, WorldPresentFacts};
-pub use render_frame::model_lighting_atlas::{
+pub use render_gpu::contracts::model_lighting_atlas::{
     ModelLightingAtlasTileWrite, ModelLightingAtlasTileWrites, WorldModelLightingAtlas,
     model_lighting_tile_texels,
 };
-pub use render_frame::image_handles::{
+pub use render_gpu::contracts::image_handles::{
     drain_requested_material_images, request_material_image,
 };
+pub(crate) use smodel::ModelLodPublication;
 pub use smodel::{
     AuthoredMaps, FamilyLodView, LodRampArgs, LodRampSkinnedDvar, LodViewKey, LodViewProfiles,
-    SmodelPassMaterial, runtime_cull_face, runtime_maps, smodel_camera_lod,
+    SmodelPassMaterial, runtime_cull_face, runtime_maps, smodel_camera_lod, smodel_lod_program,
 };
 pub use view_parms::{
     LockPvsView, PreparedSceneView, RLockPvs, RSubwindowDvar, RZnearDepthhackDvar, RZnearDvar,
@@ -66,32 +67,32 @@ pub use xmodel_draw::{
 };
 
 #[derive(Default)]
-pub struct PortalRenderControls(pub render_frame::portal_plan::PortalRenderSettings);
+pub struct PortalRenderControls(pub render_gpu::contracts::portal_plan::PortalRenderSettings);
 
-pub use render_frame::image_handles;
-pub use render_frame::image_handles::{
+pub use render_gpu::contracts::image_handles;
+pub use render_gpu::contracts::image_handles::{
     RuntimeImageHandles, RuntimeImageHandlesData, RuntimeLightmapHandles,
 };
 
-pub use gpu_core::texture::TextureHandle;
+pub use render_gpu::resources::texture::TextureHandle;
 
-pub use render_frame::FrameViewTarget;
+pub use render_gpu::contracts::FrameViewTarget;
 
-pub use render_frame::commands as native_commands;
-pub use render_frame::commands::{
+pub use render_gpu::contracts::commands as native_commands;
+pub use render_gpu::contracts::commands::{
     NativeCommands, NativeRenderContext, NativeTimingRecorder, NativeTimingResults,
 };
 
-pub use render_frame::device::{
+pub use render_gpu::contracts::device::{
     NativeAdapter, NativeDevice, NativeGpuHandles, NativeGpuHandles as NativeGpuResources,
     NativeQueue,
 };
 
-pub use render_frame::native_camera::{
+pub use render_gpu::contracts::native_camera::{
     NativeCamera, NativeSceneCamera, NativeView, ViewKind, prepare_camera_submission,
 };
 
-pub use render_frame::{NativeTextureView, NativeTextureViews};
+pub use render_gpu::contracts::{NativeTextureView, NativeTextureViews};
 mod native_projection;
 pub use native_projection::{ProjectionRuntime, publish_projection};
 
@@ -147,7 +148,7 @@ pub struct RenderSceneState {
 }
 
 impl RenderSceneState {
-    pub fn set_gpu(&mut self, gpu: &gpu_core::device::GpuRuntime) {
+    pub fn set_gpu(&mut self, gpu: &render_gpu::resources::device::GpuRuntime) {
         self.gpu = Some(NativeGpuResources::from_runtime(gpu));
     }
 

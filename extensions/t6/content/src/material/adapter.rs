@@ -1,6 +1,6 @@
 use asset_core::FamilyId;
 use dxbc_sm5::wgsl::{PassAbi, Shader};
-use render_material::{
+use asset_material::runtime::{
     MATERIAL_ALPHA_TESTS, MaterialAdapter, PassAbiRefusal, PassProgramAbi, PreparedMaterialProgram,
     PreparedShaderProgram, ProgramAbiRefusal, ProgramLoweringError, ProgramPreparation,
 };
@@ -12,8 +12,8 @@ struct PreparedT6 {
     lowering: PassAbi,
 }
 impl MaterialAdapter for T6MaterialAdapter {
-    fn lighting_constants(&self) -> render_material::LightingConstantBindings {
-        render_material::LightingConstantBindings {
+    fn lighting_constants(&self) -> asset_material::runtime::LightingConstantBindings {
+        asset_material::runtime::LightingConstantBindings {
             reflection_sh: &crate::material::codes::CODE_T6_REFLECTION_SH,
             grid_sh: &crate::material::codes::CODE_T6_GRID_SH,
         }

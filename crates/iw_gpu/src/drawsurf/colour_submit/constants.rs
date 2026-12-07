@@ -1,17 +1,15 @@
-use render_frame::{NativeDevice, NativeQueue};
+use crate::contracts::{NativeDevice, NativeQueue};
 type ConstantPackCache = HashMap<(usize, usize), (u32, Arc<PassConstantBuffers>, Arc<[u32]>, u32)>;
 
-const PLACED_ARENA_MARK: u32 = 1 << 31;
-
 use super::as_u32;
+use super::constant_patch::{ConstantPatchBatch, ConstantSourceKey, GpuConstantPatches};
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
-use crate::drawsurf::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers};
+use crate::drawsurf::gpu_prepare::{ConstantPackRefusal, ConstantPatchSite, PassConstantBuffers};
 use crate::drawsurf::gpu_resources::padded_upload_len;
 use frame::collections::HashMap;
-use render_material::{
+use asset_material::runtime::{
     ExecutablePassView, PackedCodeConstantLane, PortId, RuntimeShaderStage,
 };
-use std::num::NonZeroU64;
 use std::sync::Arc;
 use wgpu::BindGroup;
 use wgpu::{
@@ -28,91 +26,10 @@ pub(super) struct GpuConstantArena {
     material_buffer: Option<Buffer>,
     material_capacity: u64,
     material_uploaded: usize,
+    constant_patches: GpuConstantPatches,
 }
 
-fn mark_placed_base(placed_rows: u32) -> u32 {
-    placed_rows | PLACED_ARENA_MARK
-}
-
-pub(super) fn resolve_arena_base(base: u32, identity_rows: u32) -> u32 {
-    if base & PLACED_ARENA_MARK == 0 {
-        base
-    } else {
-        (base & !PLACED_ARENA_MARK).saturating_add(identity_rows)
-    }
-}
-
-fn write_arena_span(
-    queue: &NativeQueue,
-    buffer: &Buffer,
-    identity: &[u8],
-    placed: &[u8],
-    reserved: usize,
-    start: usize,
-    end: usize,
-) {
-    if start >= end {
-        return;
-    }
-    if end <= identity.len() {
-        queue.write_buffer(buffer, start as u64, &identity[start..end]);
-        return;
-    }
-    if start >= reserved && end <= reserved + placed.len() {
-        queue.write_buffer(
-            buffer,
-            start as u64,
-            &placed[start - reserved..end - reserved],
-        );
-        return;
-    }
-    let size = NonZeroU64::new((end - start) as u64).expect("nonempty arena span");
-    let mut view = queue
-        .write_buffer_with(buffer, start as u64, size)
-        .expect("constant arena upload fits its buffer");
-    let identity_end = end.min(identity.len());
-    if start < identity_end {
-        view.slice(0..identity_end - start)
-            .copy_from_slice(&identity[start..identity_end]);
-    }
-    let pad_start = start.max(identity.len());
-    let pad_end = end.min(reserved);
-    if pad_start < pad_end {
-        view.slice(pad_start - start..pad_end - start).fill(0);
-    }
-    let placed_start = start.max(reserved);
-    let placed_end = end.min(reserved.saturating_add(placed.len()));
-    if placed_start < placed_end {
-        view.slice(placed_start - start..placed_end - start)
-            .copy_from_slice(&placed[placed_start - reserved..placed_end - reserved]);
-    }
-    let tail_start = start.max(placed_end).max(pad_end);
-    if tail_start < end {
-        view.slice(tail_start - start..end - start).fill(0);
-    }
-}
-fn grow_identity_reserved(current: usize, needed: usize) -> usize {
-    if needed <= current {
-        current
-    } else {
-        needed.max(4096).next_power_of_two()
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) enum ArenaDirty {
-    Identity { start: usize, end: usize },
-    Placed { start: usize, end: usize },
-}
-
-fn gpu_dirty_range(dirty: ArenaDirty, reserved: usize) -> (usize, usize) {
-    match dirty {
-        ArenaDirty::Identity { start, end } => (start, end),
-        ArenaDirty::Placed { start, end } => {
-            (reserved.saturating_add(start), reserved.saturating_add(end))
-        }
-    }
-}
+pub(super) type ArenaDirty = (usize, usize);
 
 fn coalesce_gpu_dirty(ranges: &mut Vec<(usize, usize)>) {
     if ranges.is_empty() {
@@ -154,6 +71,20 @@ struct PlacedPackKey {
     slots: usize,
     drawsurf_key: u64,
     pass_index: u32,
+    gpu_owner: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ResidentConstantSpan {
+    slot: usize,
+    base: u32,
+    revision: u64,
+}
+
+#[derive(Clone, Debug)]
+enum PatchRowSource {
+    Direct { index: u16, row: u16 },
+    MaterialColor(Arc<[u16]>),
 }
 
 #[derive(Clone, Debug)]
@@ -166,49 +97,16 @@ struct PlacedSpan {
     vertex_len: u32,
     pixel_len: u32,
 
-    lanes: Vec<SpanLane>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SpanLane {
-    pixel_stage: bool,
-    destination: u16,
-    row_count: u8,
-}
-
-impl SpanLane {
-    fn of(lane: &PackedCodeConstantLane) -> Self {
-        Self {
-            pixel_stage: matches!(lane.stage, RuntimeShaderStage::Pixel),
-            destination: lane.destination,
-            row_count: lane.row_count,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct SpanLaneWrite<'a> {
-    site: SpanLane,
-    rows: &'a [[u32; 4]],
-}
-
-fn span_lane_writes<'a>(
-    lanes: impl Iterator<Item = &'a PackedCodeConstantLane> + Clone + 'a,
-) -> impl Iterator<Item = SpanLaneWrite<'a>> + Clone + 'a {
-    lanes.map(|lane| {
-        let first = usize::from(lane.first_row);
-        let end = first.saturating_add(usize::from(lane.row_count));
-        SpanLaneWrite {
-            site: SpanLane::of(lane),
-            rows: lane.rows.get(first..end).unwrap_or(&[]),
-        }
-    })
+    lanes: Vec<ConstantPatchSite>,
+    patch_rows: Vec<(u32, PatchRowSource)>,
+    patch_revision: u64,
 }
 
 pub(super) struct PlacedConstants {
     pub(super) drawsurf_key: u64,
     pub(super) execution_pass_index: u32,
     pub(super) placement_domain: u32,
+    pub(super) gpu_owner: Option<u64>,
 }
 
 impl PlacedConstants {
@@ -223,6 +121,7 @@ impl PlacedConstants {
             slots: Arc::as_ptr(slots).cast::<u32>() as usize,
             drawsurf_key: self.drawsurf_key,
             pass_index: self.execution_pass_index,
+            gpu_owner: self.gpu_owner,
         }
     }
 
@@ -243,34 +142,73 @@ struct SpanSource<'a, F> {
     vertex_len: usize,
     pixel_len: usize,
     material_base: Option<u32>,
-    allow_patch: bool,
+    uber_class: Option<asset_material::runtime::uber::UberClass>,
+    gpu_patch: bool,
     pack: F,
 }
 
 impl<F> SpanSource<'_, F> {
-    fn writes(&self) -> impl Iterator<Item = SpanLaneWrite<'_>> + Clone {
-        span_lane_writes(self.lanes.iter())
+    fn sites(&self) -> Vec<ConstantPatchSite> {
+        self.lanes.iter().map(ConstantPatchSite::from_lane).collect()
     }
 
-    fn sites(&self) -> Vec<SpanLane> {
-        self.writes().map(|write| write.site).collect()
+    /// Final ordered source for every destination. A compute invocation
+    /// owns a whole row, so overlapping authored code writes cannot race.
+    fn patch_rows(&self) -> Result<Vec<(u32, PatchRowSource)>, ConstantPackRefusal> {
+        if !self.gpu_patch { return Ok(Vec::new()); }
+        let mut rows = vec![None; self.vertex_len + self.pixel_len];
+        if let Some(class) = self.uber_class {
+            let mut color = Vec::new();
+            super::super::admitted::visit_uber_code_rows(class, self.lanes, |dst, lane, row, conditional| {
+                if conditional {
+                    color.push(row);
+                } else {
+                    rows[dst as usize] = Some(PatchRowSource::Direct { index: lane.index, row });
+                }
+            })?;
+            if !color.is_empty() {
+                rows[14] = Some(PatchRowSource::MaterialColor(color.into()));
+            }
+        } else {
+            for lane in self.lanes {
+                let site = ConstantPatchSite::from_lane(lane);
+                let bank_off = if site.stage == RuntimeShaderStage::Pixel { self.vertex_len } else { 0 };
+                let first = usize::from(site.destination);
+                for offset in 0..usize::from(site.row_count) {
+                    if let Some(row) = rows.get_mut(bank_off + first + offset) {
+                        *row = Some(PatchRowSource::Direct {
+                            index: site.source_index, row: u16::from(site.source_row) + offset as u16,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(rows.into_iter().enumerate().filter_map(|(dst, row)| {
+            row.map(|source| (u32::try_from(dst).expect("constant row index"), source))
+        }).collect())
+    }
+
+    fn resident_layout_matches(&self, recorded: &[ConstantPatchSite]) -> bool {
+        self.gpu_patch && recorded.len() == self.lanes.len()
+            && recorded.iter().zip(self.lanes).all(|(site, lane)| {
+                *site == ConstantPatchSite::from_lane(lane) && site.source_rows(lane).is_some()
+            })
     }
 
     fn patch_span(
         &self,
         span: &mut [u8],
         span_start: usize,
-        recorded: &[SpanLane],
+        recorded: &[ConstantPatchSite],
         dirty: &mut Vec<(usize, usize)>,
     ) -> Option<()> {
-        if !self.allow_patch {
+        if self.uber_class.is_some() {
             return None;
         }
-        let lanes = self.writes();
         let vertex_len = self.vertex_len;
         let pixel_len = self.pixel_len;
         let material_row = self.material_base.map(|base| [base, 0, 0, 0]);
-        if recorded.len() != lanes.clone().count() {
+        if recorded.len() != self.lanes.len() {
             return None;
         }
         let mut touched: Option<(usize, usize)> = None;
@@ -281,18 +219,19 @@ impl<F> SpanSource<'_, F> {
             }
             None => *touched = Some((at, end)),
         };
-        for (site, write) in recorded.iter().zip(lanes) {
-            if *site != write.site {
+        for (site, lane) in recorded.iter().zip(self.lanes) {
+            if *site != ConstantPatchSite::from_lane(lane) {
                 return None;
             }
-            let (bank_off, bank_len) = if site.pixel_stage {
+            let rows = site.source_rows(lane)?;
+            let (bank_off, bank_len) = if site.stage == RuntimeShaderStage::Pixel {
                 (vertex_len, pixel_len)
             } else {
                 (0, vertex_len)
             };
             let first = usize::from(site.destination);
             let count = usize::from(site.row_count);
-            if first.saturating_add(count) > bank_len || write.rows.len() != count {
+            if first.saturating_add(count) > bank_len || rows.len() != count {
                 return None;
             }
             let at = (bank_off + first) * 16;
@@ -300,7 +239,7 @@ impl<F> SpanSource<'_, F> {
             if end > span.len() {
                 return None;
             }
-            let bytes: &[u8] = bytemuck::cast_slice(write.rows);
+            let bytes: &[u8] = bytemuck::cast_slice(rows);
             if span[at..end] != *bytes {
                 span[at..end].copy_from_slice(bytes);
                 mark(at, end, &mut touched);
@@ -375,53 +314,68 @@ impl MaterialSlotRows {
 #[derive(Default)]
 pub(super) struct ArenaPack {
     material_slots: MaterialSlotRows,
-    identity: Vec<u8>,
-
-    identity_reserved: usize,
-
+    bytes: Vec<u8>,
     seen: ConstantPackCache,
-    placed: Vec<u8>,
 
-    placed_seen: HashMap<PlacedPackKey, PlacedSpan>,
-    identity_free: FreeSpans,
-    placed_free: FreeSpans,
+    // Cold admission uses the key; resident draws hold a numbered span slot.
+    // A recycled slot always receives a new patch revision.
+    placed_index: HashMap<PlacedPackKey, usize>,
+    placed_spans: Vec<Option<(PlacedPackKey, PlacedSpan)>>,
+    placed_slots_free: Vec<usize>,
+    free: FreeSpans,
     stamp: u32,
     dirty: Vec<ArenaDirty>,
 
     pack_scratch: Vec<u8>,
     placed_dirty_scratch: Vec<(usize, usize)>,
-    full_upload: bool,
+    constant_patches: ConstantPatchBatch,
+    patch_revision: u64,
+    patch_active: Vec<(u32, u64, u64)>,
+    patch_source_shape: u64,
+    patch_active_scratch: Vec<(u32, u64, u64)>,
 }
 
 impl ArenaPack {
-    fn intern_placed_span<E, F>(
+    fn intern_placed_span<F>(
         &mut self,
         key: PlacedPackKey,
         version: u64,
         source: SpanSource<'_, F>,
-    ) -> Result<u32, E>
+    ) -> Result<u32, ConstantPackRefusal>
     where
-        F: FnOnce(&mut Vec<u8>) -> Result<(), E>,
+        F: FnOnce(&mut Vec<u8>) -> Result<(), ConstantPackRefusal>,
     {
         let Self {
-            placed_seen: intern,
-            placed,
+            placed_index: intern,
+            placed_spans: spans,
+            placed_slots_free: free_slots,
+            bytes: placed,
             stamp,
             placed_dirty_scratch: dirty,
-            placed_free: free,
+            free,
             pack_scratch: scratch,
+            patch_revision,
             ..
         } = self;
         let stamp = *stamp;
-        if let Some(entry) = intern.get_mut(&key) {
+        if let Some(&slot) = intern.get(&key) {
+            let (_, entry) = spans[slot].as_mut().expect("indexed placed span");
             entry.stamp = stamp;
             if entry.version == version {
-                return Ok(mark_placed_base(entry.base));
+                return Ok(entry.base);
+            }
+            if entry.vertex_len as usize == source.vertex_len
+                && entry.pixel_len as usize == source.pixel_len
+                && source.resident_layout_matches(&entry.lanes)
+            {
+                entry.version = version;
+                return Ok(entry.base);
             }
             let start = entry.base as usize * 16;
             if start.saturating_add(entry.len) <= placed.len()
                 && entry.vertex_len as usize == source.vertex_len
                 && entry.pixel_len as usize == source.pixel_len
+                && !source.gpu_patch
                 && source
                     .patch_span(
                         &mut placed[start..start + entry.len],
@@ -432,9 +386,10 @@ impl ArenaPack {
                     .is_some()
             {
                 entry.version = version;
-                return Ok(mark_placed_base(entry.base));
+                return Ok(entry.base);
             }
             scratch.clear();
+            let patch_rows = source.patch_rows()?;
             let packed = scratch;
             (source.pack)(packed)?;
             if packed.len() == entry.len && start.saturating_add(entry.len) <= placed.len() {
@@ -443,11 +398,14 @@ impl ArenaPack {
                 entry.lanes.clear();
                 entry
                     .lanes
-                    .extend(source.lanes.iter().map(SpanLane::of));
+                    .extend(source.lanes.iter().map(ConstantPatchSite::from_lane));
                 entry.vertex_len = as_u32(source.vertex_len);
                 entry.pixel_len = as_u32(source.pixel_len);
+                entry.patch_rows = patch_rows;
+                *patch_revision = patch_revision.wrapping_add(1);
+                entry.patch_revision = *patch_revision;
                 dirty.push((start, start + entry.len));
-                return Ok(mark_placed_base(entry.base));
+                return Ok(entry.base);
             }
             recycle_span(free, entry.base, entry.len);
             let (base, start) = place_span(placed, free, packed);
@@ -457,64 +415,98 @@ impl ArenaPack {
             entry.lanes.clear();
             entry
                 .lanes
-                .extend(source.lanes.iter().map(SpanLane::of));
+                .extend(source.lanes.iter().map(ConstantPatchSite::from_lane));
             entry.vertex_len = as_u32(source.vertex_len);
             entry.pixel_len = as_u32(source.pixel_len);
+            entry.patch_rows = patch_rows;
+            *patch_revision = patch_revision.wrapping_add(1);
+            entry.patch_revision = *patch_revision;
             dirty.push((start, start + packed.len()));
-            return Ok(mark_placed_base(base));
+            return Ok(base);
         }
         scratch.clear();
         let sites = source.sites();
+        let patch_rows = source.patch_rows()?;
         let vertex_len = source.vertex_len;
         let pixel_len = source.pixel_len;
         let packed = scratch;
         (source.pack)(packed)?;
         let (base, start) = place_span(placed, free, packed);
-        intern.insert(
-            key,
-            PlacedSpan {
-                base,
-                len: packed.len(),
-                stamp,
-                version,
-                vertex_len: as_u32(vertex_len),
-                pixel_len: as_u32(pixel_len),
-                lanes: sites,
-            },
-        );
+        *patch_revision = patch_revision.wrapping_add(1);
+        let entry = (key, PlacedSpan {
+            base,
+            len: packed.len(),
+            stamp,
+            version,
+            vertex_len: as_u32(vertex_len),
+            pixel_len: as_u32(pixel_len),
+            lanes: sites,
+            patch_rows,
+            patch_revision: *patch_revision,
+        });
+        let slot = if let Some(slot) = free_slots.pop() {
+            spans[slot] = Some(entry);
+            slot
+        } else {
+            let slot = spans.len();
+            spans.push(Some(entry));
+            slot
+        };
+        intern.insert(key, slot);
         dirty.push((start, start + packed.len()));
-        Ok(mark_placed_base(base))
+        Ok(base)
     }
 
-    pub(super) fn reserve_identity(&mut self) -> u32 {
-        let reserved = grow_identity_reserved(self.identity_reserved, self.identity.len());
-        if reserved != self.identity_reserved {
-            self.identity_reserved = reserved;
-            self.full_upload = true;
+    pub(super) fn prepare_constant_patches(
+        &mut self, source_shape: u64,
+        mut canonicalize: impl FnMut(ConstantSourceKey) -> ConstantSourceKey,
+        lookup: impl FnMut(ConstantSourceKey) -> Option<[u32; 4]>,
+    ) {
+        self.patch_active_scratch.clear();
+        // Slot order is stable for the same admitted set; no hash iteration sort.
+        for (key, span) in self.placed_spans.iter().flatten() {
+            if let Some(owner) = key.gpu_owner && span.stamp == self.stamp {
+                self.patch_active_scratch.push((span.base, owner, span.patch_revision));
+            }
         }
-        self.reserved_rows()
+        if self.patch_active != self.patch_active_scratch || self.patch_source_shape != source_shape {
+            self.patch_source_shape = source_shape;
+            std::mem::swap(&mut self.patch_active, &mut self.patch_active_scratch);
+            self.constant_patches.begin_program();
+            for (key, span) in self.placed_spans.iter().flatten() {
+                let Some(owner) = key.gpu_owner.filter(|_| span.stamp == self.stamp) else { continue; };
+                for (destination, source) in &span.patch_rows {
+                    let destination = span.base.checked_add(*destination).expect("constant patch destination");
+                    match source {
+                        PatchRowSource::Direct { index, row } => self.constant_patches.push(
+                            destination, canonicalize(ConstantSourceKey { owner, index: *index, row: *row }),
+                        ),
+                        PatchRowSource::MaterialColor(rows) => {
+                            let key = canonicalize(ConstantSourceKey { owner, index: 0x24, row: 0 });
+                            self.constant_patches.push_material_color(destination, key.owner, Arc::clone(rows));
+                        }
+                    }
+                }
+            }
+        }
+        self.constant_patches.update_values(lookup);
     }
 
     pub(super) fn upload(
         &mut self,
         arena: &mut GpuConstantArena,
-        layout: Option<&gpu_core::pipeline::BindingLayout>,
+        layout: Option<&crate::resources::pipeline::BindingLayout>,
         registry: &ExactPipelineRegistry,
         device: &NativeDevice,
         queue: &NativeQueue,
         label: &'static str,
     ) {
-        let full_upload = self.full_upload;
-        self.full_upload = false;
         let mut dirty = std::mem::take(&mut self.dirty);
         arena.upload(
             PackedArenaUpdate {
                 material_slots: self.material_slots.rows(),
-                identity: &self.identity,
-                placed: &self.placed,
-                identity_reserved: self.identity_reserved,
+                bytes: &self.bytes,
                 dirty: &dirty,
-                full_upload,
             },
             layout,
             registry,
@@ -522,13 +514,18 @@ impl ArenaPack {
             queue,
             label,
         );
+        if let Some(buffer) = arena.buffer.as_ref() {
+            arena.constant_patches.upload(
+                &self.constant_patches, buffer, device, queue,
+            );
+        }
         dirty.clear();
         self.dirty = dirty;
     }
 
     pub(super) fn begin_list(&mut self) {
         let live = self.stamp;
-        let identity_free = &mut self.identity_free;
+        let free = &mut self.free;
         self.seen.retain(|_, (base, constants, slots, stamp)| {
             if *stamp == live {
                 return true;
@@ -536,23 +533,18 @@ impl ArenaPack {
             let len = std::mem::size_of_val(constants.vertex.as_slice())
                 + std::mem::size_of_val(constants.pixel.as_slice())
                 + usize::from(!slots.is_empty()) * 16;
-            recycle_span(identity_free, *base, len);
+            recycle_span(free, *base, len);
             false
         });
-        let placed_free = &mut self.placed_free;
-        self.placed_seen.retain(|_, span| {
-            if span.stamp == live {
-                return true;
+        for (slot, entry) in self.placed_spans.iter_mut().enumerate() {
+            if entry.as_ref().is_some_and(|(_, span)| span.stamp != live) {
+                let (key, span) = entry.take().expect("expired placed span");
+                recycle_span(free, span.base, span.len);
+                self.placed_index.remove(&key);
+                self.placed_slots_free.push(slot);
             }
-            recycle_span(placed_free, span.base, span.len);
-            false
-        });
+        }
         self.stamp = self.stamp.wrapping_add(1);
-    }
-
-    fn reserved_rows(&self) -> u32 {
-        u32::try_from(self.identity_reserved.max(self.identity.len()) / 16)
-            .expect("exact constant arena row fits u32")
     }
 
     pub(super) fn base_for(
@@ -572,25 +564,12 @@ impl ArenaPack {
         let material_base = self.material_slots.intern(slots);
         append_constant_span(&mut self.pack_scratch, constants, material_base);
         let span = &self.pack_scratch;
-        let (base, start) = if let Some(base) = take_exact_free(&mut self.identity_free, span.len())
-        {
-            let start = base as usize * 16;
-            self.identity[start..start + span.len()].copy_from_slice(span);
-            (base, start)
-        } else {
-            let start = self.identity.len();
-            let base = u32::try_from(start / 16).expect("exact constant arena row fits u32");
-            self.identity.extend_from_slice(span);
-            (base, start)
-        };
+        let (base, start) = place_span(&mut self.bytes, &mut self.free, span);
         self.seen.insert(
             key,
             (base, Arc::clone(constants), Arc::clone(slots), self.stamp),
         );
-        self.dirty.push(ArenaDirty::Identity {
-            start,
-            end: start + span.len(),
-        });
+        self.dirty.push((start, start + span.len()));
         base
     }
 
@@ -600,7 +579,7 @@ impl ArenaPack {
         executable: ExecutablePassView<'_>,
         slots: &Arc<[u32]>,
         placed: PlacedConstants,
-    ) -> Result<u32, ConstantPackRefusal> {
+    ) -> Result<(u32, Option<ResidentConstantSpan>), ConstantPackRefusal> {
         let key = placed.key(executable, slots);
         let version = executable.code_constant_id;
         let Some(banks) = executable.local_banks else {
@@ -609,8 +588,8 @@ impl ArenaPack {
         self.placed_dirty_scratch.clear();
         let (vertex_len, pixel_len) = if port.uber_class.is_some() {
             (
-                render_material::uber::UBER_VERTEX_CONST_LEN,
-                render_material::uber::UBER_PIXEL_CONST_LEN,
+                asset_material::runtime::uber::UBER_VERTEX_CONST_LEN,
+                asset_material::runtime::uber::UBER_PIXEL_CONST_LEN,
             )
         } else {
             (banks.vertex.len(), banks.pixel.len())
@@ -624,7 +603,8 @@ impl ArenaPack {
                 vertex_len,
                 pixel_len,
                 material_base,
-                allow_patch: port.uber_class.is_none(),
+                uber_class: port.uber_class,
+                gpu_patch: key.gpu_owner.is_some(),
                 pack: |placed: &mut Vec<u8>| {
                     port.pack_hit_into(executable, placed)?;
                     append_material_base(placed, material_base);
@@ -633,9 +613,20 @@ impl ArenaPack {
             },
         )?;
         for (start, end) in self.placed_dirty_scratch.drain(..) {
-            self.dirty.push(ArenaDirty::Placed { start, end });
+            self.dirty.push((start, end));
         }
-        Ok(base)
+        let resident = key.gpu_owner.and_then(|_| self.placed_index.get(&key).copied()).map(|slot| {
+            let (_, span) = self.placed_spans[slot].as_ref().expect("indexed placed span");
+            ResidentConstantSpan { slot, base: span.base, revision: span.patch_revision }
+        });
+        Ok((base, resident))
+    }
+
+    pub(super) fn hold_resident(&mut self, handle: ResidentConstantSpan) -> Option<u32> {
+        let (_, span) = self.placed_spans.get_mut(handle.slot)?.as_mut()?;
+        if span.base != handle.base || span.patch_revision != handle.revision { return None; }
+        span.stamp = self.stamp;
+        Some(span.base)
     }
 }
 
@@ -674,10 +665,9 @@ fn plan_arena_upload(
     old_len: usize,
     total_len: usize,
     resize: bool,
-    full_upload: bool,
     dirty_empty: bool,
 ) -> ArenaUploadPlan {
-    if resize || full_upload {
+    if resize {
         return ArenaUploadPlan::Full;
     }
     if total_len == 0 || (old_len == total_len && dirty_empty) {
@@ -688,18 +678,19 @@ fn plan_arena_upload(
 
 pub(super) struct PackedArenaUpdate<'a> {
     pub(super) material_slots: &'a [u32],
-    pub(super) identity: &'a [u8],
-    pub(super) placed: &'a [u8],
-    pub(super) identity_reserved: usize,
+    pub(super) bytes: &'a [u8],
     pub(super) dirty: &'a [ArenaDirty],
-    pub(super) full_upload: bool,
 }
 
 impl GpuConstantArena {
+    pub(super) fn encode_constant_patches(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.constant_patches.encode(encoder);
+    }
+
     pub(super) fn upload(
         &mut self,
         update: PackedArenaUpdate<'_>,
-        layout: Option<&gpu_core::pipeline::BindingLayout>,
+        layout: Option<&crate::resources::pipeline::BindingLayout>,
         registry: &ExactPipelineRegistry,
         device: &NativeDevice,
         queue: &NativeQueue,
@@ -707,15 +698,11 @@ impl GpuConstantArena {
     ) -> usize {
         let PackedArenaUpdate {
             material_slots,
-            identity,
-            placed,
-            identity_reserved,
+            bytes,
             dirty,
-            full_upload,
         } = update;
         let arena = self;
-        let reserved = identity_reserved.max(identity.len());
-        let total_len = reserved.saturating_add(placed.len());
+        let total_len = bytes.len();
         let required = padded_upload_len(total_len);
         let resize = arena.buffer.is_none()
             || u64::try_from(required).expect("constant arena size fits u64") > arena.capacity;
@@ -745,7 +732,7 @@ impl GpuConstantArena {
             arena.bind_group = None;
             arena.material_uploaded = 0;
         }
-        let start = if full_upload || arena.material_uploaded > material_bytes.len() {
+        let start = if arena.material_uploaded > material_bytes.len() {
             0
         } else {
             arena.material_uploaded
@@ -763,16 +750,13 @@ impl GpuConstantArena {
         arena.material_uploaded = material_bytes.len();
 
         let old_len = arena.uploaded_len;
-        let plan = plan_arena_upload(old_len, total_len, resize, full_upload, dirty.is_empty());
+        let plan = plan_arena_upload(old_len, total_len, resize, dirty.is_empty());
         perf::counter!("arena_used_bytes", "iw4l.render", total_len as f64);
         perf::counter!("arena_capacity_bytes", "iw4l.render", arena.capacity as f64);
         let logical_dirty_bytes: usize = dirty
             .iter()
             .copied()
-            .map(|range| {
-                let (start, end) = gpu_dirty_range(range, reserved);
-                end.saturating_sub(start)
-            })
+            .map(|(start, end)| end.saturating_sub(start))
             .sum();
         perf::counter!(
             "arena_dirty_bytes",
@@ -786,23 +770,13 @@ impl GpuConstantArena {
             ArenaUploadPlan::Idle => {}
             ArenaUploadPlan::Full => {
                 if total_len > 0 {
-                    write_arena_span(
-                        queue,
-                        arena.buffer.as_ref().expect("constant arena exists"),
-                        identity,
-                        placed,
-                        reserved,
-                        0,
-                        total_len,
+                    queue.write_buffer(
+                        arena.buffer.as_ref().expect("constant arena exists"), 0, bytes,
                     );
                     arena.uploaded_len = total_len;
                     uploaded_bytes = total_len;
                     upload_calls = 1;
-                    if resize {
-                        perf::counter!("arena_full_resize", "iw4l.render", 1.0);
-                    } else {
-                        perf::counter!("arena_full_flag", "iw4l.render", 1.0);
-                    }
+                    perf::counter!("arena_full_resize", "iw4l.render", 1.0);
                 }
             }
             ArenaUploadPlan::Ranges => {
@@ -810,12 +784,7 @@ impl GpuConstantArena {
                 arena.uploaded_len = total_len;
                 let mut gpu_ranges = std::mem::take(&mut arena.dirty_scratch);
                 gpu_ranges.clear();
-                gpu_ranges.extend(
-                    dirty
-                        .iter()
-                        .copied()
-                        .map(|range| gpu_dirty_range(range, reserved)),
-                );
+                gpu_ranges.extend_from_slice(dirty);
                 if grew {
                     gpu_ranges.push((old_len, total_len));
                 }
@@ -826,14 +795,10 @@ impl GpuConstantArena {
                     };
                     upload_calls = upload_calls.saturating_add(1);
                     uploaded_bytes = uploaded_bytes.saturating_add(end.saturating_sub(start));
-                    write_arena_span(
-                        queue,
+                    queue.write_buffer(
                         arena.buffer.as_ref().expect("constant arena exists"),
-                        identity,
-                        placed,
-                        reserved,
-                        start,
-                        end,
+                        start as u64,
+                        &bytes[start..end],
                     );
                 }
                 gpu_ranges.clear();

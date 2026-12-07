@@ -13,6 +13,13 @@ const LICENSES: [(&str, &str); 4] = [
 ];
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "verify-pack") {
+        if let Err(error) = verify_pack() {
+            eprintln!("verify-pack: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     bootstrap::initialize_runtime();
     if std::env::args_os()
         .nth(1)
@@ -46,6 +53,20 @@ fn main() {
     )
     .unwrap_or_else(|e| diag::exit_launch_error(&e));
     bootstrap::launch(games, artifacts, mode, cheats);
+    asset_transport::iwpack::finish_recording().unwrap_or_else(|e| diag::exit_launch_error(&e));
+}
+
+fn verify_pack() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(2);
+    let path = args.next().map(PathBuf::from).ok_or("expected one pack path")?;
+    if args.next().is_some() {
+        return Err("expected one pack path".into());
+    }
+    let pack = asset_transport::iwpack::IwPack::open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    pack.verify_all()?;
+    println!("verified {} ({} products)", path.display(), pack.len());
+    Ok(())
 }
 
 fn prepare_process_root() -> Result<(), String> {

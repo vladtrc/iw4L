@@ -1,6 +1,6 @@
 //! Resident static-model placement baking. The source mesh remains in its
 //! original GPU buffers; only the placement matrix and ranges cross the CPU.
-use render_frame::NativeDevice;
+use crate::contracts::NativeDevice;
 use std::sync::Arc;
 use frame::collections::HashMap;
 use glam::Mat4;

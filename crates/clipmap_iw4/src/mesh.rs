@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 use libm::{fabsf, sqrtf};
-use trace_iw4::{ENTITYNUM_WORLD, HITTYPE_ENTITY, Trace};
+use crate::trace::{ENTITYNUM_WORLD, HITTYPE_ENTITY, Trace};
 
 use crate::TraceExtents;
 
@@ -141,7 +141,7 @@ struct Capsule {
 #[derive(Clone, Copy)]
 struct CapsuleSweep {
     cap: Capsule,
-    shape: trace_iw4::TraceShape,
+    shape: crate::trace::TraceShape,
     start: [f32; 3],
     delta: [f32; 3],
     cull_mins: [f32; 3],
@@ -208,8 +208,8 @@ pub fn trace_through_mesh_into(mesh: &ClipMeshRef<'_>, ext: &TraceExtents, best:
     let delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
 
     let cull_half = match ext.shape {
-        trace_iw4::TraceShape::Capsule => [cap.radius + cap.offset_z + SURFACE_CLIP_EPSILON; 3],
-        trace_iw4::TraceShape::Box { half_size, axes } => core::array::from_fn(|i| {
+        crate::trace::TraceShape::Capsule => [cap.radius + cap.offset_z + SURFACE_CLIP_EPSILON; 3],
+        crate::trace::TraceShape::Box { half_size, axes } => core::array::from_fn(|i| {
             (0..3).map(|j| half_size[j] * axes[j][i].abs()).sum::<f32>() + SURFACE_CLIP_EPSILON
         }),
     };
@@ -226,7 +226,7 @@ pub fn trace_through_mesh_into(mesh: &ClipMeshRef<'_>, ext: &TraceExtents, best:
         mask: ext.mask,
     };
     let position_test = delta == [0.0; 3];
-    let trace_borders = matches!(ext.shape, trace_iw4::TraceShape::Capsule)
+    let trace_borders = matches!(ext.shape, crate::trace::TraceShape::Capsule)
         && (delta[0] != 0.0 || delta[1] != 0.0)
         && cap.offset_z != 0.0;
     let tri = |ti: usize, vert_base: usize, best: &mut Trace| {
@@ -406,7 +406,7 @@ fn test_tri(
             .get(bit >> 3)
             .is_some_and(|b| b & (1 << (bit & 7)) != 0)
     });
-    if let trace_iw4::TraceShape::Box { half_size, axes } = shape {
+    if let crate::trace::TraceShape::Box { half_size, axes } = shape {
         box_through_triangle(
             start,
             delta,
@@ -653,7 +653,7 @@ fn position_test_tri(
         }
         cflags
     };
-    if let trace_iw4::TraceShape::Box { half_size, axes } = sweep.shape {
+    if let crate::trace::TraceShape::Box { half_size, axes } = sweep.shape {
         box_through_triangle(
             center,
             [0.; 3],

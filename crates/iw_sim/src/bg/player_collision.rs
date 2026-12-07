@@ -3,7 +3,7 @@ use crate::world::{
     SimBrush, SimClipBsp, SimClipMesh, clip_move_to_bmodels, clip_move_to_model_brushes, clip_trace,
 };
 use movement_iw4::{CollisionBackend, GroundTraceInput};
-use trace_iw4::Trace;
+use clipmap_iw4::trace::Trace;
 
 pub struct PlayerBodyClip {
     pub entnum: u16,
@@ -417,7 +417,7 @@ impl CollisionBackend for PlayerCollision<'_> {
             self.bsp,
             self.mesh,
             &clipmap_iw4::TraceExtents {
-                shape: trace_iw4::TraceShape::Capsule,
+                shape: clipmap_iw4::trace::TraceShape::Capsule,
                 start: input.start,
                 end: input.end,
                 mins: input.mins,

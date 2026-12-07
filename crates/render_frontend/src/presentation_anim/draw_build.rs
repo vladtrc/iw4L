@@ -1,5 +1,5 @@
 use crate::presentation_anim::geometry::{append_mesh, install_retained_packed};
-use render_material::{RuntimeMaterialCatalog, SortedMaterialOrdinal};
+use asset_material::runtime::{RuntimeMaterialCatalog, SortedMaterialOrdinal};
 use crate::scene::{SmodelPassMaterial, WorldModelLightingAtlas};
 
 use crate::presentation_anim::anim::fpv_pose::PosedModelSurface;

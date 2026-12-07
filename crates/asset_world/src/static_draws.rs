@@ -1,6 +1,5 @@
 //! Static geometry draw records shared by the cooker and the GPU renderer.
 use asset_transport::cooked_bundle::{CookedBundle, CookedRows};
-use std::sync::Arc;
 
 const KIND: &str = "static_draws";
 const VERSION: u32 = 1;
@@ -57,8 +56,8 @@ pub fn static_draw_rows<const N: usize>(
     }
     let key = hash.finalize().to_hex();
     let open = || -> Option<CookedRows<StaticDrawRow>> {
-        let bundle = Arc::new(CookedBundle::open_cached(KIND, &key, VERSION)?);
-        let rows = CookedRows::<StaticDrawRow>::from_section(bundle, 1)?;
+        let bundle = CookedBundle::open_cached(KIND, &key, VERSION)?;
+        let rows = CookedRows::<StaticDrawRow>::from_section(&bundle, 1)?;
         if rows.len() != ranges.len()
             || rows
                 .iter()

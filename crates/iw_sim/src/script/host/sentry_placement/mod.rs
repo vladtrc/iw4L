@@ -29,7 +29,7 @@ struct Queries<'w> {
 }
 
 impl Queries<'_> {
-    fn world_sweep(&self, start: [f32; 3], end: [f32; 3], radius: f32) -> trace_iw4::Trace {
+    fn world_sweep(&self, start: [f32; 3], end: [f32; 3], radius: f32) -> clipmap_iw4::trace::Trace {
         self.frame.trace_world_hull_except(
             movement_iw4::GroundTraceInput {
                 start,
@@ -46,7 +46,7 @@ impl Queries<'_> {
         self.players.iter().all(|origin| {
             let hit = clipmap_iw4::transformed_temp_capsule_trace(
                 &clipmap_iw4::TraceExtents {
-                    shape: trace_iw4::TraceShape::Capsule,
+                    shape: clipmap_iw4::trace::TraceShape::Capsule,
                     start,
                     end,
                     mins: [-radius; 3],

@@ -162,7 +162,7 @@ fn disconnect(world: &mut World, id: u64) -> Result<(), String> {
                     .get(usize::from(link.node))
                     .ok_or("path link target is out of range")?;
                 let extents = clipmap_iw4::TraceExtents {
-                    shape: trace_iw4::TraceShape::Capsule,
+                    shape: clipmap_iw4::trace::TraceShape::Capsule,
                     start: node.origin,
                     end: target.origin,
                     mins: [-15.0, -15.0, 10.0],

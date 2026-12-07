@@ -1,14 +1,14 @@
 use lighting_iw4::{MODEL_LIGHTING_ATLAS_DEPTH, MODEL_LIGHTING_TILE_DIM};
-use render_frame::{NativeDevice, NativeQueue};
+use crate::contracts::{NativeDevice, NativeQueue};
 use wgpu::{Extent3d, Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect};
 
 #[derive(Default)]
 pub(crate) struct ModelLightingTileUploads {
-    tiles: Vec<render_frame::ModelLightingAtlasTileWrite>,
+    tiles: Vec<crate::contracts::ModelLightingAtlasTileWrite>,
 }
 
 impl ModelLightingTileUploads {
-    pub fn append(&mut self, writes: &mut render_frame::ModelLightingAtlasTileWrites) { self.tiles.append(&mut writes.tiles); }
+    pub fn append(&mut self, writes: &mut crate::contracts::ModelLightingAtlasTileWrites) { self.tiles.append(&mut writes.tiles); }
     pub fn upload(&mut self, device: &NativeDevice, queue: &NativeQueue) {
         const ROW_BYTES: u32 = (MODEL_LIGHTING_TILE_DIM * 4) as u32;
         const DIM: u32 = MODEL_LIGHTING_TILE_DIM as u32;

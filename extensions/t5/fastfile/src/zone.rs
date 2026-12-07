@@ -515,47 +515,7 @@ impl<'a> ZoneStream<'a> {
         blocks: [&'a mut [u8]; MAX_XFILE_COUNT],
         insert_map: &'a mut [u8],
     ) -> Result<ZoneStream<'a>> {
-        let header = parse_zone_header(image)?;
-        for (i, b) in blocks.iter().enumerate() {
-            let want = header.block_size[i] as usize;
-            if b.len() < want {
-                return Err(ZoneError::BlockOverflow {
-                    block: i,
-                    end: want,
-                    size: b.len(),
-                    request: want,
-                });
-            }
-        }
-        let needed = Self::insert_map_len(&header);
-        if insert_map.len() < needed {
-            return Err(ZoneError::InsertMapTooSmall {
-                needed,
-                got: insert_map.len(),
-            });
-        }
-        insert_map.fill(0);
-        Ok(ZoneStream {
-            data: image,
-            cursor: XFILE_HEADER_LEN,
-            blocks,
-            offsets: [0; MAX_XFILE_COUNT],
-            stack: [0; BLOCK_STACK_CAP],
-            stack_depth: 0,
-            temp_saved: [0; BLOCK_STACK_CAP],
-            temp_depth: 0,
-            insert_map,
-            pending_insert: None,
-            unsettled_offsets: 0,
-            first_unsettled: None,
-
-            header,
-            xmodel: None,
-            weapon: None,
-            gfx_world: None,
-            clip_map: None,
-            map_ents: None,
-            com_world: None,
+        fastfile_iw4::initialize_zone_stream!(image, blocks, insert_map, [request];
             light_defs: [GfxLightDefGeometry {
                 name: None,
                 attenuation_image_name: None,
@@ -563,16 +523,7 @@ impl<'a> ZoneStream<'a> {
                 attenuation_sampler: 0,
                 lmap_lookup_start: 0,
             }; 128],
-            light_def_count: 0,
-            latest_image: None,
-            latest_material: None,
-            latest_technique_set: None,
-            technique_graph: TechniqueGraphGeometry::default(),
-            technique_graph_seen: false,
-            latest_shader: None,
-            latest_vertex_decl: None,
-            image_serial: 0,
-        })
+        )
     }
 
     pub fn latest_xmodel(&self) -> Option<XModelGeometry> {

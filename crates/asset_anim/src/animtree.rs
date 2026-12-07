@@ -3,7 +3,7 @@ use std::sync::Arc;
 use anim_iw4::ANIMFLAG_ADDITIVE;
 
 use crate::AnimClip;
-use crate::dobj::{
+use xmodel_runtime::{
     XAnimNodeDefinition, XAnimNodeId, XAnimNodeKind, XAnimTreeDefinition, XAnimTreeError,
 };
 

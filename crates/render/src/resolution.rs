@@ -1,12 +1,12 @@
 //! Native scaled render target and fullscreen presentation. The camera bridge
 //! only publishes a view of the texture to the current camera implementation.
 use frame::FrameState;
-use render_frame::layers::{NativeFrameLayer, NativeLayerFrame};
-use render_frame::native_camera::NativeViewId;
+use render_gpu::contracts::layers::{NativeFrameLayer, NativeLayerFrame};
+use render_gpu::contracts::native_camera::NativeViewId;
 use glam::prelude::*;
-use gpu_core::colour::Rgba;
-use gpu_core::wgpu as rr;
-use gpu_core::{
+use render_gpu::resources::colour::Rgba;
+use render_gpu::resources::wgpu as rr;
+use render_gpu::resources::{
     blit::Blitter,
     texture::{NativeTexture, TextureHandle, TextureUpload},
 };

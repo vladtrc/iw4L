@@ -214,7 +214,7 @@ fn update(
         });
         y += font.pixel_height as f32 * normalized;
     }
-    let (quads, _) = tessellate_fonts(&list, &HashMap::from([(font_name.to_owned(), font)]));
+    let quads = tessellate_fonts(&list, &HashMap::from([(font_name.to_owned(), font)]));
     if !quads.is_empty() {
         display.pass.campaign_objectives = TessJob::Quads(quads);
     }
@@ -260,7 +260,7 @@ fn update_markers(
             &mut fonts,
         ),
     };
-    let (quads, _) = tessellate_fonts(&list, &fonts);
+    let quads = tessellate_fonts(&list, &fonts);
     if quads.is_empty() {
         return;
     }

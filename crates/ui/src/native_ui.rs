@@ -2,17 +2,17 @@
 use std::sync::Arc;
 
 use frame::FrameState;
-use render_frame::layers::{NativeFrameLayer, NativeLayerFrame};
-use render_frame::native_camera::NativeViewId;
-use gpu_core::canvas::Canvas;
-use render_frame::canvas_layer::{CanvasCommands, NativeCanvasLayer};
+use render_gpu::contracts::layers::{NativeFrameLayer, NativeLayerFrame};
+use render_gpu::contracts::native_camera::NativeViewId;
+use render_gpu::resources::canvas::Canvas;
+use render_gpu::contracts::canvas_layer::{CanvasCommands, NativeCanvasLayer};
 use render_frontend::scene::RenderSceneState;
 use render_frontend::scene::camera_state::{Camera, RenderTarget};
 
 use crate::UiState;
 
-pub use gpu_core::canvas;
-pub use gpu_core::texture::{NativeTexture, TextureHandle, TextureUpload};
+pub use render_gpu::resources::canvas;
+pub use render_gpu::resources::texture::{NativeTexture, TextureHandle, TextureUpload};
 
 pub const FONT_BYTES: &[u8] = include_bytes!("../assets/OpenMono-Regular.ttf");
 
@@ -120,7 +120,7 @@ impl NativeUiLayer {
 }
 
 impl NativeFrameLayer for NativeUiLayer {
-    fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<gpu_core::wgpu::CommandEncoder> {
+    fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<render_gpu::resources::wgpu::CommandEncoder> {
         self.0.record(frame)
     }
 }

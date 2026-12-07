@@ -1,8 +1,8 @@
 use glam::prelude::*;
-use render_frame::SmodelVertex;
+use render_gpu::contracts::SmodelVertex;
 use crate::scene::{SmodelPassMaterial, XModelSurfaceDraw};
 
-pub use render_frame::SourceRevisions;
+pub use render_gpu::contracts::SourceRevisions;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FpvSurfaceDraw {
@@ -46,7 +46,7 @@ macro_rules! impl_plan_rows {
 
 #[derive(Clone, Debug, Default)]
 pub struct RemoteBodyDrawPlan {
-    pub skin_jobs: Vec<render_frame::skinning::PackedSkinJob>,
+    pub skin_jobs: Vec<render_gpu::contracts::skinning::PackedSkinJob>,
     pub(crate) vertices: Vec<SmodelVertex>,
     pub(crate) decoded_n: usize,
     pub(crate) indices: Vec<u32>,
@@ -169,7 +169,7 @@ pub struct ScriptModelOwnerDraw {
 
 #[derive(Clone, Debug, Default)]
 pub struct ScriptModelDrawPlan {
-    pub skin_jobs: Vec<render_frame::skinning::PackedSkinJob>,
+    pub skin_jobs: Vec<render_gpu::contracts::skinning::PackedSkinJob>,
     pub(crate) rows: PackedModelRows,
     pub(crate) assets: Vec<ScriptModelAssetDraw>,
     pub(crate) owners: Vec<ScriptModelOwnerDraw>,
@@ -185,7 +185,7 @@ macro_rules! impl_owned_plan {
         impl$(<$gen>)? $plan {
             pub fn owners(&self) -> &[$owner] { &self.owners }
             pub fn publish_frame_rows(&mut self, draws: &mut Vec<XModelSurfaceDraw>, owners: &mut Vec<$owner>) {
-                if render_frame::publish_rows(&mut self.draws, draws) | render_frame::publish_rows(&mut self.owners, owners) {
+                if render_gpu::contracts::publish_rows(&mut self.draws, draws) | render_gpu::contracts::publish_rows(&mut self.owners, owners) {
                     self.revisions.bump_draws();
                     self.revision = self.revision.wrapping_add(1);
                 }
@@ -339,9 +339,9 @@ impl<A> RigidModelDrawPlan<A> {
         owners: &mut Vec<RigidModelOwnerDraw>,
     ) {
         let (rows, next) = (&mut self.rows, &mut staged.rows);
-        let mut geometry = render_frame::publish_rows(&mut rows.indices, &mut next.indices);
-        geometry |= render_frame::publish_rows(&mut rows.surface_ranges, &mut next.surface_ranges);
-        let materials = render_frame::publish_rows(&mut rows.materials, &mut next.materials);
+        let mut geometry = render_gpu::contracts::publish_rows(&mut rows.indices, &mut next.indices);
+        geometry |= render_gpu::contracts::publish_rows(&mut rows.surface_ranges, &mut next.surface_ranges);
+        let materials = render_gpu::contracts::publish_rows(&mut rows.materials, &mut next.materials);
         geometry |= materials || rows.vertices.len() != next.vertices.len();
         if materials {
             self.revisions.bump_materials();
@@ -358,8 +358,8 @@ impl<A> RigidModelDrawPlan<A> {
             self.revisions.topology = rows.topology();
         }
         next.vertices.clear();
-        let mut changed = render_frame::publish_rows(&mut self.draws, draws);
-        changed |= render_frame::publish_rows(&mut self.owners, owners);
+        let mut changed = render_gpu::contracts::publish_rows(&mut self.draws, draws);
+        changed |= render_gpu::contracts::publish_rows(&mut self.owners, owners);
         if geometry || changed {
             self.revisions.bump_draws();
             self.revision = self.revision.wrapping_add(1);
@@ -375,7 +375,7 @@ impl DynEntDrawPlan {
 
 #[derive(Clone, Debug, Default)]
 pub struct FpvDrawPlan {
-    pub skin_jobs: Vec<render_frame::skinning::PackedSkinJob>,
+    pub skin_jobs: Vec<render_gpu::contracts::skinning::PackedSkinJob>,
     pub(crate) decoded_n: usize,
     pub(crate) indices: Vec<u32>,
     pub(crate) surface_ranges: Vec<(u32, u32)>,

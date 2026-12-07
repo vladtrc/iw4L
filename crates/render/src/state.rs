@@ -1,8 +1,8 @@
 //! Plain-Rust render domain state owned by the composition root.
 use crate::diag::capture::CaptureQueue;
 use crate::native_adapter::RenderTransfer;
-use gpu_core::texture::TextureHandle;
-use render_frame::capture::CaptureCompletions;
+use render_gpu::resources::texture::TextureHandle;
+use render_gpu::contracts::capture::CaptureCompletions;
 use render_gpu::diag::render_frame_diag::RenderFrameDiag;
 use render_gpu::{
     ColourWorkingSet, NativeCaptureRequests, NativePresentedFrames, NativeSurfaceSource,

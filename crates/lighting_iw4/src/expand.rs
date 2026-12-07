@@ -98,29 +98,20 @@ pub struct ModelLightingAtlasDims {
     pub image_height: u32,
 }
 
-pub const fn model_lighting_atlas_dims(max_client_views: u32) -> Option<ModelLightingAtlasDims> {
-    if max_client_views == 0 {
-        return None;
-    }
-    let xmodel_entry_limit = max_client_views << 10;
-
-    let mut total_bits = 32u32 - xmodel_entry_limit.leading_zeros();
-    let mut smodel_entry_limit = (1u32 << total_bits).wrapping_sub(xmodel_entry_limit);
-    while smodel_entry_limit < MODEL_LIGHTING_SMODEL_ENTRY_LIMIT_FLOOR {
-        smodel_entry_limit = smodel_entry_limit.wrapping_add(1u32 << total_bits);
-        total_bits += 1;
-        if total_bits >= 31 {
-            return None;
-        }
-    }
-    let total_entry_limit = 1u32 << total_bits;
-    let image_height = 1u32 << (total_bits - 4);
+pub fn model_lighting_atlas_dims(max_client_views: u32, static_slots: u32) -> Option<ModelLightingAtlasDims> {
+    if max_client_views == 0 { return None; }
+    let xmodel_entry_limit = max_client_views.checked_mul(1024)?;
+    // Entry zero remains reserved. Static tiles never move while the world
+    // is installed; the dynamic cache owns an independent tail.
+    let static_required = static_slots.checked_add(1)?.max(MODEL_LIGHTING_SMODEL_ENTRY_LIMIT_FLOOR);
+    let total_entry_limit = xmodel_entry_limit.checked_add(static_required)?.checked_next_power_of_two()?;
+    if total_entry_limit > u16::MAX as u32 { return None; }
     Some(ModelLightingAtlasDims {
         max_client_views,
         xmodel_entry_limit,
-        smodel_entry_limit,
+        smodel_entry_limit: total_entry_limit - xmodel_entry_limit,
         total_entry_limit,
-        image_height,
+        image_height: total_entry_limit / 16,
     })
 }
 

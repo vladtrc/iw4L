@@ -1,4 +1,4 @@
-pub use render_frame::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
+pub use crate::contracts::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
 use wgpu::*;
 
 pub(crate) fn stencil_state(bits: u32) -> StencilState {

@@ -686,7 +686,7 @@ fn player_radius_vis_scale(
     )
 }
 
-fn t_trace_passed(trace: &trace_iw4::Trace) -> bool {
+fn t_trace_passed(trace: &clipmap_iw4::trace::Trace) -> bool {
     trace.fraction >= 1.0 && trace.startsolid == 0
 }
 

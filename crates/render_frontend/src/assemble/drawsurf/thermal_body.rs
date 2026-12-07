@@ -1,6 +1,6 @@
 use frame::ScreenEffectsView;
 use net::PresentedSnapshot;
-use render_material::RuntimeMaterialCatalog;
+use asset_material::runtime::RuntimeMaterialCatalog;
 use crate::scene::XModelSurfaceDraw;
 
 pub(super) struct ThermalBodySelection {

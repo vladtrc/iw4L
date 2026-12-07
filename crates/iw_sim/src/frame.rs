@@ -63,7 +63,7 @@ impl FlatPayloadRows {
 
     pub fn decode(bytes: &[u8]) -> Result<Self, bincode::Error> {
         let rows: Self = crate::flat_codec::decode(b"IWPAYL02", bytes)?;
-        let valid = rows.by_number.len() <= trace_iw4::ENTITYNUM_WORLD as usize
+        let valid = rows.by_number.len() <= clipmap_iw4::trace::ENTITYNUM_WORLD as usize
             && rows.by_number.iter().enumerate().all(|(index, slot)| {
                 slot.as_ref().is_none_or(|payload| {
                     index >= crate::gentity::GENTITY_RESERVED_COUNT as usize

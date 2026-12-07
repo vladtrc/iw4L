@@ -9,7 +9,7 @@ use dpvs_iw4::{
     pack_code_mesh_draw_surf, pack_glass_mesh_draw_surf, pack_mark_mesh_draw_surf,
     pack_particle_cloud_draw_surf,
 };
-use render_frame::{RetainedDrawItem, RetainedDrawKind};
+use render_gpu::contracts::{RetainedDrawItem, RetainedDrawKind};
 
 #[derive(Clone, Debug, Default)]
 pub struct FxDrawLane {
@@ -71,7 +71,7 @@ fn payload_revision(
 /// membership. A payload refresh and a membership change use one builder.
 fn update_membership(
     lane: &mut FxDrawLane,
-    generation: render_material::MaterialGenerationId,
+    generation: asset_material::runtime::MaterialGenerationId,
     distortion_key: Option<u32>,
 ) {
     use crate::assemble::drawsurf::list::{CONTENT_ID_SEED, mix_content_id};
@@ -195,7 +195,7 @@ pub(crate) fn rebuild_fx_draw_lane_into(
         };
         let key = pack_code_mesh_draw_surf(
             mat.sort_key,
-            render_material::sort_band(material_sorted_index),
+            asset_material::runtime::sort_band(material_sorted_index),
             i as u16,
         )
         .packed;
@@ -241,7 +241,7 @@ pub(crate) fn rebuild_fx_draw_lane_into(
         };
         let key = pack_particle_cloud_draw_surf(
             mat.sort_key,
-            render_material::sort_band(material_sorted_index),
+            asset_material::runtime::sort_band(material_sorted_index),
             i as u16,
         )
         .packed;
@@ -277,7 +277,7 @@ pub(crate) fn rebuild_fx_draw_lane_into(
         };
         let key = pack_mark_mesh_draw_surf(
             mat.sort_key,
-            render_material::sort_band(material_sorted_index),
+            asset_material::runtime::sort_band(material_sorted_index),
             i as u16,
             sub_key.lmap,
             sub_key.primary_light,
@@ -313,7 +313,7 @@ pub(crate) fn rebuild_fx_draw_lane_into(
         };
         let key = pack_glass_mesh_draw_surf(
             mat.sort_key,
-            render_material::sort_band(material_sorted_index),
+            asset_material::runtime::sort_band(material_sorted_index),
             i as u16,
             draw.reflection_probe_index,
         )

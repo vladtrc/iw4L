@@ -1,10 +1,10 @@
 use glam::{Mat4, Quat, Vec3};
-pub use render_frame::code_math::{
+pub use crate::contracts::code_math::{
     camera_relative_view_projection, code_transpose_matrix_row4, code_transpose_matrix_rows,
     float4_bits,
 };
-use render_frame::{LightAttenuationBind, OutdoorLookup};
-use render_material::{
+use crate::contracts::{LightAttenuationBind, OutdoorLookup};
+use asset_material::runtime::{
     MaterialRefusal, RuntimeCodeSources, RuntimeImageId, RuntimeMaterialCatalog,
 };
 
@@ -302,7 +302,7 @@ fn overlay_shadow_lookup(sources: &mut RuntimeCodeSources, lookup: &[f32; 16]) {
 pub fn apply_shadowable_light(
     sources: &mut RuntimeCodeSources,
     packed_drawsurf: u64,
-    frame: &render_frame::MaterialExecFrame,
+    frame: &crate::contracts::MaterialExecFrame,
     catalog: &RuntimeMaterialCatalog,
     eye: Vec3,
 ) -> Result<(), MaterialRefusal> {

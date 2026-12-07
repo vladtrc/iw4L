@@ -201,7 +201,7 @@ pub(super) async fn ensure_common(key: CommonKey) -> Result<(Arc<CommonSet>, &'s
 pub struct ShellCommon {
     pub player_defaults_config: Option<String>,
     pub challenges: Option<crate::script_sources::ScriptTable>,
-    pub player_schemas: std::collections::BTreeMap<String, Arc<structured_data_iw4::DefinitionSet>>,
+    pub player_schemas: std::collections::BTreeMap<String, Arc<asset_core::structured_data::DefinitionSet>>,
     pub ui_images: asset_material::UiImagePublication,
     pub weapons: asset_game::EditorWeaponCatalog,
     pub strings: LocalizeCatalog,

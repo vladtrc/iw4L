@@ -4,7 +4,7 @@ use weapon_iw4::get_viewmodel_weapon_index;
 use crate::gpu_list::{PackedList, sprite_uv};
 use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess, HudSampling};
 use crate::presentation_scale::{PresentationScale, ScaleClass};
-use gpu_core::texture::TextureHandle;
+use render_gpu::resources::texture::TextureHandle;
 
 #[derive(Default)]
 pub(crate) struct IrisLetterboxFill {

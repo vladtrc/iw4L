@@ -19,13 +19,11 @@ fn cache_budget_bytes() -> u64 {
 }
 
 pub fn cache_get(kind: &str, key: &str) -> Option<Vec<u8>> {
-    if let Some(bytes) = crate::iwpack::selected_product(kind, key) {
-        return Some(bytes.to_vec());
-    }
-    if crate::iwpack::owns_product_kind(kind) {
-        return None;
-    }
-    let mut file = fs::File::open(cache_path(kind, key).ok()?).ok()?;
+    use crate::iwpack::{ProductRead, ProductSource};
+    let mut file = match crate::iwpack::product_source(kind, key, ProductRead::Required) {
+        ProductSource::Pack(bytes) => return bytes.map(|bytes| bytes.to_vec()),
+        ProductSource::Loose => fs::File::open(cache_path(kind, key).ok()?).ok()?,
+    };
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).ok()?;
     crate::iwpack::record_product_file(kind, key, &file, false);
@@ -36,6 +34,10 @@ pub fn cache_open(kind: &str, key: &str) -> Option<fs::File> {
     if crate::iwpack::owns_product_kind(kind) {
         return None;
     }
+    open_loose(kind, key)
+}
+
+pub(crate) fn open_loose(kind: &str, key: &str) -> Option<fs::File> {
     let file = fs::File::open(cache_path(kind, key).ok()?).ok()?;
     crate::iwpack::record_product_file(kind, key, &file, false);
     Some(file)

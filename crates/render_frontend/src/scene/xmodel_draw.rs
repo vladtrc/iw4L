@@ -57,7 +57,7 @@ impl XModelCasterBound {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct PreparedSunShadowFrame(pub Option<render_frame::SunShadowForcedFrame>);
+pub struct PreparedSunShadowFrame(pub Option<render_gpu::contracts::SunShadowForcedFrame>);
 
 impl PreparedSunShadowFrame {
     #[must_use]

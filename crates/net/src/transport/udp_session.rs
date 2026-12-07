@@ -1497,7 +1497,7 @@ impl UdpClientLink {
         &mut self,
         identity: Option<crate::SessionIdentity>,
         account: Option<&mut crate::LocalAccount>,
-        schemas: &BTreeMap<String, Arc<structured_data_iw4::DefinitionSet>>,
+        schemas: &BTreeMap<String, Arc<asset_core::structured_data::DefinitionSet>>,
         receipt: Option<&crate::AccountSaveReceipt>,
     ) -> Result<(), String> {
         let Some(identity) = identity else {

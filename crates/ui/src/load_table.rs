@@ -2,7 +2,7 @@
 //!
 //! Everything here is presentation: which rows exist, in what order, and what
 //! their cells say. Nothing in this file may change what the load does.
-use gpu_core::colour::Rgba;
+use render_gpu::resources::colour::Rgba;
 
 use asset_transport::{LoadSnapshot, StageId, StageOutcome, StageSnapshot};
 

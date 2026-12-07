@@ -679,7 +679,7 @@ impl KillfeedDisplay<'_> {
         }
 
         let list = Draw2dList { cmds };
-        let (quads, _) = tessellate_fonts(&list, &fonts);
+        let quads = tessellate_fonts(&list, &fonts);
         if quads.is_empty() {
             self.hide();
             return;

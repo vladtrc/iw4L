@@ -1,5 +1,5 @@
 use crate::drawsurf::{self, InstalledRenderWorld, PublishedRenderFrame};
-use render_frame::{
+use crate::contracts::{
     commands::NativeRenderContext,
     device::NativeGpuHandles,
     native_camera::{FrameCamera, NativeFrameViews, NativeViewId},
@@ -13,8 +13,8 @@ pub struct NativeRenderShared {
     pub postfx: drawsurf::ExtractedPostFx,
     pub working_set: drawsurf::ColourWorkingSet,
     pub warmup: crate::WorldPipelineWarmup,
-    pub skin_failure: render_frame::SkinFailure,
-    pub present_ack: render_frame::WorldPresentAck,
+    pub skin_failure: crate::contracts::SkinFailure,
+    pub present_ack: crate::contracts::WorldPresentAck,
     pub(crate) skin_support: crate::SkinSupport,
     pub(crate) uploaded: drawsurf::RuntimeUploadedImageRegistry,
     pub(in crate::drawsurf) floatz: Option<drawsurf::floatz::ExactFloatZResolve>,
@@ -34,23 +34,26 @@ impl NativeRenderShared {
         self.uploaded = Default::default();
         self.postfx = Default::default();
         self.texture_table = Default::default();
+        if let Some(floatz) = self.floatz.as_mut() {
+            floatz.reset_live_scope();
+        }
         self.world_ready = false;
     }
 }
 
 pub trait NativeScenePass: Send + Sync + 'static {
     fn initialize(&mut self, _gpu: &NativeGpuHandles) {}
-    fn transfer_hud(&mut self, _frame: &render_frame::hud_frame::HudTessGpuFrame) {}
+    fn transfer_hud(&mut self, _frame: &crate::contracts::hud_frame::HudTessGpuFrame) {}
     fn reset(&mut self) {}
     fn prepare_assets(&mut self, _shared: &mut NativeRenderShared) {}
     fn upload(
         &mut self,
         _shared: &mut NativeRenderShared,
         _gpu: &NativeGpuHandles,
-        _commands: &mut gpu_core::commands::CommandBatch,
+        _commands: &mut crate::resources::commands::CommandBatch,
     ) {
     }
-    fn retire(&mut self, _queue: &render_frame::NativeQueue) {}
+    fn retire(&mut self, _queue: &crate::contracts::NativeQueue) {}
     fn prepare(
         &mut self,
         _shared: &mut NativeRenderShared,

@@ -470,7 +470,7 @@ impl HudElemDisplay<'_> {
             }
         }
         let [back, front] = layers.map(|cmds| {
-            let (quads, _) = tessellate_fonts(&Draw2dList { cmds }, &fonts);
+            let quads = tessellate_fonts(&Draw2dList { cmds }, &fonts);
             if quads.is_empty() {
                 TessJob::Hide
             } else {

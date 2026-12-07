@@ -1,9 +1,9 @@
 use super::{NativeRenderShared, NativeScenePass};
-use render_frame::NativeQueue;
-use render_frame::NativeRenderContext as RenderContext;
-use render_frame::device::NativeGpuHandles;
-use render_frame::native_camera::{FrameCamera, NativeViewId};
-use render_frame::SunEffectsFrame;
+use crate::contracts::NativeQueue;
+use crate::contracts::NativeRenderContext as RenderContext;
+use crate::contracts::device::NativeGpuHandles;
+use crate::contracts::native_camera::{FrameCamera, NativeViewId};
+use crate::contracts::SunEffectsFrame;
 use std::num::NonZeroU64;
 use wgpu::*;
 
@@ -92,7 +92,7 @@ fn create_sun_pipeline(
             TextureFormat::Rgba8Unorm,
         ),
     };
-    gpu_core::pipeline::fullscreen_pipeline(
+    crate::resources::pipeline::fullscreen_pipeline(
         device,
         label,
         layout,

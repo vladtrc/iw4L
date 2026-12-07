@@ -4,7 +4,7 @@ use asset_iw4::size::GFX_WORLD_VERTEX;
 use dpvs_iw4::marks::GFX_MARK_MESH_VERTEX_STRIDE;
 
 use super::fx::FxPassMaterial;
-use render_frame::{SurfaceLightmapId, SurfaceReflectionProbeId, SurfaceSamplerInputs};
+use render_gpu::contracts::{SurfaceLightmapId, SurfaceReflectionProbeId, SurfaceSamplerInputs};
 
 const _: () = assert!(GFX_MARK_MESH_VERTEX_STRIDE == GFX_WORLD_VERTEX);
 

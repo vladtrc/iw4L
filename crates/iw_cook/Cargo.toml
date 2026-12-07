@@ -8,7 +8,6 @@ description = "Asset lane orchestration, linking and conversion into engine obje
 [dependencies]
 bytemuck = "1"
 dpvs_iw4.workspace = true
-structured_data_iw4.workspace = true
 diag.workspace = true
 xmodel_runtime.workspace = true
 asset_core.workspace = true

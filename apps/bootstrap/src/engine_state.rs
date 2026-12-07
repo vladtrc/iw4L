@@ -1,7 +1,7 @@
 //! Plain-Rust composition root owning all domain state structs.
 use frame::render_runtime::ScopeBoundaries;
 use frame::scope::{LifecycleRuntime, MatchScope, Timeline};
-use render_frame::layers::NativeFrameLayers;
+use render_gpu::contracts::layers::NativeFrameLayers;
 
 /// The entire runtime state of an IW4L process, composed explicitly from each
 /// domain's plain-Rust state struct.
@@ -306,8 +306,8 @@ pub fn init_default_runtime(state: &mut EngineState, mut window: WindowPlugin) {
     if let Some(primary) = window.primary_window.as_mut() {
         primary.desired_maximum_frame_latency = core::num::NonZeroU32::new(frame_latency());
     }
-    let mut options = gpu_core::device::GpuOptions::from_env();
-    use gpu_core::wgpu::Features;
+    let mut options = render_gpu::resources::device::GpuOptions::from_env();
+    use render_gpu::resources::wgpu::Features;
     options.required = Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
         | Features::TEXTURE_FORMAT_16BIT_NORM
         | Features::TEXTURE_COMPRESSION_BC
@@ -318,7 +318,7 @@ pub fn init_default_runtime(state: &mut EngineState, mut window: WindowPlugin) {
         | Features::INDIRECT_FIRST_INSTANCE
         | Features::MULTI_DRAW_INDIRECT_COUNT;
     let gpu = std::sync::Arc::new(
-        futures_lite::future::block_on(gpu_core::device::GpuRuntime::open(&options))
+        futures_lite::future::block_on(render_gpu::resources::device::GpuRuntime::open(&options))
             .unwrap_or_else(|error| panic!("native renderer initialization: {error}")),
     );
     diag::info!(
@@ -343,7 +343,7 @@ pub fn init_default_runtime(state: &mut EngineState, mut window: WindowPlugin) {
 /// One application-owned generation keeps native GPU resources alive across
 /// extraction and submission.
 #[derive(Clone)]
-pub(crate) struct NativeGpuOwner(pub std::sync::Arc<gpu_core::device::GpuRuntime>);
+pub(crate) struct NativeGpuOwner(pub std::sync::Arc<render_gpu::resources::device::GpuRuntime>);
 
 const PIPELINED_RENDERING_ENV: &str = "IW4L_PIPELINED_RENDERING";
 

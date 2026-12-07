@@ -1,11 +1,11 @@
 pub use super::sun_shadow_clip::{
     SunShadowClipInput, SunShadowFrustumRays, sun_shadow_clip_planes, sun_shadow_frustum_rays,
 };
-pub use render_frame::{
+pub use render_gpu::contracts::{
     SUN_SHADOW_FORCED_PROFILE, SunShadowClipPlanes, SunShadowForcedFrame, SunShadowPartition,
     SunShadowReceiverConstants,
 };
-pub use render_frame::{SUN_SHADOW_PARTITION_COUNT, SunShadowAtlasProfile, SunShadowViewport};
+pub use render_gpu::contracts::{SUN_SHADOW_PARTITION_COUNT, SunShadowAtlasProfile, SunShadowViewport};
 
 #[derive(Default)]
 pub(crate) struct SunShadowStaging {

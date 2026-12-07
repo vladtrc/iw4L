@@ -21,53 +21,14 @@ pub const STATIC_MODEL_FLAG_NO_CAST_SHADOW: u8 = 0x10;
 
 
 
-pub const SMODEL_LIGHTING_RESERVED_ENTRY0_AFTER_WALK: u32 = 1;
-
-pub const SMODEL_LIGHTING_FREEABLE_AGE_FRAMES: u32 = 4;
-
-
-pub const SMODEL_LIGHTING_DEFER_FLAG: u8 = 0x20;
-
-#[inline]
-pub const fn smodel_lighting_bits_mask(smodel_index: u32) -> (usize, u32) {
-    let word = (smodel_index >> 5) as usize;
-    let mask = 0x8000_0000u32 >> (smodel_index & 31);
-    (word, mask)
-}
-
-#[inline]
-pub const fn smodel_lighting_msb_local_bit(word: u32) -> Option<u32> {
-    if word == 0 {
-        return None;
-    }
-    let high = 31u32 - word.leading_zeros();
-    Some(high ^ 0x1f)
-}
-
 #[inline]
 pub const fn model_lighting_handle_from_entry(entry: u16) -> u16 {
     entry.wrapping_add(1)
 }
 
-pub const SMODEL_LIGHTING_WARN_TOO_MUCH: u32 = 0xd;
-
 pub const MODEL_LIGHTING_WARN_CACHE_ALLOC_FAILED: u32 = 4;
 
 
-
-#[inline]
-pub const fn draw_inst_defers_lighting(flags: u8) -> bool {
-    (flags & SMODEL_LIGHTING_DEFER_FLAG) != 0
-}
-
-#[inline]
-pub const fn draw_inst_lighting_handle_entry(raw: u16) -> Option<u16> {
-    if raw == 0 {
-        None
-    } else {
-        Some(raw.wrapping_sub(1))
-    }
-}
 
 #[inline]
 pub fn lighting_origin_from_inst_bytes(inst: &[u8]) -> Option<[f32; 3]> {

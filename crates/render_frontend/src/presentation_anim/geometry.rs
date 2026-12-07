@@ -1,4 +1,4 @@
-use render_frame::SmodelVertex;
+use render_gpu::contracts::SmodelVertex;
 
 pub fn install_retained_packed(
     packed_ok: bool,

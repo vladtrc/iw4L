@@ -1,3 +1,4 @@
+use xmodel_runtime::ModelPoseSrc;
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -8,7 +9,7 @@ use asset_iw4::size as sz;
 use fastfile_iw4::{Ptr, ScriptStrings, XModelGeometry, ZonePtr, ZoneStream};
 
 use crate::{
-    ModelKind, dobj::ModelPoseSrc, fpv_catalog::TagViewBind, model_kind, normalize_or_up,
+    ModelKind, fpv_catalog::TagViewBind, model_kind, normalize_or_up,
     unpack_color, unpack_packed_tex_coords, unpack_unit_vec,
 };
 use asset_material::MaterialCatalog;

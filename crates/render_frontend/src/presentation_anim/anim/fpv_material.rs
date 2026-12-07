@@ -120,8 +120,8 @@ pub(super) fn admit_material(
         .pass_states
         .first()
         .and_then(|state| match state.cull() {
-            1 => Some(gpu_core::wgpu::Face::Back),
-            2 => Some(gpu_core::wgpu::Face::Front),
+            1 => Some(render_gpu::resources::wgpu::Face::Back),
+            2 => Some(render_gpu::resources::wgpu::Face::Front),
             _ => None,
         });
     let material = SmodelPassMaterial {

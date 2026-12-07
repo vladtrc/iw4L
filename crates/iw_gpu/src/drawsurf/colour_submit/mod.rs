@@ -1,16 +1,16 @@
 use crate::drawsurf::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
-use render_frame::NativeRenderContext as RenderContext;
-use render_frame::{NativeDevice, NativeQueue};
-use render_frame::{NativeMsaa, NativeView};
+use crate::contracts::NativeRenderContext as RenderContext;
+use crate::contracts::{NativeDevice, NativeQueue};
+use crate::contracts::{NativeMsaa, NativeView};
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use frame::collections::{HashMap, HashSet};
 use glam::prelude::*;
-use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
-use gpu_core::timing::RecordDiagnostics;
-use render_frame::FrameViewTarget as ViewTarget;
+use crate::resources::pipeline::VertexLayout as VertexBufferLayout;
+use crate::resources::timing::RecordDiagnostics;
+use crate::contracts::FrameViewTarget as ViewTarget;
 use wgpu::{BindGroup, Buffer};
 use wgpu::{
     ColorTargetState, ColorWrites, CompareFunction, DepthBiasState, DepthStencilState, Face,
@@ -54,14 +54,14 @@ use super::{PASS_FRAGMENT_ENTRY, alpha_test_fragment_entry};
 use crate::diag::render_frame_diag::{GPU_SPAN_COLOUR, GPU_SPAN_SPOT, GPU_SPAN_SUN};
 use crate::drawsurf::backend::{MaterialExecView, MaterialDrawExecutor};
 use asset_iw4::{D3DCMP_ALWAYS, D3DCMP_EQUAL, D3DCMP_LESS, D3DCMP_LESSEQUAL};
-use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
-use render_frame::{
+use crate::contracts::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
+use crate::contracts::{
     FrameProduct, FrameProductKind, FrameProductStatus, SunShadowPartition, TextureBindIdentity,
 };
-use render_frame::{
+use crate::contracts::{
     GFX_DEPTH_RANGE_VIEWMODEL, depth_range_type_for_draw, reverse_z_viewport_depth,
 };
-use render_material::{
+use asset_material::runtime::{
     ExecutablePassView, MaterialExecution, MaterialGenerationId, MaterialRefusal,
     PackedCodeConstantLane, PackedCodeConstants, PortId, PreparedMaterialTable, RuntimeCodeSources,
     RuntimeMaterialCatalog, RuntimeShaderPair, RuntimeShaderStage, TechType,
@@ -105,17 +105,17 @@ mod smodel_skinned;
 struct SkinningDispatch<'w> {
     skin: &'w mut skinning::SkinGpu,
     support: &'w crate::SkinSupport,
-    failure: &'w mut render_frame::SkinFailure,
+    failure: &'w mut crate::contracts::SkinFailure,
 }
 
 impl SkinningDispatch<'_> {
     fn run(
         &mut self,
-        jobs: &[render_frame::skinning::PackedSkinJob],
+        jobs: &[crate::contracts::skinning::PackedSkinJob],
         output: &residency::GpuStream,
         device: &NativeDevice,
         queue: &NativeQueue,
-        pending: &mut gpu_core::commands::CommandBatch,
+        pending: &mut crate::resources::commands::CommandBatch,
     ) {
         let skinned = self.skin.dispatch(
             jobs,
@@ -145,7 +145,7 @@ impl SkinningDispatch<'_> {
             self.failure.reason = Some(*reason);
         }
         self.support.report(
-            render_frame::skinning::SkinBatchLimits {
+            crate::contracts::skinning::SkinBatchLimits {
                 storage_bytes: limits.max_storage_buffer_binding_size,
                 buffer_bytes: limits.max_buffer_size,
                 storage_alignment: u64::from(limits.min_storage_buffer_offset_alignment),
@@ -166,7 +166,7 @@ impl SkinningDispatch<'_> {
 }
 
 fn upload_exact_geometry(
-    pending: &mut gpu_core::commands::CommandBatch,
+    pending: &mut crate::resources::commands::CommandBatch,
     frame: &PublishedRenderFrame,
     geometry: &mut ExactColourGeometry,
     mut skinning: SkinningDispatch<'_>,
@@ -207,16 +207,17 @@ impl ExactColourPipeline {
 }
 
 struct ExactColourPortGpu {
-    constants_layout: gpu_core::pipeline::BindingLayout,
-    textures_layout: gpu_core::pipeline::BindingLayout,
+    constants_layout: crate::resources::pipeline::BindingLayout,
+    textures_layout: crate::resources::pipeline::BindingLayout,
     vertex_buffers: Vec<VertexBufferLayout>,
     port: super::AdmittedExactPort,
 }
 
+mod constant_patch;
 mod constants;
 use constants::{
     ArenaDirty, ArenaPack, GpuConstantArena, MaterialSlotRows, PackedArenaUpdate, PlacedConstants,
-    append_constant_span, resolve_arena_base,
+    append_constant_span,
 };
 
 mod binding;
@@ -272,7 +273,7 @@ fn exact_fragment_entry(
     target: TextureFormat,
     forward_z: bool,
     depth_to_colour: bool,
-    alpha_test: Option<d3d9_state::AlphaTest>,
+    alpha_test: Option<d3d9_sm3::state::AlphaTest>,
 ) -> String {
     if forward_z && target == TextureFormat::R32Float && !depth_to_colour {
         PASS_FRAGMENT_ENTRY.to_owned()
@@ -302,7 +303,7 @@ fn exact_pipeline_plan(
     let depth_to_colour = port.port.abi().depth_to_colour;
     let source = if let Some(mode) = key.exit_clip {
         let index = usize::from(mode == d3d9_sm3::ExitClipMode::FragmentDiscard);
-        port.port.clipped[index].as_ref().and_then(render_frame::CompiledShaderVariant::resolve).expect("admitted material supports cooked exit clipping")
+        port.port.clipped[index].as_ref().and_then(crate::contracts::CompiledShaderVariant::resolve).expect("admitted material supports cooked exit clipping")
     } else {
         port.port.shared_module()
     };
@@ -475,8 +476,8 @@ enum GpuSubmitRefusal {
     TextureBind(TextureBindRefusal),
     TextureTable(TextureTableRefusal),
 
-    WorldVertex(render_frame::WorldVertexRefusal),
-    PackedVertex(render_frame::PackedVertexRefusal),
+    WorldVertex(crate::contracts::WorldVertexRefusal),
+    PackedVertex(crate::contracts::PackedVertexRefusal),
     MissingSurfaceRange { surf: u16 },
     MissingSmodelRange { surface: u32 },
     MissingXModelRange { surface: u32 },
@@ -525,19 +526,49 @@ struct ColourPlanKey {
     smodel_index_count: usize,
     xmodel_topology_revision: u64,
     xmodel_index_count: usize,
+    gpu_model_lod: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct CameraLodVariant {
+    start: u32,
+    count: u32,
+    bounds: Option<([f32; 3], [f32; 3])>,
 }
 
 struct ColourRowPlan {
+    product: u8,
     draw_index: u32,
     world_surface_override: Option<u16>,
 
     technique: TechType,
     index_span: Option<(u32, u32)>,
+    rigid_variants: Option<Arc<[CameraLodVariant; 4]>>,
+    rigid_bounds: Option<([f32; 3], [f32; 3])>,
+}
+
+#[derive(Clone, Copy)]
+struct ColourPlanRowRef {
+    product: u8,
+    resident: bool,
+    index: u32,
+    primary: u8,
 }
 
 struct ColourPlan {
     key: ColourPlanKey,
-    row_plan: Vec<ColourRowPlan>,
+    roots: [Option<Arc<FrameProduct>>; 3],
+    resident_rows: [Vec<ColourRowPlan>; 3],
+    resident_ranges: [Vec<std::ops::Range<usize>>; 3],
+    dynamic_rows: Vec<ColourRowPlan>,
+    order: Vec<ColourPlanRowRef>,
+}
+
+impl ColourPlan {
+    fn row(&self, id: ColourPlanRowRef) -> &ColourRowPlan {
+        if id.resident { &self.resident_rows[id.product as usize][id.index as usize] }
+        else { &self.dynamic_rows[id.index as usize] }
+    }
 }
 
 fn colour_plan_key(
@@ -548,6 +579,7 @@ fn colour_plan_key(
     smodel_index_count: usize,
     xmodel_topology_revision: u64,
     xmodel_index_count: usize,
+    gpu_model_lod: bool,
 ) -> ColourPlanKey {
     ColourPlanKey {
         colour_digest: colour.list_digest,
@@ -557,6 +589,7 @@ fn colour_plan_key(
         smodel_index_count,
         xmodel_topology_revision,
         xmodel_index_count,
+        gpu_model_lod,
     }
 }
 
@@ -592,7 +625,7 @@ pub fn bind_group_layout_from_entries(
     label: &'static str,
     entries: &[WgpuBindLayoutEntry],
     dynamic_uniforms: bool,
-) -> gpu_core::pipeline::BindingLayout {
+) -> crate::resources::pipeline::BindingLayout {
     let mut built = Vec::with_capacity(entries.len());
     for entry in entries {
         let visibility = match entry.visibility {
@@ -641,7 +674,7 @@ pub fn bind_group_layout_from_entries(
             count,
         });
     }
-    gpu_core::pipeline::BindingLayout::new(label, &built)
+    crate::resources::pipeline::BindingLayout::new(label, &built)
 }
 
 pub fn vertex_layouts_from_contract(
@@ -739,7 +772,7 @@ fn publish_this_frame_sun_shadow_view(
     device: &NativeDevice,
 ) -> bool {
     let sun = products.0.product(FrameProductKind::SunShadow);
-    if sun.ordered_draws.is_empty() {
+    if sun.sun_draw_count() == 0 {
         uploaded.publish_frame_target(|registry| &mut registry.sun_shadow, None);
         return false;
     }
@@ -835,13 +868,14 @@ struct PreparedDrawSource {
 struct PreparedExactDraw {
     slice_clip: Option<Arc<BindGroup>>,
     slice_world: Option<[f64; 4]>,
-    aperture_world: Option<render_frame::PortalEntityAperture>,
+    aperture_world: Option<crate::contracts::PortalEntityAperture>,
     pipeline: ExactPipelineSlot,
     port: PortId,
 
     constants: Option<Arc<PassConstantBuffers>>,
 
     constant_base: Option<u32>,
+    resident_constant: Option<constants::ResidentConstantSpan>,
 
     texture_slots: Arc<[u32]>,
     start: u32,
@@ -866,6 +900,9 @@ struct PreparedExactDraw {
 
     indirect_arg: Option<u32>,
     cull_bounds: Option<([f32; 3], [f32; 3])>,
+    model_authored_bounds: Option<dpvs_iw4::Bounds>,
+    model_lod: Option<(u32, u8)>,
+    camera_lod_variants: Option<Arc<[CameraLodVariant; 4]>>,
     arena_lane: u8,
 
     /// Unfolded view plus one; zero is a camera-only draw.
@@ -873,6 +910,36 @@ struct PreparedExactDraw {
 }
 
 impl PreparedExactDraw {
+    /// Compare the actual camera command, not frame time or a probabilistic
+    /// frame digest. Constant values are independently refreshed by the arena;
+    /// only the address, geometry and encoding contract affect this revision.
+    fn same_submission(&self, other: &Self) -> bool {
+        self.pipeline == other.pipeline
+            && self.port == other.port
+            && same_packed_constants(self, other)
+            && same_texture_slots(self, other)
+            && self.start == other.start && self.count == other.count
+            && self.tess == other.tess
+            && self.after_scene_resolve == other.after_scene_resolve
+            && self.depth_min == other.depth_min && self.depth_max == other.depth_max
+            && self.ring_epoch == other.ring_epoch && self.state == other.state
+            && self.bsp_kind == other.bsp_kind
+            && self.bsp_run_first == other.bsp_run_first
+            && self.bsp_first_surf == other.bsp_first_surf
+            && self.bsp_surf_count == other.bsp_surf_count
+            && self.shadow_dependencies.sun == other.shadow_dependencies.sun
+            && self.shadow_dependencies.spot == other.shadow_dependencies.spot
+            && self.cull_bounds == other.cull_bounds
+            && self.model_authored_bounds == other.model_authored_bounds
+            && self.model_lod == other.model_lod
+            && self.camera_lod_variants == other.camera_lod_variants
+            && self.arena_lane == other.arena_lane
+            && self.portal_tag == other.portal_tag
+            && self.slice_clip.as_deref() == other.slice_clip.as_deref()
+            && self.slice_world == other.slice_world
+            && self.aperture_world == other.aperture_world
+    }
+
     /// The first instance is the unmodified constant-arena row.
     fn first_instance(&self) -> Option<u32> {
         self.constant_base
@@ -961,7 +1028,7 @@ struct PackedBankKey {
 
 fn packed_bank_key(
     port: PortId,
-    local: Option<&Arc<render_material::PackedLocalBanks>>,
+    local: Option<&Arc<asset_material::runtime::PackedLocalBanks>>,
     code: u64,
 ) -> PackedBankKey {
     PackedBankKey {
@@ -1163,6 +1230,7 @@ struct ExactPrepare<'a> {
     portal_view: Option<u8>,
     slice_plane: Option<[f64; 4]>,
     instance: u16,
+    resident_constant_owner: Option<u64>,
     slice_groups: HashMap<[u32; 28], Arc<BindGroup>>,
     extracted: ExtractedColourRefs<'a>,
     geometry: &'a ExactColourGeometry,
@@ -1189,38 +1257,14 @@ struct ExactPrepareTarget {
     forward_z: bool,
 }
 
-fn colour_tech_at(
-    colour: &FrameProduct,
-    light: &FrameProduct,
-    emissive: &FrameProduct,
-    di: usize,
-) -> Option<TechType> {
-    let colour_n = colour.ordered_draws.len();
-    let light_n = light.ordered_draws.len();
-    if di < colour_n {
-        colour.draw_tech.get(di).copied()
-    } else if di < colour_n + light_n {
-        light.draw_tech.get(di - colour_n).copied()
-    } else {
-        emissive.draw_tech.get(di - colour_n - light_n).copied()
-    }
-}
-
-fn colour_draw_at<'a>(
+fn colour_row_at<'a>(
     colour: &'a FrameProduct,
     light: &'a FrameProduct,
     emissive: &'a FrameProduct,
+    product: u8,
     di: usize,
-) -> Option<&'a RetainedDrawItem> {
-    let colour_n = colour.ordered_draws.len();
-    let light_n = light.ordered_draws.len();
-    if di < colour_n {
-        colour.ordered_draws.get(di)
-    } else if di < colour_n + light_n {
-        light.ordered_draws.get(di - colour_n)
-    } else {
-        emissive.ordered_draws.get(di - colour_n - light_n)
-    }
+) -> Option<crate::contracts::products::CameraProductRow<'a>> {
+    [colour, light, emissive].get(product as usize)?.camera_row_at(di)
 }
 
 struct PreparedColourRow<'a> {
@@ -1283,49 +1327,33 @@ fn colour_entry_index_span(
     (span.1 >= 3).then_some(span)
 }
 
-fn build_colour_row_plan(
-    colour: &FrameProduct,
-    light: &FrameProduct,
-    emissive: &FrameProduct,
+fn plan_colour_draw(
+    product: u8,
+    draw_index: u32,
+    item: &RetainedDrawItem,
+    technique: TechType,
     world_run_surfs: &[u16],
     world_ranges: &[(u32, u32)],
     smodel_ranges: &[(u32, u32)],
     xmodel_ranges: &[(u32, u32)],
     rows: &mut Vec<ColourRowPlan>,
 ) {
-    rows.clear();
-    let draws = colour
-        .ordered_draws
-        .iter()
-        .chain(&light.ordered_draws)
-        .chain(&emissive.ordered_draws);
-    for (di, item) in draws.enumerate() {
-        let draw_index = di as u32;
-        let technique = colour_tech_at(colour, light, emissive, di).unwrap_or(TechType(0));
-        let index_span = match item.kind {
-            RetainedDrawKind::World { .. } => {
-                world_emit_run_span(item, world_run_surfs, world_ranges)
-            }
-            _ => colour_entry_index_span(item, smodel_ranges, xmodel_ranges),
-        };
-        if let Some(index_span) = index_span {
-            rows.push(ColourRowPlan {
-                draw_index,
-                world_surface_override: None,
-                technique,
-                index_span: Some(index_span),
-            });
-        } else {
-            push_expanded_world_row_plan(item, draw_index, technique, world_run_surfs, rows);
-        }
+    let index_span = match item.kind {
+        RetainedDrawKind::World { .. } => world_emit_run_span(item, world_run_surfs, world_ranges),
+        _ => colour_entry_index_span(item, smodel_ranges, xmodel_ranges),
+    };
+    if let Some(index_span) = index_span {
+        rows.push(ColourRowPlan {
+            product, draw_index,
+            world_surface_override: None,
+            technique,
+            index_span: Some(index_span),
+            rigid_variants: None,
+            rigid_bounds: None,
+        });
+    } else {
+        push_expanded_world_row_plan(item, product, draw_index, technique, world_run_surfs, rows);
     }
-    // Products are independently ordered; preserve their relative order at equal
-    // primary sort keys while merging the camera lanes (e.g. sky before opaque).
-    rows.sort_by_key(|row| {
-        colour_draw_at(colour, light, emissive, row.draw_index as usize)
-            .map(|item| dpvs_iw4::GfxDrawSurf { packed: item.key }.primary_sort_key())
-            .unwrap_or_default()
-    });
 }
 
 fn world_emit_run_span(
@@ -1366,6 +1394,7 @@ fn world_emit_run_span(
 
 fn push_expanded_world_row_plan(
     item: &RetainedDrawItem,
+    product: u8,
     draw_index: u32,
     tech: TechType,
     table: &[u16],
@@ -1378,27 +1407,35 @@ fn push_expanded_world_row_plan(
     {
         for &s in surfs {
             out.push(ColourRowPlan {
-                draw_index,
+                product, draw_index,
                 world_surface_override: Some(s),
                 technique: tech,
                 index_span: None,
+                rigid_variants: None,
+                rigid_bounds: None,
             });
         }
         return;
     }
     out.push(ColourRowPlan {
-        draw_index,
+        product, draw_index,
         world_surface_override: None,
         technique: tech,
         index_span: None,
+        rigid_variants: None,
+        rigid_bounds: None,
     });
 }
 
 fn exact_draw_run_continues(prev: &PreparedExactDraw, next: &PreparedExactDraw) -> bool {
-    prev.after_scene_resolve == next.after_scene_resolve
+    prev.camera_lod_variants.is_none()
+        && next.camera_lod_variants.is_none()
+        && prev.after_scene_resolve == next.after_scene_resolve
         && prev.shadow_dependencies.sun == next.shadow_dependencies.sun
         && prev.shadow_dependencies.spot == next.shadow_dependencies.spot
         && prev.tess == next.tess
+        && prev.model_lod == next.model_lod
+        && prev.model_authored_bounds == next.model_authored_bounds
         && prev.pipeline == next.pipeline
         && prev.port == next.port
         && same_packed_constants(prev, next)
@@ -1587,7 +1624,7 @@ impl ExactPrepare<'_> {
                 }
                 if !self.geometry.world_ready() {
                     return Err(GpuSubmitRefusal::WorldVertex(
-                        render_frame::WorldVertexRefusal::ForeignLayout {
+                        crate::contracts::WorldVertexRefusal::ForeignLayout {
                             source_layout: "exact colour world buffers absent",
                         },
                     ));
@@ -1617,7 +1654,7 @@ impl ExactPrepare<'_> {
                     }
                     if !self.geometry.smodel_ready() {
                         return Err(GpuSubmitRefusal::PackedVertex(
-                            render_frame::PackedVertexRefusal::ForeignLayout {
+                            crate::contracts::PackedVertexRefusal::ForeignLayout {
                                 source_layout: "exact colour smodel buffers absent",
                             },
                         ));
@@ -1661,7 +1698,7 @@ impl ExactPrepare<'_> {
                 }
                 if !self.geometry.xmodel_ready() {
                     return Err(GpuSubmitRefusal::PackedVertex(
-                        render_frame::PackedVertexRefusal::ForeignLayout {
+                        crate::contracts::PackedVertexRefusal::ForeignLayout {
                             source_layout: "exact colour xmodel buffers absent",
                         },
                     ));
@@ -1687,7 +1724,7 @@ impl ExactPrepare<'_> {
                 }
                 if !self.geometry.fx_ready() {
                     return Err(GpuSubmitRefusal::PackedVertex(
-                        render_frame::PackedVertexRefusal::ForeignLayout {
+                        crate::contracts::PackedVertexRefusal::ForeignLayout {
                             source_layout: "exact colour code-mesh buffers absent",
                         },
                     ));
@@ -1710,7 +1747,7 @@ impl ExactPrepare<'_> {
                 }
                 if !self.geometry.particle_cloud_ready() {
                     return Err(GpuSubmitRefusal::PackedVertex(
-                        render_frame::PackedVertexRefusal::ForeignLayout {
+                        crate::contracts::PackedVertexRefusal::ForeignLayout {
                             source_layout: "exact colour particle-cloud buffers absent",
                         },
                     ));
@@ -1733,7 +1770,7 @@ impl ExactPrepare<'_> {
                 }
                 if !self.geometry.mark_mesh_ready() {
                     return Err(GpuSubmitRefusal::WorldVertex(
-                        render_frame::WorldVertexRefusal::ForeignLayout {
+                        crate::contracts::WorldVertexRefusal::ForeignLayout {
                             source_layout: "exact colour mark-mesh buffers absent",
                         },
                     ));
@@ -1763,7 +1800,7 @@ impl ExactPrepare<'_> {
                 }
                 if !self.geometry.glass_mesh_ready() {
                     return Err(GpuSubmitRefusal::PackedVertex(
-                        render_frame::PackedVertexRefusal::ForeignLayout {
+                        crate::contracts::PackedVertexRefusal::ForeignLayout {
                             source_layout: "exact colour glass-mesh buffers absent",
                         },
                     ));
@@ -1832,6 +1869,18 @@ impl ExactPrepare<'_> {
             bsp_surf_count,
             ..
         } = source;
+
+        let model_lod = match kind {
+            RetainedDrawKind::Smodel { visibility_slot, lod, .. }
+                if tess == ExactTessBind::Smodel => Some((visibility_slot, lod)),
+            _ => None,
+        };
+        let model_authored_bounds = model_lod
+            .filter(|_| self.extracted.frame.exec_frame.portal.is_none())
+            .and_then(|(slot, _)| self.extracted.world.static_geometry.smodel_authored_bounds
+                .get(slot as usize).copied())
+            .filter(|b| !b.is_cleared() && b.mid().iter().all(|v| v.is_finite())
+                && b.half().iter().all(|v| v.is_finite() && *v >= 0.0));
 
         let slice_clip = if !target.forward_z
             && let Some(plane) = self.slice_plane
@@ -1985,19 +2034,22 @@ impl ExactPrepare<'_> {
                 // Shadow placement is applied after preparation, independently for each
                 // light and object. Its unplaced banks belong to the prepared draw.
                 let unplaced_shadow = matches!(self.textures, PrepareTextureTables::Shadow { .. });
-                let (constants, constant_base) = if identity_placement_kind(&kind)
-                    || unplaced_shadow
+                let gpu_owner = self.resident_constant_owner.filter(|_| {
+                    matches!(tess, ExactTessBind::Smodel | ExactTessBind::World)
+                });
+                let (constants, constant_base, resident_constant) = if (identity_placement_kind(&kind)
+                    && gpu_owner.is_none()) || unplaced_shadow
                 {
                     let constants = self
                         .bank_intern
                         .pack(&port_gpu.port, executable)
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
                     match self.arena.as_deref_mut() {
-                        Some(arena) => (None, Some(arena.base_for(&constants, &texture_slots))),
-                        None => (Some(constants), None),
+                        Some(arena) => (None, Some(arena.base_for(&constants, &texture_slots)), None),
+                        None => (Some(constants), None, None),
                     }
                 } else if let Some(arena) = self.arena.as_deref_mut() {
-                    let base = arena
+                    let (base, resident) = arena
                         .append_hit(
                             &port_gpu.port,
                             executable,
@@ -2007,16 +2059,17 @@ impl ExactPrepare<'_> {
                                 execution_pass_index: pass_index as u32,
                                 placement_domain: (u32::from(self.portal_view.unwrap_or(0)) << 16)
                                     | u32::from(self.instance),
+                                gpu_owner,
                             },
                         )
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
-                    (None, Some(base))
+                    (None, Some(base), resident)
                 } else {
                     let packed = port_gpu
                         .port
                         .pack_hit(executable)
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
-                    (Some(Arc::new(packed)), None)
+                    (Some(Arc::new(packed)), None, None)
                 };
                 let portal_tag = self
                     .portal_view
@@ -2040,6 +2093,7 @@ impl ExactPrepare<'_> {
                     port: executable.port,
                     constants,
                     constant_base,
+                    resident_constant,
                     texture_slots,
                     start,
                     count,
@@ -2056,6 +2110,9 @@ impl ExactPrepare<'_> {
 
                     indirect_arg: None,
                     cull_bounds,
+                    model_authored_bounds,
+                    model_lod,
+                    camera_lod_variants: None,
                     arena_lane: 0,
                     portal_tag,
                 });
@@ -2092,7 +2149,7 @@ fn transform_aabb(lo: [f32; 3], hi: [f32; 3], m: Mat4) -> ([f32; 3], [f32; 3]) {
 
 fn texture_table_layout(
     pipeline: &ExactColourPipeline,
-) -> Option<&gpu_core::pipeline::BindingLayout> {
+) -> Option<&crate::resources::pipeline::BindingLayout> {
     pipeline.ports.first().map(|port| &port.textures_layout)
 }
 
@@ -2100,18 +2157,12 @@ fn prepare_constant_bases<'a>(
     draws: &mut [PreparedExactDraw],
     packed: &mut ArenaPack,
     pipeline: &'a ExactColourPipeline,
-) -> Option<&'a gpu_core::pipeline::BindingLayout> {
+) -> Option<&'a crate::resources::pipeline::BindingLayout> {
     for draw in draws.iter_mut() {
         if draw.constant_base.is_none()
             && let Some(ref constants) = draw.constants
         {
             draw.constant_base = Some(packed.base_for(constants, &draw.texture_slots));
-        }
-    }
-    let reserved_rows = packed.reserve_identity();
-    for draw in draws.iter_mut() {
-        if let Some(base) = draw.constant_base.as_mut() {
-            *base = resolve_arena_base(*base, reserved_rows);
         }
     }
     // Upload may replace the backing buffer and invalidate an existing bind
@@ -2163,8 +2214,8 @@ impl super::NativeScenePass for ColourPass {
     fn upload(
         &mut self,
         shared: &mut super::NativeRenderShared,
-        gpu: &render_frame::device::NativeGpuHandles,
-        pending: &mut gpu_core::commands::CommandBatch,
+        gpu: &crate::contracts::device::NativeGpuHandles,
+        pending: &mut crate::resources::commands::CommandBatch,
     ) {
         upload_exact_geometry(
             pending,
@@ -2182,8 +2233,8 @@ impl super::NativeScenePass for ColourPass {
     fn prepare(
         &mut self,
         shared: &mut super::NativeRenderShared,
-        views: &render_frame::native_camera::NativeFrameViews,
-        gpu: &render_frame::device::NativeGpuHandles,
+        views: &crate::contracts::native_camera::NativeFrameViews,
+        gpu: &crate::contracts::device::NativeGpuHandles,
     ) {
         pipeline::kick_extracted_colour_pipelines(
             views,
@@ -2214,10 +2265,10 @@ impl super::NativeScenePass for ColourPass {
     fn record(
         &mut self,
         shared: &mut super::NativeRenderShared,
-        _id: render_frame::native_camera::NativeViewId,
-        view: &render_frame::native_camera::FrameCamera,
+        _id: crate::contracts::native_camera::NativeViewId,
+        view: &crate::contracts::native_camera::FrameCamera,
         context: &mut RenderContext,
-        gpu: &render_frame::device::NativeGpuHandles,
+        gpu: &crate::contracts::device::NativeGpuHandles,
     ) {
         record::draw_exact_colour(shared, &mut self.state, view, context, gpu);
     }
@@ -2230,10 +2281,10 @@ pub(super) fn new_pass() -> Box<dyn super::NativeScenePass> {
     Box::new(ColourPass::default())
 }
 
-/// The atlas world tag of a draw (`render_frame::PortalView::surface_tag`):
+/// The atlas world tag of a draw (`crate::contracts::PortalView::surface_tag`):
 /// its world plus one, or 0 for a draw of no world.
 pub(super) fn portal_draw_tag(
-    frame: &render_frame::MaterialExecFrame,
+    frame: &crate::contracts::MaterialExecFrame,
     kind: &RetainedDrawKind,
 ) -> u8 {
     frame.portal.as_ref().map_or(0, |view| match *kind {
@@ -2268,7 +2319,7 @@ impl Iterator for PortalDrawTags {
 
 /// Distinct unfolded views may draw the same physical world more than once.
 pub(super) fn portal_draw_tags(
-    frame: &render_frame::MaterialExecFrame,
+    frame: &crate::contracts::MaterialExecFrame,
     kind: &RetainedDrawKind,
     run_surfaces: &[u16],
     key: u64,

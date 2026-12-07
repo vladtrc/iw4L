@@ -1,4 +1,4 @@
-use render_frame::water_sheeting::WaterSheetingFrame;
+use render_gpu::contracts::water_sheeting::WaterSheetingFrame;
 
 #[derive(Default)]
 pub struct WaterSheetingView {

@@ -530,7 +530,7 @@ fn blocked_fall(
     traj: &Trajectory,
     time_ms: i32,
     start: [f32; 3],
-    hit: &trace_iw4::Trace,
+    hit: &clipmap_iw4::trace::Trace,
 ) -> BlockedFall {
     if hit.startsolid != 0 || hit.allsolid != 0 {
         return BlockedFall::Rest(start);
@@ -574,7 +574,7 @@ pub(crate) fn think_item_move(world: &mut SimWorld, time_ms: i32, number: i32) {
 pub fn advance_item(
     item: &mut DroppedItem,
     time_ms: i32,
-    trace: impl Fn([f32; 3], [f32; 3], [f32; 3], [f32; 3], u32) -> trace_iw4::Trace,
+    trace: impl Fn([f32; 3], [f32; 3], [f32; 3], [f32; 3], u32) -> clipmap_iw4::trace::Trace,
 ) {
     if !item.falling {
         return;
@@ -630,7 +630,7 @@ pub fn advance_item(
             item.state.tr_time = 0;
             item.state.tr_duration = 0;
             item.state.ground_entity_num =
-                i32::from(trace_iw4::trace_get_entity_hit_id(hit.hit_type, hit.hit_id));
+                i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(hit.hit_type, hit.hit_id));
             item.state.apos_tr_type = TR_STATIONARY;
             item.state.apos_tr_base = angles;
             item.state.apos_tr_delta = [0.0; 3];

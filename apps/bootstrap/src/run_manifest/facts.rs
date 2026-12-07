@@ -66,7 +66,7 @@ pub(crate) fn collect(state: &EngineState) {
             timestamp_queries: device.map(|device| {
                 device
                     .features()
-                    .contains(gpu_core::wgpu::Features::TIMESTAMP_QUERY)
+                    .contains(render_gpu::resources::wgpu::Features::TIMESTAMP_QUERY)
             }),
         }),
         window: windows

@@ -1,4 +1,4 @@
-use gpu_core::colour::Rgba;
+use render_gpu::resources::colour::Rgba;
 use crate::scene::camera_state::{ClearColorConfig, Projection, Viewport};
 pub use crate::scene::{
     LockPvsView, PortalRenderControls, PreparedSceneView, RLockPvs, RSubwindowDvar,

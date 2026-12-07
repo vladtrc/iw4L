@@ -6,7 +6,7 @@ use frame::input::{ButtonState, Key, KeyCode, MouseButton, NamedKey};
 use frame::window::CursorGrabMode;
 use frame::window::Window;
 use glam::prelude::*;
-use gpu_core::colour::Rgba;
+use render_gpu::resources::colour::Rgba;
 use input_iw4::{SCRIPT_KEYNUM, command_names, input_cmd, key_event, key_up_command_id};
 use net::{PresentedSnapshot, frame_time_msec, key_frame_msec};
 use render_frontend::prepare::scene::world::WorldScene;

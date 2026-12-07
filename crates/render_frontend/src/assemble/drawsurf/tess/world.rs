@@ -6,9 +6,9 @@ use crate::assemble::drawsurf::{
 };
 use crate::prepare::scene::world::WorldScene;
 
-pub use render_frame::WorldVertex;
+pub use render_gpu::contracts::WorldVertex;
 
-pub use render_frame::WorldVertexRefusal;
+pub use render_gpu::contracts::WorldVertexRefusal;
 
 #[derive(Clone, Debug, Default)]
 pub struct WorldDrawGpuPlan {

@@ -1,6 +1,6 @@
 use frame::collections::HashMap;
-use render_frame::TextureBindIdentity;
-use render_material::MaterialGenerationId;
+use crate::contracts::TextureBindIdentity;
+use asset_material::runtime::MaterialGenerationId;
 use std::sync::Arc;
 
 pub(super) type ColourBindingLanes = [HashMap<BoundTextureKey, Arc<[u32]>>; 4];

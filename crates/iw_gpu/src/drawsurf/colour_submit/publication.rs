@@ -1,11 +1,12 @@
 use crate::drawsurf::ExtractedRenderFrameProducts;
 use crate::drawsurf::gpu_resources::SamplerTable;
-use render_frame::{MaterialExecFrame, SunShadowForcedFrame};
-use render_material::{MaterialGenerationId, PreparedMaterialTable, RuntimeMaterialCatalog};
+use crate::contracts::{MaterialExecFrame, SunShadowForcedFrame};
+use asset_material::runtime::{MaterialGenerationId, PreparedMaterialTable, RuntimeMaterialCatalog};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
 pub struct ExtractedStaticGeometry {
+    pub smodel_authored_bounds: asset_transport::cooked_bundle::CookedRows<dpvs_iw4::Bounds>,
     pub world_authored_bounds: asset_transport::cooked_bundle::CookedRows<dpvs_iw4::Bounds>,
     pub world_draw_rows: asset_transport::cooked_bundle::CookedRows<asset_world::StaticDrawRow>,
     pub smodel_draw_rows: asset_transport::cooked_bundle::CookedRows<asset_world::StaticDrawRow>,
@@ -13,11 +14,11 @@ pub struct ExtractedStaticGeometry {
     pub world_layer: Arc<Vec<u8>>,
     pub world_indices: asset_transport::cooked_bundle::CookedRows<u32>,
     pub world_surface_ranges: Arc<Vec<(u32, u32)>>,
-    pub world_vertex_refusal: Option<render_frame::WorldVertexRefusal>,
+    pub world_vertex_refusal: Option<crate::contracts::WorldVertexRefusal>,
     pub smodel_vertices: Arc<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>,
     pub smodel_indices: Arc<Vec<u32>>,
     pub smodel_surface_ranges: Arc<Vec<(u32, u32)>>,
-    pub smodel_vertex_refusal: Option<render_frame::PackedVertexRefusal>,
+    pub smodel_vertex_refusal: Option<crate::contracts::PackedVertexRefusal>,
     pub smodel_surface_verts: Arc<Vec<(u32, u32)>>,
     pub smodel_vertex_lighting: Arc<Vec<[u8; 4]>>,
 }
@@ -48,7 +49,7 @@ pub struct RenderWorldData {
     pub image_handles: crate::drawsurf::gpu_resources::RuntimeImageHandles,
     pub catalog: Option<Arc<RuntimeMaterialCatalog>>,
     pub prepared: Option<Arc<PreparedMaterialTable>>,
-    pub sun_effects: Option<render_frame::SunEffectsDef>,
+    pub sun_effects: Option<crate::contracts::SunEffectsDef>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -114,24 +115,24 @@ impl std::ops::Deref for PublishedRenderFrame {
 #[derive(Clone, Debug, Default)]
 pub struct RenderFrameData {
     pub skin_refused: bool,
-    pub skin_jobs: Vec<render_frame::skinning::PackedSkinJob>,
+    pub skin_jobs: Vec<crate::contracts::skinning::PackedSkinJob>,
     pub frame_products: ExtractedRenderFrameProducts,
     pub generation: MaterialGenerationId,
     pub sun_shadow: Option<SunShadowForcedFrame>,
-    pub sun_effects: Option<render_frame::SunEffectsFrame>,
+    pub sun_effects: Option<crate::contracts::SunEffectsFrame>,
     pub warm_pipelines: bool,
     pub pipeline_world_materials: Arc<std::collections::HashSet<u16>>,
     pub pipeline_smodel_materials: Arc<std::collections::HashSet<u16>>,
     pub pipeline_mark_materials: Arc<std::collections::HashSet<u16>>,
     pub pipeline_demand_revision: u64,
-    pub xmodel_vertices: Arc<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>,
+    pub xmodel_vertices: Arc<crate::contracts::skinning::PackedVertexUpload>,
     pub xmodel_indices: Arc<Vec<u32>>,
     pub xmodel_surface_ranges: Arc<Vec<(u32, u32)>>,
-    pub xmodel_vertex_refusal: Option<render_frame::PackedVertexRefusal>,
+    pub xmodel_vertex_refusal: Option<crate::contracts::PackedVertexRefusal>,
     pub fx_vertices: Arc<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>,
     pub fx_indices: Arc<Vec<u32>>,
     pub fx_surface_ranges: Arc<Vec<(u32, u32)>>,
-    pub fx_vertex_refusal: Option<render_frame::PackedVertexRefusal>,
+    pub fx_vertex_refusal: Option<crate::contracts::PackedVertexRefusal>,
     pub fx_revision: u64,
     pub xmodel_revision: u64,
     pub xmodel_topology_revision: u64,
@@ -148,7 +149,7 @@ pub struct RenderFrameData {
     pub glass_mesh_indices: Arc<Vec<u32>>,
     pub glass_mesh_surface_ranges: Arc<Vec<(u32, u32)>>,
     pub glass_mesh_revision: u64,
-    pub glass_mesh_vertex_refusal: Option<render_frame::PackedVertexRefusal>,
+    pub glass_mesh_vertex_refusal: Option<crate::contracts::PackedVertexRefusal>,
     pub glass_mesh_bounds: Arc<Vec<[f32; 4]>>,
     pub exec_frame: MaterialExecFrame,
 }

@@ -20,7 +20,6 @@ ext_iw5_fastfile.workspace = true
 ext_iw5_gameplay.workspace = true
 ext_iw5_load.workspace = true
 game_family.workspace = true
-render_material.workspace = true
 sim.workspace = true
 
 [lints]

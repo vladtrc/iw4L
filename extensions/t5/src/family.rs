@@ -13,7 +13,7 @@ game_family::extension_family! {
     impact_fx: asset_game::extended_impact_row,
     lane: &crate::lane::t5::T5Lane,
     compiler: &crate::material::compiler::T5Compiler,
-    adapter: Some(&render_material::Sm3MaterialAdapter),
+    adapter: Some(&asset_material::runtime::Sm3MaterialAdapter),
     script: Some(crate::script::script_registration()),
     behavior: Some(&crate::script::destructible::DestructibleBehavior),
 }

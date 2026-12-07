@@ -62,7 +62,7 @@ fn position_change(world: &mut World, args: &[Value], message: &str) -> Result<V
     emit(
         world,
         EntityEventKind::PLAY_RUMBLE_ON_POS,
-        i32::from(trace_iw4::ENTITYNUM_WORLD),
+        i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD),
         origin,
         index,
     );
@@ -83,7 +83,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             emit(
                 world,
                 EntityEventKind::STOP_RUMBLE,
-                i32::from(trace_iw4::ENTITYNUM_WORLD),
+                i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD),
                 [0.0; 3],
                 0,
             );

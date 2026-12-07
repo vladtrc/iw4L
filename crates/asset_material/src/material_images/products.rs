@@ -4,18 +4,6 @@ use std::io::Write;
 use asset_transport::cooked_bundle::MappedCache;
 use std::sync::{Arc, OnceLock};
 
-/// A selected map pack is the sole source of cooked image products. Some
-/// lookups are optional (a cube has no 2D mips and vice versa), so do not count
-/// an absent optional key as a failed pack lookup.
-fn open_product(kind: &str, key: &str) -> Option<MappedCache> {
-    if asset_transport::iwpack::selected_pack_active() {
-        return asset_transport::iwpack::selected_contains(kind, key)
-            .then(|| MappedCache::open_selected(kind, key))
-            .flatten();
-    }
-    MappedCache::open(kind, key)
-}
-
 const MIP_CACHE_FORMAT: u32 = 3;
 const MIP_MAGIC: &[u8; 8] = b"IWL1MIPS";
 static TAIL_MIP_DIM: OnceLock<u32> = OnceLock::new();
@@ -112,11 +100,11 @@ fn record_cooked_tail(key: &str, full: &MappedCache) {
     if tail.high_mip_cache_key().is_none() {
         return;
     }
-    if open_product("mip_tail", key).is_some() {
+    if MappedCache::open_optional("mip_tail", key).is_some() {
         return;
     }
     let _flight = crate::cache_flight("mip_tail", key);
-    if open_product("mip_tail", key).is_none()
+    if MappedCache::open_optional("mip_tail", key).is_none()
         && let Err(error) = asset_transport::cache_put_with("mip_tail", key, |file| encode_cache(&tail, file))
     {
         diag::warn!(Zone, "mip tail store {key}: {error}");
@@ -124,7 +112,7 @@ fn record_cooked_tail(key: &str, full: &MappedCache) {
 }
 
 fn read_tail_product(key: &str) -> Option<DecodedMips> {
-    let mut mips = decode_mapped_mips(open_product("mip_tail", key)?, 0, key)?;
+    let mut mips = decode_mapped_mips(MappedCache::open_optional("mip_tail", key)?, 0, key)?;
     mips.set_high_mip_cache_key(Arc::from(key));
     Some(mips)
 }
@@ -136,7 +124,7 @@ pub(super) fn read_cached_mips_tail(key: &str, max_dim: u32) -> Option<DecodedMi
     {
         return Some(tail);
     }
-    let bytes = open_product("mips", key)?;
+    let bytes = MappedCache::open_optional("mips", key)?;
     // A streamed texture depends on both the tail and full chain. During
     // cooking, record the full chain before choosing the tail mapping so
     // serialized snapshot ranges remain small and promotion is still possible.
@@ -150,7 +138,7 @@ pub(super) fn read_cached_mips_tail(key: &str, max_dim: u32) -> Option<DecodedMi
 }
 
 pub(crate) fn load_full_mips_by_key(key: &str) -> Option<DecodedMips> {
-    decode_mapped_mips(open_product("mips", key)?, 0, key)
+    decode_mapped_mips(MappedCache::open_optional("mips", key)?, 0, key)
 }
 
 fn mip_cache_key(crc: u32, size: u64, entry: &str) -> String {
@@ -166,7 +154,7 @@ fn try_load_cached_mips(candidate: &asset_transport::IwdFile) -> Option<DecodedM
 }
 
 fn cached_rejection(key: &str) -> Option<String> {
-    let bytes = open_product("mip_reject", key)?;
+    let bytes = MappedCache::open_optional("mip_reject", key)?;
     Some(std::str::from_utf8(&bytes).ok()?.to_owned())
 }
 
@@ -226,7 +214,7 @@ enum CubeOutcome {
 }
 
 fn cached_cube(key: &str) -> Option<CubeOutcome> {
-    let bytes = open_product("cubemap", key)?;
+    let bytes = MappedCache::open_optional("cubemap", key)?;
     if bytes.get(..8)? != CUBE_MAGIC {
         return None;
     }

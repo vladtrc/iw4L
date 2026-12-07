@@ -1,4 +1,7 @@
-pub use render_frame::SkinSupport;
+pub mod resources;
+pub use resources::wgpu;
+pub mod contracts;
+pub use crate::contracts::SkinSupport;
 pub mod diag;
 pub mod drawsurf;
 
@@ -48,7 +51,7 @@ pub use native_capture::{NativeCaptureRequests, RgbaFrame};
 mod native_surface;
 pub use native_surface::{NativePresentedFrames, NativeSurfaceSource};
 
-pub use render_frame::NativeTimingResults;
+pub use crate::contracts::NativeTimingResults;
 
 
 

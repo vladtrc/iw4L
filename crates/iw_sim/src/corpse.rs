@@ -291,7 +291,7 @@ fn trace_atlas_corpse(
     start: [f32; 3],
     end: [f32; 3],
     mask: u32,
-) -> trace_iw4::Trace {
+) -> clipmap_iw4::trace::Trace {
     // A corpse keeps moving in the map where the player died, just as
     // the living player's capsule does. Base-map clip is in another slab.
     let backend = crate::bg::player_collision::PlayerCollision::world(
@@ -317,7 +317,7 @@ fn step_corpse(
     mut slot: PlayerCorpseSlot,
     anim_delta: Option<[f32; 3]>,
     time_ms: i32,
-    mut trace: impl FnMut([f32; 3], [f32; 3], u32) -> trace_iw4::Trace,
+    mut trace: impl FnMut([f32; 3], [f32; 3], u32) -> clipmap_iw4::trace::Trace,
 ) -> PlayerCorpseSlot {
     let was_falling = slot.falling;
     let ragdoll = is_ragdoll_tr_type(slot.tr_type);
@@ -422,7 +422,7 @@ fn follow_ground_or_fall(
     slot: &mut PlayerCorpseSlot,
     time_ms: i32,
     ragdoll: bool,
-    trace: &mut impl FnMut([f32; 3], [f32; 3], u32) -> trace_iw4::Trace,
+    trace: &mut impl FnMut([f32; 3], [f32; 3], u32) -> clipmap_iw4::trace::Trace,
 ) {
     let at = slot.origin;
     let mut probe = at;
@@ -439,7 +439,7 @@ fn follow_ground_or_fall(
         slot.origin = step.endpos;
         slot.tr_base = step.endpos;
         slot.falling = false;
-        slot.ground_entity_num = i32::from(trace_iw4::trace_get_entity_hit_id(
+        slot.ground_entity_num = i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(
             step.hit_type,
             step.hit_id,
         ));
@@ -459,10 +459,10 @@ fn follow_ground_or_fall(
 
 fn slide_down_wall(
     slot: &mut PlayerCorpseSlot,
-    hit: &trace_iw4::Trace,
+    hit: &clipmap_iw4::trace::Trace,
     desired: [f32; 3],
     time_ms: i32,
-    trace: &mut impl FnMut([f32; 3], [f32; 3], u32) -> trace_iw4::Trace,
+    trace: &mut impl FnMut([f32; 3], [f32; 3], u32) -> clipmap_iw4::trace::Trace,
 ) {
     let n = hit.normal;
     let mut start = hit.endpos;
@@ -518,7 +518,7 @@ fn corpse_anim_world_delta(angles: [f32; 3], delta: [f32; 3]) -> [f32; 3] {
     out
 }
 
-fn land_corpse(slot: &mut PlayerCorpseSlot, hit: &trace_iw4::Trace) {
+fn land_corpse(slot: &mut PlayerCorpseSlot, hit: &clipmap_iw4::trace::Trace) {
     let ragdoll = is_ragdoll_tr_type(slot.tr_type);
     slot.tr_delta = [0.0; 3];
     slot.falling = false;
@@ -532,7 +532,7 @@ fn land_corpse(slot: &mut PlayerCorpseSlot, hit: &trace_iw4::Trace) {
     slot.tr_duration = 0;
 
     slot.ground_entity_num =
-        i32::from(trace_iw4::trace_get_entity_hit_id(hit.hit_type, hit.hit_id));
+        i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(hit.hit_type, hit.hit_id));
     if hit.allsolid == 0 {
         slot.viewangles = corpse_land_angles(slot.viewangles[1], hit.normal);
     }

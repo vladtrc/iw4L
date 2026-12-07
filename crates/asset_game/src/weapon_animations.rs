@@ -6,7 +6,7 @@ use weapon_iw4::{WEAPON_ANIM_SLOTS, weap_anim_extra};
 
 use crate::weapon_catalog::WeaponRegistry;
 use asset_anim::XAnimCatalog;
-use asset_anim::xanim_clip::AnimClip;
+use xmodel_runtime::AnimClip;
 
 use crate::AdsOverlayConvention;
 

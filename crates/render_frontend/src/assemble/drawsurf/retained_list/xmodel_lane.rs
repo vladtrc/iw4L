@@ -6,7 +6,7 @@ use dpvs_iw4::{
     GfxDrawSurf, SF_XMODEL_RIGID_SKINNED, pack_xmodel_rigid_skinned_draw_surf,
     with_reflection_probe_index,
 };
-use render_frame::{RetainedDrawItem, RetainedDrawKind};
+use render_gpu::contracts::{RetainedDrawItem, RetainedDrawKind};
 
 #[derive(Clone, Debug, Default)]
 pub struct XModelDrawLane {
@@ -228,7 +228,7 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
         &thermal,
         &mut lane.resolved_materials,
     );
-    lane.merge_packed_n = xmodel.packed_rows().map(|rows| rows.len() as u32);
+    lane.merge_packed_n = xmodel.packed_vertex_count().map(|n| n as u32);
     lane.fx_object_id_exhausted = xmodel.fx_object_id_exhausted;
     if layout == lane.membership_hash && overlay_xmodel_lane_payload(xmodel, lane) {
         lane.payload_revision = xmodel.revision;
@@ -243,7 +243,7 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
     lane.colour_source.clear();
     lane.emissive_source.clear();
     lane.distortion_source.clear();
-    lane.merge_packed_n = xmodel.packed_rows().map(|rows| rows.len() as u32);
+    lane.merge_packed_n = xmodel.packed_vertex_count().map(|n| n as u32);
     lane.sorted = 0;
     lane.object_id_standin = 0;
     lane.fx_object_id_exhausted = xmodel.fx_object_id_exhausted;

@@ -1,3 +1,5 @@
+use asset_core::{LodMetric, LodProgram, LodScan, LodTransform};
+
 /// Authored LOD data. Selection semantics belong to the owning family.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelLodSelector {
@@ -45,7 +47,14 @@ pub struct ModelLodPolicy {
     pub rigid: LodControls,
     pub skinned: LodControls,
     pub update_view: fn(&mut LodProjectionState, f32, LodControls),
-    pub select: fn(ModelLodSelector, LodSelectionSample, LodProjectionState) -> Option<u8>,
+    pub program: fn(ModelLodSelector, LodSelectionSample, LodProjectionState) -> LodProgram,
+    pub distance: fn([f32; 3]) -> f32,
+}
+
+impl ModelLodPolicy {
+    pub fn select(self, lod: ModelLodSelector, sample: LodSelectionSample, state: LodProjectionState) -> Option<u8> {
+        (self.program)(lod, sample, state).select_distance((self.distance)(sample.offset))
+    }
 }
 
 pub const REFERENCE_MODEL_LOD_POLICY: ModelLodPolicy = ModelLodPolicy {
@@ -60,34 +69,38 @@ pub const REFERENCE_MODEL_LOD_POLICY: ModelLodPolicy = ModelLodPolicy {
         fov_threshold: 1.0,
     },
     update_view: |_, _, _| {},
-    select: reference_lod,
+    program: reference_lod_program,
+    distance: |[x, y, z]| dpvs_iw4::xmodel_lod_camera_dist(x, y, z, 1.0, None),
 };
 
-fn reference_lod(
+fn reference_lod_program(
     lod: ModelLodSelector,
     sample: LodSelectionSample,
     _: LodProjectionState,
-) -> Option<u8> {
-    use dpvs_iw4::{xmodel_get_lod_for_dist, xmodel_lod_camera_dist, xmodel_lod_scaled_dists};
-    let [x, y, z] = sample.offset;
-    let dist = xmodel_lod_camera_dist(x, y, z, sample.placement_scale, sample.world_unit);
-    let (mid, last) = match (sample.scale_mid, sample.bias_mid, sample.scale_last) {
-        (Some(s), Some(b), Some(l)) => xmodel_lod_scaled_dists(dist, s, b, l),
-        (Some(s), Some(b), None) => {
-            let (mid, _) = xmodel_lod_scaled_dists(dist, s, b, 0.0);
-            (mid, dist)
-        }
-        (None, None, Some(l)) => {
-            let (_, last) = xmodel_lod_scaled_dists(dist, 0.0, 0.0, l);
-            (dist, last)
-        }
-        _ => (dist, dist),
+) -> LodProgram {
+    let metric = if sample.placement_scale == 0.0 {
+        LodMetric::Infinite
+    } else if let Some(unit) = sample.world_unit {
+        LodMetric::Multiply(unit / sample.placement_scale)
+    } else {
+        LodMetric::Divide(sample.placement_scale)
     };
-    xmodel_get_lod_for_dist(
-        lod.lod_start,
-        u8::try_from(lod.num_lods).ok()?,
-        lod.lod_dist,
-        mid,
-        last,
-    )
+    let (mid, last) = match (sample.scale_mid, sample.bias_mid, sample.scale_last) {
+        (Some(s), Some(b), Some(l)) => (LodTransform::Affine(s, b), LodTransform::Multiply(l)),
+        (Some(s), Some(b), None) => (LodTransform::Affine(s, b), LodTransform::Identity),
+        (None, None, Some(l)) => (LodTransform::Identity, LodTransform::Multiply(l)),
+        _ => (LodTransform::Identity, LodTransform::Identity),
+    };
+    let mut scans = [None, None];
+    if let Ok(count) = u8::try_from(lod.num_lods) {
+        let start = i32::from(lod.lod_start);
+        let end = i32::from(count) - 1;
+        if start < end {
+            scans[0] = Some(LodScan { start: (start as u8).min(4), end: (end as u8).min(4), transform: mid });
+        }
+        if start <= end && end < 4 {
+            scans[1] = Some(LodScan { start: end as u8, end: end as u8 + 1, transform: last });
+        }
+    }
+    LodProgram { metric, thresholds: lod.lod_dist, scans, fallback: None }
 }

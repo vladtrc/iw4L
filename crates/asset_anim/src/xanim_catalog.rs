@@ -7,8 +7,8 @@ use fastfile_iw4::{
     AssetLinkSink, AssetType, Ptr, Result, ScriptStrings, XAnimPartsGeometry, ZoneStream,
 };
 
-use crate::asset_graph::ZoneOwner;
-use crate::xanim_clip::{AnimClip, ClipNotify, RawDeltaQuat, RawDeltaTrans, RawXAnimParts};
+use asset_core::ZoneOwner;
+use xmodel_runtime::{AnimClip, ClipNotify, RawDeltaQuat, RawDeltaTrans, RawXAnimParts};
 use asset_core::FamilyId;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

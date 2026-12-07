@@ -34,9 +34,9 @@ impl EntityBodyPose {
     pub(crate) fn clip(
         self,
         content: &crate::SimContent,
-        hit: trace_iw4::Trace,
+        hit: clipmap_iw4::trace::Trace,
         input: GroundTraceInput,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         EntityBodyCollision::new(content, &[]).clip_pose(
             hit,
             self,
@@ -45,11 +45,11 @@ impl EntityBodyPose {
         )
     }
 
-    fn trace_native(self, input: GroundTraceInput) -> trace_iw4::Trace {
+    fn trace_native(self, input: GroundTraceInput) -> clipmap_iw4::trace::Trace {
         let (mins, maxs) = self.bounds.abs_bounds([0.; 3]);
         clipmap_iw4::transformed_temp_capsule_trace(
             &clipmap_iw4::TraceExtents {
-                shape: trace_iw4::TraceShape::Capsule,
+                shape: clipmap_iw4::trace::TraceShape::Capsule,
                 start: input.start,
                 end: input.end,
                 mins: input.mins,
@@ -183,13 +183,13 @@ impl<'a> EntityBodyCollision<'a> {
 
     pub(crate) fn trace(
         self,
-        mut hit: trace_iw4::Trace,
+        mut hit: clipmap_iw4::trace::Trace,
         input: GroundTraceInput,
         space: BodyQuerySpace,
         self_entnum: u16,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         if crate::penetration::capsule(input, true).is_none() {
-            return trace_iw4::Trace {
+            return clipmap_iw4::trace::Trace {
                 fraction: 0.0,
                 startsolid: 1,
                 endpos: input.start,
@@ -204,13 +204,13 @@ impl<'a> EntityBodyCollision<'a> {
 
     pub(crate) fn trace_shaped(
         self,
-        mut hit: trace_iw4::Trace,
+        mut hit: clipmap_iw4::trace::Trace,
         input: GroundTraceInput,
         space: BodyQuerySpace,
         self_entnum: u16,
-        shape: trace_iw4::TraceShape,
-    ) -> trace_iw4::Trace {
-        let trace_iw4::TraceShape::Box { half_size, axes } = shape else {
+        shape: clipmap_iw4::trace::TraceShape,
+    ) -> clipmap_iw4::trace::Trace {
+        let clipmap_iw4::trace::TraceShape::Box { half_size, axes } = shape else {
             return self.trace(hit, input, space, self_entnum);
         };
         for body in self.bodies(input.tracemask, self_entnum) {
@@ -221,14 +221,14 @@ impl<'a> EntityBodyCollision<'a> {
 
     fn clip_box_pose(
         self,
-        mut hit: trace_iw4::Trace,
+        mut hit: clipmap_iw4::trace::Trace,
         body: EntityBodyPose,
         input: GroundTraceInput,
         space: BodyQuerySpace,
         half: [f32; 3],
         axes: [[f32; 3]; 3],
-    ) -> trace_iw4::Trace {
-        let blocked = |hit| trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
+        let blocked = |hit| clipmap_iw4::trace::Trace {
             fraction: 0.,
             startsolid: 1,
             endpos: input.start,
@@ -275,7 +275,7 @@ impl<'a> EntityBodyCollision<'a> {
                     as f32
             });
             hit.contents = body.bounds.contents;
-            hit.hit_type = trace_iw4::HITTYPE_ENTITY;
+            hit.hit_type = clipmap_iw4::trace::HITTYPE_ENTITY;
             hit.hit_id = body.number;
             hit.walkable = u8::from(!sweep.startsolid && hit.normal[2] >= 0.7);
         }
@@ -286,16 +286,16 @@ impl<'a> EntityBodyCollision<'a> {
 
     pub(crate) fn clip_pose(
         self,
-        mut hit: trace_iw4::Trace,
+        mut hit: clipmap_iw4::trace::Trace,
         body: EntityBodyPose,
         input: GroundTraceInput,
         space: BodyQuerySpace,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         use movement_iw4::penetration::{Vec3, sweep_capsules};
         if body.bounds.contents & input.tracemask == 0 {
             return hit;
         }
-        let blocked = |hit| trace_iw4::Trace {
+        let blocked = |hit| clipmap_iw4::trace::Trace {
             fraction: 0.0,
             startsolid: 1,
             endpos: input.start,
@@ -326,7 +326,7 @@ impl<'a> EntityBodyCollision<'a> {
                 Err(_) => return blocked(hit),
             };
             let normal: [f64; 3] = sweep.normal.into();
-            trace_iw4::Trace {
+            clipmap_iw4::trace::Trace {
                 fraction: sweep.fraction as f32,
                 normal: normal.map(|v| v as f32),
                 startsolid: u8::from(sweep.startsolid),
@@ -344,7 +344,7 @@ impl<'a> EntityBodyCollision<'a> {
         let startsolid = hit.startsolid | other.startsolid;
         let allsolid = hit.allsolid | other.allsolid;
         if other.fraction < hit.fraction {
-            other.hit_type = trace_iw4::HITTYPE_ENTITY;
+            other.hit_type = clipmap_iw4::trace::HITTYPE_ENTITY;
             other.hit_id = body.number;
             hit = other;
         }

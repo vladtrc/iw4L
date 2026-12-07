@@ -12,13 +12,13 @@ use super::{NativeRenderShared, NativeScenePass};
 use super::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
 use crate::diag::render_frame_diag::GPU_SPAN_POSTFX;
 use glam::prelude::*;
-use gpu_core::timing::RecordDiagnostics;
-use render_frame::NativeRenderContext as RenderContext;
-use render_frame::device::NativeGpuHandles;
-use render_frame::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
-use render_frame::water_sheeting::{WATER_SHEETING_MATERIAL, WaterSheetingFrame};
-use render_frame::{NativeDevice, NativeQueue};
-use render_material::{
+use crate::resources::timing::RecordDiagnostics;
+use crate::contracts::NativeRenderContext as RenderContext;
+use crate::contracts::device::NativeGpuHandles;
+use crate::contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
+use crate::contracts::water_sheeting::{WATER_SHEETING_MATERIAL, WaterSheetingFrame};
+use crate::contracts::{NativeDevice, NativeQueue};
+use asset_material::runtime::{
     ExecutablePassView, MaterialGenerationId, MaterialRefusal, PortId, RuntimeCodeSources,
     SamplerSource, SamplerTextureDimension, MaterialPassRows, rebind_stable_material,
 };
@@ -30,7 +30,7 @@ use wgpu::*;
 pub struct ExtractedFilm {
     pub name: &'static str,
     pub generation: MaterialGenerationId,
-    pub catalog: std::sync::Arc<render_material::RuntimeMaterialCatalog>,
+    pub catalog: std::sync::Arc<asset_material::runtime::RuntimeMaterialCatalog>,
     pub port: AdmittedExactPort,
     pub shell: std::sync::Arc<MaterialPassRows>,
 }
@@ -246,7 +246,7 @@ fn append_glow(steps: &mut Vec<FilterStep>, height: u32, quarter: UVec2, radius:
 struct PostFxTargets {
     size: UVec2,
     quarter: UVec2,
-    images: Vec<gpu_core::texture::ColourTarget>,
+    images: Vec<crate::resources::texture::ColourTarget>,
 }
 impl PostFxTargets {
     fn new(device: &NativeDevice, size: UVec2) -> Self {
@@ -254,7 +254,7 @@ impl PostFxTargets {
         let images = (0..8)
             .map(|index| {
                 let image_size = if index >= 5 { size } else { quarter };
-                gpu_core::texture::ColourTarget::new(
+                crate::resources::texture::ColourTarget::new(
                     device.wgpu_device(),
                     "iw4_dof_intermediate",
                     image_size.x,
@@ -270,7 +270,7 @@ impl PostFxTargets {
     }
     fn ensure_water(&mut self, device: &NativeDevice) {
         if self.images.len() == 8 {
-            self.images.push(gpu_core::texture::ColourTarget::new(
+            self.images.push(crate::resources::texture::ColourTarget::new(
                 device.wgpu_device(),
                 "iw4_dof_intermediate",
                 self.size.x,
@@ -278,7 +278,7 @@ impl PostFxTargets {
             ));
         }
     }
-    fn intermediate(&self, image: Image) -> &gpu_core::texture::ColourTarget {
+    fn intermediate(&self, image: Image) -> &crate::resources::texture::ColourTarget {
         &self.images[match image {
             Image::Downsample => 0,
             Image::Blurred => 1,
@@ -1187,6 +1187,9 @@ struct PostFxPass {
     submitted: Option<(u64, bool, bool, UVec2)>,
 }
 impl NativeScenePass for PostFxPass {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
     fn prepare(
         &mut self,
         shared: &mut NativeRenderShared,

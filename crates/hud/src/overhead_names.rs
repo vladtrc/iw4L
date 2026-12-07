@@ -522,7 +522,7 @@ impl OverheadNameDisplay<'_> {
             }
         }
         let fonts = HashMap::from([(font_name.to_owned(), font)]);
-        let (quads, _) = tessellate_fonts(&list, &fonts);
+        let quads = tessellate_fonts(&list, &fonts);
         if !quads.is_empty() {
             self.pass.overhead_names = TessJob::Quads(quads);
         }

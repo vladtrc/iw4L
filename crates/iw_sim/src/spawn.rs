@@ -3,7 +3,7 @@ use entity_iw4::{TEAM_ALLIES, TEAM_AXIS};
 use gamemode_iw4::GameModeKind;
 use gamemode_iw4::ffa::{SPAWN_CLASSNAME, START_SPAWN_CLASSNAME};
 use movement_iw4::{CollisionBackend, GroundTraceInput};
-use trace_iw4::Trace;
+use clipmap_iw4::trace::Trace;
 
 use crate::bullet_collision::{MASK_PLAYER_SOLID, PLAYER_MAXS, PLAYER_MINS};
 use crate::identities::MatchRng;

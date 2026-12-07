@@ -36,7 +36,7 @@ pub const GLOW_SETUP_MATERIAL: &str = "glow_consistent_setup_color2";
 pub const GLOW_APPLY_MATERIAL: &str = "glow_apply_bloom";
 pub const GLOW_MATERIALS: &[&str] = &[GLOW_SETUP_MATERIAL, GLOW_APPLY_MATERIAL];
 
-pub const WATER_MATERIALS: &[&str] = &[render_frame::water_sheeting::WATER_SHEETING_MATERIAL];
+pub const WATER_MATERIALS: &[&str] = &[render_gpu::contracts::water_sheeting::WATER_SHEETING_MATERIAL];
 
 pub const BLOOD_MATERIALS: &[&str] = &["splatter_alt", "splatter_alt_sp"];
 
@@ -243,7 +243,7 @@ fn admit_unlit_2d(
     let Some(ordinal) = catalog.ordinal_for_material_name(material_name) else {
         return Err(PostFxAdmissionRefusal::SortedOrdinalMissing);
     };
-    let packed = render_material::MaterialDrawKey::new(
+    let packed = asset_material::runtime::MaterialDrawKey::new(
         dpvs_iw4::pack(dpvs_iw4::GfxDrawSurfFields {
             material_sorted_index: ordinal.sort_band(),
             primary_sort_key: material.sort_key,

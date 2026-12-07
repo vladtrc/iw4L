@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 use libm::sqrtf;
-use trace_iw4::{ENTITYNUM_WORLD, HITTYPE_ENTITY, Trace};
+use crate::trace::{ENTITYNUM_WORLD, HITTYPE_ENTITY, Trace};
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct XModelCollTri {

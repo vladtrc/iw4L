@@ -56,7 +56,7 @@ pub fn emissive_tess_compile_vertex_types(technique_flags: u16, world_vert_forma
     [world, layer, packed, cached, POS_TEX_VERTEX_TYPE]
 }
 
-pub use d3d9_decl::{
+pub use d3d9_sm3::decl::{
     D3DDECLUSAGE_COLOR, D3DDECLUSAGE_DEPTH, D3DDECLUSAGE_NORMAL, D3DDECLUSAGE_POSITION,
     D3DDECLUSAGE_TEXCOORD, DeclType as D3dDeclType, Semantic,
 };

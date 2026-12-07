@@ -22,7 +22,7 @@ use crate::assemble::drawsurf::material_runtime::RuntimeMaterialCatalog;
 use crate::prepare::scene::model_lighting_cache::{
     ModelLightingOwner, ModelLightingRequest, ResolvedModelLighting,
 };
-use render_frame::PackedVertexRefusal;
+use render_gpu::contracts::PackedVertexRefusal;
 
 pub(crate) const GLASS_FRUSTUM_LIGHT_RADIUS: f32 = 64.0;
 

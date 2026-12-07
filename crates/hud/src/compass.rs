@@ -553,7 +553,7 @@ impl CompassRenderer<'_> {
             &live,
             jam_fade,
         ));
-        let (mut quads, _) = crate::draw2d::tessellate_fonts(&list, &fonts);
+        let mut quads = crate::draw2d::tessellate_fonts(&list, &fonts);
         if let Some(snapshot) = presentation.snapshot() {
             for vehicle in &snapshot.meta.objectives.vehicles {
                 let friendly = vehicle.owner == presentation.client_id().0

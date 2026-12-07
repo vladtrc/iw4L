@@ -1,7 +1,7 @@
 use super::indirect::{ExactIndirectDraws, IndirectBatch};
 use super::PreparedExactDraw;
 use glam::Mat4;
-use render_frame::{NativeDevice, NativeQueue};
+use crate::contracts::{NativeDevice, NativeQueue};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages,
@@ -56,8 +56,8 @@ fn same_group(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
         && a.slice_clip.as_deref() == b.slice_clip.as_deref()
 }
 
-fn groups(draws: &[PreparedExactDraw]) -> Vec<Group> {
-    let mut rows = Vec::<Group>::new();
+fn groups(draws: &[PreparedExactDraw], rows: &mut Vec<Group>) {
+    rows.clear();
     let mut previous: Option<&PreparedExactDraw> = None;
     for draw in draws {
         let Some(slot) = draw.indirect_arg.filter(|_| draw.count != 0) else {
@@ -74,7 +74,6 @@ fn groups(draws: &[PreparedExactDraw]) -> Vec<Group> {
         }
         previous = Some(draw);
     }
-    rows
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +113,7 @@ pub(super) struct GpuIndirectCompactor {
     device: Option<NativeDevice>,
     resources: Option<Resources>,
     group_rows: Vec<Group>,
+    group_scratch: Vec<Group>,
     groups: Option<Buffer>,
     args: Option<Buffer>,
     counts: Option<Buffer>,
@@ -190,9 +190,13 @@ impl GpuIndirectCompactor {
             return true;
         }
         let dev = device.wgpu_device();
-        let refresh_groups = self.revision != Some(revision);
-        if refresh_groups {
-            self.group_rows = groups(draws);
+        let mut groups_changed = false;
+        if self.revision != Some(revision) {
+            groups(draws, &mut self.group_scratch);
+            groups_changed = self.group_rows != self.group_scratch;
+            if groups_changed {
+                std::mem::swap(&mut self.group_rows, &mut self.group_scratch);
+            }
             if self.revision.is_none() {
                 diag::info!(World, "retained indirect count: {} groups, {} candidate draws", self.group_rows.len(), draws.len());
             }
@@ -209,7 +213,7 @@ impl GpuIndirectCompactor {
             self.counts = Some(buffer(dev, "retained_indirect_counts", self.capacity as u64 * 4, usage));
             self.bind = None;
         }
-        let mut upload_groups = refresh_groups;
+        let mut upload_groups = groups_changed;
         if self.group_rows.len() > self.group_capacity {
             self.group_capacity = self.group_rows.len().next_power_of_two();
             self.groups = Some(buffer(dev, "retained_indirect_groups", self.group_capacity as u64 * 8,

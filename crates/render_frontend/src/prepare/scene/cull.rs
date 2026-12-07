@@ -8,7 +8,6 @@ use dpvs_iw4::{
     or_caster_rows_for_visible, smodel_cull_dist_hides, words_for_bits,
 };
 
-use crate::prepare::scene::view_parms::PreparedSceneView;
 use crate::prepare::scene::world::{
     PortalVisibility, WorldAtlasLayer, WorldDpvs, WorldDrawItem, WorldDrawItemKind, WorldDrawItems,
     WorldScene,
@@ -20,6 +19,8 @@ pub struct DpvsFrameVisibility {
     pub g0_world_n: u32,
     pub smodel_vis: Vec<u8>,
     pub smodel_vis_id: u64,
+    pub(crate) gpu_smodel_candidates: Option<std::sync::Arc<Vec<u8>>>,
+    pub(crate) gpu_smodel_revision: u64,
     pub frustum_planes: Vec<[f32; 4]>,
     pub cell_vis: Vec<u32>,
     pub cell_vis_count: usize,
@@ -34,6 +35,8 @@ pub(crate) struct GpuCellCandidates {
     draw_id: u64,
     submitted_batches: u32,
     g0_world_n: u32,
+    pub(crate) model_vis: Option<std::sync::Arc<Vec<u8>>>,
+    model_revision: u64,
 }
 
 /// Immutable root-cell surface spans for the GPU world candidate lane.
@@ -151,52 +154,6 @@ impl WorldEyes {
     }
 }
 
-pub(crate) struct StaticModelCullView<'w> {
-    prepared: &'w PreparedSceneView,
-    lock_pvs: &'w crate::prepare::scene::view_parms::RLockPvs,
-    lod_ramp: &'w crate::prepare::scene::lod_settings::LodRampDvar,
-}
-
-impl<'w> StaticModelCullView<'w> {
-    pub(crate) fn new(
-        prepared: &'w PreparedSceneView,
-        lock_pvs: &'w crate::prepare::scene::view_parms::RLockPvs,
-        lod_ramp: &'w crate::prepare::scene::lod_settings::LodRampDvar,
-    ) -> Self {
-        Self {
-            prepared,
-            lock_pvs,
-            lod_ramp,
-        }
-    }
-
-    pub(crate) fn eyes(&self, scene: &WorldScene) -> WorldEyes {
-        WorldEyes::new(
-            Some(scene),
-            self.prepared
-                .ready
-                .then_some(self.lock_pvs.dpvs_eye(self.prepared)),
-        )
-    }
-
-    pub(crate) fn distance_skips(
-        &self,
-        distances: &[u16],
-        slot: usize,
-        origin: [f32; 3],
-        eyes: &WorldEyes,
-    ) -> bool {
-        smodel_cull_dist_skips_slot(
-            distances,
-            slot,
-            origin,
-            eyes.at(origin),
-            self.lod_ramp.scale_last,
-        )
-    }
-
-}
-
 pub(crate) fn smodel_cull_dist_skips_slot(
     cull_dists: &[u16],
     slot: usize,
@@ -254,7 +211,7 @@ fn limit_portal_range(depth: u8, eye: Vec3, forward: Vec3, planes: &mut [[f32; 4
 
 fn walk_portal_cells(
     dpvs: &WorldDpvs,
-    view: &render_frame::PortalView,
+    view: &render_gpu::contracts::PortalView,
     index: usize,
     pvs: &crate::scene::LockPvsView,
     scratch: &mut PortalCullScratch,
@@ -334,7 +291,7 @@ impl PortalCullFrame<'_> {
         &mut self,
         host: &WorldDpvs,
         layers: &[WorldAtlasLayer],
-        view: &render_frame::PortalView,
+        view: &render_gpu::contracts::PortalView,
         opening: usize,
         pvs: &crate::scene::LockPvsView,
     ) -> bool {
@@ -425,6 +382,8 @@ pub fn apply_dpvs_cull(
     stats.frustum_planes.clear();
     stats.smodel_vis.clear();
     stats.smodel_vis_id = 0;
+    stats.gpu_smodel_candidates = None;
+    stats.gpu_smodel_revision = 0;
     stats.cell_vis.clear();
     stats.cell_vis_count = 0;
     stats.cell_clips.clear();
@@ -478,15 +437,15 @@ pub fn apply_dpvs_cull(
         cells: Vec::new(),
     };
     let mut portal_view = portal_description.map(|(pairs, count, surfaces)| {
-        render_frame::PortalView::new_render_with_blocked(
-            render_frame::PortalAtlas {
+        render_gpu::contracts::PortalView::new_render_with_blocked(
+            render_gpu::contracts::PortalAtlas {
                 pairs: &pairs,
                 world_count: count,
                 surfaces,
                 space: Some(&portal_space),
                 camera_world: shared.then_some(prepared.physical_world),
             },
-            render_frame::PortalCamera {
+            render_gpu::contracts::PortalCamera {
                 eye,
                 clip_from_world: prepared.clip_from_world,
                 viewport: [
@@ -513,10 +472,10 @@ pub fn apply_dpvs_cull(
         portal_counts[0] = plan.selected.iter().filter(|&&selected| selected).count() as u32;
         for aperture in &plan.apertures {
             match aperture.fallback {
-                Some(render_frame::portal_plan::PortalFallback::Budget) => portal_counts[1] += 1,
-                Some(render_frame::portal_plan::PortalFallback::Depth) => portal_counts[2] += 1,
-                Some(render_frame::portal_plan::PortalFallback::Blocked) => portal_counts[3] += 1,
-                Some(render_frame::portal_plan::PortalFallback::Occluded) => {}
+                Some(render_gpu::contracts::portal_plan::PortalFallback::Budget) => portal_counts[1] += 1,
+                Some(render_gpu::contracts::portal_plan::PortalFallback::Depth) => portal_counts[2] += 1,
+                Some(render_gpu::contracts::portal_plan::PortalFallback::Blocked) => portal_counts[3] += 1,
+                Some(render_gpu::contracts::portal_plan::PortalFallback::Occluded) => {}
                 None => portal_max_depth = portal_max_depth.max(aperture.depth),
             }
         }
@@ -623,17 +582,17 @@ pub fn apply_dpvs_cull(
     cull.smodel_vis.clear();
     cull.smodel_vis.resize(cull.static_model_present.len(), 0);
     if gpu_static {
-        // The ordinary camera only revisits model placement bounds. World
-        // surfaces use the retained cell membership table and GPU frustum.
-        admit_visible_cells(
-            dpvs,
-            |cell| vis.get(cell),
-            &pvs.frustum_planes,
-            &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut cull.smodel_vis },
-        );
         if let Some(held) = cull.gpu_cell_candidates.as_ref()
             && held.words == vis.as_words()
         {
+            stats.gpu_smodel_candidates.clone_from(&held.model_vis);
+            stats.gpu_smodel_revision = held.model_revision;
+            if let Some(broad) = &held.model_vis {
+                cull.smodel_vis.clone_from(broad);
+            } else {
+                admit_visible_cells(dpvs, |cell| vis.get(cell), &pvs.frustum_planes,
+                    &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut cull.smodel_vis });
+            }
             cull.draws.items.truncate(held.draw_len);
             cull.draws.content_id = held.draw_id;
             cull.draws.static_id = held.draw_id;
@@ -666,6 +625,26 @@ pub fn apply_dpvs_cull(
             perf::counter!("batches", "iw4l.render", f64::from(submitted_batches));
             return;
         }
+        let mut broad = vec![0; cull.smodel_vis.len()];
+        admit_visible_cells(dpvs, |cell| vis.get(cell), &[],
+            &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut broad });
+        let complete_bounds = broad.iter().enumerate().all(|(slot, &visible)| {
+            visible == 0 || dpvs.smodel_bounds.get(slot).is_some_and(|b| {
+                !b.is_cleared() && b.mid().iter().all(|v| v.is_finite())
+                    && b.half().iter().all(|v| v.is_finite() && *v >= 0.0)
+            })
+        });
+        let mut revision = crate::assemble::drawsurf::list::CONTENT_ID_SEED;
+        crate::assemble::drawsurf::list::mix_content_bytes(&mut revision, &broad);
+        let model_vis = complete_bounds.then(|| std::sync::Arc::new(broad));
+        if let Some(broad) = &model_vis {
+            cull.smodel_vis.clone_from(broad);
+        } else {
+            admit_visible_cells(dpvs, |cell| vis.get(cell), &pvs.frustum_planes,
+                &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut cull.smodel_vis });
+        }
+        stats.gpu_smodel_candidates = model_vis;
+        stats.gpu_smodel_revision = revision;
     } else {
         cull.gpu_cell_candidates = None;
     }
@@ -855,6 +834,8 @@ pub fn apply_dpvs_cull(
             draw_id: cull.draws.content_id,
             submitted_batches,
             g0_world_n: stats.g0_world_n,
+            model_vis: stats.gpu_smodel_candidates.clone(),
+            model_revision: stats.gpu_smodel_revision,
         });
         if first { diag::info!(World, "GPU static cell candidates: {} world runs, {} model candidates", cull.draws.items.len(), cull.smodel_vis.iter().filter(|&&value| value != 0).count()); }
     }
@@ -965,7 +946,7 @@ impl PortalCullFrame<'_> {
         &mut self,
         host: &WorldDpvs,
         layers: &[WorldAtlasLayer],
-        view: &mut render_frame::PortalView,
+        view: &mut render_gpu::contracts::PortalView,
         pvs: &crate::scene::LockPvsView,
         vis_data: &mut DpvsVisData<'_>,
     ) -> (Vec<PortalVisibility>, Vec<usize>) {
@@ -1025,7 +1006,7 @@ impl PortalCullFrame<'_> {
                     visible_surfaces: surfaces.iter().filter(|&&v| v != 0).count(),
                     visible_smodels: smodels.iter().filter(|&&v| v != 0).count(),
                 });
-                view.visibility[index] = Some(render_frame::portal::PortalDrawVisibility {
+                view.visibility[index] = Some(render_gpu::contracts::portal::PortalDrawVisibility {
                     surface_base: 0,
                     surfaces: surfaces.into(),
                     smodel_base: 0,
@@ -1107,7 +1088,7 @@ impl PortalCullFrame<'_> {
             }
             // The union above only enumerates retained candidates. Submission uses
             // this view's own native membership, never another view's union.
-            view.visibility[index] = Some(render_frame::portal::PortalDrawVisibility {
+            view.visibility[index] = Some(render_gpu::contracts::portal::PortalDrawVisibility {
                 surface_base,
                 surfaces: local_surface.into(),
                 smodel_base,

@@ -923,23 +923,13 @@ fn external_stream_key(sound: &asset_audio::LoadedSoundPcm) -> Option<String> {
     ))
 }
 
-fn open_stream_product(kind: &str, key: &str) -> Option<asset_transport::cooked_bundle::MappedCache> {
-    use asset_transport::{cooked_bundle::MappedCache, iwpack};
-    if iwpack::selected_pack_active() {
-        return iwpack::selected_contains(kind, key)
-            .then(|| MappedCache::open_selected(kind, key))
-            .flatten();
-    }
-    MappedCache::open(kind, key)
-}
-
 // A deterministic source codec rejection is a cooked outcome, not a missing
 // product. Do not probe optional positive/negative keys as pack misses.
 fn cooked_stream(key: &str) -> Option<Result<PcmBuffer, String>> {
-    if let Some(pcm) = open_stream_product("audio_stream", key).and_then(PcmBuffer::from_packed_pcm) {
+    if let Some(pcm) = asset_transport::cooked_bundle::MappedCache::open_optional("audio_stream", key).and_then(PcmBuffer::from_packed_pcm) {
         return Some(Ok(pcm));
     }
-    let rejected = open_stream_product("audio_stream_reject", key)?;
+    let rejected = asset_transport::cooked_bundle::MappedCache::open_optional("audio_stream_reject", key)?;
     Some(Err(std::str::from_utf8(&rejected).ok()?.to_owned()))
 }
 

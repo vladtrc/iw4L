@@ -2,8 +2,8 @@ use alloc::vec::Vec;
 
 use crate::ir::Sm3Register;
 
-pub use d3d9_decl::{DeclType, Semantic};
-pub use d3d9_state::{ALPHA_REF_SCALE, AlphaTest, CompareFunc};
+pub use crate::decl::{DeclType, Semantic};
+pub use crate::state::{ALPHA_REF_SCALE, AlphaTest, CompareFunc};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SamplerTextureDimension {
@@ -22,7 +22,7 @@ pub struct VertexInput {
 
 pub fn missing_vertex_element(semantic: Semantic) -> [f32; 4] {
     match semantic.usage {
-        d3d9_decl::D3DDECLUSAGE_COLOR | d3d9_decl::D3DDECLUSAGE_TEXCOORD => [0.0, 0.0, 0.0, 1.0],
+        crate::decl::D3DDECLUSAGE_COLOR | crate::decl::D3DDECLUSAGE_TEXCOORD => [0.0, 0.0, 0.0, 1.0],
         _ => [0.0, 0.0, 0.0, 0.0],
     }
 }

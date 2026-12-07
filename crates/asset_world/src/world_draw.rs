@@ -736,7 +736,7 @@ struct CookedDpvsMeta<'a> {
 }
 
 impl DpvsWorldData {
-    fn open_cooked(bundle: &std::sync::Arc<CookedBundle>) -> Option<Self> {
+    fn open_cooked(bundle: &CookedBundle) -> Option<Self> {
         use bincode::Options;
         let metadata = bundle.section(11)?;
         let meta: CookedDpvsMeta<'_> = bincode::DefaultOptions::new()
@@ -757,13 +757,13 @@ impl DpvsWorldData {
             camera_ranges: meta.camera_ranges.into_owned(),
             emissive_surfs_begin: meta.emissive_surfs_begin,
             emissive_surfs_end: meta.emissive_surfs_end,
-            nodes: CookedRows::from_section(bundle.clone(), 12)?,
-            cell_roots: CookedRows::from_section(bundle.clone(), 13)?,
-            sorted_surf_index: CookedRows::from_section(bundle.clone(), 14)?,
-            surface_bounds: CookedRows::from_section(bundle.clone(), 15)?,
-            smodel_bounds: CookedRows::from_section(bundle.clone(), 16)?,
-            portal_verts: CookedRows::from_section(bundle.clone(), 17)?,
-            sky_start_surfs: CookedRows::from_section(bundle.clone(), 18)?,
+            nodes: CookedRows::from_section(bundle, 12)?,
+            cell_roots: CookedRows::from_section(bundle, 13)?,
+            sorted_surf_index: CookedRows::from_section(bundle, 14)?,
+            surface_bounds: CookedRows::from_section(bundle, 15)?,
+            smodel_bounds: CookedRows::from_section(bundle, 16)?,
+            portal_verts: CookedRows::from_section(bundle, 17)?,
+            sky_start_surfs: CookedRows::from_section(bundle, 18)?,
             cleared_boxes: 0,
             cell_caster_bits: Vec::new(),
         };
@@ -817,12 +817,12 @@ fn lightmap_section(page: usize, channel: u64) -> u64 {
 }
 
 fn cooked_lightmap_image(
-    bundle: &std::sync::Arc<CookedBundle>,
+    bundle: &CookedBundle,
     id: u64,
     size: UVec2,
     format: TextureFormat,
 ) -> Option<TextureData> {
-    let rows = CookedRows::<u8>::from_section(bundle.clone(), id)?;
+    let rows = CookedRows::<u8>::from_section(bundle, id)?;
     let count = (size.x as usize).checked_mul(size.y as usize)?
         .checked_mul(format.block_copy_size(None)? as usize)?;
     if count != rows.len() || count == 0 {
@@ -837,7 +837,7 @@ fn cooked_lightmap_image(
     Some(image)
 }
 
-fn open_cooked_lightmaps(bundle: &std::sync::Arc<CookedBundle>)
+fn open_cooked_lightmaps(bundle: &CookedBundle)
     -> Option<Result<Vec<Option<WorldLightmap>>, WorldLightmapGap>>
 {
     use bincode::Options;
@@ -909,18 +909,18 @@ struct CookedWorldMesh {
 
 impl CookedWorldMesh {
     fn open(key: &str, vertex_count: usize, surface_count: usize) -> Option<Self> {
-        let bundle = std::sync::Arc::new(CookedBundle::open_cached("world_geometry", key, GEOMETRY_VERSION)?);
+        let bundle = CookedBundle::open_cached("world_geometry", key, GEOMETRY_VERSION)?;
         let mesh = Self {
-            vertices: CookedRows::from_section(bundle.clone(), 1)?,
-            indices: CookedRows::from_section(bundle.clone(), 2)?,
-            ranges: CookedRows::from_section(bundle.clone(), 3)?,
-            positions: CookedRows::from_section(bundle.clone(), 4)?,
-            normals: CookedRows::from_section(bundle.clone(), 5)?,
-            tangents: CookedRows::from_section(bundle.clone(), 6)?,
-            colors: CookedRows::from_section(bundle.clone(), 7)?,
-            texture_uvs: CookedRows::from_section(bundle.clone(), 8)?,
-            lightmap_uvs: CookedRows::from_section(bundle.clone(), 9)?,
-            bounds: *CookedRows::<[f32; 6]>::from_section(bundle.clone(), 10)?.first()?,
+            vertices: CookedRows::from_section(&bundle, 1)?,
+            indices: CookedRows::from_section(&bundle, 2)?,
+            ranges: CookedRows::from_section(&bundle, 3)?,
+            positions: CookedRows::from_section(&bundle, 4)?,
+            normals: CookedRows::from_section(&bundle, 5)?,
+            tangents: CookedRows::from_section(&bundle, 6)?,
+            colors: CookedRows::from_section(&bundle, 7)?,
+            texture_uvs: CookedRows::from_section(&bundle, 8)?,
+            lightmap_uvs: CookedRows::from_section(&bundle, 9)?,
+            bounds: *CookedRows::<[f32; 6]>::from_section(&bundle, 10)?.first()?,
             dpvs: DpvsWorldData::open_cooked(&bundle)?,
             lightmap: open_cooked_lightmaps(&bundle)?,
         };

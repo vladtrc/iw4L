@@ -259,7 +259,6 @@ dependencies = [
  "gamemode_iw4",
  "serde",
  "serde_json",
- "structured_data_iw4",
  "weapon_iw4",
  "xmodel_runtime",
 ]
@@ -268,8 +267,7 @@ dependencies = [
 name = "asset_iw4"
 version = "0.1.0"
 dependencies = [
- "d3d9_decl",
- "d3d9_state",
+ "d3d9_sm3",
  "serde",
 ]
 
@@ -284,14 +282,13 @@ dependencies = [
  "bincode",
  "blake3",
  "bytemuck",
- "d3d9_state",
+ "d3d9_sm3",
  "diag",
  "dpvs_iw4",
  "fastfile_iw4",
  "glam",
  "lighting_iw4",
  "rayon",
- "render_material",
  "serde",
  "wgpu-types",
 ]
@@ -639,7 +636,6 @@ dependencies = [
  "game_family",
  "gilrs",
  "glam",
- "gpu_core",
  "hud",
  "iw_cook",
  "iw_gpu",
@@ -649,7 +645,6 @@ dependencies = [
  "net",
  "perf",
  "render",
- "render_frame",
  "render_frontend",
  "replay",
  "serde_json",
@@ -668,6 +663,7 @@ dependencies = [
  "asset_core",
  "asset_transport",
  "async-task",
+ "clipmap_iw4",
  "diag",
  "entity_iw4",
  "frame",
@@ -680,7 +676,6 @@ dependencies = [
  "movement_iw4",
  "net",
  "playerstate_iw4",
- "trace_iw4",
  "weapon_iw4",
 ]
 
@@ -818,7 +813,6 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "serde",
- "trace_iw4",
 ]
 
 [[package]]
@@ -876,17 +870,16 @@ dependencies = [
  "frame",
  "getrandom 0.3.4",
  "glam",
- "gpu_core",
  "hud",
  "image",
  "input_iw4",
  "iw_cook",
+ "iw_gpu",
  "iw_sim",
  "master_protocol",
  "net",
  "perf",
  "render",
- "render_frame",
  "render_frontend",
  "replay",
  "rfd",
@@ -1082,26 +1075,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
-name = "d3d9_decl"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "d3d9_sm3"
 version = "0.1.0"
 dependencies = [
- "d3d9_decl",
- "d3d9_state",
  "naga",
- "serde",
-]
-
-[[package]]
-name = "d3d9_state"
-version = "0.1.0"
-dependencies = [
  "serde",
 ]
 
@@ -1340,7 +1317,6 @@ dependencies = [
  "game_family",
  "iw_cook",
  "iw_sim",
- "render_material",
 ]
 
 [[package]]
@@ -1362,7 +1338,6 @@ dependencies = [
  "fastfile_iw4",
  "iw_cook",
  "lighting_iw4",
- "render_material",
  "wgpu-types",
  "xmodel_runtime",
 ]
@@ -1435,7 +1410,6 @@ dependencies = [
  "game_family",
  "iw_cook",
  "iw_sim",
- "render_material",
 ]
 
 [[package]]
@@ -1453,7 +1427,7 @@ dependencies = [
  "asset_world",
  "bcdec_rs",
  "clipmap_iw4",
- "d3d9_state",
+ "d3d9_sm3",
  "diag",
  "dpvs_iw4",
  "ext_t5_fastfile",
@@ -1461,7 +1435,6 @@ dependencies = [
  "glam",
  "iw_cook",
  "lighting_iw4",
- "render_material",
  "wgpu-types",
  "xmodel_runtime",
 ]
@@ -1516,12 +1489,12 @@ name = "ext_t5_script"
 version = "0.1.0"
 dependencies = [
  "asset_core",
+ "clipmap_iw4",
  "diag",
  "entity_iw4",
  "glam",
  "iw_sim",
  "math_iw4",
- "trace_iw4",
  "weapon_iw4",
  "xmodel_runtime",
 ]
@@ -1546,7 +1519,6 @@ dependencies = [
  "game_family",
  "iw_cook",
  "iw_sim",
- "render_material",
 ]
 
 [[package]]
@@ -1571,7 +1543,6 @@ dependencies = [
  "glam",
  "lighting_iw4",
  "lzokay-native",
- "render_material",
  "xmodel_runtime",
 ]
 
@@ -1618,7 +1589,6 @@ dependencies = [
  "glam",
  "iw_cook",
  "rayon",
- "render_material",
  "wgpu-types",
  "xmodel_runtime",
 ]
@@ -1865,7 +1835,6 @@ dependencies = [
  "bots",
  "iw_cook",
  "iw_sim",
- "render_material",
 ]
 
 [[package]]
@@ -2005,18 +1974,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpu_core"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "async-channel",
- "bytemuck",
- "diag",
- "futures-lite",
- "wgpu",
-]
-
-[[package]]
 name = "h2"
 version = "0.4.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2139,20 +2096,17 @@ dependencies = [
  "frame",
  "gamemode_iw4",
  "glam",
- "gpu_core",
  "hud_iw4",
  "iw_cook",
+ "iw_gpu",
  "iw_sim",
  "math_iw4",
  "movement_iw4",
  "net",
  "perf",
  "playerstate_iw4",
- "render_frame",
  "render_frontend",
- "render_material",
  "resvg",
- "structured_data_iw4",
  "weapon_iw4",
 ]
 
@@ -2468,7 +2422,6 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "structured_data_iw4",
  "weapon_iw4",
  "xmodel_runtime",
 ]
@@ -2477,25 +2430,26 @@ dependencies = [
 name = "iw_gpu"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
+ "asset_core",
  "asset_iw4",
+ "asset_material",
  "asset_transport",
  "asset_world",
+ "async-channel",
  "async-task",
  "bytemuck",
  "d3d9_sm3",
- "d3d9_state",
  "diag",
  "dpvs_iw4",
  "frame",
  "futures-lite",
  "fx_iw4",
  "glam",
- "gpu_core",
  "hud_iw4",
  "lighting_iw4",
  "perf",
- "render_frame",
- "render_material",
+ "serde",
  "wgpu",
 ]
 
@@ -2521,8 +2475,6 @@ dependencies = [
  "playerstate_iw4",
  "serde",
  "sha2",
- "structured_data_iw4",
- "trace_iw4",
  "weapon_iw4",
  "xmodel_runtime",
 ]
@@ -2876,10 +2828,10 @@ dependencies = [
 name = "movement_iw4"
 version = "0.1.0"
 dependencies = [
+ "clipmap_iw4",
  "libm",
  "math_iw4",
  "playerstate_iw4",
- "trace_iw4",
 ]
 
 [[package]]
@@ -2972,6 +2924,7 @@ name = "net"
 version = "0.1.0"
 dependencies = [
  "anim_iw4",
+ "asset_core",
  "community",
  "diag",
  "entity_iw4",
@@ -2988,7 +2941,6 @@ dependencies = [
  "quinn",
  "ring",
  "rustls",
- "structured_data_iw4",
  "tokio",
  "tokio-util",
  "weapon_iw4",
@@ -3915,39 +3867,14 @@ dependencies = [
  "frame",
  "fx",
  "glam",
- "gpu_core",
  "hud",
  "image",
  "iw_gpu",
  "net",
  "perf",
- "render_frame",
  "render_frontend",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "render_frame"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "asset_core",
- "asset_iw4",
- "asset_transport",
- "asset_world",
- "bytemuck",
- "d3d9_sm3",
- "diag",
- "dpvs_iw4",
- "frame",
- "fx_iw4",
- "glam",
- "gpu_core",
- "hud_iw4",
- "lighting_iw4",
- "render_material",
- "serde",
 ]
 
 [[package]]
@@ -3977,9 +3904,9 @@ dependencies = [
  "fx",
  "fx_iw4",
  "glam",
- "gpu_core",
  "hud_iw4",
  "iw_cook",
+ "iw_gpu",
  "iw_sim",
  "lighting_iw4",
  "master_protocol",
@@ -3989,27 +3916,11 @@ dependencies = [
  "perf",
  "playerstate_iw4",
  "rayon",
- "render_frame",
- "render_material",
  "serde",
  "serde_json",
  "weapon_iw4",
  "wgpu",
  "xmodel_runtime",
-]
-
-[[package]]
-name = "render_material"
-version = "0.1.0"
-dependencies = [
- "asset_core",
- "asset_iw4",
- "d3d9_sm3",
- "d3d9_state",
- "dpvs_iw4",
- "lighting_iw4",
- "rayon",
- "serde",
 ]
 
 [[package]]
@@ -4432,10 +4343,10 @@ dependencies = [
  "glam",
  "hud_iw4",
  "iw_cook",
+ "iw_gpu",
  "iw_sim",
  "net",
  "perf",
- "render_frame",
  "render_frontend",
  "weapon_iw4",
  "xmodel_runtime",
@@ -4599,13 +4510,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
 dependencies = [
  "float-cmp",
-]
-
-[[package]]
-name = "structured_data_iw4"
-version = "0.1.0"
-dependencies = [
- "serde",
 ]
 
 [[package]]
@@ -4802,9 +4706,9 @@ dependencies = [
  "frame",
  "futures-lite",
  "glam",
- "gpu_core",
  "image",
  "iw_cook",
+ "iw_gpu",
  "iw_sim",
  "net",
  "render",
@@ -5084,10 +4988,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
-name = "trace_iw4"
-version = "0.1.0"
-
-[[package]]
 name = "tracing"
 version = "0.1.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5180,11 +5080,10 @@ dependencies = [
  "diag",
  "frame",
  "futures-lite",
- "gpu_core",
  "iw_cook",
+ "iw_gpu",
  "iw_sim",
  "net",
- "render_frame",
  "render_frontend",
  "session",
 ]

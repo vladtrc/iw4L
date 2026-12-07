@@ -3,9 +3,9 @@
 use super::PreparedExactDraw;
 use super::encode::{ColourPassInputs, ColourRecordResult, record_colour_pass};
 
-use gpu_core::texture::ColourSurface;
-use gpu_core::timing::{RecordDiagnostics, TimingRecorder as DiagnosticsRecorder};
-use render_frame::portal_stencil::{PORTAL_LEVEL_MASK, PortalStencilTransition};
+use crate::resources::texture::ColourSurface;
+use crate::resources::timing::{RecordDiagnostics, TimingRecorder as DiagnosticsRecorder};
+use crate::contracts::portal_stencil::{PORTAL_LEVEL_MASK, PortalStencilTransition};
 use std::sync::Arc;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
@@ -62,7 +62,7 @@ pub(super) fn classify_sphere(
 pub(super) fn exit_class(
     extracted: super::ExtractedColourRefs<'_>,
     tag: u8,
-    kind: &render_frame::RetainedDrawKind,
+    kind: &crate::contracts::RetainedDrawKind,
 ) -> ExitClass {
     let Some(plane) = tag
         .checked_sub(1)
@@ -74,7 +74,7 @@ pub(super) fn exit_class(
     };
     let geometry = &extracted.world.static_geometry;
     match *kind {
-        render_frame::RetainedDrawKind::World {
+        crate::contracts::RetainedDrawKind::World {
             surf,
             run,
             run_off,
@@ -107,7 +107,7 @@ pub(super) fn exit_class(
             }
             common.unwrap_or(ExitClass::Intersect)
         }
-        render_frame::RetainedDrawKind::Smodel {
+        crate::contracts::RetainedDrawKind::Smodel {
             surface,
             owner_world_from_local,
             ..
@@ -158,10 +158,10 @@ pub(super) fn clip_planes_group(device: &Device, planes: [[f32; 4]; 7]) -> BindG
 }
 
 pub(super) fn entity_slice_planes(
-    frame: &render_frame::MaterialExecFrame,
+    frame: &crate::contracts::MaterialExecFrame,
     tag: u8,
     slice: [f64; 4],
-    aperture: Option<render_frame::PortalEntityAperture>,
+    aperture: Option<crate::contracts::PortalEntityAperture>,
 ) -> Option<[[f32; 4]; 7]> {
     let view = usize::from(tag.checked_sub(1)?);
     // The root deliberately has no WorldCamera: it reads the frame's native
@@ -200,7 +200,7 @@ pub(super) fn entity_clip_uniform(
     clip: glam::Mat4,
     exit: Option<[f32; 4]>,
     slice: [f64; 4],
-    aperture: Option<render_frame::PortalEntityAperture>,
+    aperture: Option<crate::contracts::PortalEntityAperture>,
     hidden: bool,
 ) -> [[f32; 4]; 7] {
     let matrix = clip.as_dmat4().inverse().transpose();
@@ -401,7 +401,7 @@ impl PortalMaskPipelines {
         Self {
             terminal: make(
                 "portal terminal fallback",
-                render_frame::portal_stencil::MATERIAL_STENCIL_MASK,
+                crate::contracts::portal_stencil::MATERIAL_STENCIL_MASK,
                 StencilOperation::Zero,
                 CompareFunction::GreaterEqual,
                 true,
@@ -429,7 +429,7 @@ impl PortalMaskPipelines {
             ),
             restore: make(
                 "portal parent depth seal",
-                render_frame::portal_stencil::MATERIAL_STENCIL_MASK,
+                crate::contracts::portal_stencil::MATERIAL_STENCIL_MASK,
                 StencilOperation::Zero,
                 CompareFunction::Always,
                 true,
@@ -481,7 +481,7 @@ impl ApertureFrame {
     fn new(
         input: &ColourPassInputs<'_>,
         target: &ColourSurface<'_>,
-        frame: &render_frame::MaterialExecFrame,
+        frame: &crate::contracts::MaterialExecFrame,
         samples: u32,
     ) -> Option<Self> {
         let view = frame.portal.as_ref()?;
@@ -496,7 +496,7 @@ impl ApertureFrame {
         for aperture in &plan.apertures {
             let projection = aperture.projection;
             let blocked = f32::from(
-                aperture.fallback == Some(render_frame::portal_plan::PortalFallback::Blocked),
+                aperture.fallback == Some(crate::contracts::portal_plan::PortalFallback::Blocked),
             );
             let mut plane = projection.plane;
             plane[2] /= scene_max;
@@ -509,7 +509,7 @@ impl ApertureFrame {
                 tint[3] = 0.;
             }
             let mut fog =
-                if aperture.fallback == Some(render_frame::portal_plan::PortalFallback::Blocked) {
+                if aperture.fallback == Some(crate::contracts::portal_plan::PortalFallback::Blocked) {
                     // A solid closed panel, never a fog-filled view of the exit.
                     [0.16, 0.13, 0.10, 1.]
                 } else {
@@ -570,7 +570,7 @@ impl ApertureFrame {
                 rect: projection.rect,
                 fallback: aperture.fallback.is_some(),
                 occluded: aperture.fallback
-                    == Some(render_frame::portal_plan::PortalFallback::Occluded),
+                    == Some(crate::contracts::portal_plan::PortalFallback::Occluded),
             });
         }
         let vertices = input.device.create_buffer_init(&BufferInitDescriptor {
@@ -671,8 +671,8 @@ impl ApertureFrame {
 }
 
 fn fog_for_view(
-    frame: &render_frame::MaterialExecFrame,
-    view: &render_frame::PortalView,
+    frame: &crate::contracts::MaterialExecFrame,
+    view: &crate::contracts::PortalView,
     child: usize,
 ) -> [f32; 4] {
     view.worlds
@@ -697,7 +697,7 @@ impl PortalScene<'_, '_> {
     pub(super) fn record(
         self,
         encoder: &mut CommandEncoder,
-        frame: &render_frame::MaterialExecFrame,
+        frame: &crate::contracts::MaterialExecFrame,
         resolve: &mut impl FnMut(&mut CommandEncoder) -> bool,
     ) -> ColourRecordResult {
         if frame.portal.is_none() {

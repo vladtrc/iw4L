@@ -1,5 +1,5 @@
 use crate::TextureData;
-use crate::asset_graph::AssetRef;
+use asset_core::AssetRef;
 use fastfile_iw4::{AssetType, Ptr};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -239,7 +239,7 @@ pub struct OwnedMaterialPass {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct OwnedTechnique {
-    pub source_selection: Option<render_material::SourceTechniqueSelection>,
+    pub source_selection: Option<crate::runtime::SourceTechniqueSelection>,
     pub flags: u16,
     pub passes: Vec<OwnedMaterialPass>,
     pub body_scanned: bool,
@@ -396,7 +396,7 @@ pub struct AuthoredMaterial {
     pub textures: Vec<MaterialTextureBinding>,
     pub constants: Vec<MaterialConstant>,
 
-    pub zone: crate::asset_graph::ZoneOwner,
+    pub zone: asset_core::ZoneOwner,
 }
 
 impl AuthoredMaterial {
@@ -649,7 +649,7 @@ impl MaterialDefinitions {
         self.materials.iter().filter(|m| m.namespace == ns).count()
     }
 
-    pub fn zone_of(&self, index: usize) -> crate::asset_graph::ZoneOwner {
+    pub fn zone_of(&self, index: usize) -> asset_core::ZoneOwner {
         self.materials
             .get(index)
             .map(|material| material.zone)

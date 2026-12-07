@@ -1,4 +1,4 @@
-use render_frame::NativeTimingResults;
+use crate::contracts::NativeTimingResults;
 
 pub(crate) const GPU_SPAN_COLOUR: &str = "iw4_colour";
 pub(crate) const GPU_SPAN_EMISSIVE: &str = "iw4_emissive";

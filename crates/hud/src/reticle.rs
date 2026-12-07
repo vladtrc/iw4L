@@ -18,7 +18,7 @@ use crate::gpu_list::{PackedList, sprite_uv};
 use crate::images::HudImages;
 use crate::images::{HudGpuAccess, HudSampling};
 use crate::presentation_scale::{PresentationScale, ScaleClass};
-use gpu_core::texture::TextureHandle;
+use render_gpu::resources::texture::TextureHandle;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ReticleQuad {

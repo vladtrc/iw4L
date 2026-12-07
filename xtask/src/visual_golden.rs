@@ -297,6 +297,7 @@ fn capture(
     let file_map = map.replace(':', "-");
     let image = dir.join(format!("{file_map}.png"));
     let log = dir.join(format!("{file_map}.log"));
+    let engine_log_path = dir.join(format!("{file_map}.engine.log"));
     // Never inherit the player's mutable display/profile settings. Golden
     // captures use a private windowed HD profile, even when gameplay runs
     // fullscreen on a different desktop resolution.
@@ -310,6 +311,7 @@ fn capture(
     cmd.current_dir(root)
         .args(["map", map, "--cmds", "ui 0"])
         .env("IW4L_SCREENSHOT", &image)
+        .env("IW4L_LOG", &engine_log_path)
         .env("IW4L_SETTINGS_PATH", &settings)
         .env("IW4L_VISUAL_GOLDEN", "1")
         .env("IW4L_TAIL_MIP_DIM", "4294967295")
@@ -368,9 +370,11 @@ fn capture(
         .find_map(|l| l.strip_prefix("log: ").and_then(|p| p.split(" (").next()))
         .ok_or("engine did not announce its log")?;
     let engine_log = root.join(engine_log);
+    if engine_log != engine_log_path {
+        return Err(format!("unexpected engine log: {}", engine_log.display()));
+    }
     let log_text =
         fs::read_to_string(&engine_log).map_err(|e| format!("{}: {e}", engine_log.display()))?;
-    fs::write(dir.join(format!("{file_map}.engine.log")), &log_text).map_err(|e| e.to_string())?;
     let (pipeline_not_ready, decode_errors) = parse_evidence(&log_text, &image)?;
     let visible_frames = Some(parse_health_summary(&log_text)?);
     let material_stamp = Some(parse_material_stamp(&log_text, map)?);
@@ -570,13 +574,17 @@ pub fn cook_pack(root: &Path, args: &[String]) -> bool {
         let bin = bin.canonicalize().map_err(|e| e.to_string())?;
         let env = crate::dotenv::Env::load(root)?;
         let evidence = capture(root, &bin, &stage, map, &env, PackMode::Cook(&pack))?;
-        use std::io::Read;
-        let mut magic = [0; 8];
-        fs::File::open(&pack)
-            .and_then(|mut file| file.read_exact(&mut magic))
-            .map_err(|e| e.to_string())?;
-        if &magic != b"IWPACK01" {
-            return Err("cooker did not produce an iwpack".into());
+        let verification = Command::new(&bin)
+            .arg("verify-pack")
+            .arg(&pack)
+            .current_dir(root)
+            .output()
+            .map_err(|e| format!("start pack verification: {e}"))?;
+        fs::write(stage.join("verify-pack.log"), [
+            verification.stdout.as_slice(), verification.stderr.as_slice(),
+        ].concat()).map_err(|e| e.to_string())?;
+        if !verification.status.success() {
+            return Err(format!("cooked pack verification failed: {}", verification.status));
         }
         fs::write(
             stage.join("capture.json"),

@@ -98,7 +98,7 @@ pub(crate) fn trace(
     mins: [f32; 3],
     maxs: [f32; 3],
     mask: u32,
-) -> trace_iw4::Trace {
+) -> clipmap_iw4::trace::Trace {
     presence::settled(world).trace_world(start, end, mins, maxs, mask)
 }
 
@@ -171,7 +171,7 @@ fn surface_name(collider: crate::bullet_collision::ColliderId) -> &'static str {
         ColliderId::Player { .. } | ColliderId::EntityBody { .. } => return "flesh",
     };
     weapon_iw4::SURFACE_TYPE_NAMES
-        .get(trace_iw4::surface_type_from_flags(flags) as usize)
+        .get(clipmap_iw4::trace::surface_type_from_flags(flags) as usize)
         .copied()
         .unwrap_or("default")
 }
@@ -546,7 +546,7 @@ fn world_event(
         crate::EventAudience::All,
         kind,
         crate::EntityEventPayload {
-            number: i32::from(trace_iw4::ENTITYNUM_WORLD),
+            number: i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD),
             event_parm: i32::from(index),
             origin,
             direction,
@@ -1617,7 +1617,7 @@ fn register_sound_and_fx(registry: &mut NativeRegistry) {
             let alias = string(args, 0)?;
             let client = super::player::player(world, arg(args, 1)?)?;
             let origin = origin_of(world, receiver)?;
-            let number = i32::from(trace_iw4::ENTITYNUM_WORLD);
+            let number = i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD);
             sound_to(
                 world,
                 crate::EventAudience::Client(crate::ClientId(client)),
@@ -1636,7 +1636,7 @@ fn register_sound_and_fx(registry: &mut NativeRegistry) {
                 _ => None,
             };
             let origin = origin_of(world, receiver)?;
-            let number = i32::from(trace_iw4::ENTITYNUM_WORLD);
+            let number = i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD);
             let clients = team_clients(world, &team, except);
             if !clients.is_empty() {
                 sound_to(

@@ -11,12 +11,12 @@ use lighting_iw4::{
     spot_shadow_tess_scene_dobj_indices, spot_shadow_tess_scene_model_indices,
     spot_shadow_walk_casters, spot_shadow_xmodel_is_caster,
 };
-pub use render_frame::SpotShadowFrameSlot;
-use render_frame::ShadowGeometryStreams;
+pub use render_gpu::contracts::SpotShadowFrameSlot;
+use render_gpu::contracts::ShadowGeometryStreams;
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::retained_list::{RetainedDrawItem, RetainedDrawKind};
+use super::retained_list::{RetainedDrawItem, RetainedDrawKind, StaticDrawLane};
 use super::tess::smodel::{LodRampArgs, SmodelGpuPlan, smodel_camera_lod};
 use super::tess::xmodel::{XModelDrawPlan, XModelSurfaceDraw};
 use crate::build_shadow_geometry;
@@ -71,7 +71,7 @@ impl SpotShadowCasterPlan {
         self.emitted.iter().map(|slot| slot.light_index).collect()
     }
 
-    pub(crate) fn receivers_by_light_index(&self) -> Vec<Option<render_frame::SpotShadowReceiver>> {
+    pub(crate) fn receivers_by_light_index(&self) -> Vec<Option<render_gpu::contracts::SpotShadowReceiver>> {
         let mut out = Vec::new();
         for slot in &self.emitted {
             let Some(lookup) = slot.lookup else {
@@ -81,7 +81,7 @@ impl SpotShadowCasterPlan {
             if out.len() <= index {
                 out.resize(index + 1, None);
             }
-            out[index] = Some(render_frame::SpotShadowReceiver {
+            out[index] = Some(render_gpu::contracts::SpotShadowReceiver {
                 lookup,
                 pixel_adjust: slot.plan.pixel_adjust(),
             });
@@ -171,63 +171,37 @@ fn host_dvars(sun_sample_size_near: f32) -> SpotShadowChooseDvars {
 }
 
 struct RetainedIdentityIndex<'a> {
-    retained: &'a [RetainedDrawItem],
-    xmodel_retained: &'a [RetainedDrawItem],
-    smodel: HashMap<(u32, u32), usize>,
-    world: HashMap<u16, usize>,
-    xmodel: HashMap<(u32, u16), usize>,
+    retained: &'a StaticDrawLane,
+    xmodel: HashMap<(u32, u16), &'a RetainedDrawItem>,
 }
 
 impl<'a> RetainedIdentityIndex<'a> {
     fn with_xmodels(
-        retained: &'a [RetainedDrawItem],
+        retained: &'a StaticDrawLane,
         xmodel_retained: &'a [RetainedDrawItem],
     ) -> Self {
-        let mut smodel = HashMap::default();
-        let mut world = HashMap::default();
         let mut xmodel = HashMap::default();
-        for (i, item) in retained.iter().enumerate() {
-            match item.kind {
-                RetainedDrawKind::Smodel {
-                    placement, surface, ..
-                } => {
-                    smodel.entry((placement, surface)).or_insert(i);
-                }
-                RetainedDrawKind::World { surf, .. } => {
-                    world.entry(surf).or_insert(i);
-                }
-                _ => {}
-            }
-        }
-        for (i, item) in xmodel_retained.iter().enumerate() {
+        for item in xmodel_retained {
             if let RetainedDrawKind::XModel { surface, .. } = item.kind {
                 let object_id = dpvs_iw4::GfxDrawSurf::from_packed(item.key).object_id();
-                xmodel.entry((surface, object_id)).or_insert(i);
+                xmodel.entry((surface, object_id)).or_insert(item);
             }
         }
-        Self {
-            retained,
-            xmodel_retained,
-            smodel,
-            world,
-            xmodel,
-        }
+        Self { retained, xmodel }
     }
 
-    fn smodel(&self, placement: u32, surface: u32) -> Option<&'a RetainedDrawItem> {
-        self.smodel
-            .get(&(placement, surface))
-            .map(|&i| &self.retained[i])
+    fn smodel(&self, placement: u32, lod: u8, surface: u32) -> Option<RetainedDrawItem> {
+        self.retained.smodel_owner(placement, lod, surface)
     }
 
     fn world(&self, surf: u16) -> Option<&'a RetainedDrawItem> {
-        self.world.get(&surf).map(|&i| &self.retained[i])
+        self.retained.world_owner(surf)
     }
 
     fn xmodel(&self, surface: u32, object_id: u16) -> Option<&'a RetainedDrawItem> {
         self.xmodel
             .get(&(surface, object_id))
-            .map(|&i| &self.xmodel_retained[i])
+            .copied()
     }
 }
 
@@ -257,6 +231,8 @@ fn retained_smodel_for_lod_in(
     plan: Option<&SmodelGpuPlan>,
     eye: Vec3,
     ramp: &LodRampArgs,
+    camera_vis: &[u8],
+    authored: Option<(&[dpvs_iw4::Bounds], &[[f32; 4]])>,
 ) -> Vec<RetainedDrawItem> {
     let Some(plan) = plan else {
         return Vec::new();
@@ -266,6 +242,14 @@ fn retained_smodel_for_lod_in(
         let Some(placement) = plan.placements.get(usize::from(want)) else {
             continue;
         };
+        let slot = placement.lighting_slot.unwrap_or(usize::from(want));
+        // The broad camera candidate index no longer implies CPU camera admission.
+        if !camera_vis.is_empty() && camera_vis.get(slot).copied().unwrap_or(0) == 0 {
+            continue;
+        }
+        if let Some((bounds, planes)) = authored
+            && bounds.get(slot).is_some_and(|&b| dpvs_iw4::bounds_culled(b, planes))
+        { continue; }
         let Some(mesh) = plan.meshes.get(placement.mesh) else {
             continue;
         };
@@ -280,7 +264,7 @@ fn retained_smodel_for_lod_in(
             .map(|v| v.as_slice())
             .unwrap_or(&[]);
         for &(surface, _) in lod_surfs {
-            if let Some(&item) = index.smodel(u32::from(want), surface) {
+            if let Some(item) = index.smodel(u32::from(want), lod, surface) {
                 out.push(item);
             }
         }
@@ -357,7 +341,7 @@ pub fn fill_spot_shadow_caster_plan(
     view: Option<&PreparedSceneView>,
     xmodel: Option<&XModelDrawPlan>,
     catalog: &super::RuntimeMaterialCatalog,
-    retained: &[RetainedDrawItem],
+    retained: &StaticDrawLane,
     world_run_surfs: &[u16],
     world_ranges: &[(u32, u32)],
     world_vertex_count: u32,
@@ -367,7 +351,7 @@ pub fn fill_spot_shadow_caster_plan(
     scene_time: u32,
     sm_enable: Option<bool>,
     sm_sun_enable: Option<bool>,
-    portal: Option<&render_frame::PortalView>,
+    portal: Option<&render_gpu::contracts::PortalView>,
 ) {
     plan.clear_frame();
     let lights = spot_lights(world);
@@ -593,6 +577,11 @@ pub fn fill_spot_shadow_caster_plan(
             smodel,
             view.eye,
             &lod_ramp,
+            world.cull.as_ref().map_or(&[][..], |cull| cull.smodel_vis.as_slice()),
+            world.cull.as_ref().and_then(|cull| {
+                cull.gpu_cell_candidates.as_ref()?.model_vis.as_ref()?;
+                Some((cull.dpvs.smodel_bounds.as_ref(), view.frustum_planes.as_slice()))
+            }),
         ));
         for brush in &world.dyn_ent_brushes {
             if brush.brush_model == 0 {
@@ -747,7 +736,7 @@ fn append_portal_spot_casters(
     items: &mut Vec<RetainedDrawItem>,
     materials: &[RetainedDrawItem],
     draws: &[XModelSurfaceDraw],
-    portal: &render_frame::PortalView,
+    portal: &render_gpu::contracts::PortalView,
     light: &SpotShadowableLight,
 ) {
     let bounds: HashMap<_, _> = draws
@@ -789,7 +778,7 @@ fn append_portal_spot_casters(
 }
 
 fn portal_spot_caster_kept(
-    portal: &render_frame::PortalView,
+    portal: &render_gpu::contracts::PortalView,
     pose: Mat4,
     bound: Option<crate::scene::XModelCasterBound>,
     light: &SpotShadowableLight,

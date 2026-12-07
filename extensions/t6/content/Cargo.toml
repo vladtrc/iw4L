@@ -23,7 +23,6 @@ flate2.workspace = true
 glam.workspace = true
 lighting_iw4.workspace = true
 lzokay-native.workspace = true
-render_material.workspace = true
 xmodel_runtime.workspace = true
 
 [lints]

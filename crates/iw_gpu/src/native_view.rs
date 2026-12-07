@@ -1,19 +1,19 @@
 use crate::native_surface::NativePresentedFrames;
 use crate::{NativeRenderShared, NativeScenePasses};
-use gpu_core::wgpu;
-use render_frame::ViewKind;
-use render_frame::camera_state::{CameraOutputMode, NormalizedRenderTarget, gpu_clear_color};
-use render_frame::device::NativeGpuHandles;
-use render_frame::layers::{NativeFrameLayers, NativeLayerFrame};
-use render_frame::native_camera::order_frame_cameras;
-use render_frame::native_outputs::prepare_native_outputs;
-use render_frame::native_view_alloc::prepare_native_view_targets;
-use render_frame::presentation::{clear_native_view_into, present_native_view_into};
-use render_frame::surface::prepare_native_surface;
-use render_frame::{NativeCommands, NativeTimingRecorder, NativeTimingResults};
-use render_frame::{NativeDevice, NativeQueue};
+use crate::resources::wgpu;
+use crate::contracts::ViewKind;
+use crate::contracts::camera_state::{CameraOutputMode, NormalizedRenderTarget, gpu_clear_color};
+use crate::contracts::device::NativeGpuHandles;
+use crate::contracts::layers::{NativeFrameLayers, NativeLayerFrame};
+use crate::contracts::native_camera::order_frame_cameras;
+use crate::contracts::native_outputs::prepare_native_outputs;
+use crate::contracts::native_view_alloc::prepare_native_view_targets;
+use crate::contracts::presentation::{clear_native_view_into, present_native_view_into};
+use crate::contracts::surface::prepare_native_surface;
+use crate::contracts::{NativeCommands, NativeTimingRecorder, NativeTimingResults};
+use crate::contracts::{NativeDevice, NativeQueue};
 
-pub use render_frame::NativeFrameState;
+pub use crate::contracts::NativeFrameState;
 
 #[derive(Default)]
 pub struct NativeRenderer {
@@ -70,7 +70,7 @@ impl NativeRenderer {
     pub fn capture_requests(&self) -> crate::native_capture::NativeCaptureRequests {
         self.capture_requests.clone()
     }
-    pub fn capture_completions(&self) -> render_frame::capture::CaptureCompletions {
+    pub fn capture_completions(&self) -> crate::contracts::capture::CaptureCompletions {
         self.state.capture_completions.clone()
     }
     pub fn transfer_pending_captures(&mut self) {
@@ -90,8 +90,11 @@ impl NativeRenderer {
                 }
             }
             self.shared.reset_live_scope();
-            if let Some(scene) = self.passes.scene.as_mut() {
-                scene.reset();
+            self.tiles = Default::default();
+            for pass in [&mut self.passes.scene, &mut self.passes.effects]
+                .into_iter().flatten()
+            {
+                pass.reset();
             }
         }
         if boundaries.live_scope || boundaries.timeline {
@@ -100,12 +103,12 @@ impl NativeRenderer {
             }
         }
     }
-    pub fn transfer_hud(&mut self, frame: &render_frame::hud_frame::HudTessGpuFrame) {
+    pub fn transfer_hud(&mut self, frame: &crate::contracts::hud_frame::HudTessGpuFrame) {
         if let Some(hud) = self.passes.hud.as_mut() {
             hud.transfer_hud(frame);
         }
     }
-    pub fn transfer_tiles(&mut self, writes: &mut render_frame::ModelLightingAtlasTileWrites) {
+    pub fn transfer_tiles(&mut self, writes: &mut crate::contracts::ModelLightingAtlasTileWrites) {
         self.tiles.append(writes);
     }
     pub fn timings(&self) -> NativeTimingResults {
@@ -115,7 +118,7 @@ impl NativeRenderer {
         self.presented.clone()
     }
     pub fn initialize_gpu(&mut self, gpu: NativeGpuHandles) {
-        let recorder = gpu_core::timing::TimingRecorder::new(gpu.device.wgpu_device(), &gpu.queue);
+        let recorder = crate::resources::timing::TimingRecorder::new(gpu.device.wgpu_device(), &gpu.queue);
         self.state.timing = Some(NativeTimingRecorder(std::sync::Arc::new(recorder)));
         if self.drawsurf {
             crate::drawsurf::initialize_drawsurf(&mut self.shared, &gpu);
@@ -315,7 +318,7 @@ fn drive_native_views(
                     ("native hud", passes.hud.as_mut()),
                 ] {
                     if let Some(draw) = draw {
-                        let mut context = render_frame::NativeRenderContext::with_encoder(
+                        let mut context = crate::contracts::NativeRenderContext::with_encoder(
                             gpu.device.clone(),
                             state.timing.clone(),
                             label,
@@ -408,7 +411,7 @@ fn drive_native_views(
     if !initial {
         return shared_encoder;
     }
-    let clear = gpu_clear_color(state.clear.0, gpu_core::present::SourceColour::Linear);
+    let clear = gpu_clear_color(state.clear.0, crate::resources::present::SourceColour::Linear);
     let device = gpu.device.wgpu_device();
     let enc = shared_encoder.get_or_insert_with(|| {
         device.create_command_encoder(&wgpu::CommandEncoderDescriptor {

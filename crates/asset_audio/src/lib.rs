@@ -28,15 +28,6 @@ pub use sound_catalog::*;
 pub use sound_load::*;
 pub use zone_sound::*;
 
-pub mod asset_graph {
-    pub use asset_core::*;
-}
-pub mod discover {
-    pub use asset_transport::*;
-}
-pub mod zone {
-    pub use asset_transport::*;
-}
 
 mod surface_aliases;
 pub use surface_aliases::reference_explosion_surface_aliases;

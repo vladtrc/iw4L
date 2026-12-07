@@ -73,7 +73,7 @@ pub(crate) fn update(
             layer: 0,
         }],
     };
-    let (quads, _) = tessellate(&list);
+    let quads = tessellate(&list);
     if !quads.is_empty() {
         hud.pass.emp_static = TessJob::Quads(quads);
     }

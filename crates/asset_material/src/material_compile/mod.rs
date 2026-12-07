@@ -5,7 +5,7 @@ pub use state::compile_material_state;
 pub mod compiler;
 mod technique;
 
-use render_material::{
+use crate::runtime::{
     MaterialAssetId, RemapResolution, RuntimeImageId, RuntimeMaterial,
     RuntimeMaterialCatalog,
     RuntimeSortedMaterialTable, RuntimeTechniqueSet, RuntimeTechniqueSetId, RuntimeTextureBinding,
@@ -278,7 +278,7 @@ pub fn compile_material_catalog(
                         .collect();
                     (
                         family,
-                        render_material::NativeMaterialDiagnostics {
+                        crate::runtime::NativeMaterialDiagnostics {
                             selector_census: compiler::compiler_for(family)
                                 .and_then(|compiler| compiler.selector_census(&entries)),
                             fallback_count: source

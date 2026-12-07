@@ -1,6 +1,6 @@
-use gpu_core::texture::NativeTexture;
-use render_frame::NativeDevice;
-use render_material::{MaterialGenerationId, MaterialRefusal, rebind_stable_material};
+use crate::resources::texture::NativeTexture;
+use crate::contracts::NativeDevice;
+use asset_material::runtime::{MaterialGenerationId, MaterialRefusal, rebind_stable_material};
 use wgpu::*;
 
 use super::gpu_prepare::{ConstantPackRefusal, split_bind_layout};

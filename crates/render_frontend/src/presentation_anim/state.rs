@@ -55,7 +55,7 @@ pub struct RenderAnimState {
     pub(crate) remote_body_lighting_binds: crate::presentation_anim::occupancy::remote_body::RemoteBodyLightingBinds,
     pub(crate) body_skin_shapes: crate::presentation_anim::occupancy::remote_body::BodySkinShapes,
     pub(crate) prepared_remote_kits: crate::presentation_anim::anim::remote_body::PreparedRemoteKits,
-    pub(crate) remote_body_last_catalog: Option<Arc<render_material::RuntimeMaterialCatalog>>,
+    pub(crate) remote_body_last_catalog: Option<Arc<asset_material::runtime::RuntimeMaterialCatalog>>,
     pub host_dobj_pose_frame: crate::presentation_anim::anim::dobj_pose::HostDObjPoseFrame,
     pub posed_player_frame: crate::presentation_anim::anim::dobj_pose::PosedPlayerFrame,
 

@@ -2,7 +2,6 @@
 //! The simulation receives the same ordered key/value pairs without reparsing
 //! the authored text or retaining a second copy of that text.
 use asset_transport::cooked_bundle::{CookedBundle, CookedRows};
-use std::sync::Arc;
 
 pub(crate) type Entities = Vec<Vec<(String, String)>>;
 
@@ -15,9 +14,9 @@ const KIND: &str = "map_entities";
 const VERSION: u32 = 1;
 
 fn read(key: &str) -> Option<CookedEntityData> {
-    let bundle = Arc::new(CookedBundle::open_cached(KIND, key, VERSION)?);
-    let entities = CookedRows::<[u32; 2]>::from_section(bundle.clone(), 1)?;
-    let pairs = CookedRows::<[u32; 4]>::from_section(bundle.clone(), 2)?;
+    let bundle = CookedBundle::open_cached(KIND, key, VERSION)?;
+    let entities = CookedRows::<[u32; 2]>::from_section(&bundle, 1)?;
+    let pairs = CookedRows::<[u32; 4]>::from_section(&bundle, 2)?;
     let strings = bundle.section(3)?;
     let get_string = |start: u32, len: u32| -> Option<String> {
         let start = start as usize;
@@ -47,7 +46,7 @@ fn read(key: &str) -> Option<CookedEntityData> {
     if cursor != pairs.len() {
         return None;
     }
-    let name_rows = CookedRows::<[u32; 2]>::from_section(bundle.clone(), 4)?;
+    let name_rows = CookedRows::<[u32; 2]>::from_section(&bundle, 4)?;
     let names = name_rows
         .iter()
         .map(|&[start, len]| get_string(start, len))

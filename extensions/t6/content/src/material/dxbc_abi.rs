@@ -4,14 +4,14 @@ use asset_iw4::vertex_decl as vd;
 use dxbc_sm5::wgsl::{
     ConstantRow, PassAbi, SampleAdapter, Shader, TextureDimension, TextureSlot, VertexInput,
 };
-use render_material::RuntimeShaderStage;
-use render_material::argument::RuntimeArgumentBinding;
-use render_material::sm3::{Sm3Register, Sm3RegisterFile};
-use render_material::sm3_abi::{
+use asset_material::runtime::RuntimeShaderStage;
+use asset_material::runtime::argument::RuntimeArgumentBinding;
+use asset_material::runtime::sm3::{Sm3Register, Sm3RegisterFile};
+use asset_material::runtime::sm3_abi::{
     ConstantBinding, ConstantSource, PassAbiRefusal, PassProgramAbi, SamplerBinding, SamplerSource,
     SamplerTextureDimension, Semantic, VaryingBinding, VertexAttribute, routed_attributes,
 };
-use render_material::vertex_decl::RuntimeVertexDecl;
+use asset_material::runtime::vertex_decl::RuntimeVertexDecl;
 
 // D3D11 binds at most 14 constant buffers, so no shader reads buffer 14.
 const SAMPLE_DECODE_ROW: ConstantRow = ConstantRow { buffer: 14, row: 0 };

@@ -1,6 +1,6 @@
 use super::super::args::{int, vector};
 use super::*;
-use trace_iw4::Trace;
+use clipmap_iw4::trace::Trace;
 
 type V3 = [f32; 3];
 
@@ -31,7 +31,7 @@ fn trace(
         &[id],
     );
     let runtime = &world.round_script;
-    let object = (hit.hit_type == trace_iw4::HITTYPE_ENTITY)
+    let object = (hit.hit_type == clipmap_iw4::trace::HITTYPE_ENTITY)
         .then(|| {
             runtime
                 .players

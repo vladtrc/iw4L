@@ -59,7 +59,7 @@ impl GradeGpu {
             source: ShaderSource::Wgsl(include_str!("script_grade.wgsl").into()),
         });
         let pipeline = |entry, format| {
-            gpu_core::pipeline::fullscreen_pipeline(
+            crate::resources::pipeline::fullscreen_pipeline(
                 device,
                 "gsc_grade",
                 &layout,

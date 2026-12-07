@@ -16,10 +16,8 @@ iw5 = ["dep:ext_iw5"]
 glam.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 gilrs = "0.11.2"
-render_frame.workspace = true
 async-task.workspace = true
 futures-lite.workspace = true
-gpu_core.workspace = true
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 asset_audio.workspace = true
 asset_core.workspace = true

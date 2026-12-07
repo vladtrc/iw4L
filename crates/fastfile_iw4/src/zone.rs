@@ -1416,41 +1416,8 @@ impl<'a> ZoneStream<'a> {
         insert_map: &'a mut [u8],
         format: Iw4WireFormat,
     ) -> Result<ZoneStream<'a>> {
-        let header = parse_zone_header(image)?;
-        for (i, b) in blocks.iter().enumerate() {
-            let want = header.block_size[i] as usize;
-            if b.len() < want {
-                return Err(ZoneError::BlockOverflow {
-                    block: i,
-                    end: want,
-                    size: b.len(),
-                    request: want,
-                });
-            }
-        }
-        let needed = Self::insert_map_len(&header);
-        if insert_map.len() < needed {
-            return Err(ZoneError::InsertMapTooSmall {
-                needed,
-                got: insert_map.len(),
-            });
-        }
-        insert_map.fill(0);
-        Ok(ZoneStream {
-            format,
-            data: image,
-            cursor: XFILE_HEADER_LEN,
-            blocks,
-            offsets: [0; MAX_XFILE_COUNT],
-            stack: [0; BLOCK_STACK_CAP],
-            stack_depth: 0,
-            temp_saved: [0; BLOCK_STACK_CAP],
-            temp_depth: 0,
-            insert_map,
-            pending_insert: None,
-            unsettled_offsets: 0,
-            first_unsettled: None,
-            com_world: None,
+        crate::initialize_zone_stream!(image, blocks, insert_map, [request];
+            format: format,
             light_defs: [GfxLightDefGeometry {
                 name: None,
                 lmap_lookup_start: 0,
@@ -1459,17 +1426,11 @@ impl<'a> ZoneStream<'a> {
                 attenuation_image_name: None,
                 attenuation_sampler: 0,
             }; MAX_LIGHT_DEFS],
-            light_def_count: 0,
-            gfx_world: None,
             fx_world: None,
             glass_data: None,
-            clip_map: None,
             path_data: None,
-            map_ents: None,
-            xmodel: None,
             phys_preset: None,
             phys_collmap: None,
-            weapon: None,
             vehicle: None,
             vehicle_compass: ([[0; 128]; 2], [0; 2]),
             vehicle_engine: ([None; 10], [0; 3], 0.0),
@@ -1477,17 +1438,8 @@ impl<'a> ZoneStream<'a> {
             vehicle_kind: 0,
             vehicle_physics: false,
             vehicle_suspension: [0.0; 2],
-            latest_material: None,
-            latest_image: None,
-            latest_technique_set: None,
-            technique_graph: TechniqueGraphGeometry::default(),
-            technique_graph_seen: false,
-            latest_shader: None,
             structured_data_def_set: None,
-            latest_vertex_decl: None,
             latest_sound_name: None,
-            image_serial: 0,
-            header,
             expr_stmt_keys: [0; EXPR_STMT_CACHE_N],
             expr_stmt_blobs: [[0; EXPR_STMT_CACHE_BLOB]; EXPR_STMT_CACHE_N],
             expr_stmt_lens: [0; EXPR_STMT_CACHE_N],
@@ -1495,7 +1447,7 @@ impl<'a> ZoneStream<'a> {
             alloc_tag: 0,
             alloc_align: 0,
             alloc_bytes: 0,
-        })
+        )
     }
 
     pub fn wire_format(&self) -> Iw4WireFormat {
@@ -1759,6 +1711,63 @@ impl<'a> ZoneStream<'a> {
         }
         self.write_pointer_at(slot, 0, u64::from(ZonePtr::encode_offset(body)))
     }
+}
+
+/// Construct the common stream arena state. Only family-specific records
+/// are supplied by the calling layout; all bounds and insert-map checks are
+/// shared and happen before any arena state is exposed.
+#[macro_export]
+macro_rules! initialize_zone_stream {
+    ($image:ident, $blocks:ident, $insert_map:ident, [$($request:ident)?]; $($field:ident : $value:expr),* $(,)?) => {{
+        let header = parse_zone_header($image)?;
+        for (i, block) in $blocks.iter().enumerate() {
+            let want = header.block_size[i] as usize;
+            if block.len() < want {
+                return Err(ZoneError::BlockOverflow {
+                    block: i,
+                    end: want,
+                    size: block.len(),
+                    $($request: want,)?
+                });
+            }
+        }
+        let needed = Self::insert_map_len(&header);
+        if $insert_map.len() < needed {
+            return Err(ZoneError::InsertMapTooSmall { needed, got: $insert_map.len() });
+        }
+        $insert_map.fill(0);
+        Ok(Self {
+            data: $image,
+            cursor: XFILE_HEADER_LEN,
+            blocks: $blocks,
+            offsets: [0; MAX_XFILE_COUNT],
+            stack: [0; BLOCK_STACK_CAP],
+            stack_depth: 0,
+            temp_saved: [0; BLOCK_STACK_CAP],
+            temp_depth: 0,
+            insert_map: $insert_map,
+            pending_insert: None,
+            unsettled_offsets: 0,
+            first_unsettled: None,
+            header,
+            xmodel: None,
+            weapon: None,
+            gfx_world: None,
+            clip_map: None,
+            map_ents: None,
+            com_world: None,
+            light_def_count: 0,
+            latest_image: None,
+            latest_material: None,
+            latest_technique_set: None,
+            technique_graph: TechniqueGraphGeometry::default(),
+            technique_graph_seen: false,
+            latest_shader: None,
+            latest_vertex_decl: None,
+            image_serial: 0,
+            $($field: $value,)*
+        })
+    }};
 }
 
 /// Allocation semantics shared by the zone formats. Some formats include

@@ -167,7 +167,7 @@ impl UiImagePublication {
         &self,
         namespace: FamilyId,
         material: &str,
-    ) -> Option<render_material::CompiledPassState> {
+    ) -> Option<crate::runtime::CompiledPassState> {
         self.0
             .build
             .zone

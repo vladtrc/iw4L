@@ -1,7 +1,7 @@
 use crate::identities::{LifeSequence, ScriptModelId};
 use crate::world::{ClientId, SimBrush, SimClipBsp, SimClipCmodels, SimClipMesh, Tick};
 use crate::world_graph::{AtlasClip, lerp};
-use trace_iw4::{Trace, surface_type_from_flags};
+use clipmap_iw4::trace::{Trace, surface_type_from_flags};
 use weapon_iw4::{
     ADVANCE_TRACE_FWD, ADVANCE_TRACE_REV, BulletPenFacts, CONTENTS_GLASS, MAX_EXTENDED_STEPS,
     MAX_PENETRATE_STEPS, PEN_THICKNESS_FLOOR, PenetrationDepthTable, REV_END_EPS,
@@ -1424,7 +1424,7 @@ impl EntityTraceSpace<'_> {
         self,
         geom: &EntityCollisionTraceGeom,
         query: &BulletTraceQuery,
-    ) -> Option<trace_iw4::Trace> {
+    ) -> Option<clipmap_iw4::trace::Trace> {
         let body = geom.body_fallback()?;
         let rows = [crate::entity_body::EntityBodyClip {
             owner: geom.owner,
@@ -1432,7 +1432,7 @@ impl EntityTraceSpace<'_> {
         }];
         let shift = |p: [f32; 3]| std::array::from_fn(|i| p[i] + self.offset[i]);
         let mut hit = crate::EntityBodyCollision::from_atlas(self.atlas, &rows).trace(
-            trace_iw4::Trace {
+            clipmap_iw4::trace::Trace {
                 fraction: 1.0,
                 endpos: shift(query.end),
                 ..Default::default()
@@ -1486,9 +1486,9 @@ fn trace_dobj_coll_tris(
     ) else {
         return DObjGeometryVerdict::Unavailable;
     };
-    let mut tr = trace_iw4::Trace {
+    let mut tr = clipmap_iw4::trace::Trace {
         fraction: 1.0,
-        ..trace_iw4::Trace::default()
+        ..clipmap_iw4::trace::Trace::default()
     };
     let bone = clipmap_iw4::xmodel_trace_line_animated(
         coll.model.as_ref(),
@@ -1701,7 +1701,7 @@ fn bullet_trace_filtered(
                 &bsp.leafbrushes,
                 brushes,
                 &clipmap_iw4::TraceExtents {
-                    shape: trace_iw4::TraceShape::Capsule,
+                    shape: clipmap_iw4::trace::TraceShape::Capsule,
                     start: model_query.start,
                     end: model_query.end,
                     mins: [0.0; 3],
@@ -2622,13 +2622,13 @@ fn note_glass_hit(world: &TraceWorld<'_>, collider: ColliderId, end: [f32; 3]) {
 fn collider_hit_kind(collider: ColliderId, startsolid: bool) -> (i32, u16) {
     match collider {
         ColliderId::World { glass_encoded, .. } if !startsolid => {
-            trace_iw4::brush_sweep_hit_kind(glass_encoded)
+            clipmap_iw4::trace::brush_sweep_hit_kind(glass_encoded)
         }
-        ColliderId::World { .. } => (trace_iw4::HITTYPE_ENTITY, trace_iw4::ENTITYNUM_WORLD),
+        ColliderId::World { .. } => (clipmap_iw4::trace::HITTYPE_ENTITY, clipmap_iw4::trace::ENTITYNUM_WORLD),
         ColliderId::Player { .. }
         | ColliderId::EntityDObjBone { .. }
         | ColliderId::EntityLinkedBrush { .. }
-        | ColliderId::EntityBody { .. } => (trace_iw4::HITTYPE_ENTITY, 0),
+        | ColliderId::EntityBody { .. } => (clipmap_iw4::trace::HITTYPE_ENTITY, 0),
     }
 }
 
@@ -2844,7 +2844,7 @@ fn is_finite_vec3(v: [f32; 3]) -> bool {
 }
 
 pub fn glass_piece_from_hit(hit_type: i32, hit_id: u16) -> Option<u32> {
-    let encoded = trace_iw4::trace_get_glass_hit_id(hit_type, hit_id);
+    let encoded = clipmap_iw4::trace::trace_get_glass_hit_id(hit_type, hit_id);
     (encoded != 0).then(|| u32::from(encoded) - 1)
 }
 
@@ -2862,7 +2862,7 @@ fn trace_world(
         bsp,
         mesh,
         &clipmap_iw4::TraceExtents {
-            shape: trace_iw4::TraceShape::Capsule,
+            shape: clipmap_iw4::trace::TraceShape::Capsule,
             start,
             end,
             mins: [0.0; 3],
@@ -2904,7 +2904,7 @@ fn trace_world(
             }
         });
     }
-    let encoded = trace_iw4::trace_get_glass_hit_id(hit.hit_type, hit.hit_id);
+    let encoded = clipmap_iw4::trace::trace_get_glass_hit_id(hit.hit_type, hit.hit_id);
     (hit, encoded)
 }
 

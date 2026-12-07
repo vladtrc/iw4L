@@ -1,7 +1,7 @@
 use crate::scene::TextureHandle;
 use std::sync::Arc;
 
-use render_material::{PreparedMaterialTable, RuntimeMaterialCatalog};
+use asset_material::runtime::{PreparedMaterialTable, RuntimeMaterialCatalog};
 
 #[derive(Clone, Debug)]
 pub struct TessMaterials {
@@ -15,9 +15,9 @@ impl TessMaterials {
     pub fn new(
         catalog: Arc<RuntimeMaterialCatalog>,
         prepared: Arc<PreparedMaterialTable>,
-    ) -> Result<Self, render_material::MaterialRefusal> {
+    ) -> Result<Self, asset_material::runtime::MaterialRefusal> {
         if catalog.generation_id() != prepared.generation_id() {
-            return Err(render_material::MaterialRefusal::StaleMaterialGeneration {
+            return Err(asset_material::runtime::MaterialRefusal::StaleMaterialGeneration {
                 retained: prepared.generation_id(),
                 current: catalog.generation_id(),
             });

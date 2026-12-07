@@ -101,7 +101,7 @@ pub(crate) struct BodySkinShapes {
     bodies: Option<Arc<asset_model::BodyMeshCatalog>>,
     weapons: Option<Arc<asset_model::WorldWeaponCatalog>>,
     shapes:
-        std::sync::Mutex<HashMap<BodySkinShapeKey, Arc<render_frame::skinning::PackedSkinShape>>>,
+        std::sync::Mutex<HashMap<BodySkinShapeKey, Arc<render_gpu::contracts::skinning::PackedSkinShape>>>,
 }
 
 impl BodySkinShapes {
@@ -133,7 +133,7 @@ impl BodySkinShapes {
         world_weapon: bool,
         lod: u8,
         layout: &crate::presentation_anim::anim::xmodel_pose::SkinLayout,
-    ) -> Arc<render_frame::skinning::PackedSkinShape> {
+    ) -> Arc<render_gpu::contracts::skinning::PackedSkinShape> {
         let product_revision = if world_weapon {
             self.weapons
                 .as_ref()
@@ -1323,9 +1323,9 @@ fn skin_slot_into(
         let matrices = skin
             .get(base..bone_end)
             .ok_or("body bone range exceeds pose")?;
-        geom.skin_jobs.push(render_frame::skinning::PackedSkinJob {
+        geom.skin_jobs.push(render_gpu::contracts::skinning::PackedSkinJob {
             ranges: if layout.surfaces.is_empty() {
-                vec![render_frame::skinning::SkinVertexRange {
+                vec![render_gpu::contracts::skinning::SkinVertexRange {
                     start: 0,
                     count: layout.dest_vertex_n as u32,
                     rigid: false,
@@ -1336,7 +1336,7 @@ fn skin_slot_into(
                     .surfaces
                     .iter()
                     .filter(|surface| surface.visible && surface.index_count != 0)
-                    .map(|surface| render_frame::skinning::SkinVertexRange {
+                    .map(|surface| render_gpu::contracts::skinning::SkinVertexRange {
                         start: surface.dest_first_vertex as u32,
                         count: surface.vertex_count as u32,
                         rigid: rigid(surface.surface_index),

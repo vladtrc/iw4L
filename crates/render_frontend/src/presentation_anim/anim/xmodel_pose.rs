@@ -360,8 +360,8 @@ pub(crate) fn packed_skin_shape(
     lod: u8,
     layout: &SkinLayout,
     surface_rigid: impl Fn(usize) -> bool,
-) -> std::sync::Arc<render_frame::skinning::PackedSkinShape> {
-    use render_frame::skinning::{PackedSkinShape, PackedSkinVertex};
+) -> std::sync::Arc<render_gpu::contracts::skinning::PackedSkinShape> {
+    use render_gpu::contracts::skinning::{PackedSkinShape, PackedSkinVertex};
     let (active, rigid) = vertex_stream_masks(skel, lod, |_| true, surface_rigid);
     let mut vertices = vec![
         PackedSkinVertex {

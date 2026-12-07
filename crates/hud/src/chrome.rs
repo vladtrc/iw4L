@@ -1102,7 +1102,7 @@ pub(crate) fn tessellate_with_catalog(
             }
         }
     }
-    crate::draw2d::tessellate_fonts(list, &fonts).0
+    crate::draw2d::tessellate_fonts(list, &fonts)
 }
 
 pub(crate) fn missing_image_reason(hud_images: &crate::images::HudImages) -> &'static str {

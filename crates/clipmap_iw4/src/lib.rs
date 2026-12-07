@@ -3,6 +3,8 @@
 
 extern crate alloc;
 
+pub mod trace;
+
 mod area_entities;
 mod box_query;
 mod capsule_query;
@@ -19,7 +21,7 @@ pub use box_query::{BoxSweepError, sweep_box_capsule};
 pub use capsule_query::Hit as ConvexSweepHit;
 
 use alloc::vec::Vec;
-use trace_iw4::{BrushRef, Trace, TraceShape, trace_shape};
+use crate::trace::{BrushRef, Trace, TraceShape, trace_shape};
 
 pub use area_entities::{
     AREA_SECTOR_COUNT, AreaBounds, AreaEntityLink, AreaEntityWorld, AreaEntityWorldError,

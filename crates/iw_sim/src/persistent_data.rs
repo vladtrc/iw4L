@@ -1,6 +1,6 @@
 use crate::ClientId;
 use std::{collections::BTreeMap, sync::Arc};
-use structured_data_iw4::{Definition, DefinitionSet, Key, Value};
+use asset_core::structured_data::{Definition, DefinitionSet, Key, Value};
 
 pub const PLAYER_DATA_BUFFER_BYTES: usize = 8188;
 const PLAYER_SCHEMA: &str = "mp/playerdata.def";
@@ -32,10 +32,10 @@ pub enum PersistentDataError {
     RevisionOverflow,
     InvalidOpponent,
     Skill(crate::SkillRatingError),
-    Field(structured_data_iw4::Error),
+    Field(asset_core::structured_data::Error),
 }
-impl From<structured_data_iw4::Error> for PersistentDataError {
-    fn from(error: structured_data_iw4::Error) -> Self {
+impl From<asset_core::structured_data::Error> for PersistentDataError {
+    fn from(error: asset_core::structured_data::Error) -> Self {
         Self::Field(error)
     }
 }
@@ -370,7 +370,7 @@ impl PersistentDataStore {
         &self,
         client: ClientId,
         keys: &[Key<'_>],
-    ) -> Result<structured_data_iw4::DataType, PersistentDataError> {
+    ) -> Result<asset_core::structured_data::DataType, PersistentDataError> {
         let account = self
             .account(client)
             .ok_or(PersistentDataError::UnknownClient)?;
@@ -385,7 +385,7 @@ impl PersistentDataStore {
         &self,
         client: ClientId,
         keys: &[Key<'_>],
-    ) -> Result<structured_data_iw4::DataType, PersistentDataError> {
+    ) -> Result<asset_core::structured_data::DataType, PersistentDataError> {
         let account = self
             .account(client)
             .ok_or(PersistentDataError::UnknownClient)?;

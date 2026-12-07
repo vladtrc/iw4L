@@ -75,8 +75,8 @@ struct BackgroundUploadProgress {
 
 struct HighMipSource {
     cache_key: Arc<str>,
-    format: gpu_core::wgpu::TextureFormat,
-    sampler: Option<gpu_core::wgpu::SamplerDescriptor<'static>>,
+    format: render_gpu::resources::wgpu::TextureFormat,
+    sampler: Option<render_gpu::resources::wgpu::SamplerDescriptor<'static>>,
     variant: Option<asset_material::ImageVariantId>,
     common_owned: bool,
 }
@@ -384,8 +384,8 @@ impl WorldImageUpload {
 
             let task = assets::spawn_load(async move {
                 let started = std::time::Instant::now();
-                let mut local_samplers = gpu_core::texture::SamplerCache::default();
-                let mut uploader = gpu_core::texture::BatchedTextureUploader::new(
+                let mut local_samplers = render_gpu::resources::texture::SamplerCache::default();
+                let mut uploader = render_gpu::resources::texture::BatchedTextureUploader::new(
                     &wgpu_dev,
                     &wgpu_queue,
                     &mut local_samplers,
@@ -737,8 +737,8 @@ impl WorldImageUpload {
             return false;
         }
 
-        let mut local_samplers = gpu_core::texture::SamplerCache::default();
-        let mut uploader = gpu_core::texture::BatchedTextureUploader::new(
+        let mut local_samplers = render_gpu::resources::texture::SamplerCache::default();
+        let mut uploader = render_gpu::resources::texture::BatchedTextureUploader::new(
             device.wgpu_device(),
             queue,
             &mut local_samplers,
@@ -929,10 +929,10 @@ fn film_capture_retain_cpu() -> bool {
 }
 
 fn upload_native_image(
-    uploader: &mut gpu_core::texture::BatchedTextureUploader<'_>,
+    uploader: &mut render_gpu::resources::texture::BatchedTextureUploader<'_>,
     texture: TextureData,
 ) -> TextureHandle {
-    uploader.push_shared(gpu_core::texture::TextureUpload {
+    uploader.push_shared(render_gpu::resources::texture::TextureUpload {
         descriptor: texture.texture_descriptor,
         data: texture.data,
         data_order: texture.data_order,
@@ -953,10 +953,10 @@ impl AsRef<[u8]> for SharedImageTexels {
 }
 
 fn upload_shared_image(
-    uploader: &mut gpu_core::texture::BatchedTextureUploader<'_>,
+    uploader: &mut render_gpu::resources::texture::BatchedTextureUploader<'_>,
     texture: Arc<TextureData>,
 ) -> TextureHandle {
-    uploader.push_shared(gpu_core::texture::TextureUpload {
+    uploader.push_shared(render_gpu::resources::texture::TextureUpload {
         descriptor: texture.texture_descriptor.clone(),
         data: texture
             .data

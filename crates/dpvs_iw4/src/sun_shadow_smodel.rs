@@ -30,19 +30,26 @@ pub fn smodel_cull_dist_hides(cull_dist: u16, dist_sq: f32, lod_scale: Option<f3
     cull * cull <= scaled_sq
 }
 
+pub fn sun_shadow_smodel_admits(
+    inst: &GfxStaticModelDrawInstShadow,
+    eye: Option<[f32; 3]>,
+    lod_scale: Option<f32>,
+) -> bool {
+    inst.flags & STATIC_MODEL_FLAG_NO_CAST_SHADOW == 0
+        && eye.is_none_or(|eye| !smodel_cull_dist_hides(inst.cull_dist, origin_dist_sq(inst.origin, eye), lod_scale))
+}
+
 pub fn sun_shadow_smodel_slots<'a>(
-    vis: &'a [u8],
+    vis: [&'a [u8]; 2],
     insts: &'a [GfxStaticModelDrawInstShadow],
     lod_origin: Option<[f32; 3]>,
     lod_scale: Option<f32>,
-) -> impl Iterator<Item = usize> + 'a {
-    vis.iter().zip(insts).enumerate().filter_map(move |(i, (&visible, inst))| {
-        (visible != 0
-            && inst.flags & STATIC_MODEL_FLAG_NO_CAST_SHADOW == 0
-            && i <= usize::from(u16::MAX)
-            && lod_origin.is_none_or(|eye| {
-                !smodel_cull_dist_hides(inst.cull_dist, origin_dist_sq(inst.origin, eye), lod_scale)
-            }))
-        .then_some(i)
+) -> impl Iterator<Item = (usize, [bool; 2])> + 'a {
+    let len = vis[0].len().max(vis[1].len()).min(usize::from(u16::MAX) + 1);
+    insts.iter().take(len).enumerate().filter_map(move |(i, inst)| {
+        let visible = vis.map(|partition| partition.get(i).is_some_and(|&v| v != 0));
+        ((visible[0] || visible[1])
+            && sun_shadow_smodel_admits(inst, lod_origin, lod_scale))
+        .then_some((i, visible))
     })
 }

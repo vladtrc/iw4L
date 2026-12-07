@@ -298,7 +298,14 @@ fn seal_render_frame(
             .and_then(|scene| scene.cull.as_ref())
             .map(|cull| cull.dpvs.surface_bounds.clone())
             .unwrap_or_default();
+        let smodel_authored_bounds = frontend.world_scene.as_ref()
+            .or(frontend.staged_world_scene.as_ref())
+            .and_then(|scene| scene.cull.as_ref())
+            .filter(|cull| cull.atlas_layers.is_empty())
+            .map(|cull| cull.dpvs.smodel_bounds.clone())
+            .unwrap_or_default();
         Arc::new(render_gpu::ExtractedStaticGeometry {
+            smodel_authored_bounds,
             world_authored_bounds,
             world_draw_rows,
             smodel_draw_rows,
@@ -317,14 +324,14 @@ fn seal_render_frame(
     };
     let (xmodel_vertices, xmodel_indices, xmodel_surface_ranges, xmodel_vertex_refusal) =
         match xmodel.exact_packed_vertices() {
-            Ok(_) => {
-                let verts = take_published(xmodel.packed_share.as_ref());
+            Ok(vertices) => {
+                let verts = Arc::clone(vertices);
                 let inds = take_published(xmodel.index_share.as_ref());
                 let ranges = take_published(xmodel.range_share.as_ref());
                 (verts, inds, ranges, None)
             }
             Err(cause) => (
-                Arc::new(Vec::new()),
+                Arc::default(),
                 Arc::new(Vec::new()),
                 Arc::new(Vec::new()),
                 Some(cause),
@@ -463,13 +470,13 @@ fn seal_render_frame(
 
 fn frame_submission_matches(
     inputs: Option<&render_frontend::assemble::drawsurf::FrameAssemblyInputs>,
-    snapshot: &render_frame::FrameProductsSnapshot,
+    snapshot: &render_gpu::contracts::FrameProductsSnapshot,
     generation: render_frontend::assemble::drawsurf::MaterialGenerationId,
 ) -> bool {
     inputs.is_some_and(|inputs| {
         inputs.frame_id == snapshot.frame_id && inputs.catalog_generation == generation
     }) && snapshot.products().iter().all(|product| {
-        matches!(product.status, render_frame::FrameProductStatus::Missing(_))
+        matches!(product.status, render_gpu::contracts::FrameProductStatus::Missing(_))
             || product.generation_id == generation
     })
 }

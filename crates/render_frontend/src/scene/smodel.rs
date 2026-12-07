@@ -1,6 +1,6 @@
 use crate::scene::TextureHandle;
 use glam::Vec3;
-use render_material::RuntimeMaterialCatalog;
+use asset_material::runtime::RuntimeMaterialCatalog;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -14,7 +14,7 @@ pub struct SmodelPassMaterial {
 
     pub draw_mode: Option<asset_material::MaterialDrawMode>,
 
-    pub cull_mode: Option<gpu_core::wgpu::Face>,
+    pub cull_mode: Option<render_gpu::resources::wgpu::Face>,
     pub env_map_parms: [f32; 4],
 
     pub lighting_lookup_scale: [f32; 4],
@@ -146,6 +146,72 @@ impl LodRampArgs {
     }
 }
 
+/// One family-neutral owner table per installed geometry and distance ramp.
+/// The eye is a frame input, not a reason to rebuild the table.
+#[derive(Default)]
+pub(crate) struct ModelLodPublication {
+    key: Option<(u64, u64, LodViewKey)>,
+    owners: Arc<Vec<render_gpu::contracts::ModelLodOwner>>,
+    revision: u64,
+}
+
+impl ModelLodPublication {
+    pub(crate) fn prepare(
+        &mut self,
+        world: u64,
+        generation: u64,
+        plan: Option<&crate::assemble::drawsurf::tess::smodel::SmodelGpuPlan>,
+        ramp: &LodRampArgs,
+    ) {
+        let Some(plan) = plan else {
+            self.key = None;
+            return;
+        };
+        let key = (world, generation, ramp.view_key(None));
+        if self.key.as_ref() == Some(&key) { return; }
+        self.owners = Arc::new(plan.authored_placement_indices.iter().enumerate().map(|(slot, placement)| {
+            let placement = placement.and_then(|i| plan.placements.get(i));
+            let inst = plan.shadow_draw_insts.get(slot);
+            let program = placement.and_then(|placement| plan.meshes.get(placement.mesh).map(|mesh| {
+                smodel_lod_program(mesh.lod, placement.scale, ramp)
+            })).unwrap_or_else(|| asset_core::LodProgram::fixed(None));
+            render_gpu::contracts::ModelLodOwner {
+                origin: placement.map_or([0.0; 3], |p| p.origin),
+                cull_origin: inst.map_or([0.0; 3], |i| i.origin),
+                cull_distance: inst.map_or(0, |i| i.cull_dist),
+                program,
+            }
+        }).collect());
+        self.key = Some(key);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub(crate) fn frame(&self, eye: Option<[f32; 3]>, scale_last: Option<f32>) -> Option<render_gpu::contracts::ModelLodFrame> {
+        self.key.as_ref()?;
+        Some(render_gpu::contracts::ModelLodFrame {
+            owners: Arc::clone(&self.owners), eye, scale_last, revision: self.revision,
+        })
+    }
+}
+
+pub fn smodel_lod_program(
+    lod: Option<asset_model::ModelLodSelector>,
+    scale: f32,
+    ramp: &LodRampArgs,
+) -> asset_core::LodProgram {
+    let Some(lod) = lod else { return asset_core::LodProgram::fixed(Some(0)); };
+    let Some(view) = ramp.profiles.get(&lod.family) else { return asset_core::LodProgram::fixed(None); };
+    (view.policy.program)(lod, asset_model::LodSelectionSample {
+        offset: [0.0; 3],
+        placement_scale: scale,
+        scale_mid: ramp.scale_mid,
+        bias_mid: ramp.bias_mid,
+        scale_last: ramp.scale_last,
+        world_unit: ramp.world_unit,
+        no_cull_out: ramp.no_lod_cull_out,
+    }, view.projection)
+}
+
 pub fn smodel_camera_lod(
     lod: Option<asset_model::ModelLodSelector>,
     origin: [f32; 3],
@@ -157,7 +223,7 @@ pub fn smodel_camera_lod(
         return Some(0);
     };
     let view = ramp.profiles.get(&lod.family)?;
-    (view.policy.select)(
+    view.policy.select(
         lod,
         asset_model::LodSelectionSample {
             offset: [eye.x - origin[0], eye.y - origin[1], eye.z - origin[2]],
@@ -172,10 +238,10 @@ pub fn smodel_camera_lod(
     )
 }
 
-pub fn runtime_cull_face(cull_mode: Option<u8>) -> Option<gpu_core::wgpu::Face> {
+pub fn runtime_cull_face(cull_mode: Option<u8>) -> Option<render_gpu::resources::wgpu::Face> {
     match cull_mode {
-        Some(0) => Some(gpu_core::wgpu::Face::Back),
-        Some(1) => Some(gpu_core::wgpu::Face::Front),
+        Some(0) => Some(render_gpu::resources::wgpu::Face::Back),
+        Some(1) => Some(render_gpu::resources::wgpu::Face::Front),
         _ => None,
     }
 }
@@ -186,7 +252,7 @@ pub struct AuthoredMaps {
     pub specular: Option<TextureHandle>,
 
     pub draw_mode: Option<asset_material::MaterialDrawMode>,
-    pub cull_mode: Option<gpu_core::wgpu::Face>,
+    pub cull_mode: Option<render_gpu::resources::wgpu::Face>,
     pub env_map_parms: [f32; 4],
 }
 

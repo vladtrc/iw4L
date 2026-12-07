@@ -20,7 +20,7 @@ pub struct MapDirPrimaryLight {
 }
 
 pub use asset_material::MaterialLightOverrides;
-pub use render_frame::LightAttenuationBind;
+pub use render_gpu::contracts::LightAttenuationBind;
 
 pub use asset_world::DpvsWorldData as WorldDpvs;
 
@@ -213,11 +213,11 @@ pub struct WorldScene {
     pub world_bounds_by_world: Vec<Option<[f32; 6]>>,
     /// The doors between the atlas worlds and how many worlds there are,
     /// counting this map; no doors without an atlas.
-    pub(crate) portal_pairs: Vec<render_frame::PortalPair>,
+    pub(crate) portal_pairs: Vec<render_gpu::contracts::PortalPair>,
     pub(crate) portal_worlds: usize,
     pub portal_visibility: Vec<PortalVisibility>,
-    pub(crate) portal_view: Option<render_frame::PortalView>,
-    pub(crate) portal_surfaces: std::sync::Arc<[render_frame::PortalSurfaces]>,
+    pub(crate) portal_view: Option<render_gpu::contracts::PortalView>,
+    pub(crate) portal_surfaces: std::sync::Arc<[render_gpu::contracts::PortalSurfaces]>,
 
     pub model_lighting_image: Option<crate::scene::TextureHandle>,
     pub model_lighting_dims: Option<lighting_iw4::ModelLightingAtlasDims>,
@@ -307,7 +307,7 @@ pub struct WorldScene {
 
     pub outdoor_lookup: [u32; 16],
 
-    pub sun_effects: Option<render_frame::SunEffectsDef>,
+    pub sun_effects: Option<render_gpu::contracts::SunEffectsDef>,
 
 
 
@@ -600,11 +600,11 @@ fn install_sun_effects(
     capture: Option<&asset_world::SunEffectsCapture>,
     asset_ids: &[Option<usize>],
     catalog: &crate::assemble::drawsurf::RuntimeMaterialCatalog,
-) -> Option<render_frame::SunEffectsDef> {
+) -> Option<render_gpu::contracts::SunEffectsDef> {
     let capture = capture?;
     let sprite_material = remap_local_material(capture.sprite_material, asset_ids);
     let flare_material = remap_local_material(capture.flare_material, asset_ids);
-    Some(render_frame::SunEffectsDef {
+    Some(render_gpu::contracts::SunEffectsDef {
         sprite_material: sprite_material.and_then(|id| u32::try_from(id.order()).ok()),
         flare_material: flare_material.and_then(|id| u32::try_from(id.order()).ok()),
         sprite_image: sun_color_image(catalog, sprite_material),
@@ -1065,7 +1065,7 @@ pub fn world_scene_from_draw(
         world_fogs[layer.world] = layer.lighting.exp_fog;
         world_bounds_by_world[layer.world] = layer.lighting.world_bounds;
     }
-    let door = |door: asset_world::AtlasDoorway, two_sided| render_frame::PortalDoor {
+    let door = |door: asset_world::AtlasDoorway, two_sided| render_gpu::contracts::PortalDoor {
         two_sided,
         world: asset_core::atlas::WorldId(door.world),
         base: door.base,
@@ -1073,19 +1073,19 @@ pub fn world_scene_from_draw(
         width: door.width,
         height: door.height,
     };
-    let portal_pairs: Vec<render_frame::PortalPair> = draw
+    let portal_pairs: Vec<render_gpu::contracts::PortalPair> = draw
         .atlas_doors
         .iter()
-        .map(|pair| render_frame::PortalPair {
+        .map(|pair| render_gpu::contracts::PortalPair {
             a: door(pair.a, pair.two_sided[0]),
             b: door(pair.b, pair.two_sided[1]),
             flip: pair.flip,
         })
         .collect();
-    let portal_surfaces: std::sync::Arc<[render_frame::PortalSurfaces]> = draw
+    let portal_surfaces: std::sync::Arc<[render_gpu::contracts::PortalSurfaces]> = draw
         .atlas_layers
         .iter()
-        .map(|layer| render_frame::PortalSurfaces {
+        .map(|layer| render_gpu::contracts::PortalSurfaces {
             world: layer.world,
             first: layer.surface_base,
             end: (layer.surface_base + layer.surface_count),

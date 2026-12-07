@@ -13,8 +13,8 @@ use crate::assemble::drawsurf::tess::smodel::{
 use crate::prepare::scene::cull::{WorldEyes, smodel_cull_dist_skips_slot};
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
 use crate::prepare::scene::world::WorldScene;
-use glam::prelude::*;
-use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
+use frame::collections::HashMap;
+use render_gpu::contracts::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
 
 const fn bsp_lane(kind: asset_world::CameraRangeKind) -> BspCameraLane {
     match kind {
@@ -38,13 +38,18 @@ pub struct StaticDrawLane {
 
     last_static: Option<(u64, u64, crate::scene::LodViewKey)>,
 
-    static_items: Vec<RetainedDrawItem>,
+    ordered: Vec<u32>,
+    world_owner: HashMap<u16, u32>,
+    smodel_owner: HashMap<(u32, u8, u32), u32>,
 
     world_items: Vec<RetainedDrawItem>,
 
     smodel_items: Vec<RetainedDrawItem>,
 
     last_smodel_picks: Vec<SmodelLodPick>,
+    root_rigid_picks: Vec<SmodelLodPick>,
+    root_skinned: Vec<usize>,
+    root_revision: Option<u64>,
     smodel_pick_scratch: Vec<SmodelLodPick>,
 
     pub(crate) world_run_surfs: Vec<u16>,
@@ -56,8 +61,22 @@ pub struct StaticDrawLane {
 }
 
 impl StaticDrawLane {
-    pub(crate) fn items(&self) -> &[RetainedDrawItem] {
-        &self.static_items
+    fn row(&self, index: u32) -> &RetainedDrawItem {
+        static_row(&self.world_items, &self.smodel_items, index)
+    }
+
+    pub(crate) fn world_owner(&self, surf: u16) -> Option<&RetainedDrawItem> {
+        self.world_owner.get(&surf).map(|&i| self.row(i))
+    }
+
+    pub(crate) fn smodel_owner(&self, placement: u32, lod: u8, surface: u32) -> Option<RetainedDrawItem> {
+        let mut item = *self.row(*self.smodel_owner.get(&(placement, lod, surface))?);
+        if let RetainedDrawKind::Smodel { surface: s, lod: l, lod_surfaces, .. } = &mut item.kind {
+            *s = surface;
+            *l = lod;
+            *lod_surfaces = None;
+        }
+        Some(item)
     }
 
     pub(crate) fn camera_rows(
@@ -71,7 +90,7 @@ impl StaticDrawLane {
             FrameProductKind::Distortion => &self.distortion,
             _ => unreachable!("not a static camera pass"),
         };
-        indices.iter().map(|&index| &self.static_items[index as usize])
+        indices.iter().map(|&index| self.row(index))
     }
 }
 
@@ -114,16 +133,26 @@ fn collect_smodel_lod_picks(
     lod_args: &LodRampArgs,
     lighting: Option<&WorldSmodelLighting>,
     mut picks: Vec<SmodelLodPick>,
+    direct_only: Option<&[usize]>,
+    authored: Option<(&[dpvs_iw4::Bounds], &[[f32; 4]])>,
 ) -> Vec<SmodelLodPick> {
     picks.clear();
     let Some(plan) = plan else {
         return picks;
     };
-    for (placement_i, placement) in plan.placements.iter().enumerate() {
+    let placements: Box<dyn Iterator<Item = usize>> = match direct_only {
+        Some(indices) => Box::new(indices.iter().copied()),
+        None => Box::new(0..plan.placements.len()),
+    };
+    for placement_i in placements {
+        let placement = &plan.placements[placement_i];
         let vis_slot = placement.lighting_slot.unwrap_or(placement_i);
         if smodel_vis_skips_slot(smodel_vis, vis_slot) {
             continue;
         }
+        if let Some((bounds, planes)) = authored
+            && bounds.get(vis_slot).is_some_and(|&b| dpvs_iw4::bounds_culled(b, planes))
+        { continue; }
         if smodel_cull_dist_skips_slot(
             cull_dists,
             vis_slot,
@@ -133,18 +162,54 @@ fn collect_smodel_lod_picks(
         ) {
             continue;
         }
-        if let Some(pick) = smodel_descriptor_pick(
-            placement_i,
-            placement,
-            plan,
-            lighting,
-            eyes.at(placement.origin),
-            lod_args,
-        ) {
+        let Some(mesh) = plan.meshes.get(placement.mesh) else { continue };
+        let Some(lod) = smodel_camera_lod(
+            mesh.lod, placement.origin, placement.scale, eyes.at(placement.origin), lod_args,
+        ) else { continue };
+        if direct_only.is_some() && smodel_lod_path(mesh, usize::from(lod)) == Some(lighting_iw4::SmodelSurfPath::Rigid) {
+            continue;
+        }
+        if let Some(pick) = smodel_descriptor_pick(placement_i, placement, plan, lighting, lod) {
             picks.push(pick);
         }
     }
     picks
+}
+
+fn refresh_root_picks(
+    list: &mut StaticDrawLane,
+    plan: Option<&SmodelGpuPlan>,
+    vis: &[u8],
+    lighting: Option<&WorldSmodelLighting>,
+    revision: u64,
+    generation_hold: bool,
+) -> bool {
+    if generation_hold && list.root_revision == Some(revision) {
+        return false;
+    }
+    list.root_revision = Some(revision);
+    list.root_rigid_picks.clear();
+    list.root_skinned.clear();
+    if let Some(plan) = plan {
+        for (placement_i, placement) in plan.placements.iter().enumerate() {
+            let slot = placement.lighting_slot.unwrap_or(placement_i);
+            if smodel_vis_skips_slot(vis, slot) { continue; }
+            let Some(mesh) = plan.meshes.get(placement.mesh) else { continue; };
+            let mut direct = false;
+            for lod in 0..4 {
+                if mesh.surfaces_by_lod[lod].is_empty() { continue; }
+                if smodel_lod_path(mesh, lod) == Some(lighting_iw4::SmodelSurfPath::Rigid) {
+                    if let Some(pick) = smodel_descriptor_pick(placement_i, placement, plan, lighting, lod as u8) {
+                        list.root_rigid_picks.push(pick);
+                    }
+                } else {
+                    direct = true;
+                }
+            }
+            if direct { list.root_skinned.push(placement_i); }
+        }
+    }
+    true
 }
 
 fn smodel_descriptor_pick(
@@ -152,8 +217,7 @@ fn smodel_descriptor_pick(
     placement: &SmodelPlacement,
     plan: &SmodelGpuPlan,
     lighting: Option<&WorldSmodelLighting>,
-    eye: Option<Vec3>,
-    lod_args: &LodRampArgs,
+    lod: u8,
 ) -> Option<SmodelLodPick> {
     let handle = if placement.lit {
         let slot = placement.lighting_slot?;
@@ -173,7 +237,6 @@ fn smodel_descriptor_pick(
             .and_then(|slot| lighting.and_then(|l| l.packed_lighting_for_slot(slot)))
     });
     let mesh = plan.meshes.get(placement.mesh)?;
-    let lod = smodel_camera_lod(mesh.lod, placement.origin, placement.scale, eye, lod_args)?;
     let lod_surfs = mesh
         .surfaces_by_lod
         .get(usize::from(lod))
@@ -193,9 +256,19 @@ fn smodel_descriptor_pick(
     })
 }
 
-fn materialize_world_runs(items: &mut Vec<RetainedDrawItem>, table: &mut Vec<u16>) {
+fn static_row<'a>(
+    world: &'a [RetainedDrawItem],
+    smodel: &'a [RetainedDrawItem],
+    index: u32,
+) -> &'a RetainedDrawItem {
+    let index = index as usize;
+    if index < world.len() { &world[index] } else { &smodel[index - world.len()] }
+}
+
+fn materialize_world_runs(world: &mut [RetainedDrawItem], ordered: &[u32], table: &mut Vec<u16>) {
     table.clear();
-    for item in items {
+    for &index in ordered {
+        let Some(item) = world.get_mut(index as usize) else { continue };
         let RetainedDrawKind::World {
             surf,
             run,
@@ -241,7 +314,7 @@ fn emit_world_static_lane(
         let surface_samplers = world_plan
             .and_then(|plan| plan.surface_sampler_inputs.get(usize::from(item.surf)))
             .copied()
-            .unwrap_or_else(render_frame::SurfaceSamplerInputs::default);
+            .unwrap_or_else(render_gpu::contracts::SurfaceSamplerInputs::default);
         let kind = match item.kind {
             crate::prepare::scene::world::WorldDrawItemKind::Bsp(kind) => {
                 RetainedDrawKind::bsp_world(
@@ -286,6 +359,72 @@ fn emit_world_static_lane(
     }
 }
 
+fn same_rigid_variant_group(a: &RetainedDrawItem, b: &RetainedDrawItem) -> bool {
+    if a.key != b.key || a.material_rank != b.material_rank || a.material_id != b.material_id
+        || a.surface_samplers != b.surface_samplers || a.camera_region != b.camera_region
+    { return false; }
+    match (a.kind, b.kind) {
+        (RetainedDrawKind::Smodel {
+            placement: ap, visibility_slot: av, material: am, lighting_handle: ah,
+            packed_lighting: al, world_from_local: at, owner_world_from_local: ao,
+            stream: Some(lighting_iw4::SmodelSurfPath::Rigid), ..
+        }, RetainedDrawKind::Smodel {
+            placement: bp, visibility_slot: bv, material: bm, lighting_handle: bh,
+            packed_lighting: bl, world_from_local: bt, owner_world_from_local: bo,
+            stream: Some(lighting_iw4::SmodelSurfPath::Rigid), ..
+        }) => ap == bp && av == bv && am == bm && ah == bh && al == bl && at == bt && ao == bo,
+        _ => false,
+    }
+}
+
+/// Form one immutable material/owner row per ordinal, with geometry chosen
+/// by the GPU. Sorting here is the same stable source ordering used by the
+/// camera lane, before any dynamic rows are merged.
+fn collapse_rigid_variants(items: &mut Vec<RetainedDrawItem>) {
+    items.sort_by_key(|item| (item.host_sort_key(), retained_draw_order_tie(&item.kind)));
+    let mut input = std::mem::take(items).into_iter().peekable();
+    while let Some(first) = input.next() {
+        if !matches!(first.kind, RetainedDrawKind::Smodel {
+            stream: Some(lighting_iw4::SmodelSurfPath::Rigid), ..
+        }) {
+            items.push(first);
+            continue;
+        }
+        let mut variants: [Vec<RetainedDrawItem>; 4] = Default::default();
+        let mut push = |item: RetainedDrawItem| {
+            let RetainedDrawKind::Smodel { lod, .. } = item.kind else { unreachable!() };
+            variants[usize::from(lod)].push(item);
+        };
+        push(first);
+        while input.peek().is_some_and(|next| same_rigid_variant_group(&first, next)) {
+            push(input.next().expect("peeked variant"));
+        }
+        if variants.iter().filter(|lane| !lane.is_empty()).count() <= 1 {
+            items.extend(variants.into_iter().flatten());
+            continue;
+        }
+        let count = variants.iter().map(Vec::len).max().unwrap_or(0);
+        let mut lanes = variants.map(Vec::into_iter);
+        for _ in 0..count {
+            let mut surfaces = [u32::MAX; 4];
+            let mut representative: Option<RetainedDrawItem> = None;
+            for (lod, lane) in lanes.iter_mut().enumerate() {
+                let Some(item) = lane.next() else { continue; };
+                let RetainedDrawKind::Smodel { surface, .. } = item.kind else { unreachable!() };
+                surfaces[lod] = surface;
+                if representative.as_ref().is_none_or(|rep| retained_draw_order_tie(&rep.kind) > surface) {
+                    representative = Some(item);
+                }
+            }
+            let mut item = representative.expect("variant slot");
+            if let RetainedDrawKind::Smodel { lod_surfaces, .. } = &mut item.kind {
+                *lod_surfaces = Some(surfaces);
+            }
+            items.push(item);
+        }
+    }
+}
+
 fn emit_smodel_static_lane(
     list: &mut StaticDrawLane,
     plan: &SmodelGpuPlan,
@@ -295,7 +434,7 @@ fn emit_smodel_static_lane(
     let mut destinations = Vec::new();
     list.last_smodel_picks.clear();
     list.last_smodel_picks.extend_from_slice(picks);
-    for pick in picks {
+    for pick in list.root_rigid_picks.iter().chain(picks) {
         let Some(placement) = plan.placements.get(pick.placement as usize) else {
             continue;
         };
@@ -319,25 +458,47 @@ fn emit_smodel_static_lane(
     for destination in destinations {
         list.smodel_items.push(destination.into_item(catalog));
     }
+    if list.root_revision.is_some() {
+        collapse_rigid_variants(&mut list.smodel_items);
+    }
 }
 
 fn compose_static_lanes(list: &mut StaticDrawLane) {
-    list.static_items.clear();
-    list.static_items.extend_from_slice(&list.world_items);
-    list.static_items.extend_from_slice(&list.smodel_items);
-    let sort_key = |i: &RetainedDrawItem| (i.host_sort_key(), retained_draw_order_tie(&i.kind));
-    // The serial unstable sort is authoritative for equal keys. Sorting in
-    // parallel first and retrying on ties repeats the entire rebuild.
-    list.static_items.sort_unstable_by_key(sort_key);
-    materialize_world_runs(&mut list.static_items, &mut list.world_run_surfs);
+    let world = &list.world_items;
+    let smodel = &list.smodel_items;
+    let n = u32::try_from(world.len() + smodel.len()).expect("static draw row index exceeds u32");
+    list.ordered.clear();
+    list.ordered.extend(0..n);
+    list.ordered.sort_unstable_by_key(|&index| {
+        let row = static_row(world, smodel, index);
+        (row.host_sort_key(), retained_draw_order_tie(&row.kind), index)
+    });
+    materialize_world_runs(&mut list.world_items, &list.ordered, &mut list.world_run_surfs);
     list.colour.clear();
     list.emissive.clear();
     list.distortion.clear();
+    list.world_owner.clear();
+    list.smodel_owner.clear();
     use crate::assemble::drawsurf::FrameProductKind;
-    for (index, item) in list.static_items.iter().enumerate() {
-        let index = u32::try_from(index).expect("static draw row index exceeds u32");
-        if matches!(item.kind, RetainedDrawKind::World { .. }) {
-            list.distortion.push(index);
+    for &index in &list.ordered {
+        let item = static_row(&list.world_items, &list.smodel_items, index);
+        match item.kind {
+            RetainedDrawKind::World { surf, .. } => {
+                list.world_owner.entry(surf).or_insert(index);
+                list.distortion.push(index);
+            }
+            RetainedDrawKind::Smodel { placement, lod, surface, lod_surfaces, .. } => {
+                if let Some(surfaces) = lod_surfaces {
+                    for (lod, surface) in surfaces.into_iter().enumerate() {
+                        if surface != u32::MAX {
+                            list.smodel_owner.entry((placement, lod as u8, surface)).or_insert(index);
+                        }
+                    }
+                } else {
+                    list.smodel_owner.entry((placement, lod, surface)).or_insert(index);
+                }
+            }
+            _ => {}
         }
         match crate::assemble::drawsurf::frame_product_kind_for_camera_region(item.camera_region) {
             Some(FrameProductKind::Colour) => list.colour.push(index),
@@ -370,13 +531,21 @@ pub(crate) fn rebuild_static_draw_lane_into(
     let lod_args = lod_ramp.args();
     let eye_key = lod_args.view_key(eye.map(|eye| eye.to_array()));
     let generation_hold = list.generation_id == runtime.catalog.generation_id();
-    let reuse = static_list_reusable(
+    let root = dpvs.gpu_smodel_candidates.as_ref();
+    let root_changed = if let Some(vis) = root {
+        refresh_root_picks(list, smodel_plan, vis, lighting, dpvs.gpu_smodel_revision, generation_hold)
+    } else if list.root_revision.take().is_some() {
+        list.root_rigid_picks.clear();
+        list.root_skinned.clear();
+        true
+    } else { false };
+    let reuse = !root_changed && (root.is_none() || list.root_skinned.is_empty()) && static_list_reusable(
         list.last_static.as_ref(),
         world_id,
         vis_id,
         &eye_key,
         generation_hold,
-        !list.static_items.is_empty(),
+        !list.ordered.is_empty(),
     );
     list.generation_id = runtime.catalog.generation_id();
     if !reuse {
@@ -397,8 +566,12 @@ pub(crate) fn rebuild_static_draw_lane_into(
             &lod_args,
             lighting,
             std::mem::take(&mut list.smodel_pick_scratch),
+            root.map(|_| list.root_skinned.as_slice()),
+            root.and_then(|_| scene.and_then(|s| s.cull.as_ref()).map(|c| {
+                (c.dpvs.smodel_bounds.as_ref(), dpvs.frustum_planes.as_slice())
+            })),
         );
-        let smodel_hold = generation_hold
+        let smodel_hold = !root_changed && generation_hold
             && list.last_static.is_some()
             && smodel_descriptors_reusable(
                 Some(list.last_smodel_picks.as_slice()),

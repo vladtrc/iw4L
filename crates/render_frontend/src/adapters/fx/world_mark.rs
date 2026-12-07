@@ -180,7 +180,7 @@ fn run_mark_box_surfaces(
     scene: &WorldScene,
     origin: [f32; 3],
     radius: f32,
-) -> Option<dpvs_iw4::marks::MarkBoxSurfacesCensus> {
+) -> Option<()> {
     let cull = scene.cull.as_ref()?;
     let dpvs = &cull.dpvs;
     if dpvs.nodes.is_empty() || dpvs.cell_count == 0 || dpvs.surface_bounds.is_empty() {
@@ -225,7 +225,8 @@ fn run_mark_box_surfaces(
             smodel_bit_count: smodel_n as u32,
             cell_bits,
         };
-        Some(dpvs_iw4::marks::mark_box_surfaces(&mut box_q))
+        dpvs_iw4::marks::mark_box_surfaces(&mut box_q);
+        Some(())
     })
 }
 

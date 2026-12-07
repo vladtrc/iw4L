@@ -2,9 +2,9 @@ use super::StaticGeometryIdentity;
 use super::publication::PublishedRenderFrame;
 use super::residency;
 use super::{ExactTessBind, NEUTRAL_VERTEX_LIGHTING};
-use render_frame::{NativeDevice, NativeQueue};
-use render_frame::{CODE_MESH_INDEX_CAP, CODE_MESH_VERT_CAP, CODE_MESH_VERT_STRIDE};
-use render_material::MaterialGenerationId;
+use crate::contracts::{NativeDevice, NativeQueue};
+use crate::contracts::{CODE_MESH_INDEX_CAP, CODE_MESH_VERT_CAP, CODE_MESH_VERT_STRIDE};
+use asset_material::runtime::MaterialGenerationId;
 use wgpu::Buffer;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{BufferDescriptor, BufferUsages};
@@ -547,7 +547,7 @@ fn upload_xmodel_streams(
     device: &NativeDevice,
     queue: &NativeQueue,
 ) {
-    let verts = source.xmodel_vertices.len();
+    let verts = source.xmodel_vertices.vertex_count;
     let indices = source.xmodel_indices.len();
     if verts == 0 || indices == 0 {
         geometry.xmodel.vertex.set_len(0);
@@ -593,11 +593,16 @@ fn upload_xmodel_streams(
     geometry.xmodel.vertex.set_len(verts);
     geometry.xmodel.index.set_len(indices);
     if write_vertices {
-        if geometry.xmodel.vertex.write_at(
-            queue,
-            0,
-            bytemuck::cast_slice(source.xmodel_vertices.as_slice()),
-        ) {
+        let stride = asset_iw4::size::GFX_PACKED_VERTEX;
+        let mut written = true;
+        for (destination, rows) in &source.xmodel_vertices.spans {
+            written &= geometry.xmodel.vertex.write_at(
+                queue,
+                (*destination * stride) as u64,
+                bytemuck::cast_slice(&source.xmodel_vertices.rows[rows.clone()]),
+            );
+        }
+        if written {
             geometry.xmodel.uploaded_vertices = source.xmodel_revision;
         } else {
             diag::error!(

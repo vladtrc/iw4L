@@ -141,7 +141,7 @@ pub fn init_log(artifacts_root: &Path) -> PathBuf {
 
     let path = std::env::var_os("IW4L_LOG")
         .map(PathBuf::from)
-        .unwrap_or_else(|| artifacts_root.join("logs").join(format!("{stamp}.log")));
+        .unwrap_or_else(|| artifacts_root.join("logs").join(format!("{stamp}-{}.log", std::process::id())));
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -155,7 +155,7 @@ pub fn init_log(artifacts_root: &Path) -> PathBuf {
         Some(dir) => {
             let dir = PathBuf::from(dir);
             let _ = std::fs::create_dir_all(&dir);
-            let tp = dir.join(format!("{stamp}.jsonl"));
+            let tp = dir.join(format!("{stamp}-{}.jsonl", std::process::id()));
             let f = OpenOptions::new().create(true).append(true).open(&tp).ok();
             (f, Some(tp))
         }

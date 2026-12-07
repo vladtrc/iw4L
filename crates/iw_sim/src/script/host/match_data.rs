@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use structured_data_iw4::{DataType, DefinitionSet, Key};
+use asset_core::structured_data::{DataType, DefinitionSet, Key};
 
 use crate::script::Value;
 
@@ -76,7 +76,7 @@ impl MatchData {
         let buffer = self.buffer(scope)?;
         let definition = &buffer.schema.definitions[0];
         let lookup = definition.lookup(&keys(path)?).map_err(data_error)?;
-        use structured_data_iw4::Value as V;
+        use asset_core::structured_data::Value as V;
         Ok(
             match definition.read(&buffer.bytes, lookup).map_err(data_error)? {
                 V::Int(n) => Value::Int(n),
@@ -100,8 +100,8 @@ fn keys(values: &[Value]) -> Result<Vec<Key<'_>>, String> {
         .collect()
 }
 
-fn data_value(ty: DataType, value: &Value) -> Result<structured_data_iw4::Value<'_>, String> {
-    use structured_data_iw4::Value as V;
+fn data_value(ty: DataType, value: &Value) -> Result<asset_core::structured_data::Value<'_>, String> {
+    use asset_core::structured_data::Value as V;
     match (ty, value) {
         (DataType::Int | DataType::Byte | DataType::Short, Value::Int(n)) => Ok(V::Int(*n)),
         (DataType::Bool, Value::Int(n)) => Ok(V::Bool(*n != 0)),
@@ -116,7 +116,7 @@ fn data_value(ty: DataType, value: &Value) -> Result<structured_data_iw4::Value<
     }
 }
 
-fn data_error(error: structured_data_iw4::Error) -> String {
+fn data_error(error: asset_core::structured_data::Error) -> String {
     format!("match data: {error:?}")
 }
 

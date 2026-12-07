@@ -5,7 +5,7 @@ use crate::world_graph::AtlasDoor;
 pub fn validate_flight(
     door: &AtlasDoor,
     thickness: f32,
-    trace: impl Fn([f32; 3], [f32; 3]) -> trace_iw4::Trace,
+    trace: impl Fn([f32; 3], [f32; 3]) -> clipmap_iw4::trace::Trace,
 ) -> Result<(), String> {
     let edge = door.width * 0.5 - 4.0;
     if !edge.is_finite()
@@ -44,7 +44,7 @@ pub fn validate_flight(
 pub fn validate(
     door: &AtlasDoor,
     thickness: f32,
-    trace: impl Fn([f32; 3], [f32; 3]) -> trace_iw4::Trace,
+    trace: impl Fn([f32; 3], [f32; 3]) -> clipmap_iw4::trace::Trace,
 ) -> Result<(), String> {
     // A player must reach open ground on each naturally accessible side, not
     // "a straight lane is empty": furniture in front of a door, a raised floor

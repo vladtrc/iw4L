@@ -15,7 +15,7 @@ use entity_iw4::{
     fire_grenade_no_draw_ms, fire_missile_apos, init_grenade_apos, init_grenade_pos,
     missile_land_angles,
 };
-use trace_iw4::surface_type_from_flags;
+use clipmap_iw4::trace::surface_type_from_flags;
 
 const SURF_TYPE_GLASS: u8 = 9;
 
@@ -55,7 +55,7 @@ impl ProjectileOwner {
         match self {
             Self::Player { client, .. } => client.0 as i32,
             Self::Entity { number, .. } => number,
-            Self::World => i32::from(trace_iw4::ENTITYNUM_WORLD),
+            Self::World => i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD),
         }
     }
 }
@@ -1201,7 +1201,7 @@ pub(crate) fn think_projectile(world: &mut SimWorld, tick: Tick, entnum: i32) {
             bsp,
             mesh,
             &clipmap_iw4::TraceExtents {
-                shape: trace_iw4::TraceShape::Capsule,
+                shape: clipmap_iw4::trace::TraceShape::Capsule,
                 start,
                 end,
                 mins: [0.0; 3],

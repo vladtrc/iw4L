@@ -60,7 +60,7 @@ enum CookedPortOutcome {
 fn cooked_ports_key(catalog: &RuntimeMaterialCatalog, unique: &[(CompileJob, u32)]) -> Option<String> {
     let source = catalog.parts().source_key.as_ref()?;
     let jobs = bincode::serialize(unique).ok()?;
-    let uber = [u8::from(render_material::uber::uber_shaders_enabled())];
+    let uber = [u8::from(asset_material::runtime::uber::uber_shaders_enabled())];
     Some(asset_transport::artifact_cache::cooked_key("compiled_ports_v2", &[source.as_bytes(), &uber, &jobs]))
 }
 

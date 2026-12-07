@@ -1,4 +1,4 @@
-use crate::asset_graph::AssetRef;
+use asset_core::AssetRef;
 use std::sync::Arc;
 
 use fastfile_iw4::{AssetLinkSink, AssetType, GfxImageGeometry, Ptr, Result, ZoneStream};
@@ -66,7 +66,7 @@ pub struct MaterialCatalog {
     names: LinkIndexes,
 
     link: ZoneLinkState,
-    capture_zone: crate::asset_graph::ZoneOwner,
+    capture_zone: asset_core::ZoneOwner,
     capture_ns: Option<crate::FamilyId>,
 
     cross_zone_link: bool,
@@ -144,7 +144,7 @@ impl MaterialCatalog {
     pub fn capture_zone(&self) -> crate::ZoneOwner {
         self.capture_zone
     }
-    pub fn set_capture_zone(&mut self, zone: crate::asset_graph::ZoneOwner) {
+    pub fn set_capture_zone(&mut self, zone: asset_core::ZoneOwner) {
         self.capture_zone = zone;
     }
 
@@ -1289,7 +1289,7 @@ impl MaterialCatalog {
             .map(AssetRef::decode)
             .unwrap_or_else(|| AssetRef::Real(String::new()));
         Some(self.take_vertex_decl_slot(AuthoredVertexDecl {
-            layout: render_material::IW4_VERTEX_LAYOUT,
+            layout: crate::runtime::IW4_VERTEX_LAYOUT,
             name,
             stream_count: geometry.stream_count,
             has_optional_source: geometry.has_optional_source,

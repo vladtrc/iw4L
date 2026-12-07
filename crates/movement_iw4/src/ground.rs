@@ -1,5 +1,5 @@
 use playerstate_iw4::{ENTITYNUM_NONE, PlayerState};
-use trace_iw4::Trace;
+use clipmap_iw4::trace::Trace;
 
 use crate::{CollisionBackend, GroundTraceInput, MoveBounds, Pml, jump};
 
@@ -142,7 +142,7 @@ fn copy_ground_trace(pml: &mut Pml, trace: &Trace) {
 }
 
 fn trace_entity_id(trace: &Trace) -> i32 {
-    i32::from(trace_iw4::trace_get_entity_hit_id(
+    i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(
         trace.hit_type,
         trace.hit_id,
     ))

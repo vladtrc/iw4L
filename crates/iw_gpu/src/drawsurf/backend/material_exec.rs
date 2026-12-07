@@ -5,13 +5,13 @@ use crate::drawsurf::backend::overlay::{
     overlay_particle_cloud_tess_code_constants, overlay_smodel_tess_code_constants,
     overlay_viewmodel_depth_hack, overlay_world_matrix,
 };
-use render_frame::{
+use crate::contracts::{
     MaterialExecFrame, RetainedDrawItem, RetainedDrawKind, host_viewmodel_render_fx_flags,
 };
-use render_material::{
+use asset_material::runtime::{
     LayeredCodeSources, MaterialDrawKey, MaterialExecution, MaterialRefusal,
     PreparedMaterialTable, RuntimeCodeSources, RuntimeMaterialCatalog,
-    MaterialVertexType, TechType, prepared_material_rows,
+    MaterialPassRows, TechType, prepared_material_rows,
 };
 
 #[derive(Clone, Copy)]
@@ -85,20 +85,6 @@ impl<'a> MaterialExecView<'a> {
     }
 }
 
-fn draw_vertex_type(kind: &RetainedDrawKind) -> MaterialVertexType {
-    use MaterialVertexType::{Fixed, World, AuthoredWorld};
-    match kind {
-        RetainedDrawKind::Smodel { .. } | RetainedDrawKind::CodeMesh { .. }
-        | RetainedDrawKind::Glass { .. } | RetainedDrawKind::MarkMesh { packed: true, .. } =>
-            Fixed(asset_iw4::vertex_decl::PACKED_VERTEX_TYPE),
-        RetainedDrawKind::XModel { .. } =>
-            Fixed(render_frame::xmodel_tess_info_vert_decl_type(1)),
-        RetainedDrawKind::World { .. } => World,
-        RetainedDrawKind::MarkMesh { packed: false, .. } => AuthoredWorld,
-        RetainedDrawKind::ParticleCloud { .. } => Fixed(asset_iw4::vertex_decl::POS_TEX_VERTEX_TYPE),
-    }
-}
-
 pub fn draw_material_key(draw: &RetainedDrawItem) -> MaterialDrawKey {
     MaterialDrawKey::new(draw.key, draw.material_rank).with_material_id(draw.material_id)
 }
@@ -122,7 +108,7 @@ fn overlay_reflection_sh(
     scratch: &mut RuntimeCodeSources,
 ) {
     if let Some((_, sh)) = per_surface_reflection_sh(frame, draw) {
-        for bindings in render_material::material_lighting_bindings() {
+        for bindings in asset_material::runtime::material_lighting_bindings() {
             for (index, row) in bindings.reflection_sh.iter().copied().zip(sh) {
                 scratch.set_constant_rows(index, &[row.map(f32::to_bits)]);
             }
@@ -158,7 +144,7 @@ fn overlay_smodel_lighting_sh(
         _ => return,
     };
     let sh = sh.unwrap_or([[1.0, 1.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0], [0.0; 4]]);
-    for bindings in render_material::material_lighting_bindings() {
+    for bindings in asset_material::runtime::material_lighting_bindings() {
         for (index, row) in bindings.grid_sh.iter().copied().zip(sh) {
             scratch.set_constant_rows(index, &[row.map(f32::to_bits)]);
         }
@@ -290,6 +276,64 @@ fn overlay_draw_execution(
     Ok(())
 }
 
+/// Frame-dependent code sources belonging to one immutable camera owner.
+/// Material passes share these values; their own local banks remain separate.
+#[derive(Default)]
+pub(crate) struct StaticOwnerSources {
+    sources: RuntimeCodeSources,
+    refusal: Option<MaterialRefusal>,
+    shape: Vec<(u16, usize)>,
+    shape_revision: u64,
+}
+
+impl StaticOwnerSources {
+    pub(crate) fn constant_word(&self, base: &RuntimeCodeSources, index: u16, row: u16) -> Option<[u32; 4]> {
+        if self.refusal.is_some() { return None; }
+        if self.sources.has_constant(index) {
+            self.sources.constant_word(index, row)
+        } else { base.constant_word(index, row) }
+    }
+
+    pub(crate) fn texture_word(&self, base: &RuntimeCodeSources, index: u32) -> Option<(u8, Option<asset_material::runtime::RuntimeImageId>)> {
+        if self.refusal.is_some() { return None; }
+        if let Some(state) = self.sources.texture(index) {
+            Some((state, self.sources.texture_image(index)))
+        } else { Some((base.texture(index)?, base.texture_image(index))) }
+    }
+
+    pub(crate) fn shape_revision(&self) -> Option<u64> {
+        self.refusal.is_none().then_some(self.shape_revision)
+    }
+
+    pub(crate) fn has_overlay(&self, index: u16) -> bool {
+        self.sources.has_constant(index)
+    }
+
+    pub(crate) fn fill(&mut self, view: MaterialExecView<'_>, draw: &RetainedDrawItem, mask: u128) -> bool {
+        self.refusal = validate_draw_light(view, draw)
+            .and_then(|_| overlay_draw_execution(view, draw, &mut self.sources, OverlayCodeNeed::from_mask(mask)))
+            .err();
+        let shape = self.sources.overlay_constant_indices().iter().filter_map(|&index| {
+            Some((index, self.sources.constant_len(index)?))
+        });
+        if self.shape.iter().copied().eq(shape.clone()) { return false; }
+        self.shape.clear();
+        self.shape.extend(shape);
+        self.shape_revision = self.shape_revision.wrapping_add(1);
+        true
+    }
+}
+
+fn validate_draw_light(view: MaterialExecView<'_>, draw: &RetainedDrawItem) -> Result<(), MaterialRefusal> {
+    let scene_light = dpvs_iw4::GfxDrawSurf { packed: draw.key }.scene_light_index();
+    if scene_light != 0 && view.frame.primary_lights.get(usize::from(scene_light)).is_some() {
+        view.frame.local_light_bindings.get(usize::from(scene_light))
+            .ok_or(MaterialRefusal::MissingLightBindings { scene_light })?
+            .validate_generation(view.catalog)?;
+    }
+    Ok(())
+}
+
 /// Binds one prepared row to the actual draw's code sources. No run,
 /// placement overlay sharing, or cloned material pass cache.
 #[derive(Debug, Default)]
@@ -310,33 +354,43 @@ impl MaterialDrawExecutor {
         draw: &RetainedDrawItem,
         tech_type: TechType,
     ) -> Result<(), MaterialRefusal> {
-        let scene_light = dpvs_iw4::GfxDrawSurf { packed: draw.key }.scene_light_index();
-        if scene_light != 0
-            && view
-                .frame
-                .primary_lights
-                .get(usize::from(scene_light))
-                .is_some()
-        {
-            let validation = view
-                .frame
-                .local_light_bindings
-                .get(usize::from(scene_light))
-                .ok_or(MaterialRefusal::MissingLightBindings { scene_light })
-                .and_then(|bindings| bindings.validate_generation(view.catalog));
-            if let Err(cause) = validation {
-                return Err(cause);
-            }
+        self.execute_admitted(view, draw, tech_type, None, None)
+    }
+
+    pub fn execute_admitted(
+        &mut self,
+        view: MaterialExecView<'_>,
+        draw: &RetainedDrawItem,
+        tech_type: TechType,
+        admitted: Option<&Result<MaterialPassRows, MaterialRefusal>>,
+        owner: Option<&StaticOwnerSources>,
+    ) -> Result<(), MaterialRefusal> {
+        if let Some(owner) = owner {
+            if let Some(ref cause) = owner.refusal { return Err(cause.clone()); }
+        } else {
+            validate_draw_light(view, draw)?;
         }
         let mut execution = self.execution.take().unwrap_or_else(MaterialExecution::vacant);
         execution.release_code_rows();
-        let rows = prepared_material_rows(
-            view.catalog, view.prepared, draw_material_key(draw), tech_type, draw_vertex_type(&draw.kind),
-        )?;
-        let need = OverlayCodeNeed::from_mask(rows.code_constant_mask);
-        overlay_draw_execution(view, draw, &mut self.scratch, need)?;
-        let sources = LayeredCodeSources { base: view.code_sources, overlay: &self.scratch };
-        execution.rebind_into(&rows, view.catalog, &sources)?;
+        let resolved;
+        let rows = match admitted {
+            Some(Ok(rows)) => rows,
+            Some(Err(cause)) => return Err(cause.clone()),
+            None => {
+                resolved = prepared_material_rows(
+                    view.catalog, view.prepared, draw_material_key(draw), tech_type, draw.kind.material_vertex_type(),
+                )?;
+                &resolved
+            }
+        };
+        let overlay = if let Some(owner) = owner {
+            &owner.sources
+        } else {
+            overlay_draw_execution(view, draw, &mut self.scratch, OverlayCodeNeed::from_mask(rows.code_constant_mask))?;
+            &self.scratch
+        };
+        let sources = LayeredCodeSources { base: view.code_sources, overlay };
+        execution.rebind_into(rows, view.catalog, &sources)?;
         self.execution = Some(execution);
         Ok(())
     }

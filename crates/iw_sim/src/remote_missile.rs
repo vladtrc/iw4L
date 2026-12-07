@@ -61,7 +61,7 @@ pub(crate) fn projectile_mask(remote: bool) -> u32 {
 pub(crate) fn sky_wall_outcome(
     outcome: TraceOutcome,
     start: [f32; 3],
-    sky: &trace_iw4::Trace,
+    sky: &clipmap_iw4::trace::Trace,
 ) -> TraceOutcome {
     if sky.fraction >= 1.0
         || sky.startsolid != 0

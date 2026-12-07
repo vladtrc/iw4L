@@ -27,14 +27,7 @@ pub use skel_catalog::*;
 pub use soldiers::*;
 pub use world_weapon_catalog::*;
 
-pub mod asset_graph {
-    pub use crate::link::*;
-    pub use asset_core::*;
-}
 
-pub mod dobj {
-    pub use xmodel_runtime::ModelPoseSrc;
-}
 
 mod native_capture;
 pub use native_capture::*;

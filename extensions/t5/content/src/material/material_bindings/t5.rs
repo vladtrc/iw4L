@@ -265,7 +265,7 @@ pub(super) fn prepare_exposure(steps: &mut Vec<FrameStep>, requested: &[u16]) {
     );
 }
 pub(super) fn prepare_defaults(steps: &mut Vec<FrameStep>, requested: &[u16]) {
-    let mut bank = render_material::RuntimeCodeSources::default();
+    let mut bank = asset_material::runtime::RuntimeCodeSources::default();
     let mut writer = BindingWriter::new(requested, &mut bank);
     produce_leftover_t5_light_hero_scale(&mut writer);
     produce_leftover_t5_hero_lighting_matrix(&mut writer);
@@ -328,7 +328,7 @@ pub(super) fn prepare_water(steps: &mut Vec<FrameStep>, requested: &[u16]) {
     );
 }
 pub(super) fn prepare_environment_defaults(steps: &mut Vec<FrameStep>, requested: &[u16]) {
-    let mut bank = render_material::RuntimeCodeSources::default();
+    let mut bank = asset_material::runtime::RuntimeCodeSources::default();
     let mut writer = BindingWriter::new(requested, &mut bank);
     produce_leftover_t5_generic_param4(&mut writer);
     produce_leftover_t5_generic_param5(&mut writer);

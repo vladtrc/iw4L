@@ -1,11 +1,11 @@
 use super::encode::{ColourPassInputs, RecordMesh};
 use super::*;
-use render_frame::native_camera::FrameCamera;
+use crate::contracts::native_camera::FrameCamera;
 
 pub(super) struct ColourFrameSource<'w> {
     frame: &'w PublishedRenderFrame,
     support: &'w crate::SkinSupport,
-    skin_failure: &'w render_frame::SkinFailure,
+    skin_failure: &'w crate::contracts::SkinFailure,
     geometry: &'w ExactColourGeometry,
 }
 
@@ -55,7 +55,7 @@ impl ColourPassBindings<'_> {
     fn has_ports(&self) -> bool {
         !self.pipeline.ports.is_empty()
     }
-    fn texture_layout(&self) -> &gpu_core::pipeline::BindingLayout {
+    fn texture_layout(&self) -> &crate::resources::pipeline::BindingLayout {
         texture_table_layout(self.pipeline).expect("ports are non-empty above")
     }
 }
@@ -105,7 +105,6 @@ impl ColourPassRecorder<'_> {
     ) -> Option<std::ops::Range<usize>> {
         let revision = self.scratch.prepared_revision;
         if self.scratch.recorded_revision != Some(revision) {
-            coalesce_exact_draws(prepared);
             if !portal {
                 self.scratch.retained_pass_runs.rebuild(prepared);
             }
@@ -194,9 +193,9 @@ impl ColourPassRecorder<'_> {
         let camera_ready = self.cam.active
             && view.target.is_some()
             && view.depth.is_some()
-            && !(colour.ordered_draws.is_empty()
-                && light.ordered_draws.is_empty()
-                && emissive.ordered_draws.is_empty());
+            && !(colour.camera_draw_count() == 0
+                && light.camera_draw_count() == 0
+                && emissive.camera_draw_count() == 0);
         let exec_frame = &extracted.frame.exec_frame;
         let portal = exec_frame.portal.is_some();
         // Portal rows are admitted in their unfolded spaces, never by the root frustum.
@@ -206,6 +205,11 @@ impl ColourPassRecorder<'_> {
         let mut hiz_range = prepared.as_mut().and_then(|rows| {
             self.publish_camera(rows, portal, cull_clip, &bindings)
         });
+        if prepared.as_ref().is_some_and(|rows| !rows.is_empty()) {
+            for arena in &bindings.constant_arena.gpu {
+                arena.encode_constant_patches(context.command_encoder());
+            }
+        }
         let camera_cull = prepared.as_ref().and_then(|rows| {
             let (args, clip) = self.indirect.buffer().zip(cull_clip)?;
             Some(super::gpu_cull::CameraCull {
@@ -213,11 +217,13 @@ impl ColourPassRecorder<'_> {
                 revision: self.scratch.prepared_revision,
                 args,
                 clip,
+                lod: products.0.camera_lod.as_ref(),
+                authored_planes: &products.0.camera_model_planes,
             })
         });
         // Both sun cascades and the ordinary camera consume the same compute pass.
         // Cached shadow maps have no sun rows; portal cameras have no camera rows.
-        let sun_cull = shadow.shadow_scratch.sun_cull(shadow.static_draws);
+        let sun_cull = shadow.shadow_scratch.sun_cull(shadow.static_draws, products.0.product(FrameProductKind::SunShadow).sun_lod.as_ref());
         let sun_indirect = self.gpu_cull.dispatch(
             camera_cull,
             Some(sun_cull),
@@ -279,6 +285,8 @@ impl ColourPassRecorder<'_> {
                         revision: self.scratch.prepared_revision,
                         args,
                         clip,
+                        lod: products.0.camera_lod.as_ref(),
+                        authored_planes: &products.0.camera_model_planes,
                     }
                 });
                 self.gpu_cull.dispatch(camera_cull, None, &bindings.device, context.command_encoder());
@@ -289,7 +297,7 @@ impl ColourPassRecorder<'_> {
             let revision = self.scratch.prepared_revision;
             // Only this adapter sees the camera implementation. All recorded
             // pass groups below share one native surface and load state.
-            let native_target = gpu_core::texture::ColourSurface::from_cached_views(
+            let native_target = crate::resources::texture::ColourSurface::from_cached_views(
                 target.main_texture(),
                 target.main_texture_view(),
                 target.main_texture_srgb_view(),
@@ -363,11 +371,20 @@ impl ColourPassRecorder<'_> {
                     history_generation, depth, history_format, args,
                     &bindings.device, encoder,
                 ) {
+                    // Prediction has already written the first-pass visibility.
+                    // Compact that exact set before recording the depth source;
+                    // fixed-count scratch submission would validate every
+                    // candidate, including those the GPU rejected.
+                    let scratch_compacted = self.compact.dispatch(
+                        &prepared, revision, args, clip,
+                        &bindings.device, &bindings.queue, encoder,
+                    ).then(|| self.compact.view()).flatten();
                     let scratch_depth = {
                         let (scratch_depth, scratch_target, scratch_effect) = self.hiz.prepass_targets();
                         let input = ColourPassInputs {
                             depth: &scratch_depth,
                             effect_depth: scratch_effect,
+                            compacted: scratch_compacted,
                             ..colour_input
                         };
                         let _ = self.scratch.retained_pass_runs.record_range(
@@ -379,6 +396,9 @@ impl ColourPassRecorder<'_> {
                     };
                     self.hiz.retest(range, clip, colour_input.viewport, &scratch_depth,
                         args, &bindings.device, encoder);
+                    // The second pass restored disoccluded candidates in
+                    // the source buffer. Recompact after that dispatch.
+                    self.compact.invalidate();
                 }
             }
             let compacted = if let (Some(args), Some(clip)) = (self.indirect.buffer(), cull_clip) {
@@ -444,7 +464,7 @@ pub(super) fn draw_exact_colour(
     state: &mut super::ColourState,
     view: &FrameCamera,
     context: &mut RenderContext,
-    gpu: &render_frame::device::NativeGpuHandles,
+    gpu: &crate::contracts::device::NativeGpuHandles,
 ) {
     let source = ColourFrameSource {
         frame: &shared.frame,

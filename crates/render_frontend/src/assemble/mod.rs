@@ -10,6 +10,12 @@ pub fn prepare_static_sun_and_fx(
     assets: crate::RenderFrontendAssets<'_>,
 ) {
     let _prepare = perf::span!("static_sun_fx", "iw4l.render");
+    frontend.model_lod_publication.prepare(
+        frontend.world_scene.as_ref().map_or(0, |scene| scene.products_id),
+        frontend.material_generation.catalog.generation_id().get(),
+        frontend.smodel_gpu_plan.as_ref(),
+        &frontend.lod_ramp_dvar.args(),
+    );
     let mut casters = std::mem::take(&mut frontend.sun_shadow_caster_plan);
     let mut staged = std::mem::take(&mut frontend.static_sun_casters);
     let mut sun_staging = std::mem::take(&mut frontend.sun_shadow_staging);
@@ -84,6 +90,6 @@ pub fn rebuild_draw_lanes(
     frontend.fx_draw_lane = fx_lane;
 }
 
-pub use render_frame::shadow_geometry::{
+pub use render_gpu::contracts::shadow_geometry::{
     build_shadow_geometry,
 };

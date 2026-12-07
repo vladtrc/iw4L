@@ -71,7 +71,7 @@ fn impact(
     let runtime = &world.round_script;
     let number = runtime.entities[&id].number;
     let flesh = target.is_some_and(|target| runtime.sentients.contains_key(&target));
-    let other_entity_num = target.map_or(i32::from(trace_iw4::ENTITYNUM_WORLD), |target| {
+    let other_entity_num = target.map_or(i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD), |target| {
         runtime.entities[&target].number
     });
     let surface_flags = surface_flags(collider);
@@ -92,7 +92,7 @@ fn impact(
             origin: point,
             direction,
             surface_flags,
-            surf_type: trace_iw4::surface_type_from_flags(surface_flags) as u8,
+            surf_type: clipmap_iw4::trace::surface_type_from_flags(surface_flags) as u8,
             ..Default::default()
         },
     );

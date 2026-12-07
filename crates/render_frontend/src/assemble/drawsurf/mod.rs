@@ -30,7 +30,7 @@ pub use material_compile::{MaterialProgramCompile, register_early_program_compil
 pub use material_exec::*;
 pub use material_runtime::*;
 pub use postfx_plan::*;
-pub use render_frame::{
+pub use render_gpu::contracts::{
     DEPTH_RANGE_BAND, GFX_DEPTH_RANGE_FULL, GFX_DEPTH_RANGE_SCENE, GFX_DEPTH_RANGE_VIEWMODEL,
     d3d_depth_range, depth_range_type_for_draw, depth_range_type_from_hack_flags,
     reverse_z_viewport_depth,
@@ -45,7 +45,7 @@ pub use tess::*;
 
 pub(crate) use postfx_plan::{build_runtime_blood, build_runtime_postfx};
 
-pub use render_frame::{
+pub use render_gpu::contracts::{
     TEXTURE_TABLE_2D_CAPACITY, TEXTURE_TABLE_3D_CAPACITY, TEXTURE_TABLE_CUBE_CAPACITY,
     TEXTURE_TABLE_SAMPLER_CAPACITY, WgpuBindLayoutEntry, WgpuBindingKind, WgpuLayoutRefusal,
     WgpuPassLayout, WgpuShaderVisibility, WgpuVertexAttribute, WgpuVertexBufferLayout,
@@ -54,17 +54,17 @@ pub use render_frame::{
 
 pub use crate::scene::image_handles::*;
 
-pub use render_material::PassColorSpace;
+pub use asset_material::runtime::PassColorSpace;
 
-pub use render_material::TechType;
+pub use asset_material::runtime::TechType;
 
-pub use render_material::{
+pub use asset_material::runtime::{
     SUPPORTED_OPCODE_SURFACE, Sm3Destination, Sm3Instruction, Sm3InstructionBody, Sm3IrError,
     Sm3LoweringRefusal, Sm3Opcode, Sm3ProgramIr, Sm3Register, Sm3RegisterFile, Sm3RelativeAddress,
     Sm3Source, Sm3SourceModifier, decode_sm3_program, validate_supported_opcode_surface,
 };
 
-pub use render_material::{
+pub use asset_material::runtime::{
     ConstantBinding, ConstantSource, PassAbiRefusal, PassProgramAbi, SamplerBinding, SamplerSource,
     SamplerTextureDimension, Semantic, VaryingBinding, VertexAttribute, VertexInputBinding,
     format_vertex_semantic,

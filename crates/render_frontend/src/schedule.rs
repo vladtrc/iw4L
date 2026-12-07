@@ -171,17 +171,6 @@ pub fn update_fx_and_glass(
     }
 }
 
-pub fn update_smodel_lighting_and_cache(
-    frame: &frame::FrameState,
-    frontend: &mut crate::RenderFrontendState,
-    scene: &mut crate::scene::RenderSceneState,
-) {
-    if !frame.in_match() {
-        return;
-    }
-    crate::prepare::scene::smodel_lighting::update_smodel_lighting(frontend, scene);
-}
-
 pub fn update_fx_remaining(
     frame: &frame::FrameState,
     net: &net::NetState,

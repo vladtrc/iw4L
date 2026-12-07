@@ -102,7 +102,7 @@ pub(crate) struct ScriptModelTessLocals {
     last_assets_rev: Option<u64>,
     last_atlas: Option<crate::scene::TextureHandle>,
     last_tess_rev: Option<u64>,
-    last_material_generation: Option<render_material::MaterialGenerationId>,
+    last_material_generation: Option<asset_material::runtime::MaterialGenerationId>,
     live_plan: Vec<usize>,
     product_to_plan: Vec<usize>,
     keep: Vec<bool>,
@@ -1025,7 +1025,7 @@ fn commit_script_model_draw_plan(
                 placement.vertex_count as usize,
                 "script skin placement count"
             );
-            plan.skin_jobs.push(render_frame::skinning::PackedSkinJob {
+            plan.skin_jobs.push(render_gpu::contracts::skinning::PackedSkinJob {
                 shape: std::sync::Arc::clone(&part.shape),
                 bones: std::sync::Arc::clone(&posed.gpu.palettes[part.model]),
                 ranges: std::sync::Arc::clone(&part.ranges),

@@ -11,7 +11,7 @@ entity_iw4.workspace = true
 glam.workspace = true
 math_iw4.workspace = true
 sim.workspace = true
-trace_iw4.workspace = true
+clipmap_iw4.workspace = true
 weapon_iw4.workspace = true
 xmodel_runtime.workspace = true
 

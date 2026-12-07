@@ -1,5 +1,5 @@
 use lighting_iw4::dlight_hits_aabb;
-use render_frame::{RetainedDrawItem, RetainedDrawKind};
+use render_gpu::contracts::{RetainedDrawItem, RetainedDrawKind};
 use crate::scene::{GfxScene, SCENE_VIEWMODEL_ENTNUM};
 
 use super::FrameAssemblyInputs;

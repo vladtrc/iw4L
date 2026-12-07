@@ -1,9 +1,9 @@
 use frame::pose::{LocalPose, WorldPose};
-use gpu_core::colour::Rgba;
-use render_frame::native_camera::NativeViewId;
+use render_gpu::resources::colour::Rgba;
+use render_gpu::contracts::native_camera::NativeViewId;
 
-pub use render_frame::camera_state::*;
-pub use render_frame::camera_state::{Camera as CameraState, Projection as ProjectionState};
+pub use render_gpu::contracts::camera_state::*;
+pub use render_gpu::contracts::camera_state::{Camera as CameraState, Projection as ProjectionState};
 
 pub const VIEW_ID_SCENE: NativeViewId = NativeViewId(1);
 pub const VIEW_ID_FRONTEND: NativeViewId = NativeViewId(2);
@@ -16,7 +16,7 @@ pub struct ClearColor(pub Rgba);
 
 impl Default for ClearColor {
     fn default() -> Self {
-        Self(render_frame::camera_state::ClearColor::default().0)
+        Self(render_gpu::contracts::camera_state::ClearColor::default().0)
     }
 }
 
@@ -76,14 +76,14 @@ pub enum SceneVisibility {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct NativeMsaa(pub render_frame::NativeMsaa);
+pub struct NativeMsaa(pub render_gpu::contracts::NativeMsaa);
 
 #[allow(non_upper_case_globals)]
 impl NativeMsaa {
-    pub const Off: Self = Self(render_frame::NativeMsaa::Off);
-    pub const Sample2: Self = Self(render_frame::NativeMsaa::Sample2);
-    pub const Sample4: Self = Self(render_frame::NativeMsaa::Sample4);
-    pub const Sample8: Self = Self(render_frame::NativeMsaa::Sample8);
+    pub const Off: Self = Self(render_gpu::contracts::NativeMsaa::Off);
+    pub const Sample2: Self = Self(render_gpu::contracts::NativeMsaa::Sample2);
+    pub const Sample4: Self = Self(render_gpu::contracts::NativeMsaa::Sample4);
+    pub const Sample8: Self = Self(render_gpu::contracts::NativeMsaa::Sample8);
     pub fn samples(&self) -> u32 {
         self.0.samples()
     }

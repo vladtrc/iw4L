@@ -5,6 +5,8 @@ extern crate alloc;
 
 pub mod abi;
 pub mod bytecode;
+pub mod decl;
+pub mod state;
 pub mod ir;
 pub mod wgsl;
 

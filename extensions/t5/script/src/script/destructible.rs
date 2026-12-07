@@ -347,7 +347,7 @@ fn publish(
             EventAudience::All,
             kind,
             sim::EntityEventPayload {
-                number: i32::from(trace_iw4::ENTITYNUM_WORLD),
+                number: i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD),
                 event_parm: i32::from(index),
                 origin,
                 direction,

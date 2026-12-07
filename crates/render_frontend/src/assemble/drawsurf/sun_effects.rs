@@ -1,5 +1,5 @@
 use glam::prelude::*;
-use render_frame::{SunEffectsFrame, angular_lerp};
+use render_gpu::contracts::{SunEffectsFrame, angular_lerp};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SunEffectsFrameInput {

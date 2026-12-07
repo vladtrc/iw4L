@@ -12,7 +12,6 @@ wgpu = { version = "30", default-features = false, features = ["std"] }
 asset_anim.workspace = true
 serde_json.workspace = true
 glam.workspace = true
-gpu_core.workspace = true
 async-task.workspace = true
 futures-lite.workspace = true
 rayon.workspace = true
@@ -42,8 +41,7 @@ net.workspace = true
 master_protocol.workspace = true
 perf.workspace = true
 playerstate_iw4.workspace = true
-render_frame.workspace = true
-render_material.workspace = true
+render_gpu.workspace = true
 sim.workspace = true
 weapon_iw4.workspace = true
 bytemuck = { version = "1", features = ["derive"] }

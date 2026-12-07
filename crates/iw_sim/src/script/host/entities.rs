@@ -54,7 +54,7 @@ pub struct LevelData {
     pub entities: Vec<Vec<(String, String)>>,
     pub tables: BTreeMap<String, StringTable>,
     pub keys: BTreeMap<String, KeyType>,
-    pub schemas: BTreeMap<String, Arc<structured_data_iw4::DefinitionSet>>,
+    pub schemas: BTreeMap<String, Arc<asset_core::structured_data::DefinitionSet>>,
     pub player_data_defaults: Option<crate::PlayerDataDefaults>,
 }
 
@@ -333,7 +333,7 @@ impl RoundScript {
             None
         };
         let number = if kind == EntityKind::World {
-            i32::from(trace_iw4::ENTITYNUM_WORLD)
+            i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD)
         } else if kind == EntityKind::HudElem {
             if self
                 .entities
@@ -360,7 +360,7 @@ impl RoundScript {
             -1
         } else {
             let limit = if self.profile == asset_core::RuntimeProfile::Campaign {
-                usize::from(trace_iw4::ENTITYNUM_WORLD)
+                usize::from(clipmap_iw4::trace::ENTITYNUM_WORLD)
             } else {
                 MAX_SCRIPT_ENTITIES
             };
@@ -614,7 +614,7 @@ impl RoundScript {
                     let world = self.create_entity(EntityKind::Map, classname)?;
                     self.next_entity_number = next;
                     self.entities.get_mut(&world).unwrap().number =
-                        i32::from(trace_iw4::ENTITYNUM_WORLD);
+                        i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD);
                     world
                 };
                 self.set_object_field(world, "health", Value::Int(0));

@@ -1,18 +1,18 @@
-use d3d9_state::{
+use d3d9_sm3::state::{
     AddressMode as D3dAddressMode, DecodedSamplerState, SamplerDecodeError, TextureFilter,
 };
-use render_frame::{SurfaceLightmapId, SurfaceReflectionProbeId, SurfaceSamplerInputs};
-use render_material::{
+use crate::contracts::{SurfaceLightmapId, SurfaceReflectionProbeId, SurfaceSamplerInputs};
+use asset_material::runtime::{
     ExecutablePassView, MaterialGenerationId, RuntimeImageId, SamplerSource,
     SamplerTextureDimension,
 };
-use render_frame::NativeDevice;
+use crate::contracts::NativeDevice;
 use wgpu::TextureView;
 use wgpu::{AddressMode, FilterMode, MipmapFilterMode, SamplerDescriptor, TextureViewDimension};
 
 use super::AdmittedExactPort;
 
-pub use render_frame::image_handles::{
+pub use crate::contracts::image_handles::{
     RuntimeImageHandles, RuntimeImageHandlesData, RuntimeLightmapHandles,
 };
 
@@ -41,7 +41,7 @@ pub struct WorldPipelineWarmup {
     pub ready: u32,
 }
 
-pub use gpu_core::{UPLOAD_GRANULE, padded_upload_len, write_buffer_padded, write_buffer_range};
+pub use crate::resources::{UPLOAD_GRANULE, padded_upload_len, write_buffer_padded, write_buffer_range};
 
 pub fn require_image_generation(
     expected: MaterialGenerationId,
@@ -309,7 +309,7 @@ pub(crate) fn prepare_uploaded_image_registry(
 }
 
 fn checked_native_view(
-    handle: Option<&render_frame::TextureHandle>,
+    handle: Option<&crate::contracts::TextureHandle>,
     device: &wgpu::Device,
     expected: TextureViewDimension,
 ) -> Result<TextureView, UploadedViewRefusal> {
@@ -793,13 +793,13 @@ fn take_uploaded_material(
                 && flag.load(std::sync::atomic::Ordering::Relaxed)
                 && flag.swap(false, std::sync::atomic::Ordering::Relaxed)
             {
-                render_frame::image_handles::request_material_image(id.0);
+                crate::contracts::image_handles::request_material_image(id.0);
             }
             view.clone()
                 .map_err(|cause| TextureBindRefusal::UploadedView { register, cause })?
         }
         None => {
-            render_frame::image_handles::request_material_image(id.0);
+            crate::contracts::image_handles::request_material_image(id.0);
             return Err(TextureBindRefusal::MaterialImageUnavailable { register, id });
         }
     };
@@ -944,7 +944,7 @@ fn material_image(
     {
         Ok(())
     } else {
-        render_frame::image_handles::request_material_image(id.0);
+        crate::contracts::image_handles::request_material_image(id.0);
         Err(TextureBindRefusal::MaterialImageUnavailable { register, id })
     }
 }

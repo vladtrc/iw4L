@@ -84,7 +84,7 @@ pub(super) fn supported(
     mut mins: [f32; 3],
     maxs: [f32; 3],
     mask: u32,
-    mut trace: impl FnMut(movement_iw4::GroundTraceInput) -> trace_iw4::Trace,
+    mut trace: impl FnMut(movement_iw4::GroundTraceInput) -> clipmap_iw4::trace::Trace,
 ) -> Option<bool> {
     // Leave room for a single step while sweeping the rest of the body. The
     // movement solver still resolves the actual step and final placement.

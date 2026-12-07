@@ -89,7 +89,7 @@ pub(super) struct RigidDrawCacheKey {
     last_catalog_rev: Option<u64>,
     last_atlas: Option<crate::scene::TextureHandle>,
     last_tess_rev: Option<u64>,
-    last_material_generation: Option<render_material::MaterialGenerationId>,
+    last_material_generation: Option<asset_material::runtime::MaterialGenerationId>,
 }
 
 impl RigidDrawCacheKey {

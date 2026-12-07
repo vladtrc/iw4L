@@ -1,7 +1,7 @@
 use crate::{AccountSnapshot, PersistentDataError};
 use gamemode_iw4::progression::{PlayerProgression, RankProgression, UnlockRequirement};
 use std::sync::Arc;
-use structured_data_iw4::{DataType, Definition, Key, Value};
+use asset_core::structured_data::{DataType, Definition, Key, Value};
 
 pub(crate) fn read_progression(
     definition: &Definition,
@@ -12,7 +12,7 @@ pub(crate) fn read_progression(
         match definition.read(bytes, definition.lookup(keys)?)? {
             Value::Int(n) => Ok(n),
             _ => Err(PersistentDataError::Field(
-                structured_data_iw4::Error::WrongValue,
+                asset_core::structured_data::Error::WrongValue,
             )),
         }
     };
@@ -70,7 +70,7 @@ impl LocalPlayerData {
 
     pub fn install(
         &mut self,
-        definitions: &structured_data_iw4::DefinitionSet,
+        definitions: &asset_core::structured_data::DefinitionSet,
         ranks: RankProgression,
         snapshot: Option<&AccountSnapshot>,
     ) -> Result<(), PersistentDataError> {

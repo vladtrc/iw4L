@@ -1,3 +1,4 @@
+pub mod structured_data;
 mod vehicle;
 pub use vehicle::{VehicleEngineSounds, VehicleMotion, VehiclePhysics};
 pub mod atlas;
@@ -32,3 +33,6 @@ pub use triangle_mesh::TriangleMesh;
 
 mod entity_text;
 pub use entity_text::parse_entity_string;
+
+mod lod_program;
+pub use lod_program::{LodMetric, LodProgram, LodScan, LodTransform};

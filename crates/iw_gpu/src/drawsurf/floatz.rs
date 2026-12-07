@@ -1,4 +1,4 @@
-use render_frame::NativeDevice;
+use crate::contracts::NativeDevice;
 use wgpu::*;
 
 pub(super) const EFFECT_DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;
@@ -55,7 +55,7 @@ impl FloatZPipeline {
             label: Some("floatz resolve shader"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let pipeline = gpu_core::pipeline::fullscreen_pipeline(
+        let pipeline = crate::resources::pipeline::fullscreen_pipeline(
             device,
             "iw4_floatz_resolve",
             &layout,
@@ -201,6 +201,13 @@ pub(super) fn resolve_depth(encoder: &mut CommandEncoder, resolve: &ExactFloatZR
 }
 
 impl ExactFloatZResolve {
+    pub(super) fn reset_live_scope(&mut self) {
+        self.resolved_frame = None;
+        self.target = None;
+        self.effect = None;
+        self.prepared = None;
+    }
+
     pub fn view(&self) -> Option<&TextureView> {
         self.target.as_ref().map(|t| &t.view)
     }

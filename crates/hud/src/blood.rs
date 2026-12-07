@@ -148,7 +148,7 @@ pub(crate) fn update_blood_overlay(
             0,
         )],
     };
-    let Some(quad) = tessellate(&list).0.into_iter().next() else {
+    let Some(quad) = tessellate(&list).into_iter().next() else {
         hide(job, latch);
         return;
     };

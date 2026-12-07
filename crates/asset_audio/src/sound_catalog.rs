@@ -24,12 +24,12 @@ use asset_iw4::snd_alias::{
 use fastfile_iw4::{AssetLinkSink, AssetType, Ptr, Result, ZonePtr, ZoneStream};
 
 use crate::FamilyId;
-use crate::asset_graph::{AssetEdge, AssetEdgeReason, ZoneOwner};
+use asset_core::{AssetEdge, AssetEdgeReason, ZoneOwner};
 use crate::ent_channel::{EntChannel, parse_ent_channel_file};
 
 pub use asset_iw4::{advance_lcg, lerp_range, pick_weighted_variant_index, unit_random};
 
-pub type LoadedSoundEdge = crate::asset_graph::AssetEdge<crate::asset_graph::LoadedSoundSpace>;
+pub type LoadedSoundEdge = asset_core::AssetEdge<asset_core::LoadedSoundSpace>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SoundAliasKey {

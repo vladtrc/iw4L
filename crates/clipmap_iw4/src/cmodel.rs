@@ -1,4 +1,4 @@
-use trace_iw4::{Trace, trace_shape};
+use crate::trace::{Trace, trace_shape};
 
 use crate::{BrushView, TraceExtents};
 
@@ -48,8 +48,8 @@ pub fn transformed_box_sight_trace<B: BrushView>(
         let mut outside = false;
         for plane in brush.planes {
             let radius: f32 = match shape {
-                trace_iw4::TraceShape::Capsule => (0..3).map(|i| plane[i].abs() * half[i]).sum(),
-                trace_iw4::TraceShape::Box { half_size, axes } => (0..3)
+                crate::trace::TraceShape::Capsule => (0..3).map(|i| plane[i].abs() * half[i]).sum(),
+                crate::trace::TraceShape::Box { half_size, axes } => (0..3)
                     .map(|i| {
                         (0..3).map(|j| plane[j] * axes[i][j]).sum::<f32>().abs() * half_size[i]
                     })
@@ -133,7 +133,7 @@ fn transformed_capsule_trace_rotated<B: BrushView>(
         rotate_point(&mut axis, &matrix);
         axis
     });
-    if matches!(local.shape, trace_iw4::TraceShape::Box { .. }) {
+    if matches!(local.shape, crate::trace::TraceShape::Box { .. }) {
         let mid = core::array::from_fn::<_, 3, _>(|i| (ext.mins[i] + ext.maxs[i]) * 0.5);
         let mut rotated_mid = mid;
         rotate_point(&mut rotated_mid, &matrix);

@@ -134,8 +134,8 @@ fn select_t6_technique(
     set: &T6TechniqueSet,
     draw: T6Draw,
     requested: &str,
-) -> Option<render_material::SourceTechniqueSelection> {
-    use render_material::TechniqueSelectionPolicy as Policy;
+) -> Option<asset_material::runtime::SourceTechniqueSelection> {
+    use asset_material::runtime::TechniqueSelectionPolicy as Policy;
     let candidates = match draw {
         T6Draw::Lit => t6_techniques_for_iw4_slot(requested),
         T6Draw::Emissive if requested.starts_with("depth") || requested.starts_with("build") => {
@@ -164,7 +164,7 @@ fn select_t6_technique(
     } else {
         Policy::LitFallbackCompatibility
     };
-    Some(render_material::SourceTechniqueSelection {
+    Some(asset_material::runtime::SourceTechniqueSelection {
         namespace: asset_core::FamilyId::new("t6"),
         slot: u8::try_from(slot).ok()?,
         policy,
@@ -190,7 +190,7 @@ impl T6MaterialState {
     }
 
     pub fn bind_techniques(&self, graph: &OwnedTechniqueGraph) -> T6StateBindings {
-        use render_material::TechniqueSelectionPolicy;
+        use asset_material::runtime::TechniqueSelectionPolicy;
         let mut entries = [u8::MAX; IW4_TECHNIQUE_TYPE_COUNT];
         let mut rows = self.rows.clone();
         let mut refusals = Vec::new();

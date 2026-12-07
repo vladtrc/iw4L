@@ -1,4 +1,4 @@
-pub(super) use gpu_core::{BufferStream as GpuStream, aligned_stream_span};
+pub(super) use crate::resources::{BufferStream as GpuStream, aligned_stream_span};
 
 #[derive(Default)]
 pub(super) struct GpuMesh {

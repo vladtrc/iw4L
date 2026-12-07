@@ -11,7 +11,7 @@ pub use dip::{
     ModelIndexRingCopyRefuse, ModelIndexStream, prim_args_from_world_flush,
     prim_args_u32_index_span,
 };
-pub use render_frame::DEPTH_RANGE_BAND;
+pub use crate::contracts::DEPTH_RANGE_BAND;
 pub use material_exec::{MaterialExecView, MaterialDrawExecutor};
 pub use partition::*;
 pub use spot::*;

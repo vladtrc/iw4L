@@ -1,7 +1,7 @@
 use super::*;
 use crate::EntityBodyBounds;
 use crate::vec3::{add, cross, dot_sum as dot, lerp, scale};
-use trace_iw4::Trace;
+use clipmap_iw4::trace::Trace;
 
 type V3 = [f32; 3];
 const WORLD: u16 = 0x7fe;
@@ -394,7 +394,7 @@ fn clip(v: V3, n: V3) -> V3 {
     std::array::from_fn(|i| v[i] - n[i] * back)
 }
 fn hit_id(hit: &Trace) -> u16 {
-    if hit.hit_type == trace_iw4::HITTYPE_ENTITY {
+    if hit.hit_type == clipmap_iw4::trace::HITTYPE_ENTITY {
         hit.hit_id
     } else {
         WORLD

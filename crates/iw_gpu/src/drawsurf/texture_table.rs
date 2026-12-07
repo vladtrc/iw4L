@@ -1,4 +1,4 @@
-use render_frame::NativeDevice;
+use crate::contracts::NativeDevice;
 use std::num::NonZeroU32;
 
 use super::gpu_contract::{
@@ -8,7 +8,7 @@ use super::gpu_contract::{
 use super::gpu_resources::{DecodedSampler, UploadedTextureBind, UploadedTextureIdentity};
 use std::ops::{Deref, DerefMut};
 use d3d9_sm3::{TEXTURE_TABLE_BINDING_2D, TEXTURE_TABLE_BINDING_3D, TEXTURE_TABLE_BINDING_CUBE};
-use render_material::{MaterialGenerationId, SamplerTextureDimension};
+use asset_material::runtime::{MaterialGenerationId, SamplerTextureDimension};
 use std::collections::HashMap;
 use wgpu::{
     BindGroupEntry, BindingResource, Extent3d, Sampler as WgpuSampler, SamplerDescriptor,
@@ -211,7 +211,7 @@ impl ExactTextureTable {
         &mut self,
         device: &NativeDevice,
         registry: &super::exact_pipeline::ExactPipelineRegistry,
-        layout: &gpu_core::pipeline::BindingLayout,
+        layout: &crate::resources::pipeline::BindingLayout,
     ) -> &TextureTableBinds {
         self.ensure_placeholders(device);
         if self.binds.is_none() {

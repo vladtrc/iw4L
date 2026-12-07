@@ -21,7 +21,6 @@ mod reflection_probe;
 mod rle;
 mod row_rle;
 mod scene_light;
-mod smodel_alloc;
 mod smodel_path;
 mod smodel_inst;
 mod smodel_lighting;
@@ -150,10 +149,6 @@ pub use scene_light::{
     omni_spot_light_position, pack_shadowable_light, spot_light_clamp_end, spot_light_offset,
     spot_light_pack,
 };
-pub use smodel_alloc::{
-    SModelDirtyLightingAction, SModelLightingAlloc, SModelLightingCounters, SModelLightingGlob,
-    SModelLightingGlobError, dirty_smodel_lighting_action, smodel_lighting_bits_words,
-};
 pub use smodel_path::{SmodelSurfPath, smodel_surf_sun_shadow_emits, smodel_surf_type};
 pub use smodel_inst::GfxStaticModelInst;
 pub use smodel_lighting::{
@@ -162,10 +157,8 @@ pub use smodel_lighting::{
     GFX_STATIC_MODEL_DRAW_INST_SAMPLE_SELECTOR,
     GFX_STATIC_MODEL_INST_LIGHTING_ORIGIN,
     GFX_STATIC_MODEL_INST_SIZE, MODEL_LIGHTING_WARN_CACHE_ALLOC_FAILED,
-    SMODEL_LIGHTING_DEFER_FLAG, SMODEL_LIGHTING_FREEABLE_AGE_FRAMES,
-    SMODEL_LIGHTING_RESERVED_ENTRY0_AFTER_WALK, SMODEL_LIGHTING_WARN_TOO_MUCH, STATIC_MODEL_FLAG_NO_CAST_SHADOW, draw_inst_defers_lighting,
-    draw_inst_lighting_handle_entry, lighting_origin_from_inst_bytes,
-    model_lighting_handle_from_entry, smodel_lighting_bits_mask, smodel_lighting_msb_local_bit,
+    STATIC_MODEL_FLAG_NO_CAST_SHADOW, lighting_origin_from_inst_bytes,
+    model_lighting_handle_from_entry,
 };
 pub use spot_shadow::{
     GFX_SPOT_SHADOW_RT_LARGE,

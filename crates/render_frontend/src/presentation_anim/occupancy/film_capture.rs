@@ -1,5 +1,5 @@
 use net::{LocalPresentClient, PresentedSnapshot};
-use render_frame::skinning::PackedSkinJob;
+use render_gpu::contracts::skinning::PackedSkinJob;
 use crate::scene::camera_state::Projection;
 use crate::scene::{ActiveSceneCamera, SmodelPassMaterial};
 use serde_json::{Value, json};

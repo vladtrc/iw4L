@@ -1,5 +1,4 @@
-use crate::drawsurf::backend::{ShadowDrawListWork, draw_surf_list_work_shadow};
-use render_frame::{ShadowGeometryStreams, SunShadowAtlasProfile, SunShadowViewport};
+use crate::contracts::{SunShadowAtlasProfile, SunShadowViewport};
 
 pub const SUN_SHADOW_FORCED_PROFILE: SunShadowAtlasProfile = SunShadowAtlasProfile::Large;
 
@@ -27,13 +26,11 @@ pub struct SunShadowPartitionPass {
     pub cleared: bool,
     pub scissor: D3dScissorRect,
     pub viewport: SunShadowViewport,
-    pub work: Option<ShadowDrawListWork>,
 }
 
 pub fn draw_sun_shadow_map_partition(
     partition: u32,
     profile: SunShadowAtlasProfile,
-    packed: Option<&ShadowGeometryStreams>,
 ) -> Option<SunShadowPartitionPass> {
     let viewport = profile.partition_viewport(partition)?;
     let scissor = set_viewport_and_scissor(viewport);
@@ -41,13 +38,11 @@ pub fn draw_sun_shadow_map_partition(
         cleared: partition == 0,
         scissor,
         viewport,
-        work: packed.map(|lists| draw_surf_list_work_shadow(lists, true)),
     })
 }
 
 pub fn draw_sun_shadow_map_forced(
     partition: u32,
-    packed: Option<&ShadowGeometryStreams>,
 ) -> Option<SunShadowPartitionPass> {
-    draw_sun_shadow_map_partition(partition, SUN_SHADOW_FORCED_PROFILE, packed)
+    draw_sun_shadow_map_partition(partition, SUN_SHADOW_FORCED_PROFILE)
 }
