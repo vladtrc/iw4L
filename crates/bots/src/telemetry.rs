@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufWriter, Write};
 
 use playerstate_iw4::{UserCmd, buttons};
 use sim::ClientId;
@@ -22,15 +24,43 @@ struct PrevBotState {
 #[derive(Default)]
 pub struct ArenaTelemetry {
     prev: HashMap<u32, PrevBotState>,
+    input_log: Option<BufWriter<File>>,
+    input_log_checked: bool,
 }
 
 impl ArenaTelemetry {
+    fn ensure_input_log(&mut self) -> Option<&mut BufWriter<File>> {
+        if !self.input_log_checked {
+            self.input_log_checked = true;
+            if let Some(path) = std::env::var_os("IW4L_BOT_INPUT_LOG")
+                && !path.is_empty()
+            {
+                let path = std::path::PathBuf::from(path);
+                if let Some(parent) = path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if let Ok(file) = File::create(&path) {
+                    self.input_log = Some(BufWriter::new(file));
+                }
+            }
+        }
+        self.input_log.as_mut()
+    }
+
     pub fn is_active(&self) -> bool {
         perf::recording()
+            || self.input_log.is_some()
+            || (!self.input_log_checked
+                && std::env::var_os("IW4L_BOT_INPUT_LOG").is_some_and(|v| !v.is_empty()))
     }
 
     pub fn reset(&mut self) {
         self.prev.clear();
+        if let Some(log) = self.input_log.as_mut() {
+            let _ = log.flush();
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -49,10 +79,28 @@ impl ArenaTelemetry {
         astar_used: u32,
         note: Option<&str>,
     ) {
+        let s = &obs.self_state;
+        if let Some(log) = self.ensure_input_log() {
+            let (kills, deaths, score) = score_row
+                .map(|r| (r.kills, r.deaths, r.score))
+                .unwrap_or((0, 0, 0));
+            let _ = writeln!(
+                log,
+                "{{\"tick\":{tick},\"ms\":{time_ms},\"id\":{},\"name\":{name:?},\"brain\":{brain:?},\"btn\":{},\"fwd\":{},\"right\":{},\"pitch\":{:.2},\"yaw\":{:.2},\"weap\":{},\"ads\":{:.3},\"hp\":{},\"k\":{kills},\"d\":{deaths},\"score\":{score}}}",
+                client_id.0,
+                cmd.buttons,
+                cmd.forwardmove,
+                cmd.rightmove,
+                s.viewangles[0],
+                s.viewangles[1],
+                s.weapon,
+                s.ads_fraction,
+                s.health,
+            );
+        }
         if !perf::recording() {
             return;
         }
-        let s = &obs.self_state;
         let seen_count = obs.seen.len() as u32;
         let seen_dist_raw = obs
             .seen

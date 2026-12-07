@@ -70,12 +70,27 @@ impl FilmRender {
     pub(crate) fn prepare(artifacts: &Path, name: &str, fps: u32) -> Result<Self, String> {
         let video_args = video_encoder()?;
         let stem = replay::demo_stem(name);
-        let dir = artifacts.join("renders");
-        std::fs::create_dir_all(&dir)
-            .map_err(|error| format!("create {}: {error}", dir.display()))?;
+        let output = match std::env::var_os("IW4L_RENDER_OUT") {
+            Some(path) if !path.is_empty() => {
+                let path = PathBuf::from(path);
+                if let Some(parent) = path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| format!("create {}: {error}", parent.display()))?;
+                }
+                path
+            }
+            _ => {
+                let dir = artifacts.join("renders");
+                std::fs::create_dir_all(&dir)
+                    .map_err(|error| format!("create {}: {error}", dir.display()))?;
+                dir.join(format!("{stem}.mp4"))
+            }
+        };
         Ok(Self {
             name: stem.to_owned(),
-            output: dir.join(format!("{stem}.mp4")),
+            output,
             fps,
             video_args,
             phase: Phase::Loading,

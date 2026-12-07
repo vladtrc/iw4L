@@ -10,7 +10,7 @@ endif
 GOAL := $(firstword $(MAKECMDGOALS))
 ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
 
-.PHONY: map arena export-gltf play render bench bench-load-session bench-live bench-overhead bench-perf menu menu-shots scenario chaos lifecycle-all lifecycle-swap lifecycle-replace lifecycle-play-in lifecycle-demo-out lifecycle-demo-map launcher deploy logs loc clean help
+.PHONY: map arena arena-video export-gltf play render bench bench-load-session bench-live bench-overhead bench-perf menu menu-shots scenario chaos lifecycle-all lifecycle-swap lifecycle-replace lifecycle-play-in lifecycle-demo-out lifecycle-demo-map launcher deploy logs loc clean help
 .PHONY: build-windows setup-windows release publish github-release
 .PHONY: mr publish-check approved perf-compare
 .PHONY: $(ARGS)
@@ -93,22 +93,32 @@ require-games:
 # pattern rule (`target pattern contains no '%'`). `make map mp_boneyard` still
 # uses ARGS. ZONE wins if both are set.
 # Fast headless 1v1 Rust FFA Intervention sniper match between two registered BotBrains:
-#   make arena A=default B=default [SCORE=1500] [TIME_MIN=10] [SEED=1] [CLASS=rust_sniper] [ARENA_ZONE=mp_rust]
-# Note: in MW2 Free-for-All, 1 kill = 50 points (SCORE=1500 => 30 kills, SCORE=500 => 10 kills).
+#   make arena A=default B=default [SCORE=1000] [TIME_MIN=10] [SEED=1] [CLASS=rust_sniper] [ARENA_ZONE=mp_rust]
+# Note: in MW2 Free-for-All, 1 kill = 50 points (SCORE=1000 => 20 kills, SCORE=500 => 10 kills).
 A ?= default
 B ?= default
 NAME_A ?= $(A)_1
 NAME_B ?= $(B)_2
-SCORE ?= 1500
+SCORE ?= 1000
 TIME_MIN ?= 10
 SEED ?= 1
 CLASS ?= rust_sniper
 ARENA_ZONE ?= mp_rust
 
 arena: require-games
-	cd $(ROOT) && IW4L_PERF=1 IW4L_FAST_TICK=1 IW4L_BOT_CLASS=$(CLASS) IW4L_BOT_SEED=$(SEED) IW4L_SCRIPT_DVARS="set scr_dm_scorelimit $(SCORE); set scr_dm_timelimit $(TIME_MIN); set scr_game_allowkillcam 0" $(CARGO) run $(PROFILE_ARG) -p launcher -- --gametype dm serve $(ARENA_ZONE) --cmds 'wait world; force_match_start; bot add 1 brain=$(A) name=$(NAME_A); bot add 1 brain=$(B) name=$(NAME_B); wait match_end; bot stats; quit'
+	cd $(ROOT) && IW4L_SOUND=off IW4L_PERF=1 IW4L_FAST_TICK=1 IW4L_BOT_CLASS=$(CLASS) IW4L_BOT_SEED=$(SEED) IW4L_SCRIPT_DVARS="set scr_dm_scorelimit $(SCORE); set scr_dm_timelimit $(TIME_MIN); set scr_game_allowkillcam 0" $(CARGO) run $(PROFILE_ARG) -p launcher -- --gametype dm serve $(ARENA_ZONE) --cmds 'wait world; force_match_start; bot add 1 brain=$(A) name=$(NAME_A); bot add 1 brain=$(B) name=$(NAME_B); wait match_end; bot stats; quit'
 	cd $(ROOT) && cargo run -q -p xtask -- query arena_bots.sql
 	cd $(ROOT) && cargo run -q -p xtask -- query arena_notes.sql
+
+# Render a 9:16 vertical dual-FPV phone video (top=A, bottom=B) with nicknames,
+# live controller input overlays, 3x idle speedup, and the final killcam:
+#   make arena-video A=kestrel B=default [NAME_A=codex-kestrel] [NAME_B=default] [SCORE=1000] [FPS=30] [SIMS=10]
+OUT ?=
+SIMS ?= 1
+OUT_ARG = $(if $(OUT),--out '$(OUT)',)
+arena-video: require-games
+	cd $(ROOT) && $(CARGO) build $(PROFILE_ARG) -p launcher
+	cd $(ROOT) && python3 $(ROOT)/scripts/arena-video.py $(A) $(B) --name-a '$(NAME_A)' --name-b '$(NAME_B)' --score $(SCORE) --time-min $(TIME_MIN) --seed $(SEED) --sims $(SIMS) --zone $(ARENA_ZONE) --class-preset $(CLASS) --fps $(FPS) --profile $(PROFILE) $(OUT_ARG)
 
 map: require-games
 	@test -n "$(or $(ZONE),$(ARGS))" || { echo "usage: make map <zone>   e.g. make map mp_boneyard"; echo "       make map ZONE=iw5:mp_overwatch   (colon is a make pattern)"; exit 1; }
@@ -126,9 +136,9 @@ play: require-games
 
 # Render a Library clip at a fixed frame rate, then quit after encoding.
 # Output: iw4l-artifacts/renders/<clip>.mp4.
-FPS ?= 60
+FPS ?= 30
 render: require-games
-	@test -n "$(ARGS)" || { echo "usage: make render <clip> [FPS=60]"; exit 1; }
+	@test -n "$(ARGS)" || { echo "usage: make render <clip> [FPS=30]"; exit 1; }
 	cd $(ROOT) && $(CARGO) run $(PROFILE_ARG) -p launcher -- menu --cmds 'render $(ARGS) $(FPS)'
 
 # Benchmark recording and offline SQL: docs/BENCH.md.
@@ -355,8 +365,9 @@ help:
 	@echo "make play <demo>  play iw4l-artifacts/demos/<demo>.iw4ldemo, then quit"
 	@echo "                  ZONE= overrides header"
 	@echo "                  CMDS='wait world; wait 5s; quit' mid-play"
-	@echo "make arena [A=default] [B=default] [SCORE=1500] [TIME_MIN=10] [SEED=1]  fast headless 1v1 Rust FFA match"
-	@echo "make render <clip> render a Library clip to iw4l-artifacts/renders/<clip>.mp4 [FPS=60]"
+	@echo "make arena [A=default] [B=default] [SCORE=1000] [TIME_MIN=10] [SEED=1]  fast headless 1v1 Rust FFA match"
+	@echo "make arena-video A=kestrel B=default [SCORE=1000] [FPS=30]              9:16 dual-FPV phone video with controllers"
+	@echo "make render <clip> render a Library clip to iw4l-artifacts/renders/<clip>.mp4 [FPS=30]"
 	@echo "make bench <demo>  the bench: map-load breakdown, frame time by span,"
 	@echo "                  render/GPU/work counters; printed at exit, written to"
 	@echo "                  iw4l-artifacts/bench/ and the run dir as a package"

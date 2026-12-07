@@ -353,7 +353,7 @@ fn sync_snapshot(
     };
 
     for (client, ps) in players {
-        if Some(*client) == seated_viewer {
+        if Some(*client) == seated_viewer || !ps.is_live_frame() {
             continue;
         }
         let Some(number) = player_entity_number(*client) else {

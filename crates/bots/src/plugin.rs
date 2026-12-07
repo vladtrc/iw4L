@@ -409,7 +409,11 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
                 ),
             }
         }
-        let mut cmd = if bots.hold.0 || bot.brain.is_none() {
+        let frozen = snapshot
+            .meta
+            .for_client(bot.id)
+            .is_some_and(|m| m.controls.frozen);
+        let mut cmd = if bots.hold.0 || frozen || bot.brain.is_none() {
             let Some((_, ps)) = snapshot.players.iter().find(|(id, _)| *id == bot.id) else {
                 continue;
             };

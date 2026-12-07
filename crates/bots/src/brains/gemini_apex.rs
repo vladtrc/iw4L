@@ -53,12 +53,16 @@ pub struct GeminiApex {
     rng: u64,
     life: Option<LifeSequence>,
 
-    // Spread & trigger tracking
+    // Spread, trigger & anti-hardscope tracking (strictly < 3s consecutive ADS)
     spread_est: f32,
     prev_attack: bool,
+    prev_ads: bool,
     prev_melee: bool,
     prev_frag: bool,
     prev_smoke: bool,
+    ads_streak_ticks: u32,
+    ads_unscoped_ticks: u32,
+    ads_force_unscope: bool,
     prev_sniper_clip: i32,
     stuns_left: u8,
     knives_left: u8,
@@ -84,10 +88,10 @@ pub struct GeminiApex {
     power_spot_cursor: usize,
     goals_since_power: u32,
 
-    // Geometry-aware radar cache (openness of [0, +85, 180, -85] around base_yaw)
-    open_flanks: [bool; 3], // [+85, 180, -85]
-    flank_probe_tick: u32,
-    scan_step: u32,
+    // Smooth crosshair placement (no jarring spin-botting)
+    look_target_yaw: Option<f32>,
+    look_probe_tick: u32,
+    last_yaw: Option<f32>,
 
     // Navigation
     route_work: RouteWork,
@@ -117,9 +121,13 @@ impl GeminiApex {
             life: None,
             spread_est: 0.0,
             prev_attack: false,
+            prev_ads: false,
             prev_melee: false,
             prev_frag: false,
             prev_smoke: false,
+            ads_streak_ticks: 0,
+            ads_unscoped_ticks: 10,
+            ads_force_unscope: false,
             prev_sniper_clip: 5,
             stuns_left: 2,
             knives_left: 1,
@@ -138,9 +146,9 @@ impl GeminiApex {
             power_spots: Vec::new(),
             power_spot_cursor: 0,
             goals_since_power: 0,
-            open_flanks: [true; 3],
-            flank_probe_tick: 0,
-            scan_step: 0,
+            look_target_yaw: None,
+            look_probe_tick: 0,
+            last_yaw: None,
             route_work: RouteWork::default(),
             route: Vec::new(),
             route_idx: 0,
@@ -167,9 +175,13 @@ impl GeminiApex {
         self.life = Some(obs.self_state.life_sequence);
         self.spread_est = 0.0;
         self.prev_attack = false;
+        self.prev_ads = false;
         self.prev_melee = false;
         self.prev_frag = false;
         self.prev_smoke = false;
+        self.ads_streak_ticks = 0;
+        self.ads_unscoped_ticks = 10;
+        self.ads_force_unscope = false;
         self.prev_sniper_clip = obs.self_state.ammo_clip;
         self.stuns_left = 2;
         self.knives_left = 1;
@@ -188,8 +200,9 @@ impl GeminiApex {
         self.stuck_ticks = 0;
         self.strafe_dir = if self.next_u32() & 1 == 0 { 1.0 } else { -1.0 };
         self.strafe_next_flip = obs.tick + 4;
-        self.scan_step = 0;
-        self.flank_probe_tick = 0;
+        self.look_target_yaw = None;
+        self.look_probe_tick = 0;
+        self.last_yaw = None;
         self.note = "spawn";
     }
 
@@ -442,52 +455,64 @@ impl GeminiApex {
         (final_pt, direct_hit, fmj_ok)
     }
 
-    /// Geometry-aware radar: probes [+85°, 180°, -85°] every 4 ticks so we NEVER waste ticks staring into walls!
-    /// Prioritizes the forward/threat direction on every even tick (50%+ uptime on primary sightline).
-    fn smart_scan_yaw(&mut self, ctx: &mut BrainContext<'_>, base_yaw: f32) -> f32 {
+    /// Natural crosshair placement: keeps view smoothly aimed down open lanes
+    /// toward the expected threat or upcoming corner without jarring spin sweeps.
+    fn natural_patrol_yaw(
+        &mut self,
+        ctx: &mut BrainContext<'_>,
+        goal_yaw: f32,
+        move_yaw: f32,
+    ) -> f32 {
         let tick = ctx.obs.tick;
         let eye = ctx.obs.eye();
         let self_id = ctx.obs.self_state.id;
 
-        if tick.saturating_sub(self.flank_probe_tick) >= 4 {
-            self.flank_probe_tick = tick;
-            let offsets = [85.0_f32, 180.0, -85.0];
-            for (i, &off) in offsets.iter().enumerate() {
-                let y = angle_normalize_360(base_yaw + off);
-                let (fwd, _) = yaw_vectors_2d(y);
-                let probe_end = [eye[0] + fwd[0] * 180.0, eye[1] + fwd[1] * 180.0, eye[2]];
-                self.open_flanks[i] = !matches!(
-                    ctx.world.sight_ray(eye, probe_end, self_id),
+        if self.look_target_yaw.is_none() || tick.saturating_sub(self.look_probe_tick) >= 6 {
+            self.look_probe_tick = tick;
+
+            let is_open = |ctx: &mut BrainContext<'_>, yaw: f32, dist: f32| -> bool {
+                let (fwd, _) = yaw_vectors_2d(yaw);
+                let end = [eye[0] + fwd[0] * dist, eye[1] + fwd[1] * dist, eye[2]];
+                !matches!(
+                    ctx.world.sight_ray(eye, end, self_id),
                     Ok(SightSample::Blocked { .. })
-                );
-            }
+                )
+            };
+
+            let goal_in_front = angle_subtract(goal_yaw, move_yaw).abs() <= 105.0;
+            let chosen = if goal_in_front && is_open(ctx, goal_yaw, 240.0) {
+                goal_yaw
+            } else if is_open(ctx, move_yaw, 220.0) {
+                move_yaw
+            } else {
+                // Pre-aim the open side of an upcoming corner, preferring the side closer to goal_yaw.
+                let prefer_left = angle_subtract(goal_yaw, move_yaw) >= 0.0;
+                let offsets = if prefer_left {
+                    [35.0_f32, -35.0, 70.0, -70.0]
+                } else {
+                    [-35.0_f32, 35.0, -70.0, 70.0]
+                };
+                offsets
+                    .into_iter()
+                    .map(|off| angle_normalize_360(move_yaw + off))
+                    .find(|&y| is_open(ctx, y, 220.0))
+                    .unwrap_or(move_yaw)
+            };
+
+            self.look_target_yaw = Some(angle_normalize_360(chosen));
         }
 
-        // Build compact scan schedule: threat (0°) interleaved with ONLY open flank directions!
-        let step = self.scan_step;
-        self.scan_step = self.scan_step.wrapping_add(1);
+        let target = self.look_target_yaw.unwrap_or(move_yaw);
+        self.step_yaw_toward(target, 16.0)
+    }
 
-        // Even ticks ALWAYS look straight down the primary threat/forward lane!
-        if step & 1 == 0 {
-            return angle_normalize_360(base_yaw);
-        }
-
-        let offsets = [85.0_f32, 180.0, -85.0];
-        let mut open_list = [0.0_f32; 3];
-        let mut count = 0usize;
-        for (i, &off) in offsets.iter().enumerate() {
-            if self.open_flanks[i] {
-                open_list[count] = off;
-                count += 1;
-            }
-        }
-
-        if count == 0 {
-            angle_normalize_360(base_yaw)
-        } else {
-            let pick = ((step >> 1) as usize) % count;
-            angle_normalize_360(base_yaw + open_list[pick])
-        }
+    fn step_yaw_toward(&self, target_yaw: f32, max_deg_per_tick: f32) -> f32 {
+        let Some(prev) = self.last_yaw else {
+            return angle_normalize_360(target_yaw);
+        };
+        let delta = angle_subtract(target_yaw, prev);
+        let step = delta.clamp(-max_deg_per_tick, max_deg_per_tick);
+        angle_normalize_360(prev + step)
     }
 
     fn record_visited_spawn(&mut self, idx: usize) {
@@ -683,9 +708,13 @@ impl BotBrain for GeminiApex {
         self.route_goal = None;
         self.committed_goal = None;
         self.prev_attack = false;
+        self.prev_ads = false;
         self.prev_melee = false;
         self.prev_frag = false;
         self.prev_smoke = false;
+        self.ads_streak_ticks = 0;
+        self.ads_unscoped_ticks = 10;
+        self.ads_force_unscope = false;
         self.note = "inactive";
     }
 
@@ -709,6 +738,23 @@ impl BotBrain for GeminiApex {
         }
 
         self.update_spread_estimate(obs, dt_s);
+
+        // Enforce anti-hardscope rule: never stay in ADS >= 3.0s (60 ticks).
+        // Unscoping sniper takes 12 ticks (0.6s), so triggering force-unscope at 32 ticks
+        // guarantees total consecutive ADS time stays <= 44 ticks (2.2s).
+        if s.ads_fraction > 0.001 || self.prev_ads {
+            self.ads_streak_ticks = self.ads_streak_ticks.saturating_add(1);
+            self.ads_unscoped_ticks = 0;
+        } else {
+            self.ads_streak_ticks = 0;
+            self.ads_unscoped_ticks = self.ads_unscoped_ticks.saturating_add(1);
+        }
+        if self.ads_streak_ticks >= 32 {
+            self.ads_force_unscope = true;
+        } else if self.ads_force_unscope && self.ads_unscoped_ticks >= 2 {
+            self.ads_force_unscope = false;
+        }
+        let ads_allowed = !self.ads_force_unscope;
 
         if s.weapon_class == WeaponClass::Sniper && s.ammo_clip < self.prev_sniper_clip {
             if s.ads_fraction < 0.999 {
@@ -769,11 +815,11 @@ impl BotBrain for GeminiApex {
 
             let sniper_rechambering =
                 on_sniper && s.weapon_action == WeaponAction::Busy && s.weapon_time_ms > 520;
+            let sniper_dropping = on_sniper && s.weapon_action == WeaponAction::Dropping;
             let sniper_empty = on_sniper && s.ammo_clip == 0;
-            let close_unscoped = on_sniper && dist < 300.0 && s.ads_fraction < 0.5;
 
             let want_magnum = magnum_slot.is_some_and(|m| m.clip > 0)
-                && (sniper_empty || (sniper_rechambering && dist < 600.0) || close_unscoped);
+                && (sniper_empty || sniper_dropping || (sniper_rechambering && dist < 500.0));
 
             let can_melee = s.on_ground
                 && !self.prev_melee
@@ -811,10 +857,17 @@ impl BotBrain for GeminiApex {
                 self.note = "magnum:switch";
                 (aim_at(my_eye_cur, aim_pt), perp)
             } else if on_sniper {
-                buttons |= buttons::ADS;
+                // Quickscope discipline: unscope during bolt rechamber (>300ms left) and respect hardscope cap.
+                let rechamber_unscope =
+                    s.weapon_action == WeaponAction::Busy && s.weapon_time_ms > 300;
+                let can_quickscope = ads_allowed && !rechamber_unscope;
 
-                let ads_ready_this_tick = s.ads_fraction >= 0.875;
-                let spread_ready = self.spread_est <= 20.0;
+                if can_quickscope {
+                    buttons |= buttons::ADS;
+                }
+
+                let ads_ready_this_tick = s.ads_fraction >= 0.999;
+                let spread_ready = self.spread_est <= 15.0;
                 let weapon_ready =
                     matches!(s.weapon_action, WeaponAction::Ready | WeaponAction::Firing)
                         && s.weapon_time_ms <= 50
@@ -826,8 +879,11 @@ impl BotBrain for GeminiApex {
                     && spread_ready
                     && (direct_hit || fmj_ok)
                     && s.on_ground
+                    && can_quickscope
                 {
                     buttons |= buttons::ATTACK;
+                    // Force a clean full unscope after every sniper shot (true quickscope).
+                    self.ads_force_unscope = true;
                     if let Some(track) = &mut self.enemy {
                         track.last_shot_tick = Some(obs.tick);
                     }
@@ -838,8 +894,8 @@ impl BotBrain for GeminiApex {
                     };
                     (aim_at(my_eye_brake, aim_pt), [0.0, 0.0])
                 } else {
-                    if !weapon_ready {
-                        // Crouch-bob during rechamber to dodge enemy counter-shots
+                    let wish = if !weapon_ready {
+                        // Unscoped crouch-bob during rechamber to dodge counter-shots
                         if s.weapon_action == WeaponAction::Busy
                             && s.weapon_time_ms > 150
                             && (obs.tick / 4) % 2 == 0
@@ -847,24 +903,40 @@ impl BotBrain for GeminiApex {
                             buttons |= buttons::CROUCH;
                         }
                         self.note = "sniper:rechamber";
+                        if dist < 240.0 {
+                            [perp[0] - to_enemy[0] * 0.4, perp[1] - to_enemy[1] * 0.4]
+                        } else {
+                            perp
+                        }
+                    } else if !ads_allowed {
+                        self.note = "sniper:unscope";
+                        perp
                     } else if !ads_ready_this_tick {
-                        buttons |= buttons::CROUCH;
-                        self.note = "sniper:wait_ads";
+                        // Quickscope: crouch-brake near full ADS so spread decays fast
+                        if s.ads_fraction >= 0.5 {
+                            buttons |= buttons::CROUCH;
+                        }
+                        self.note = "sniper:quickscope";
+                        if s.ads_fraction >= 0.625 {
+                            [0.0, 0.0]
+                        } else {
+                            perp
+                        }
                     } else if !spread_ready {
                         self.note = "sniper:wait_spread";
+                        [0.0, 0.0]
                     } else {
                         self.note = "sniper:hold";
-                    }
-                    let wish = if dist < 240.0 {
-                        [perp[0] - to_enemy[0] * 0.4, perp[1] - to_enemy[1] * 0.4]
-                    } else {
                         perp
                     };
                     (aim_at(my_eye_cur, aim_pt), wish)
                 }
             } else {
                 // === .44 MAGNUM CQB SHREDDER ===
-                buttons |= buttons::ADS;
+                // Hipfire is accurate <= 350u (2 deg cone); only ADS beyond 350u when allowed.
+                if dist > 350.0 && ads_allowed {
+                    buttons |= buttons::ADS;
+                }
                 let weapon_ready =
                     matches!(s.weapon_action, WeaponAction::Ready | WeaponAction::Firing)
                         && s.weapon_time_ms <= 50
@@ -973,6 +1045,13 @@ impl BotBrain for GeminiApex {
 
                 let (wish_xy, break_glass) = self.follow_nav(ctx, goal);
 
+                let goal_yaw = aim_at(my_eye_cur, [goal[0], goal[1], goal[2] + 48.0])[1];
+                let move_yaw = if wish_xy[0] * wish_xy[0] + wish_xy[1] * wish_xy[1] > 1.0 {
+                    angle_normalize_360(wish_xy[1].atan2(wish_xy[0]).to_degrees())
+                } else {
+                    goal_yaw
+                };
+
                 let desired_angles = if let Some(snap_yaw) = self.damage_snap_yaw {
                     if obs.tick <= self.damage_snap_until {
                         self.note = "damage:snap";
@@ -980,21 +1059,15 @@ impl BotBrain for GeminiApex {
                     } else {
                         self.damage_snap_yaw = None;
                         self.note = mode_note;
-                        aim_at(my_eye_cur, [goal[0], goal[1], goal[2] + 48.0])
+                        let yaw = self.natural_patrol_yaw(ctx, goal_yaw, move_yaw);
+                        [-2.0, yaw, 0.0]
                     }
                 } else if post_kill_sprint {
-                    let move_yaw = if wish_xy[0] * wish_xy[0] + wish_xy[1] * wish_xy[1] > 1.0 {
-                        wish_xy[1].atan2(wish_xy[0]).to_degrees()
-                    } else {
-                        aim_at(my_eye_cur, [goal[0], goal[1], goal[2] + 48.0])[1]
-                    };
                     buttons |= buttons::SPRINT;
                     self.note = "hunt:sprint";
-                    [-2.0, angle_normalize_360(move_yaw), 0.0]
+                    [-2.0, self.step_yaw_toward(move_yaw, 20.0), 0.0]
                 } else {
-                    // Geometry-aware smart radar: 50%+ threat lane, skips walls!
-                    let base_yaw = aim_at(my_eye_cur, [goal[0], goal[1], goal[2] + 48.0])[1];
-                    let yaw = self.smart_scan_yaw(ctx, base_yaw);
+                    let yaw = self.natural_patrol_yaw(ctx, goal_yaw, move_yaw);
                     self.note = if want_reload { "reload" } else { mode_note };
                     [-2.0, yaw, 0.0]
                 };
@@ -1003,8 +1076,6 @@ impl BotBrain for GeminiApex {
                     buttons |= buttons::RELOAD;
                 } else if break_glass && !self.prev_melee && !post_kill_sprint {
                     buttons |= buttons::MELEE_CHARGE;
-                } else if on_sniper && !post_kill_sprint {
-                    buttons |= buttons::ADS;
                 }
 
                 (desired_angles, wish_xy)
@@ -1016,9 +1087,11 @@ impl BotBrain for GeminiApex {
             angle_normalize_360(desired_angles[1]),
             0.0,
         ];
+        self.last_yaw = Some(clamped_angles[1]);
         let (forwardmove, rightmove) = wish_to_move(clamped_angles[1], wish_xy);
 
         self.prev_attack = (buttons & buttons::ATTACK) != 0;
+        self.prev_ads = (buttons & buttons::ADS) != 0;
         self.prev_melee = (buttons & buttons::MELEE_CHARGE) != 0;
         self.prev_frag = (buttons & buttons::FRAG) != 0;
         self.prev_smoke = (buttons & buttons::SMOKE) != 0;

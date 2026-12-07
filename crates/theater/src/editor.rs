@@ -938,6 +938,15 @@ fn apply_actions(
     }
 }
 
+fn render_pov_override() -> Option<u32> {
+    static POV: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *POV.get_or_init(|| {
+        std::env::var("IW4L_RENDER_POV")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+    })
+}
+
 fn select_player(
     state: &EditorState,
     frame: &mut FrameState,
@@ -945,12 +954,19 @@ fn select_player(
     scene: &mut RenderSceneState,
     replay: &ReplayState,
 ) {
-    if state.active && replay.playback.is_some() && frame.role == RuntimeRole::Replay {
-        net.local_present_client.0 = sim::ClientId(state.project.player);
-        if net.game_active.0 {
-            frame.screen = AppScreen::InGame;
-            scene.sim_camera.enabled = true;
-            scene.sim_camera.freeze_fly = true;
+    if replay.playback.is_some() && frame.role == RuntimeRole::Replay {
+        let player = if state.active {
+            Some(state.project.player)
+        } else {
+            render_pov_override()
+        };
+        if let Some(player) = player {
+            net.local_present_client.0 = sim::ClientId(player);
+            if net.game_active.0 {
+                frame.screen = AppScreen::InGame;
+                scene.sim_camera.enabled = true;
+                scene.sim_camera.freeze_fly = true;
+            }
         }
     }
 }
@@ -1040,11 +1056,13 @@ fn update_camera(
             }
         }
         CameraMode::Chase => {
-            let Some(pose) = render_frontend::presentation_anim::occupancy::third_person::third_person_camera(
-                presented,
-                sim::ClientId(state.project.player),
-                collision.0.as_deref(),
-            ) else {
+            let Some(pose) =
+                render_frontend::presentation_anim::occupancy::third_person::third_person_camera(
+                    presented,
+                    sim::ClientId(state.project.player),
+                    collision.0.as_deref(),
+                )
+            else {
                 return;
             };
             render_frontend::scene::transform_from_iw_view(pose)

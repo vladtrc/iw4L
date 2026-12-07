@@ -78,11 +78,12 @@ pub fn constrain_mounted(ps: &playerstate_iw4::PlayerState, cmd: &mut playerstat
 }
 
 pub fn constrain_cmd(
-    held: u32,
+    ps: &PlayerState,
     controls: &mut crate::ScriptControls,
     cmd: &mut playerstate_iw4::UserCmd,
 ) {
     use playerstate_iw4::buttons;
+    let held = ps.weapon;
     if controls.switch_to != 0 && controls.switch_to == held {
         controls.switch_to = 0;
     }
@@ -90,6 +91,10 @@ pub fn constrain_cmd(
         cmd.forwardmove = 0;
         cmd.rightmove = 0;
         cmd.buttons &= buttons::PRONE | buttons::CROUCH | buttons::STANCE_HELD;
+        for axis in 0..3 {
+            let deg = math_iw4::angle_subtract(ps.viewangles[axis], ps.delta_angles[axis]);
+            cmd.angles[axis] = (deg * movement_iw4::ANGLE2SHORT).round() as i32;
+        }
     }
     if controls.linked {
         cmd.forwardmove = 0;
