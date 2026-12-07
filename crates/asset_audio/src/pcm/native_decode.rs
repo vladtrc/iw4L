@@ -1,7 +1,7 @@
 use super::DecodeError;
 use crate::decode_budget::DecodeSamples;
-use crate::media::{PcmBuffer, PcmError};
-use asset_audio::{AudioContainer, AudioDecodePlan, FamilyId, LoadedSoundPcm, NativeAudioError};
+use crate::pcm_buffer::{PcmBuffer, PcmError};
+use crate::{AudioContainer, AudioDecodePlan, FamilyId, LoadedSoundPcm, NativeAudioError};
 
 fn native_error(error: NativeAudioError) -> DecodeError {
     match error {
@@ -30,7 +30,7 @@ pub(crate) fn prepare_loaded(sound: &LoadedSoundPcm) -> Result<PcmBuffer, Decode
     let channels = u16::try_from(sound.channels())
         .map_err(|_| DecodeError::Pcm(PcmError::UnsupportedChannels))?;
     PcmBuffer::validate_geometry(channels, sound.rate).map_err(DecodeError::Pcm)?;
-    let decoder = asset_audio::audio_family(sound.game())
+    let decoder = crate::audio_family(sound.game())
         .ok_or(DecodeError::Decode)?
         .decoder;
     let mut samples = DecodeSamples::new().map_err(DecodeError::Pcm)?;
@@ -49,7 +49,7 @@ pub(crate) fn prepare_loaded(sound: &LoadedSoundPcm) -> Result<PcmBuffer, Decode
     }
 }
 pub(crate) fn prepare_streamed(family: FamilyId, bytes: &[u8]) -> Result<PcmBuffer, DecodeError> {
-    let decoder = asset_audio::audio_family(family)
+    let decoder = crate::audio_family(family)
         .ok_or(DecodeError::Decode)?
         .decoder;
     let mut scratch = DecodeSamples::new().map_err(DecodeError::Pcm)?;

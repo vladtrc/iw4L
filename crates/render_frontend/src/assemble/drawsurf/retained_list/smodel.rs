@@ -61,7 +61,10 @@ pub(super) fn smodel_vis_skips_slot(smodel_vis: &[u8], slot: usize) -> bool {
     smodel_vis.get(slot).copied().unwrap_or(0) == 0
 }
 
-pub(super) fn smodel_lod_path(mesh: &SmodelMeshSurfaces, lod: usize) -> Option<lighting_iw4::SmodelSurfPath> {
+pub(super) fn smodel_lod_path(
+    mesh: &SmodelMeshSurfaces,
+    lod: usize,
+) -> Option<lighting_iw4::SmodelSurfPath> {
     let bytes = mesh.xsurface_plus_1_by_lod.get(lod)?;
     let mut rigid = true;
     for byte in bytes {
@@ -235,5 +238,4 @@ impl SmodelDestinationWriter<'_> {
             });
         }
     }
-
 }

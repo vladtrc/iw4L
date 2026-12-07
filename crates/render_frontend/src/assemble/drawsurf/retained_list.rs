@@ -227,7 +227,7 @@ fn emit_extra_bmodel_sun_shadow_from_vis(
         &cull.capture.casters,
         &cull.bmodel_world_from_local,
     ) {
-        if vis.get(surf).copied().unwrap_or(0) == 0 {
+        if !vis.is_empty() && vis.get(surf).copied().unwrap_or(0) == 0 {
             continue;
         }
         emit_world_sun_shadow_surf(surf, cull, world_plan, catalog, plan, pose);
@@ -378,9 +378,7 @@ impl SunShadowBake<'_> {
         if resident_bsp.is_none() {
             emit_bsp_sun_shadow_from_vis(world_vis, self.cull, self.world_plan, self.catalog, &mut plan, bsp_ids);
         }
-        if !world_vis.is_empty() {
-            emit_extra_bmodel_sun_shadow_from_vis(world_vis, self.cull, self.world_plan, self.catalog, &mut plan);
-        }
+        emit_extra_bmodel_sun_shadow_from_vis(world_vis, self.cull, self.world_plan, self.catalog, &mut plan);
 
         plan
     }
@@ -412,12 +410,11 @@ impl SunShadowBake<'_> {
                     }
                 }
             }
-            if plans.iter().all(|plan| plan.items.iter().all(|item| !matches!(item.kind, RetainedDrawKind::World { .. }))) {
-                shared = Some(std::sync::Arc::clone(&root.items));
-                None
-            } else {
-                Some(root.items.as_slice())
-            }
+            // Moving brush rows remain in the partition's dynamic lane.
+            // Their presence must not expand the immutable root back into
+            // a freshly assembled static list for each cascade.
+            shared = Some(std::sync::Arc::clone(&root.items));
+            None
         } else {
             for (slot, visible) in dpvs_iw4::sun_shadow_smodel_slots(
                 vis, &self.smodel_plan.shadow_draw_insts,

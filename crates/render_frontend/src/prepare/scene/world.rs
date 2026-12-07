@@ -84,8 +84,7 @@ pub struct WorldCull {
     pub surface_vis: Vec<u8>,
 
     pub draws: WorldDrawItems,
-    pub(crate) world_cell_candidates: Option<super::cull::WorldCellCandidates>,
-    pub(crate) gpu_cell_candidates: Option<super::cull::GpuCellCandidates>,
+    pub(crate) gpu_static_candidates: Option<super::cull::GpuStaticCandidates>,
 
     pub static_model_present: Vec<bool>,
     pub static_model_cull_dists: Vec<u16>,
@@ -153,12 +152,15 @@ pub struct WorldScene {
     /// of each is in `sky_worlds`.
     pub sky_models: Vec<WorldStaticModelMesh>,
     pub sky_worlds: Vec<usize>,
+    pub(crate) cooked_sky_geometry: Option<assets::CookedModelGeometry>,
     pub batches: Vec<WorldBatchGeometry>,
 
     pub(crate) early_programs:
-        Option<async_task::Task<crate::assemble::drawsurf::MaterialProgramCompile>>,
+        Option<crate::assemble::drawsurf::CookedMaterialPrograms>,
 
     pub runtime_material_catalog: std::sync::Arc<crate::assemble::drawsurf::RuntimeMaterialCatalog>,
+    pub(crate) gpu_materials: std::sync::Arc<asset_material::GpuMaterialTable>,
+    pub(crate) cooked_world_draw_rows: asset_transport::cooked_bundle::CookedRows<asset_world::StaticDrawRow>,
 
     pub exact_material_images: Vec<Option<std::sync::Arc<asset_material::TextureData>>>,
     pub common_profile_id: u64,
@@ -178,6 +180,7 @@ pub struct WorldScene {
     pub reflection_probe_origins: Vec<[f32; 3]>,
 
     pub static_model_meshes: Vec<WorldStaticModelMesh>,
+    pub(crate) cooked_smodel_geometry: Option<assets::PreparedStaticGeometry>,
 
     pub smodel_mesh_names: Vec<String>,
 
@@ -376,37 +379,7 @@ pub struct WorldDrawGeometry {
     pub smodel_lighting_samples: Vec<WorldSmodelLightingSample>,
 }
 
-#[derive(Debug)]
-pub struct WorldStaticModelMesh {
-    pub name: String,
-
-    pub lod_surfaces: [Vec<WorldStaticModelSurface>; 4],
-
-    pub lod_smc: Option<[[u8; 4]; 4]>,
-    pub lod: Option<asset_model::ModelLodSelector>,
-}
-
-impl WorldStaticModelMesh {
-    pub fn surface_materials(&self) -> impl Iterator<Item = Option<assets::MaterialIndex>> + '_ {
-        self.lod_surfaces
-            .iter()
-            .flatten()
-            .map(|surface| surface.material)
-    }
-}
-
-#[derive(Debug)]
-pub struct WorldStaticModelSurface {
-    pub mesh: asset_core::TriangleMesh,
-
-    pub material: Option<assets::MaterialIndex>,
-
-    pub packed_vertices: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
-    pub xsurface_plus_1: Option<u8>,
-    pub xsurface_base_index: u16,
-    pub xsurface_vert_offset: u16,
-    pub collision: asset_world::XSurfaceCollisionPayload,
-}
+pub use assets::{WorldStaticModelMesh, WorldStaticModelSurface};
 
 #[derive(Clone, Copy, Debug)]
 pub struct WorldStaticModelInstance {
@@ -427,9 +400,9 @@ pub struct WorldStaticModelInstance {
 
 #[derive(Clone, Debug, Default)]
 pub struct SmodelMarkCpu {
-    pub positions: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-    pub indices: Vec<u32>,
+    pub positions: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub normals: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub indices: asset_transport::cooked_bundle::CookedRows<u32>,
     pub meshes: Vec<Vec<SmodelMarkSurface>>,
 }
 
@@ -692,8 +665,7 @@ impl WorldScene {
             batch_count,
             surface_vis: Vec::new(),
             draws: WorldDrawItems::default(),
-            world_cell_candidates: None,
-            gpu_cell_candidates: None,
+            gpu_static_candidates: None,
             static_model_present: Vec::new(),
             static_model_cull_dists: Vec::new(),
             smodel_vis: Vec::new(),
@@ -840,13 +812,13 @@ impl WorldScene {
 #[derive(Debug)]
 pub enum WorldSceneBuildError {
     SurfaceMaterial(asset_world::SurfaceMaterialStampError),
-    MaterialCompiler(asset_material::material_compile::compiler::MaterialCompileError),
+    MissingCookedMaterialWork,
 }
 impl std::fmt::Display for WorldSceneBuildError {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::SurfaceMaterial(error) => std::fmt::Display::fmt(error, output),
-            Self::MaterialCompiler(error) => std::fmt::Display::fmt(error, output),
+            Self::MissingCookedMaterialWork => output.write_str("world has no prepared cooker material work"),
         }
     }
 }
@@ -854,7 +826,7 @@ impl std::error::Error for WorldSceneBuildError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::SurfaceMaterial(error) => Some(error),
-            Self::MaterialCompiler(error) => Some(error),
+            Self::MissingCookedMaterialWork => None,
         }
     }
 }
@@ -863,14 +835,6 @@ impl From<asset_world::SurfaceMaterialStampError> for WorldSceneBuildError {
         Self::SurfaceMaterial(error)
     }
 }
-impl From<asset_material::material_compile::compiler::MaterialCompileError>
-    for WorldSceneBuildError
-{
-    fn from(error: asset_material::material_compile::compiler::MaterialCompileError) -> Self {
-        Self::MaterialCompiler(error)
-    }
-}
-
 fn is_directional_sun(light: &asset_world::WorldPrimaryLight) -> bool {
     light.is_sun && light.light_type == lighting_iw4::GFX_LIGHT_TYPE_DIR
 }
@@ -937,7 +901,7 @@ pub fn world_scene_from_draw(
         common_profile_id,
         products_id,
     } = materials;
-    let Some(mut draw) = world.draw else {
+    let Some(draw) = world.draw else {
         let empty = WorldScene {
             sun_sample_size_near: world.policy.sun_sample_size_near,
             common_profile_id,
@@ -965,15 +929,12 @@ pub fn world_scene_from_draw(
         .iter()
         .map(|probe| probe.origin)
         .collect();
-    let (runtime_material_catalog, early_programs) = match world.early_programs.and_then(|work| {
-        work.take::<crate::assemble::drawsurf::material_compile::EarlyProgramWork>()
-    }) {
-        Some(work) => (work.catalog, Some(work.task)),
-        None => (
-            std::sync::Arc::new(asset_material::compile_material_catalog(&global_materials)?),
-            None,
-        ),
-    };
+    let work = world.early_programs.and_then(|work| work.take())
+        .ok_or(WorldSceneBuildError::MissingCookedMaterialWork)?;
+    let runtime_material_catalog = work.catalog;
+    let gpu_materials = work.gpu_materials;
+    let early_programs = Some(work.compiled);
+    let cooked_world_draw_rows = work.world_draw_rows;
 
     let image_count = global_materials.images.len();
     let mut exact_material_images = Vec::with_capacity(image_count);
@@ -1091,11 +1052,6 @@ pub fn world_scene_from_draw(
             end: (layer.surface_base + layer.surface_count),
         })
         .collect();
-    let atlas_skies: Vec<(usize, asset_world::ModelMesh)> = draw
-        .atlas_layers
-        .iter_mut()
-        .filter_map(|layer| layer.sky_model.take().map(|sky| (layer.world, sky)))
-        .collect();
     let atlas_bmodel_poses: Vec<_> = draw
         .atlas_layers
         .iter()
@@ -1155,39 +1111,8 @@ pub fn world_scene_from_draw(
         })
         .collect();
 
-    let convert_model = |model: asset_world::ModelMesh| WorldStaticModelMesh {
-        name: model.name,
-        lod_smc: model.lod_smc,
-        lod: model.lod,
-        lod_surfaces: model.lod_surfaces.map(|lod| {
-            lod.into_iter()
-                .map(|surface| WorldStaticModelSurface {
-                    mesh: surface.mesh,
-                    material: remap_local_material(surface.material, &map_ids),
-                    packed_vertices: surface.packed_vertices,
-                    xsurface_plus_1: surface.xsurface_plus_1,
-                    xsurface_base_index: surface.xsurface_base_index,
-                    xsurface_vert_offset: surface.xsurface_vert_offset,
-                    collision: surface.collision,
-                })
-                .collect()
-        }),
-    };
-    let (mut sky_worlds, mut sky_models): (Vec<usize>, Vec<_>) = draw
-        .sky_model
-        .take()
-        .map(|sky| (0, convert_model(sky)))
-        .into_iter()
-        .unzip();
-    for (world, sky) in atlas_skies {
-        sky_worlds.push(world);
-        sky_models.push(convert_model(sky));
-    }
-    let static_model_meshes = world
-        .static_model_meshes
-        .into_iter()
-        .map(convert_model)
-        .collect();
+    let assets::PreparedSkyModels { worlds: sky_worlds, meshes: sky_models, geometry: cooked_sky_geometry } = work.sky_models;
+    let assets::PreparedStaticModels { meshes: static_model_meshes, geometry: cooked_smodel_geometry } = work.static_models;
 
     let static_model_instances = world
         .static_model_instances
@@ -1342,6 +1267,9 @@ pub fn world_scene_from_draw(
     scene.sun_sample_size_near = policy.sun_sample_size_near;
     scene.reflection_probe_origins = reflection_probe_origins;
     scene.runtime_material_catalog = runtime_material_catalog;
+    scene.gpu_materials = gpu_materials;
+    scene.cooked_world_draw_rows = cooked_world_draw_rows;
+    scene.cooked_smodel_geometry = Some(cooked_smodel_geometry);
     scene.early_programs = early_programs;
     if let Some(cull) = scene.cull.as_mut() {
         WorldScene::stamp_surface_materials(cull, &scene.runtime_material_catalog)?;
@@ -1386,6 +1314,7 @@ pub fn world_scene_from_draw(
     scene.portal_surfaces = portal_surfaces;
     scene.light_grid = world.light_grid;
     scene.sky_models = sky_models;
+    scene.cooked_sky_geometry = Some(cooked_sky_geometry);
     scene.sky_worlds = sky_worlds;
     scene.exp_fog = world.exp_fog;
     scene.native_vision = world.native_vision;

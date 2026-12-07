@@ -21,7 +21,7 @@ pub use runtime::{IW4_VERTEX_LAYOUT, VertexLayout, WORLD_LAYER_HOST_STRIDE};
 
 pub use asset_core::*;
 pub use asset_transport::{
-    LoadProgress, StageHandle, cache_flight, cache_get, cache_put, fnv1a64, fnv1a64_more,
+    LoadProgress, StageHandle, cache_flight, cache_put, fnv1a64, fnv1a64_more,
 };
 pub use material_catalog::*;
 pub use material_draw::*;

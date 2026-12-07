@@ -1,25 +1,18 @@
 //! Native scaled render target and fullscreen presentation. The camera bridge
 //! only publishes a view of the texture to the current camera implementation.
 use frame::FrameState;
-use render_gpu::contracts::layers::{NativeFrameLayer, NativeLayerFrame};
-use render_gpu::contracts::native_camera::NativeViewId;
 use glam::prelude::*;
 use render_gpu::resources::colour::Rgba;
 use render_gpu::resources::wgpu as rr;
-use render_gpu::resources::{
-    blit::Blitter,
-    texture::{NativeTexture, TextureHandle, TextureUpload},
-};
-use render_frontend::scene::FrameViewTarget as ViewTarget;
+use render_gpu::resources::{scaled_target::create_scaled_target, texture::TextureHandle};
 use render_frontend::scene::camera_state::{
     CameraOutputMode, ClearColorConfig, ManualTextureViewHandle, RenderTarget,
 };
 use render_frontend::scene::{
-    NativeDevice, NativeQueue, NativeTextureView, OverlayCameraSlot, RenderSceneState,
-    VIEW_ID_PRESENT,
+    NativeTextureView, OverlayCameraSlot, RenderSceneState,
 };
 
-use crate::RenderState;
+use crate::composition::RenderState;
 
 const TARGET: ManualTextureViewHandle = ManualTextureViewHandle(0x4957_344C);
 
@@ -34,32 +27,6 @@ pub struct ResolutionRuntime {
     scaled: Option<ScaledFrame>,
 }
 
-#[derive(Clone, Default)]
-pub struct ScaledTargetChannel(
-    std::sync::Arc<std::sync::Mutex<(Option<TextureHandle>, Option<NativeViewId>)>>,
-);
-
-impl ScaledTargetChannel {
-    pub fn update(&self, render: &RenderState, scene: &RenderSceneState) {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        slot.0 = render.scaled_target_snapshot.clone();
-        slot.1 = scene.cameras.present.is_some().then_some(VIEW_ID_PRESENT);
-    }
-
-    pub fn layer(&self) -> ExtractedScaledTarget {
-        ExtractedScaledTarget {
-            channel: self.clone(),
-            blitter: None,
-        }
-    }
-}
-
-#[derive(Default)]
-pub struct ExtractedScaledTarget {
-    channel: ScaledTargetChannel,
-    blitter: Option<Blitter>,
-}
-
 fn scaled_size(settings: &frame::GameSettings, window: UVec2) -> Option<UVec2> {
     let rows = settings.resolution.height;
     if !settings.fullscreen || rows == 0 || window.y == 0 || rows >= window.y {
@@ -68,36 +35,6 @@ fn scaled_size(settings: &frame::GameSettings, window: UVec2) -> Option<UVec2> {
     let columns =
         (u64::from(window.x) * u64::from(rows) + u64::from(window.y) / 2) / u64::from(window.y);
     Some(UVec2::new(u32::try_from(columns).ok()?.max(1), rows))
-}
-
-fn target_texture(device: &NativeDevice, queue: &NativeQueue, size: UVec2) -> TextureHandle {
-    NativeTexture::upload(
-        device.wgpu_device(),
-        queue,
-        TextureUpload {
-            descriptor: rr::TextureDescriptor {
-                label: Some("native scaled frame"),
-                size: rr::Extent3d {
-                    width: size.x,
-                    height: size.y,
-                    depth_or_array_layers: 1,
-                },
-                format: rr::TextureFormat::Rgba8UnormSrgb,
-                dimension: rr::TextureDimension::D2,
-                mip_level_count: 1,
-                sample_count: 1,
-                usage: rr::TextureUsages::RENDER_ATTACHMENT
-                    | rr::TextureUsages::TEXTURE_BINDING
-                    | rr::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            },
-            data: None,
-            data_order: Default::default(),
-            view: None,
-            sampler: None,
-            retain_cpu: false,
-        },
-    )
 }
 
 /// Preserve the alpha of the opaque cleared presentation target.
@@ -155,7 +92,7 @@ impl ResolutionRuntime {
             }
             return Some(false);
         }
-        let texture = target_texture(&device, &queue, size);
+        let texture = create_scaled_target(&device, &queue, size);
         scene.texture_views.insert(
             TARGET,
             NativeTextureView {
@@ -216,51 +153,4 @@ impl ResolutionRuntime {
             cam.camera.output_mode = opaque_output();
         }
     }
-}
-
-impl NativeFrameLayer for ExtractedScaledTarget {
-    fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<rr::CommandEncoder> {
-        let (texture, present) = {
-            let slot = self.channel.0.lock().unwrap_or_else(|e| e.into_inner());
-            (slot.0.clone(), slot.1)
-        };
-        if present != Some(frame.id) {
-            return None;
-        }
-        let texture = texture?;
-        Some(record_scaled_target(
-            frame.target,
-            &texture,
-            frame.device.wgpu_device(),
-            &mut self.blitter,
-        ))
-    }
-}
-
-fn record_scaled_target(
-    target: &ViewTarget,
-    texture: &TextureHandle,
-    device: &rr::Device,
-    blitter: &mut Option<Blitter>,
-) -> rr::CommandEncoder {
-    if blitter
-        .as_ref()
-        .is_none_or(|blitter| !blitter.belongs_to(device))
-    {
-        *blitter = Some(Blitter::new(device));
-    }
-    let attachment = target.get_unsampled_color_attachment();
-    let mut encoder = device.create_command_encoder(&rr::CommandEncoderDescriptor {
-        label: Some("native scaled background"),
-    });
-    blitter
-        .as_mut()
-        .expect("native presentation")
-        .record_display(
-            &mut encoder,
-            texture,
-            attachment.view,
-            target.main_texture_format(),
-        );
-    encoder
 }

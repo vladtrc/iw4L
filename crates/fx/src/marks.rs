@@ -52,40 +52,6 @@ pub struct GfxMarkMesh {
     pub surfs: Vec<GfxMarkMeshSurf>,
 }
 
-#[derive(Clone, Debug)]
-pub struct MarkTraceRecord {
-    pub id: u32,
-    pub bolt: u8,
-    pub entered: bool,
-    pub against_world: bool,
-    pub against_models: bool,
-    pub parent: Option<String>,
-    pub elem: Option<u8>,
-    pub msec: Option<i32>,
-    pub origin: Option<[f32; 3]>,
-    pub size0: Option<f32>,
-
-    pub color: Option<u32>,
-
-    pub color_kind: &'static str,
-    pub mat0: Option<String>,
-    pub mat1: Option<String>,
-
-    pub bound: Option<String>,
-    pub slot: Option<u16>,
-    pub tri_n: Option<u8>,
-    pub point_n: Option<i16>,
-    pub native_color: Option<u32>,
-    pub context: Option<u32>,
-    pub skip_why: Option<&'static str>,
-    pub vis: Option<u8>,
-    pub mat0_edge: Option<String>,
-    pub mat1_edge: Option<String>,
-    pub nx: Option<f32>,
-    pub ny: Option<f32>,
-    pub nz: Option<f32>,
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct MarkReceiverEnable {
     pub fx_marks: bool,

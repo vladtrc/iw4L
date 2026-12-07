@@ -693,7 +693,7 @@ pub(crate) fn follow_master_match(
         return;
     }
     let loading = session.load_runtime.busy()
-        || session.load_runtime.request.is_some()
+        || session.load_runtime.has_pending_request()
         || session.prepared_match_ready.is_some();
     if !*retiring
         && (frame.lifecycle.scope == frame::MatchScope::Live

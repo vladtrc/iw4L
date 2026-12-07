@@ -15,7 +15,7 @@ use super::{PASS_VERTEX_ENTRY, ValidatedPassWgsl};
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct CanonicalPipelineKey {
-    wgsl_hash: u64,
+    wgsl_hash: [u8; 32],
     wgsl_len: usize,
     fragment_entry: String,
     vertex_buffers: Vec<VertexBufferLayout>,
@@ -23,32 +23,28 @@ struct CanonicalPipelineKey {
     primitive: PrimitiveState,
     depth_stencil: DepthStencilState,
     multisample: MultisampleState,
-    constants_layout: wgpu::BindGroupLayout,
-    textures_layout: wgpu::BindGroupLayout,
-    exit_clip_layout: Option<wgpu::BindGroupLayout>,
+    layout: wgpu::PipelineLayout,
 }
 
 impl CanonicalPipelineKey {
-    fn from_source_and_plan(wgsl: &str, plan: &ExactPipelinePlan) -> Self {
+    fn from_source_and_plan(source: &ValidatedPassWgsl, plan: &ExactPipelinePlan) -> Self {
         Self {
-            wgsl_hash: asset_transport::fnv1a64(wgsl.as_bytes()),
-            wgsl_len: wgsl.len(),
+            wgsl_hash: source.source_digest(),
+            wgsl_len: source.source().len(),
             fragment_entry: plan.fragment_entry.clone(),
             vertex_buffers: plan.vertex_buffers.clone(),
             targets: plan.targets.clone(),
             primitive: plan.primitive,
             depth_stencil: plan.depth_stencil.clone(),
             multisample: plan.multisample,
-            constants_layout: plan.constants_layout.clone(),
-            textures_layout: plan.textures_layout.clone(),
-            exit_clip_layout: plan.exit_clip_layout.clone(),
+            layout: plan.layout.clone(),
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct ModuleKey {
-    wgsl_hash: u64,
+    wgsl_hash: [u8; 32],
     wgsl_len: usize,
 }
 
@@ -62,9 +58,7 @@ pub(super) struct ExactPipelinePlan {
     pub(super) primitive: PrimitiveState,
     pub(super) depth_stencil: DepthStencilState,
     pub(super) multisample: MultisampleState,
-    pub(super) constants_layout: wgpu::BindGroupLayout,
-    pub(super) textures_layout: wgpu::BindGroupLayout,
-    pub(super) exit_clip_layout: Option<wgpu::BindGroupLayout>,
+    pub(super) layout: wgpu::PipelineLayout,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -102,6 +96,7 @@ pub(super) struct ExactPipelineRegistry {
     jobs: Vec<Task<PortBuild>>,
 
     layouts: Mutex<HashMap<crate::resources::pipeline::BindingLayout, wgpu::BindGroupLayout>>,
+    material_layouts: Mutex<[Option<wgpu::PipelineLayout>; 2]>,
 
     portal_masks: Mutex<
         HashMap<
@@ -123,6 +118,23 @@ impl ExactPipelineRegistry {
             .entry(descriptor.clone())
             .or_insert_with_key(|descriptor| descriptor.create(device.wgpu_device()))
             .clone()
+    }
+
+    pub(super) fn material_pipeline_layout(&self, device: &NativeDevice, clipped: bool) -> wgpu::PipelineLayout {
+        let mut cache = self.material_layouts.lock().expect("material layout cache");
+        cache[usize::from(clipped)].get_or_insert_with(|| {
+            let [constants, textures] = super::colour_submit::shared_material_layouts();
+            let constants = self.bind_group_layout(device, constants);
+            let textures = self.bind_group_layout(device, textures);
+            let exit = clipped.then(|| super::colour_submit::portal_scene::exit_plane_layout(device.wgpu_device()));
+            let mut layouts = vec![Some(&constants), Some(&textures)];
+            if let Some(exit) = &exit { layouts.push(Some(exit)); }
+            device.wgpu_device().create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("shared material pipeline layout"),
+                bind_group_layouts: &layouts,
+                immediate_size: 0,
+            })
+        }).clone()
     }
 
     pub(super) fn portal_masks(
@@ -172,8 +184,7 @@ impl ExactPipelineRegistry {
         if let Some(slot) = self.by_key.get(&key).copied() {
             return slot;
         }
-        let wgsl = source.source();
-        let canonical = CanonicalPipelineKey::from_source_and_plan(wgsl, &plan);
+        let canonical = CanonicalPipelineKey::from_source_and_plan(&source, &plan);
         if let Some(existing) = self.by_canonical.get(&canonical).copied() {
             self.by_key.insert(key, existing);
             self.deduped_pipelines = self.deduped_pipelines.saturating_add(1);
@@ -207,7 +218,7 @@ impl ExactPipelineRegistry {
         if self.pipeline_cache.is_none() && gpu.features().contains(wgpu::Features::PIPELINE_CACHE)
         {
             let key = "exact_v1".to_owned();
-            let bytes = asset_transport::cache_get("vk_pipeline_cache", &key);
+            let bytes = asset_transport::cooked_bundle::MappedCache::open("vk_pipeline_cache", &key);
             // SAFETY: cache bytes are from wgpu's get_data; wgpu validates the backend header.
             self.pipeline_cache = Some(unsafe {
                 gpu.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
@@ -331,10 +342,8 @@ fn build_port(
     plans: Vec<(ExactPipelineSlot, ExactPipelinePlan)>,
     cache: Option<&wgpu::PipelineCache>,
 ) -> PortBuild {
-    let label = format!(
-        "iw4_exact_colour/{:016x}/{}",
-        module.wgsl_hash, module.wgsl_len
-    );
+    let digest: String = module.wgsl_hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    let label = format!("iw4_exact_colour/{digest}/{}", module.wgsl_len);
 
     let shader = {
         let wgsl = source.source();
@@ -352,128 +361,14 @@ fn build_port(
     PortBuild { pipelines }
 }
 
-/// Compile WGSL to SPIR-V on the load worker and upload a raw `vk::ShaderModule`
-/// via `PASSTHROUGH_SHADERS` when supported. This avoids `wgpu-core`/`wgpu-hal`
-/// retaining a full `naga::Module` + `ModuleInfo` (~500 KiB per module) inside
-/// every live `RenderPipeline` for the entire duration of the match.
+/// Use the validated wgpu shader path for every backend. The cooker owns
+/// source preparation; native shader compilation and validation belong to
+/// the device, not a second application-managed backend bytecode cache.
 fn create_exact_shader_module(device: &wgpu::Device, label: &str, wgsl: &str) -> ShaderModule {
-    if device
-        .features()
-        .contains(wgpu::Features::PASSTHROUGH_SHADERS)
-        && let Some((words, entry_points)) = compile_wgsl_to_spirv(wgsl)
-    {
-        let eps: Vec<wgpu::PassthroughShaderEntryPoint<'_>> = entry_points
-            .iter()
-            .map(|name| wgpu::PassthroughShaderEntryPoint {
-                name: std::borrow::Cow::Borrowed(name.as_str()),
-                workgroup_size: (0, 0, 0),
-            })
-            .collect();
-        // SAFETY: `words` is freshly produced by `wgpu::naga` from our
-        // validated WGSL source with Vulkan-compatible options.
-        return unsafe {
-            device.create_shader_module_passthrough(wgpu::ShaderModuleDescriptorPassthrough {
-                label: Some(label),
-                entry_points: std::borrow::Cow::Borrowed(&eps),
-                spirv: Some(std::borrow::Cow::Borrowed(&words)),
-                ..Default::default()
-            })
-        };
-    }
     device.create_shader_module(ShaderModuleDescriptor {
         label: Some(label),
         source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(wgsl)),
     })
-}
-
-const SPV_CACHE_FORMAT: u32 = 1;
-const SPV_CACHE_MAGIC: &[u8; 8] = b"IWLSPV1\n";
-
-fn spv_cache_key(wgsl: &str) -> String {
-    let mut hash = asset_transport::fnv1a64(&SPV_CACHE_FORMAT.to_le_bytes());
-    hash = asset_transport::fnv1a64_more(hash, &(wgsl.len() as u64).to_le_bytes());
-    hash = asset_transport::fnv1a64_more(hash, wgsl.as_bytes());
-    format!("{hash:016x}")
-}
-
-fn decode_spv_cache(bytes: &[u8]) -> Option<(Vec<u32>, Vec<String>)> {
-    if bytes.len() < SPV_CACHE_MAGIC.len() + 12 || &bytes[..8] != SPV_CACHE_MAGIC {
-        return None;
-    }
-    let mut pos = 8;
-    let read_u32 = |p: &mut usize| -> Option<u32> {
-        let slice = bytes.get(*p..*p + 4)?;
-        *p += 4;
-        Some(u32::from_le_bytes(slice.try_into().ok()?))
-    };
-    if read_u32(&mut pos)? != SPV_CACHE_FORMAT {
-        return None;
-    }
-    let ep_count = read_u32(&mut pos)? as usize;
-    let mut entry_points = Vec::with_capacity(ep_count);
-    for _ in 0..ep_count {
-        let len = read_u32(&mut pos)? as usize;
-        let name_bytes = bytes.get(pos..pos + len)?;
-        pos += len;
-        entry_points.push(std::str::from_utf8(name_bytes).ok()?.to_owned());
-    }
-    let word_count = read_u32(&mut pos)? as usize;
-    let word_bytes = bytes.get(pos..pos + word_count.checked_mul(4)?)?;
-    if pos + word_bytes.len() != bytes.len() {
-        return None;
-    }
-    let words = word_bytes
-        .chunks_exact(4)
-        .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect();
-    Some((words, entry_points))
-}
-
-fn encode_spv_cache(words: &[u32], entry_points: &[String]) -> Vec<u8> {
-    let ep_bytes: usize = entry_points.iter().map(|s| 4 + s.len()).sum();
-    let mut out = Vec::with_capacity(SPV_CACHE_MAGIC.len() + 12 + ep_bytes + words.len() * 4);
-    out.extend_from_slice(SPV_CACHE_MAGIC);
-    out.extend_from_slice(&SPV_CACHE_FORMAT.to_le_bytes());
-    out.extend_from_slice(&(entry_points.len() as u32).to_le_bytes());
-    for ep in entry_points {
-        out.extend_from_slice(&(ep.len() as u32).to_le_bytes());
-        out.extend_from_slice(ep.as_bytes());
-    }
-    out.extend_from_slice(&(words.len() as u32).to_le_bytes());
-    out.extend_from_slice(bytemuck::cast_slice(words));
-    out
-}
-
-fn compile_wgsl_to_spirv(wgsl: &str) -> Option<(Vec<u32>, Vec<String>)> {
-    let key = spv_cache_key(wgsl);
-    if let Some(bytes) = asset_transport::cache_get("spv", &key)
-        && let Some(cached) = decode_spv_cache(&bytes)
-    {
-        return Some(cached);
-    }
-    let module = wgpu::naga::front::wgsl::parse_str(wgsl).ok()?;
-    let info = wgpu::naga::valid::Validator::new(
-        wgpu::naga::valid::ValidationFlags::empty(),
-        wgpu::naga::valid::Capabilities::all(),
-    )
-    .validate(&module)
-    .ok()?;
-    let entry_points: Vec<String> = module
-        .entry_points
-        .iter()
-        .map(|ep| ep.name.clone())
-        .collect();
-    // Match `wgpu-hal`'s Vulkan `spv::Options` (`FORCE_POINT_SIZE`, no
-    // `ADJUST_COORDINATE_SPACE` since Vulkan uses negative viewport height).
-    let options = wgpu::naga::back::spv::Options {
-        lang_version: (1, 3),
-        flags: wgpu::naga::back::spv::WriterFlags::FORCE_POINT_SIZE,
-        ..Default::default()
-    };
-    let words = wgpu::naga::back::spv::write_vec(&module, &info, &options, None).ok()?;
-    let encoded = encode_spv_cache(&words, &entry_points);
-    let _ = asset_transport::cache_put("spv", &key, &encoded);
-    Some((words, entry_points))
 }
 
 fn build_pipeline(
@@ -482,15 +377,6 @@ fn build_pipeline(
     plan: &ExactPipelinePlan,
     cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
-    let mut layouts = vec![Some(&plan.constants_layout), Some(&plan.textures_layout)];
-    if let Some(exit) = plan.exit_clip_layout.as_ref() {
-        layouts.push(Some(exit));
-    }
-    let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-        label: Some(&plan.label),
-        bind_group_layouts: &layouts,
-        immediate_size: 0,
-    });
     let buffers: Vec<Option<wgpu::VertexBufferLayout>> = plan
         .vertex_buffers
         .iter()
@@ -502,7 +388,7 @@ fn build_pipeline(
     };
     device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some(&plan.label),
-        layout: Some(&layout),
+        layout: Some(&plan.layout),
         vertex: VertexState {
             module: shader,
             entry_point: Some(PASS_VERTEX_ENTRY),

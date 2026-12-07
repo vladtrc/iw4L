@@ -23,17 +23,6 @@ impl FxWorldMarkPoint {
     };
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MarkWorldClipCensus {
-    pub tri_seen: u32,
-
-    pub tri_rejected: u32,
-
-    pub clip_zero: u32,
-
-    pub clip_kept: u32,
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FxMarkStagingTri {
@@ -60,7 +49,6 @@ pub enum FxMarkEmitRefuse {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MarkWorldStaging {
-    pub census: MarkWorldClipCensus,
     pub used_tri: u32,
     pub used_point: u32,
     pub overflow: bool,
@@ -475,21 +463,19 @@ impl MarkProjection {
                         if i0 >= positions.len() || i1 >= positions.len() || i2 >= positions.len() {
                             continue;
                         }
-                        out.census.tri_seen = out.census.tri_seen.saturating_add(1);
+
                         let v0 = positions[i0];
                         let v1 = positions[i1];
                         let v2 = positions[i2];
                         if mark_is_triangle_rejected(mark_dir, v0, v1, v2) {
-                            out.census.tri_rejected = out.census.tri_rejected.saturating_add(1);
                             continue;
                         }
                         let pts =
                             mark_chop_world_triangle_points(&planes, v0, v1, v2, &mut fragment);
                         if pts < 3 {
-                            out.census.clip_zero = out.census.clip_zero.saturating_add(1);
                             continue;
                         }
-                        out.census.clip_kept = out.census.clip_kept.saturating_add(pts - 2);
+
                         if i0 >= lightmap_uvs.len()
                             || i1 >= lightmap_uvs.len()
                             || i2 >= lightmap_uvs.len()

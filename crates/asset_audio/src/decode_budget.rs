@@ -28,7 +28,7 @@ pub fn decode_memory() -> DecodeMemory {
 pub(crate) struct DecodeReservation(usize);
 
 impl DecodeReservation {
-    pub fn reserve(bytes: usize) -> Result<Self, crate::media::PcmError> {
+    pub fn reserve(bytes: usize) -> Result<Self, crate::pcm_buffer::PcmError> {
         if let Ok(before) = LIVE.try_update(Ordering::AcqRel, Ordering::Relaxed, |live| {
             live.checked_add(bytes)
                 .filter(|&total| total <= limit_bytes())
@@ -37,7 +37,7 @@ impl DecodeReservation {
             return Ok(Self(bytes));
         }
         REFUSED.fetch_add(1, Ordering::Relaxed);
-        Err(crate::media::PcmError::MemoryLimit)
+        Err(crate::pcm_buffer::PcmError::MemoryLimit)
     }
 }
 
@@ -56,19 +56,19 @@ pub(crate) struct DecodeSamples {
     expected_len: Option<usize>,
 }
 
-impl asset_audio::AudioPcmSink for DecodeSamples {
+impl crate::AudioPcmSink for DecodeSamples {
     fn reserve_workspace(
         &mut self,
         bytes: usize,
-    ) -> Result<Box<dyn Send>, asset_audio::NativeAudioError> {
+    ) -> Result<Box<dyn Send>, crate::NativeAudioError> {
         DecodeReservation::reserve(bytes)
             .map(|reservation| Box::new(reservation) as Box<dyn Send>)
-            .map_err(|_| asset_audio::NativeAudioError::MemoryLimit)
+            .map_err(|_| crate::NativeAudioError::MemoryLimit)
     }
 
-    fn extend(&mut self, samples: &[i16]) -> Result<(), asset_audio::NativeAudioError> {
+    fn extend(&mut self, samples: &[i16]) -> Result<(), crate::NativeAudioError> {
         self.extend(samples)
-            .map_err(|_| asset_audio::NativeAudioError::MemoryLimit)
+            .map_err(|_| crate::NativeAudioError::MemoryLimit)
     }
 
     fn sample_count(&self) -> usize {
@@ -84,7 +84,7 @@ impl asset_audio::AudioPcmSink for DecodeSamples {
 }
 
 impl DecodeSamples {
-    pub fn new() -> Result<Self, crate::media::PcmError> {
+    pub fn new() -> Result<Self, crate::pcm_buffer::PcmError> {
         Ok(Self {
             chunks: Vec::new(),
             current: Vec::new(),
@@ -99,15 +99,15 @@ impl DecodeSamples {
         frames: usize,
         channels: u16,
         rate: u32,
-    ) -> Result<Self, crate::media::PcmError> {
+    ) -> Result<Self, crate::pcm_buffer::PcmError> {
         let samples = frames
             .checked_mul(usize::from(channels))
-            .ok_or(crate::media::PcmError::MemoryLimit)?;
-        crate::media::PcmBuffer::validate_size(samples, channels, rate)?;
-        let chunks = samples.div_ceil(crate::media::CHUNK_SAMPLES);
+            .ok_or(crate::pcm_buffer::PcmError::MemoryLimit)?;
+        crate::pcm_buffer::PcmBuffer::validate_size(samples, channels, rate)?;
+        let chunks = samples.div_ceil(crate::pcm_buffer::CHUNK_SAMPLES);
         let bytes = samples
             .checked_mul(size_of::<i16>())
-            .ok_or(crate::media::PcmError::MemoryLimit)?;
+            .ok_or(crate::pcm_buffer::PcmError::MemoryLimit)?;
         Ok(Self {
             reservation: crate::pcm_budget::PcmReservation::reserve(bytes)?,
             reserved_chunks: chunks,
@@ -118,14 +118,14 @@ impl DecodeSamples {
         })
     }
 
-    pub fn extend(&mut self, mut samples: &[i16]) -> Result<(), crate::media::PcmError> {
-        use crate::media::CHUNK_SAMPLES;
+    pub fn extend(&mut self, mut samples: &[i16]) -> Result<(), crate::pcm_buffer::PcmError> {
+        use crate::pcm_buffer::CHUNK_SAMPLES;
         if self.expected_len.is_some_and(|expected| {
             self.len
                 .checked_add(samples.len())
                 .is_none_or(|len| len > expected)
         }) {
-            return Err(crate::media::PcmError::PartialFrame);
+            return Err(crate::pcm_buffer::PcmError::PartialFrame);
         }
         while !samples.is_empty() {
             if self.current.len() == CHUNK_SAMPLES || self.current.capacity() == 0 {
@@ -146,7 +146,7 @@ impl DecodeSamples {
                 let mut current = Vec::new();
                 current
                     .try_reserve_exact(capacity)
-                    .map_err(|_| crate::media::PcmError::MemoryLimit)?;
+                    .map_err(|_| crate::pcm_buffer::PcmError::MemoryLimit)?;
                 if let Some(reservation) = additional {
                     self.reservation.absorb(reservation);
                 } else {
@@ -166,12 +166,12 @@ impl DecodeSamples {
         mut self,
         channels: u16,
         rate: u32,
-    ) -> Result<crate::media::PcmBuffer, crate::media::PcmError> {
+    ) -> Result<crate::pcm_buffer::PcmBuffer, crate::pcm_buffer::PcmError> {
         if self
             .expected_len
             .is_some_and(|expected| self.len != expected)
         {
-            return Err(crate::media::PcmError::PartialFrame);
+            return Err(crate::pcm_buffer::PcmError::PartialFrame);
         }
         if !self.current.is_empty() {
             self.chunks.push(self.current.into_boxed_slice());
@@ -179,9 +179,9 @@ impl DecodeSamples {
         self.reservation.shrink_to(
             self.len
                 .checked_mul(size_of::<i16>())
-                .ok_or(crate::media::PcmError::MemoryLimit)?,
+                .ok_or(crate::pcm_buffer::PcmError::MemoryLimit)?,
         )?;
-        crate::media::PcmBuffer::from_chunks(
+        crate::pcm_buffer::PcmBuffer::from_chunks(
             self.chunks.into_boxed_slice(),
             self.len,
             channels,

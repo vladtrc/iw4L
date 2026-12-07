@@ -31,7 +31,7 @@ use super::gpu_contract::{
     WgpuBindLayoutEntry, WgpuBindingKind, WgpuShaderVisibility, WgpuVertexFormat,
 };
 use super::gpu_prepare::{
-    ConstantPackRefusal, PassConstantBuffers, overlay_packed_code_on_banks, split_bind_layout,
+    ConstantPackRefusal, PassConstantBuffers, overlay_packed_code_on_banks,
 };
 use super::gpu_resources::{
     RuntimeUploadedImageRegistry, SamplerTable, TextureBindRefusal, TextureImageTables,
@@ -207,8 +207,6 @@ impl ExactColourPipeline {
 }
 
 struct ExactColourPortGpu {
-    constants_layout: crate::resources::pipeline::BindingLayout,
-    textures_layout: crate::resources::pipeline::BindingLayout,
     vertex_buffers: Vec<VertexBufferLayout>,
     port: super::AdmittedExactPort,
 }
@@ -383,11 +381,7 @@ fn exact_pipeline_plan(
             count: key.samples,
             ..Default::default()
         },
-        constants_layout: registry.bind_group_layout(device, &port.constants_layout),
-        textures_layout: registry.bind_group_layout(device, &port.textures_layout),
-        exit_clip_layout: key
-            .exit_clip
-            .map(|_| portal_scene::exit_plane_layout(device.wgpu_device())),
+        layout: registry.material_pipeline_layout(device, key.exit_clip.is_some()),
     };
     (source, plan)
 }
@@ -740,29 +734,6 @@ fn is_viewmodel_colour_draw(kind: &RetainedDrawKind, key: u64) -> bool {
 
 fn sun_shadow_view_missing(view_ready: bool, binds_sun_shadow: bool) -> bool {
     binds_sun_shadow && !view_ready
-}
-
-fn sun_shadow_content_missing(sun_recorded: bool, binds_sun_shadow: bool) -> bool {
-    binds_sun_shadow && !sun_recorded
-}
-
-fn retain_camera_draws_with_sun_content(
-    prepared: &mut Vec<PreparedExactDraw>,
-    sun_recorded: bool,
-    spot_recorded: bool,
-) -> u32 {
-    let mut held = 0u32;
-    prepared.retain(|draw| {
-        if sun_shadow_content_missing(sun_recorded, draw.shadow_dependencies.sun)
-            || (draw.shadow_dependencies.spot && !spot_recorded)
-        {
-            held = held.saturating_add(1);
-            false
-        } else {
-            true
-        }
-    });
-    held
 }
 
 fn publish_this_frame_sun_shadow_view(
@@ -2147,10 +2118,22 @@ fn transform_aabb(lo: [f32; 3], hi: [f32; 3], m: Mat4) -> ([f32; 3], [f32; 3]) {
     )
 }
 
+pub(super) fn shared_material_layouts() -> &'static [crate::resources::pipeline::BindingLayout; 2] {
+    static LAYOUTS: std::sync::OnceLock<[crate::resources::pipeline::BindingLayout; 2]> = std::sync::OnceLock::new();
+    LAYOUTS.get_or_init(|| {
+        let entries = asset_material::runtime::standard_pass_bind_entries();
+        let (constants, textures): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| entry.group == 0);
+        [
+            bind_group_layout_from_entries("iw4_exact_colour_constants", &constants, true),
+            bind_group_layout_from_entries("iw4_exact_colour_textures", &textures, true),
+        ]
+    })
+}
+
 fn texture_table_layout(
     pipeline: &ExactColourPipeline,
 ) -> Option<&crate::resources::pipeline::BindingLayout> {
-    pipeline.ports.first().map(|port| &port.textures_layout)
+    (!pipeline.ports.is_empty()).then(|| &shared_material_layouts()[1])
 }
 
 fn prepare_constant_bases<'a>(
@@ -2169,7 +2152,7 @@ fn prepare_constant_bases<'a>(
     // group. Supply its layout even when that group is valid before upload.
     draws
         .iter()
-        .find_map(|draw| pipeline.get(draw.port).map(|port| &port.constants_layout))
+        .find_map(|draw| pipeline.get(draw.port).map(|_| &shared_material_layouts()[0]))
 }
 
 #[derive(Default)]

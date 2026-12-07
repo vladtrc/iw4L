@@ -36,7 +36,6 @@ pub trait FxScene {
         against_world: bool,
         against_models: bool,
     );
-    fn box_surfaces_prelude_ran(&self, host: &FxSystemHost) -> bool;
 }
 
 #[derive(Clone, Copy)]
@@ -399,7 +398,7 @@ pub fn drain_spawn_runners(
                 .and_then(|parent| parent.elems.get(req.def_index as usize))
                 .and_then(|elem| elem.runner_child_edge(req.random_seed))
             else {
-                skip_runner(host, &req);
+                skip_runner(&req);
                 continue;
             };
             if edge.is_absent() {
@@ -410,10 +409,9 @@ pub fn drain_spawn_runners(
                 .and_then(|index| catalog.def_at(index))
                 .filter(|d| !d.elems.is_empty())
             else {
-                skip_runner(host, &req);
+                skip_runner(&req);
                 continue;
             };
-            let child_name = child.name.clone();
             let elem_infos = cache.arc_for(catalog, child);
             let prev = (host.spawn_mark_entity, host.spawn_products);
             host.spawn_mark_entity = req.mark_entity;
@@ -426,16 +424,11 @@ pub fn drain_spawn_runners(
             let result = play_oriented(host, make_play_request(catalog, child, &elem_infos, pose));
             let _ = stamp_play_lighting(host, catalog, world, result);
             (host.spawn_mark_entity, host.spawn_products) = prev;
-            host.last_runner_child = Some(child_name);
-            host.last_runner_msec = Some(req.msec_begin);
-            host.last_runner_rot_deg = req.rot_deg;
         }
     }
 }
 
-fn skip_runner(host: &mut FxSystemHost, req: &fx::PendingRunnerSpawn) {
-    host.last_runner_parent = Some(req.parent_name.clone()).filter(|name| !name.is_empty());
-    host.last_runner_elem = Some(req.def_index);
+fn skip_runner(req: &fx::PendingRunnerSpawn) {
     diag::warn_once!(
         World,
         "elem {def_index} is Runner and the child FxEffectDef name is absent",
@@ -474,19 +467,14 @@ fn record_spawn_decal(
     req: &fx::PendingDecalSpawn,
     world: Option<&dyn FxScene>,
 ) {
-    host.last_mark_alloc_slot = None;
-    host.last_decal_parent = Some(req.parent_name.clone()).filter(|name| !name.is_empty());
-    host.last_decal_elem = Some(req.def_index);
-    host.last_decal_msec = Some(req.msec_begin);
     host.last_decal_origin = Some(req.origin);
     host.last_decal_axis = Some(req.axis);
-    host.last_decal_bolt = Some(req.bolt);
+
     host.last_decal_mark_entity = req.mark_entity;
-    host.last_decal_vis = None;
+
     host.last_decal_size0 = None;
     host.last_decal_rotation = None;
-    host.last_decal_mat0_edge = None;
-    host.last_decal_mat1_edge = None;
+
     host.last_decal_mat0 = None;
     host.last_decal_mat1 = None;
     host.last_decal_color = None;
@@ -494,8 +482,6 @@ fn record_spawn_decal(
     if let Some(elem) = catalog_lookup(catalog, req.catalog_index)
         .and_then(|parent| parent.elems.get(req.def_index as usize))
     {
-        host.last_decal_vis =
-            Some(fx_iw4::elem_visual_index(elem.view.visual_count, req.random_seed) as u8);
         host.last_decal_size0 = elem_size0(elem, 0.0, req.random_seed);
         host.last_decal_rotation = evaluate_rotation_total(
             elem.vis_samples.as_slice(),
@@ -508,17 +494,12 @@ fn record_spawn_decal(
         host.last_decal_color = elem_color(elem, 0.0, req.random_seed)
             .map(|[r, g, b, a]| u32::from_le_bytes([b, g, r, a]));
         if let Some(visual) = elem.decal_mark_pair(req.random_seed) {
-            host.last_decal_mat0_edge = visual.mark_edge_kind(0).map(str::to_owned);
-            host.last_decal_mat1_edge = visual.mark_edge_kind(1).map(str::to_owned);
             host.last_decal_mat0 = visual.mark_bound_name(0).map(str::to_owned);
             host.last_decal_mat1 = visual.mark_bound_name(1).map(str::to_owned);
         }
     }
 
     let result = host.record_impact_mark_from_decal(req.bolt);
-    if result.entered && world.is_none() {
-        host.note_box_surfaces_skip();
-    }
     if result.against_world || result.against_models {
         if let Some(scene) = world {
             scene.finish_impact_marks(
@@ -535,19 +516,10 @@ fn record_spawn_decal(
                 host.note_models_go_skip(req.def_index);
             }
         }
-    } else if result.entered
-        && let Some(scene) = world
-    {
-        if scene.box_surfaces_prelude_ran(host) {
-            host.note_box_surfaces_run();
-        } else {
-            host.note_box_surfaces_skip();
-        }
     }
     if !result.entered {
         host.note_impact_mark_outer_skip(req.def_index);
     }
-    host.push_mark_trace(&result);
 }
 
 pub fn catalog_lookup(catalog: &FxDefinitions, index: u16) -> Option<&OwnedFxEffectDef> {

@@ -4,6 +4,7 @@ pub mod presentation_fx;
 extern crate self as render_frontend;
 
 pub mod adapters;
+pub mod composition;
 pub mod assemble;
 pub mod prepare;
 pub mod schedule;

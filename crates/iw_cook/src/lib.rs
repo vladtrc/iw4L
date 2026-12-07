@@ -1,3 +1,5 @@
+pub mod material_program_compile;
+pub mod material_programs;
 pub mod pack;
 pub use fastfile_iw4::zone_struct;
 
@@ -27,7 +29,7 @@ mod match_load;
 pub mod prepared;
 pub mod session_load;
 
-pub use asset_transport::{cache_flight, cache_get, cache_put, fnv1a64, fnv1a64_more};
+pub use asset_transport::{cache_flight, cache_put, fnv1a64, fnv1a64_more};
 pub(crate) use asset_graph::stamp_match_destructible_death;
 pub use asset_graph::{
     AssetEdge, AssetEdgeReason, AssetGraphLinker,
@@ -49,7 +51,7 @@ pub use lighting_iw4::MODEL_LIGHTING_TILE_BYTES;
 pub use loading_screen::{LoadingPreviewSource, LoadingScreen};
 pub use map_load_process::MapLoadProcess;
 pub use match_load::{
-    LoadRuntime, MatchLoadAccepted, MatchLoadRequest, PreparedMatchSound, resolve_map_load,
+    LoadRuntime, MatchLoadAccepted, MatchLoadRequest, PreparedMatchSound, PreparedSoundBank, PendingMapResolution,
 };
 pub use prepared::{
     ActiveUiImages, BoundWeapons, CampaignHudCatalog, FrontendContent, MapFacts, MatchMaterials,
@@ -81,7 +83,7 @@ pub use lane::helpers::{
 
 mod prepared_world;
 pub use prepared_world::{
-    EarlyProgramCompiler, EarlyPrograms, PreparedWorld, register_early_program_compiler,
+    EarlyPrograms, PreparedWorld,
 };
 
 mod map_script_family;
@@ -128,3 +130,6 @@ pub fn projectile_visual_donor(id: u32) -> u32 {
     .filter(|&(weapon, _)| weapon == id)
     .map_or(id, |(_, donor)| donor)
 }
+
+mod static_geometry;
+pub use static_geometry::{CookedModelGeometry, PackedModelStatus, PackedModelGeometry, PreparedStaticModels, PreparedStaticGeometry, PreparedSkyModels, SmodelMeshSurfaces, WorldStaticModelMesh, WorldStaticModelSurface};

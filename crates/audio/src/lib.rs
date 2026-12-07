@@ -4,13 +4,10 @@ mod attenuation;
 mod backend;
 mod breath;
 mod clip_store;
-mod decode_budget;
 mod entity_events;
 mod frontend;
 mod media_queue;
 mod messages;
-mod pcm;
-mod pcm_budget;
 mod pcm_stream;
 mod playback;
 mod rumble;
@@ -25,7 +22,7 @@ pub use aliases::{
     StepGait, footstep_aliases, gear_alias, gear_rattle_alias, land_aliases, select_cg_fire_alias, select_fire_alias, step_prefix, surface_alias_candidates,
     };
 pub use ambient::{MapAmbientBooted, SoundIwd};
-pub use clip_store::{ClipPath, ClipPathCost, ClipPrepCost, ClipStore, clip_prep_cost, cook_map_streams};
+pub use clip_store::{ClipPath, ClipPathCost, ClipPrepCost, ClipStore, clip_prep_cost};
 pub use frontend::{FrontendAudio, FrontendAudioRuntime};
 pub use match_set::{AudioReady, AudioSilent};
 pub use messages::{
@@ -75,9 +72,9 @@ pub use runtime::{AudioDiagnostics, AudioRuntime, AudioWorker};
 mod media;
 mod mix_bus;
 
-pub use decode_budget::{DecodeMemory, decode_memory};
-pub use media::PcmError;
-pub use pcm_budget::{PcmMemory, pcm_memory};
+pub use asset_audio::{DecodeMemory, decode_memory};
+pub use asset_audio::PcmError;
+pub use asset_audio::{PcmMemory, pcm_memory};
 pub use pcm_stream::{PcmClock, PcmStream};
 pub use render_core::{QUANTUM, SAMPLE_RATE};
 
@@ -106,7 +103,7 @@ pub fn pre_update_sound_bank(
     if !frame.in_loading() {
         return;
     }
-    crate::ambient::start_sound_bank_compose(frame, audio, load);
+    crate::ambient::await_prepared_sound_bank(frame, audio, load);
     crate::ambient::install_sound_bank(frame, audio, load, map_sound);
 }
 

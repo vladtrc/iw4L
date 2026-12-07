@@ -98,6 +98,52 @@ impl PackedVertexUpload {
         self.spans.clear();
     }
 
+    /// Validate the sparse host contribution before any buffer write.
+    /// Holes belong to the GPU producer, not to implicit host allocations.
+    pub fn validate_layout(&self) -> bool {
+        let mut source_end = 0;
+        let mut destination_end = 0;
+        for (destination, source) in &self.spans {
+            if source.start != source_end || source.end <= source.start
+                || source.end > self.rows.len() || *destination < destination_end
+            {
+                return false;
+            }
+            let Some(end) = destination.checked_add(source.len()) else { return false; };
+            if end > self.vertex_count { return false; }
+            source_end = source.end;
+            destination_end = end;
+        }
+        source_end == self.rows.len()
+    }
+
+    /// Every referenced vertex must have an explicit producer: either a
+    /// captured host span or a validated GPU output range.
+    pub fn covers_indexed_vertices(&self, indices: &[u32], jobs: &[PackedSkinJob]) -> bool {
+        if !self.validate_layout() { return false; }
+        let mut ranges = Vec::new();
+        skin_output_ranges(jobs, self.vertex_count, &mut ranges);
+        for (destination, source) in &self.spans {
+            ranges.push(*destination..*destination + source.len());
+        }
+        ranges.sort_unstable_by_key(|range| range.start);
+        let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            if let Some(last) = merged.last_mut()
+                && range.start <= last.end
+            {
+                last.end = last.end.max(range.end);
+            } else {
+                merged.push(range);
+            }
+        }
+        indices.iter().all(|&index| {
+            let index = index as usize;
+            let slot = merged.partition_point(|range| range.end <= index);
+            index < self.vertex_count && merged.get(slot).is_some_and(|range| range.start <= index)
+        })
+    }
+
     pub fn append(&mut self, destination: usize, rows: &[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]) {
         if rows.is_empty() { return; }
         let start = self.rows.len();

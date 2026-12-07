@@ -27,6 +27,10 @@ pub fn resolve_scope(
     let decision = session.scope_control.take_decision();
     if let Some(target) = decision.target {
         if target == MatchScope::Absent {
+            if let Some(pending) = session.load_runtime.unresolved.take() {
+                pending.progress.cancel();
+                frame.retiring.hand_over(pending);
+            }
             if let Some(request) = session.load_runtime.request.take() {
                 request.progress.cancel();
                 frame.retiring.hand_over(request);

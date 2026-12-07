@@ -8,17 +8,34 @@ use std::io::{self, Write};
 use std::ops::Range;
 
 use memmap2::{Mmap, MmapOptions};
+use crate::ReferenceDomain;
 
 const MAGIC: &[u8; 8] = b"IWLBNDL1";
 const HEADER: usize = 16;
-const ENTRY: usize = 32;
+const ENTRY: usize = size_of::<SectionRow>();
 const ALIGN: usize = 16;
 
-#[derive(Debug)]
-struct Section {
-    id: u64,
-    bytes: Range<usize>,
-    hash: u64,
+/// Wire-format directory row. Byte arrays retain the little-endian ABI and
+/// have alignment one even when a bundle is a view into a larger mapping.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct SectionRow {
+    id: [u8; 8],
+    start: [u8; 8],
+    len: [u8; 8],
+    hash: [u8; 8],
+}
+
+impl SectionRow {
+    fn id(&self) -> u64 {
+        u64::from_le_bytes(self.id)
+    }
+
+    fn range(&self) -> Option<Range<usize>> {
+        let start = usize::try_from(u64::from_le_bytes(self.start)).ok()?;
+        let len = usize::try_from(u64::from_le_bytes(self.len)).ok()?;
+        Some(start..start.checked_add(len)?)
+    }
 }
 
 /// Stable identity of a byte range within one immutable cooked product.
@@ -39,9 +56,9 @@ pub struct ProductReference {
 }
 
 impl ProductReference {
-    pub fn mapped(map: &MappedCache, allowed: impl Fn(&str) -> bool) -> Option<Self> {
+    pub fn mapped(map: &MappedCache, domain: ReferenceDomain) -> Option<Self> {
         let origin = map.origin.as_ref()?;
-        if map.is_empty() || !allowed(&origin.kind) {
+        if map.is_empty() || !domain.allows(&origin.kind) {
             return None;
         }
         let range = map.record_range()?;
@@ -50,7 +67,8 @@ impl ProductReference {
 
     /// Generated rows/texels have no source product. Keep one immutable
     /// content-addressed payload per byte sequence.
-    pub fn content_addressed(kind: &str, bytes: &[u8]) -> Result<Self, String> {
+    pub fn content_addressed(domain: ReferenceDomain, bytes: &[u8]) -> Result<Self, String> {
+        let kind = domain.content_kind();
         if bytes.is_empty() {
             return Err("empty cooked payload must use no reference".into());
         }
@@ -75,9 +93,9 @@ impl ProductReference {
         })
     }
 
-    pub fn open(&self, allowed: impl Fn(&str) -> bool) -> Result<MappedCache, String> {
+    pub fn open(&self, domain: ReferenceDomain) -> Result<MappedCache, String> {
         let range = &self.range;
-        if !allowed(&range.kind) || range.len == 0 {
+        if !domain.allows(&range.kind) || range.len == 0 {
             return Err("invalid cooked range product".into());
         }
         let start = usize::try_from(range.offset).map_err(|_| "cooked range offset overflow")?;
@@ -126,7 +144,11 @@ impl MappedCache {
         use crate::iwpack::ProductSource;
         let mapped = match crate::iwpack::product_source(kind, key, read) {
             ProductSource::Pack(bytes) => bytes?,
-            ProductSource::Loose => Self::from_file(&crate::artifact_cache::open_loose(kind, key)?)?,
+            ProductSource::Loose => {
+                let map = Self::from_file(&crate::artifact_cache::open_loose(kind, key)?)?;
+                crate::iwpack::record_product_read(kind, key, &map);
+                map
+            }
         };
         Some(mapped.with_product(kind, key))
     }
@@ -156,7 +178,7 @@ impl MappedCache {
         let offset = u64::try_from(self.bytes.start.checked_sub(origin.start)?).ok()?;
         let len = u64::try_from(self.bytes.len()).ok()?;
         if crate::iwpack::recording() {
-            crate::iwpack::record_product_mapping(&origin.kind, &origin.key, Self {
+            crate::iwpack::record_product_reference(&origin.kind, &origin.key, Self {
                 map: self.map.clone(),
                 bytes: origin.start..origin.end,
                 origin: self.origin.clone(),
@@ -168,6 +190,13 @@ impl MappedCache {
             offset,
             len,
         })
+    }
+
+    /// Two immutable views may share the exact mapping or represent equal
+    /// bytes from different published inodes.
+    pub(crate) fn same_payload(&self, other: &Self) -> bool {
+        (std::sync::Arc::ptr_eq(&self.map, &other.map) && self.bytes == other.bytes)
+            || self[..] == other[..]
     }
 
     /// Map a published immutable file. Its inode must not be edited or
@@ -223,7 +252,7 @@ impl std::ops::Deref for MappedCache {
 #[derive(Debug)]
 pub struct CookedBundle {
     map: MappedCache,
-    sections: Vec<Section>,
+    directory_end: usize,
 }
 
 fn aligned(n: usize) -> Option<usize> {
@@ -234,62 +263,65 @@ fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.get(offset..offset.checked_add(4)?)?.try_into().ok()?))
 }
 
-fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(bytes.get(offset..offset.checked_add(8)?)?.try_into().ok()?))
-}
-
-fn directory(bytes: &[u8], version: u32) -> Option<Vec<Section>> {
-    if bytes.get(..8)? != MAGIC || read_u32(bytes, 8)? != version {
-        return None;
-    }
-    let count = read_u32(bytes, 12)? as usize;
-    let end = HEADER.checked_add(count.checked_mul(ENTRY)?)?;
-    bytes.get(..end)?;
-    let mut previous_end = aligned(end)?;
-    let mut previous_id = None;
-    let mut sections = Vec::with_capacity(count);
-    for i in 0..count {
-        let at = HEADER + i * ENTRY;
-        let id = read_u64(bytes, at)?;
-        let start = usize::try_from(read_u64(bytes, at + 8)?).ok()?;
-        let len = usize::try_from(read_u64(bytes, at + 16)?).ok()?;
-        let hash = read_u64(bytes, at + 24)?;
-        let end = start.checked_add(len)?;
-        if previous_id.is_some_and(|previous| previous >= id)
-            || start < previous_end || !start.is_multiple_of(ALIGN)
-            || end > bytes.len()
-        {
-            return None;
-        }
-        sections.push(Section { id, bytes: start..end, hash });
-        previous_id = Some(id);
-        previous_end = end;
-    }
-    Some(sections)
-}
-
 impl CookedBundle {
     pub fn open_cached(kind: &str, key: &str, version: u32) -> Option<Self> {
         Self::from_mapping(MappedCache::open(kind, key)?, version)
     }
 
     fn from_mapping(map: MappedCache, version: u32) -> Option<Self> {
-        let sections = directory(&map, version)?;
-        Some(Self { map, sections })
+        if map.get(..8)? != MAGIC || read_u32(&map, 8)? != version {
+            return None;
+        }
+        let count = usize::try_from(read_u32(&map, 12)?).ok()?;
+        let directory_end = HEADER.checked_add(count.checked_mul(ENTRY)?)?;
+        let rows = bytemuck::try_cast_slice::<u8, SectionRow>(map.get(HEADER..directory_end)?).ok()?;
+        let mut previous_end = aligned(directory_end)?;
+        let mut previous_id = None;
+        for row in rows {
+            let range = row.range()?;
+            if previous_id.is_some_and(|previous| previous >= row.id())
+                || range.start < previous_end
+                || !range.start.is_multiple_of(ALIGN)
+                || range.end > map.len()
+            {
+                return None;
+            }
+            previous_id = Some(row.id());
+            previous_end = range.end;
+        }
+        Some(Self { map, directory_end })
+    }
+
+    fn rows(&self) -> &[SectionRow] {
+        // The complete directory was validated before the immutable mapping
+        // could be exposed. No decoded directory allocation is needed.
+        bytemuck::cast_slice(&self.map[HEADER..self.directory_end])
+    }
+
+    fn find(&self, id: u64) -> Option<&SectionRow> {
+        let rows = self.rows();
+        let slot = rows.binary_search_by_key(&id, SectionRow::id).ok()?;
+        rows.get(slot)
+    }
+
+    fn admitted_range(&self, row: &SectionRow) -> Option<Range<usize>> {
+        let range = row.range()?;
+        let bytes = self.map.get(range.clone())?;
+        (crate::fnv1a64(bytes) == u64::from_le_bytes(row.hash)).then_some(range)
     }
 
     pub fn section(&self, id: u64) -> Option<&[u8]> {
-        let slot = self.sections.binary_search_by_key(&id, |section| section.id).ok()?;
-        self.section_bytes(&self.sections[slot])
+        self.map.get(self.admitted_range(self.find(id)?)?)
     }
 
-    fn section_bytes(&self, section: &Section) -> Option<&[u8]> {
-        let bytes = self.map.get(section.bytes.clone())?;
-        (crate::fnv1a64(bytes) == section.hash).then_some(bytes)
+    fn mapped_section(&self, id: u64) -> Option<MappedCache> {
+        self.map.view(self.admitted_range(self.find(id)?)?)
     }
 
     pub fn sections(&self) -> impl Iterator<Item = (u64, &[u8])> {
-        self.sections.iter().filter_map(|section| Some((section.id, self.section_bytes(section)?)))
+        self.rows().iter().filter_map(|row| {
+            Some((row.id(), self.map.get(self.admitted_range(row)?)?))
+        })
     }
 
     pub fn write_cached<'a>(
@@ -316,10 +348,13 @@ fn write_bundle(out: &mut impl Write, version: u32, sections: &[(u64, &[u8])]) -
     out.write_all(&version.to_le_bytes())?;
     out.write_all(&count.to_le_bytes())?;
     for &(id, bytes) in sections {
-        out.write_all(&id.to_le_bytes())?;
-        out.write_all(&(offset as u64).to_le_bytes())?;
-        out.write_all(&(bytes.len() as u64).to_le_bytes())?;
-        out.write_all(&crate::fnv1a64(bytes).to_le_bytes())?;
+        let row = SectionRow {
+            id: id.to_le_bytes(),
+            start: (offset as u64).to_le_bytes(),
+            len: (bytes.len() as u64).to_le_bytes(),
+            hash: crate::fnv1a64(bytes).to_le_bytes(),
+        };
+        out.write_all(bytemuck::bytes_of(&row))?;
         offset = aligned(offset.checked_add(bytes.len()).ok_or_else(invalid)?).ok_or_else(invalid)?;
     }
     let mut cursor = directory_end;
@@ -353,10 +388,8 @@ impl<T: bytemuck::Pod> From<Vec<T>> for CookedRows<T> {
 
 impl<T: bytemuck::Pod> CookedRows<T> {
     pub fn from_section(bundle: &CookedBundle, id: u64) -> Option<Self> {
-        let slot = bundle.sections.binary_search_by_key(&id, |s| s.id).ok()?;
-        let section = &bundle.sections[slot];
-        bytemuck::try_cast_slice::<u8, T>(bundle.section_bytes(section)?).ok()?;
-        let mapped = bundle.map.view(section.bytes.clone())?;
+        let mapped = bundle.mapped_section(id)?;
+        bytemuck::try_cast_slice::<u8, T>(&mapped).ok()?;
         Some(Self(RowBacking::Mapped(mapped, std::marker::PhantomData)))
     }
 
@@ -438,17 +471,6 @@ impl<T: bytemuck::Pod + PartialEq> PartialEq for CookedRows<T> {
 }
 impl<T: bytemuck::Pod + Eq> Eq for CookedRows<T> {}
 
-// Only raw byte/row products can be the dependency of a serialized row.
-// Snapshot/metadata containers are deliberately excluded, so re-serializing
-// their decoded objects cannot produce a reference back to themselves.
-fn row_product(kind: &str) -> bool {
-    matches!(kind,
-        "typed_rows" | "world_geometry" | "clip_geometry" | "light_grid"
-        | "static_draws" | "gpu_materials" | "map_entities"
-        | "iwd_image_index" | "iwd_sound_index"
-    )
-}
-
 pub struct BorrowedCookedRows<'a, T: bytemuck::Pod>(pub &'a [T]);
 
 impl<T: bytemuck::Pod> serde::Serialize for BorrowedCookedRows<'_, T> {
@@ -457,14 +479,14 @@ impl<T: bytemuck::Pod> serde::Serialize for BorrowedCookedRows<'_, T> {
         let reference = if bytes.is_empty() {
             None
         } else {
-            Some(ProductReference::content_addressed("typed_rows", bytes).map_err(serde::ser::Error::custom)?)
+            Some(ProductReference::content_addressed(ReferenceDomain::Rows, bytes).map_err(serde::ser::Error::custom)?)
         };
         serde::Serialize::serialize(&reference, serializer)
     }
 }
 impl<T: bytemuck::Pod> serde::Serialize for CookedRows<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if let Some(reference) = self.mapped().and_then(|map| ProductReference::mapped(map, row_product)) {
+        if let Some(reference) = self.mapped().and_then(|map| ProductReference::mapped(map, ReferenceDomain::Rows)) {
             return serde::Serialize::serialize(&Some(reference), serializer);
         }
         serde::Serialize::serialize(&BorrowedCookedRows(self.as_slice()), serializer)
@@ -475,7 +497,7 @@ impl<'de, T: bytemuck::Pod> serde::Deserialize<'de> for CookedRows<T> {
         let Some(reference) = <Option<ProductReference> as serde::Deserialize>::deserialize(deserializer)? else {
             return Ok(Self::default());
         };
-        let mapped = reference.open(row_product).map_err(serde::de::Error::custom)?;
+        let mapped = reference.open(ReferenceDomain::Rows).map_err(serde::de::Error::custom)?;
         bytemuck::try_cast_slice::<u8, T>(&mapped).map_err(serde::de::Error::custom)?;
         Ok(Self(RowBacking::Mapped(mapped, std::marker::PhantomData)))
     }

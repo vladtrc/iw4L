@@ -80,10 +80,6 @@ pub struct TextureData {
     pub high_mip_cache_key: Option<Arc<str>>,
 }
 
-fn is_texel_product(kind: &str) -> bool {
-    matches!(kind, "mips" | "mip_tail" | "cubemap" | "world_geometry" | "texel_payload" | "typed_rows")
-}
-
 impl serde::Serialize for SharedTexels {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let bytes: &[u8] = self;
@@ -91,11 +87,11 @@ impl serde::Serialize for SharedTexels {
             return serde::Serialize::serialize(&None::<ProductReference>, s);
         }
         let reference = if let TexelBacking::Mapped(map) = &self.0
-            && let Some(reference) = ProductReference::mapped(map, is_texel_product)
+            && let Some(reference) = ProductReference::mapped(map, asset_transport::ReferenceDomain::Texels)
         {
             reference
         } else {
-            ProductReference::content_addressed("texel_payload", bytes).map_err(serde::ser::Error::custom)?
+            ProductReference::content_addressed(asset_transport::ReferenceDomain::Texels, bytes).map_err(serde::ser::Error::custom)?
         };
         serde::Serialize::serialize(&Some(reference), s)
     }
@@ -106,7 +102,7 @@ impl<'de> serde::Deserialize<'de> for SharedTexels {
         let Some(reference) = <Option<ProductReference> as serde::Deserialize>::deserialize(d)? else {
             return Ok(Self::default());
         };
-        let mapped = reference.open(is_texel_product).map_err(serde::de::Error::custom)?;
+        let mapped = reference.open(asset_transport::ReferenceDomain::Texels).map_err(serde::de::Error::custom)?;
         Ok(Self(TexelBacking::Mapped(mapped)))
     }
 }
@@ -158,19 +154,50 @@ impl<'de> serde::Deserialize<'de> for TextureData {
             Some(Some(reference)) => {
                 let desc = &image.texture_descriptor;
                 let max_dim = crate::material_images::snapshot_tail_max_dim();
-                if asset_transport::iwpack::selected_pack_active()
+                let selected = asset_transport::iwpack::selected_pack_active();
+                let size = desc.size.width.max(desc.size.height);
+                // An offline snapshot can itself have been cooked at tail
+                // resolution. Honor the runtime policy in both directions;
+                // a full-resolution request must not depend on later scene
+                // visibility or asynchronous promotion.
+                let grow = selected
+                    && (max_dim == 0 || size < max_dim)
+                    && image.high_mip_cache_key.is_some();
+                if grow {
+                    let key = image.high_mip_cache_key.as_deref().expect("tail key");
+                    let expanded = crate::material_images::snapshot_mip_texture(
+                        key, desc.format, image.sampler.clone(),
+                    ).ok_or_else(|| serde::de::Error::custom("missing snapshot mip chain"))?;
+                    let expanded_desc = &expanded.texture_descriptor;
+                    let shift = expanded_desc.mip_level_count.checked_sub(desc.mip_level_count)
+                        .filter(|&shift| shift < 32)
+                        .ok_or_else(|| serde::de::Error::custom("invalid snapshot mip expansion levels"))?;
+                    if desc.size.width != (expanded_desc.size.width >> shift).max(1)
+                        || desc.size.height != (expanded_desc.size.height >> shift).max(1)
+                        || desc.dimension != TextureDimension::D2
+                        || desc.size.depth_or_array_layers != 1
+                    {
+                        return Err(serde::de::Error::custom("snapshot mip expansion layout mismatch"));
+                    }
+                    image.texture_descriptor.size = expanded_desc.size;
+                    image.texture_descriptor.mip_level_count = expanded_desc.mip_level_count;
+                    image.sampler = expanded.sampler;
+                    image.high_mip_cache_key = expanded.high_mip_cache_key;
+                    expanded.data
+                } else if selected
                     && reference.range.kind.as_ref() == "mips"
                     && max_dim != 0
                     && desc.dimension == TextureDimension::D2
                     && desc.size.depth_or_array_layers == 1
                     && desc.mip_level_count > 1
-                    && desc.size.width.max(desc.size.height) > max_dim
+                    && size > max_dim
                     && !image.retain_cpu
                     && image.texture_view_descriptor.is_none()
                     && image.high_mip_cache_key.is_none()
-                    && let Some(tail) = crate::material_images::snapshot_mip_tail(
+                    && let Some(tail) = crate::material_images::snapshot_mip_texture(
                         &reference.range.key, desc.format, image.sampler.clone(),
                     )
+                    && tail.high_mip_cache_key.is_some()
                 {
                     let tail_desc = &tail.texture_descriptor;
                     let shift = desc.mip_level_count.checked_sub(tail_desc.mip_level_count)
@@ -187,7 +214,7 @@ impl<'de> serde::Deserialize<'de> for TextureData {
                     image.high_mip_cache_key = tail.high_mip_cache_key;
                     tail.data
                 } else {
-                    let mapped = reference.open(is_texel_product).map_err(serde::de::Error::custom)?;
+                    let mapped = reference.open(asset_transport::ReferenceDomain::Texels).map_err(serde::de::Error::custom)?;
                     Some(SharedTexels(TexelBacking::Mapped(mapped)))
                 }
             }

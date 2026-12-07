@@ -12,6 +12,7 @@ enum ShaderText {
 #[derive(Clone)]
 pub struct CompiledPassWgsl {
     text: ShaderText,
+    source_digest: [u8; 32],
     pub attribute_count: usize,
     pub varying_count: usize,
     pub vertex_constant_len: usize,
@@ -27,15 +28,17 @@ impl CompiledPassWgsl {
             vertex_constant_len: module.vertex_constant_len,
             pixel_constant_len: module.pixel_constant_len,
             sampler_count: module.sampler_count,
+            source_digest: *blake3::hash(module.source.as_bytes()).as_bytes(),
             text: ShaderText::Native(module),
         }
     }
 
     fn from_reference(reference: &ShaderReference) -> Result<Self, String> {
-        let bytes = reference.product.open(|kind| kind == "typed_rows")?;
+        let bytes = reference.product.open(asset_transport::ReferenceDomain::Text)?;
         std::str::from_utf8(&bytes).map_err(|_| "invalid cooked WGSL source")?;
         let [attribute_count, varying_count, vertex_constant_len, pixel_constant_len, sampler_count] = reference.counts;
         Ok(Self {
+            source_digest: *blake3::hash(&bytes).as_bytes(),
             text: ShaderText::Mapped(bytes),
             attribute_count, varying_count, vertex_constant_len, pixel_constant_len, sampler_count,
         })
@@ -43,9 +46,9 @@ impl CompiledPassWgsl {
 
     fn reference(&self) -> Result<ShaderReference, String> {
         let product = match &self.text {
-            ShaderText::Mapped(bytes) => ProductReference::mapped(bytes, |kind| kind == "typed_rows"),
+            ShaderText::Mapped(bytes) => ProductReference::mapped(bytes, asset_transport::ReferenceDomain::Text),
             ShaderText::Native(_) => None,
-        }.map_or_else(|| ProductReference::content_addressed("typed_rows", self.source().as_bytes()), Ok)?;
+        }.map_or_else(|| ProductReference::content_addressed(asset_transport::ReferenceDomain::Text, self.source().as_bytes()), Ok)?;
         Ok(ShaderReference {
             product,
             counts: [self.attribute_count, self.varying_count, self.vertex_constant_len,
@@ -61,6 +64,10 @@ impl CompiledPassWgsl {
         if let ShaderText::Mapped(bytes) = &self.text {
             bytes.release_clean_pages();
         }
+    }
+
+    pub fn source_digest(&self) -> [u8; 32] {
+        self.source_digest
     }
 
     pub fn source(&self) -> &str {
@@ -169,7 +176,7 @@ impl serde::Serialize for CompiledShaderVariant {
         // A reused loose cooked metadata product must record unused variants
         // too, so a later portal does not require the loose cache.
         if asset_transport::iwpack::recording() {
-            reference.product.open(|kind| kind == "typed_rows").map_err(serde::ser::Error::custom)?;
+            reference.product.open(asset_transport::ReferenceDomain::Text).map_err(serde::ser::Error::custom)?;
         }
         serde::Serialize::serialize(&reference, serializer)
     }
@@ -178,7 +185,7 @@ impl<'de> serde::Deserialize<'de> for CompiledShaderVariant {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let reference = ShaderReference::deserialize(deserializer)?;
         if asset_transport::iwpack::recording() {
-            reference.product.open(|kind| kind == "typed_rows").map_err(serde::de::Error::custom)?;
+            reference.product.open(asset_transport::ReferenceDomain::Text).map_err(serde::de::Error::custom)?;
         }
         Ok(Self { source: VariantSource::Cooked(reference), resolved: Arc::new(OnceLock::new()) })
     }

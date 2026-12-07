@@ -32,14 +32,16 @@ impl StaticDrawRow {
 
 /// Both native vertex layouts start with a float3 position. The keyed rows
 /// encode the exact uploaded geometry, not the looser source DPVS bounds.
+/// Required immutable geometry product for cooker admission. A selected pack
+/// never regenerates draw metadata from the vertex/index payloads.
 pub fn static_draw_rows<const N: usize>(
     vertices: &[[u8; N]],
     indices: &[u32],
     ranges: &[(u32, u32)],
     material_ids: &[[u32; 2]],
-) -> CookedRows<StaticDrawRow> {
+) -> Result<CookedRows<StaticDrawRow>, String> {
     if ranges.is_empty() {
-        return CookedRows::default();
+        return Ok(CookedRows::default());
     }
     let ids = |index: usize| material_ids.get(index).copied().unwrap_or([NO_MATERIAL; 2]);
     let mut hash = blake3::Hasher::new();
@@ -74,7 +76,10 @@ pub fn static_draw_rows<const N: usize>(
         Some(rows)
     };
     if let Some(rows) = open() {
-        return rows;
+        return Ok(rows);
+    }
+    if asset_transport::iwpack::selected_pack_active() {
+        return Err(format!("selected iwpack is missing or has invalid static draws {key}; recook required"));
     }
     let mut rows = Vec::with_capacity(ranges.len());
     for (i, &(start, count)) in ranges.iter().enumerate() {
@@ -131,8 +136,11 @@ pub fn static_draw_rows<const N: usize>(
     }
     if CookedBundle::write_cached(KIND, &key, VERSION, [(1, bytemuck::cast_slice(&rows))]).is_ok() {
         if let Some(mapped) = open() {
-            return mapped;
+            return Ok(mapped);
         }
     }
-    rows.into()
+    if asset_transport::iwpack::recording() {
+        return Err(format!("could not publish static draw product {key}"));
+    }
+    Ok(rows.into())
 }

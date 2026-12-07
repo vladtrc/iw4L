@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
 use crate::discover::ensure_artifacts_dir;
+use crate::temporary_product::TemporaryProduct;
 
 fn cache_budget_bytes() -> u64 {
     static BUDGET: OnceLock<u64> = OnceLock::new();
@@ -18,29 +19,17 @@ fn cache_budget_bytes() -> u64 {
     })
 }
 
-pub fn cache_get(kind: &str, key: &str) -> Option<Vec<u8>> {
-    use crate::iwpack::{ProductRead, ProductSource};
-    let mut file = match crate::iwpack::product_source(kind, key, ProductRead::Required) {
-        ProductSource::Pack(bytes) => return bytes.map(|bytes| bytes.to_vec()),
-        ProductSource::Loose => fs::File::open(cache_path(kind, key).ok()?).ok()?,
-    };
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    crate::iwpack::record_product_file(kind, key, &file, false);
-    Some(bytes)
-}
-
 pub fn cache_open(kind: &str, key: &str) -> Option<fs::File> {
     if crate::iwpack::owns_product_kind(kind) {
         return None;
     }
-    open_loose(kind, key)
+    let file = open_loose(kind, key)?;
+    crate::iwpack::record_product_file_read(kind, key, &file);
+    Some(file)
 }
 
 pub(crate) fn open_loose(kind: &str, key: &str) -> Option<fs::File> {
-    let file = fs::File::open(cache_path(kind, key).ok()?).ok()?;
-    crate::iwpack::record_product_file(kind, key, &file, false);
-    Some(file)
+    fs::File::open(cache_path(kind, key).ok()?).ok()
 }
 
 pub fn cache_put(kind: &str, key: &str, bytes: &[u8]) -> Result<(), String> {
@@ -89,35 +78,21 @@ pub fn cache_put_with(
         .map_err(|error| format!("cache mkdir {}: {error}", parent.display()))?;
 
     let tmp = unique_temp(parent, key)?;
-    let write = (|| -> std::io::Result<fs::File> {
-        let mut file = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        write(&mut file)?;
-        Ok(file)
-    })();
-    let file = match write {
-        Ok(file) => file,
-        Err(error) => {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("cache write {}: {error}", tmp.display()));
-        }
-    };
+    let (mut temporary, mut file) = TemporaryProduct::create(tmp.clone())
+        .map_err(|error| format!("cache create {}: {error}", tmp.display()))?;
+    write(&mut file)
+        .map_err(|error| format!("cache write {}: {error}", temporary.path().display()))?;
 
-    let published = match fs::rename(&tmp, &path) {
+    let published = match temporary.replace(&path) {
         Ok(()) => file,
         Err(_) if path.exists() => {
-            let _ = fs::remove_file(&tmp);
             fs::File::open(&path).map_err(|error| format!("cache open {}: {error}", path.display()))?
         }
         Err(error) => {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("cache rename {} -> {}: {error}", tmp.display(), path.display()));
+            return Err(format!("cache rename {} -> {}: {error}", temporary.path().display(), path.display()));
         }
     };
-    crate::iwpack::record_product_file(kind, key, &published, true);
+    crate::iwpack::record_product_publication(kind, key, &published);
     if !crate::iwpack::recording() { request_sweep(); }
     Ok(())
 }

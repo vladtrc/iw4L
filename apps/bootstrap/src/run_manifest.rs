@@ -106,7 +106,7 @@ pub fn insert(
     state
         .render
         .capture_queue
-        .push(render::diag::capture::CaptureRequest {
+        .push(render_frontend::composition::diag::capture::CaptureRequest {
             path: screenshot,
             exit_after_capture: false,
             any_screen: false,

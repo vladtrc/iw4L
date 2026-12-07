@@ -494,7 +494,14 @@ pub fn advance_cg_frame_clock(frame: &FrameState, net: &mut NetState) {
     let server_time = local_authority
         .map(|clock| ServerTime::from_ms(clock.time_ms))
         .or_else(|| adopted_tick.map(ServerTime::from_tick));
-    if frame.role == RuntimeRole::Listen && net.game_active.0 && was_started {
+    // Golden captures freeze presentation as well as authority. The ordinary
+    // listen interpolation overstep depends on host frame cadence and must
+    // not take precedence over the explicit diagnostic clock.
+    if frame::visual_golden::tick_limit().is_some() && net.game_active.0 {
+        if let Some(server) = server_time {
+            net.frame_clock.assign_server_time(server.ms());
+        }
+    } else if frame.role == RuntimeRole::Listen && net.game_active.0 && was_started {
         let server = net.authority_clock.time_ms;
         net.frame_clock.assign_server_time(
             server.wrapping_add(frame.time_fixed.overstep().as_millis() as i32),
@@ -513,10 +520,6 @@ pub fn advance_cg_frame_clock(frame: &FrameState, net: &mut NetState) {
     } else if frame.role == RuntimeRole::Client {
         net.frame_clock
             .advance_remote(frame.time.delta_secs(), net.game_active.0, server_time);
-    } else if frame::visual_golden::tick_limit().is_some() && net.game_active.0 {
-        if let Some(server) = server_time {
-            net.frame_clock.assign_server_time(server.ms());
-        }
     } else {
         net.frame_clock
             .advance_listen(frame.time.delta_secs(), net.game_active.0, server_time);

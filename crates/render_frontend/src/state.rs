@@ -46,7 +46,7 @@ use crate::prepare::scene::world::WorldScene;
 use crate::prepare::scene::world_gpu::{
     GpuLoadProgress, GpuSubmitDemand, PipelineDemandTracker, WorldGpuReady,
 };
-use crate::prepare::scene::world_images::ResidentGpuImages;
+use render_gpu::resources::world_images::ResidentGpuImages;
 
 #[derive(Clone, Copy, Default)]
 pub struct RenderFrontendAssets<'a> {

@@ -207,13 +207,6 @@ impl OwnedFxVisual {
         }
     }
 
-    pub fn mark_edge_kind(&self, slot: usize) -> Option<&'static str> {
-        match self {
-            Self::Mark { materials, .. } if slot < 2 => Some(materials[slot].edge_kind()),
-            Self::UnresolvedMaterial if slot == 0 => Some("decal:array_unpatched"),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -998,7 +991,6 @@ impl FxDefinitions {
         }
         seen.into_iter().collect()
     }
-
 }
 
 impl AssetLinkSink for FxCatalog {

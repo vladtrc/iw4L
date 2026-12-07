@@ -6,9 +6,9 @@ license.workspace = true
 description = "Retained draw construction, visibility, and scene occupancy."
 
 [dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 serde.workspace = true
 bincode = "1.3.3"
-wgpu = { version = "30", default-features = false, features = ["std"] }
 asset_anim.workspace = true
 serde_json.workspace = true
 glam.workspace = true
@@ -45,7 +45,6 @@ render_gpu.workspace = true
 sim.workspace = true
 weapon_iw4.workspace = true
 bytemuck = { version = "1", features = ["derive"] }
-naga = { version = "30", features = ["wgsl-in"] }
 
 [lints]
 workspace = true

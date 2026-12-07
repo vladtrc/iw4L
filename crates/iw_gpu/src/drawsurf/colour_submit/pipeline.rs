@@ -4,19 +4,13 @@ use crate::contracts::native_camera::NativeFrameViews;
 use super::*;
 
 fn adapt_admitted_port(port: &crate::AdmittedExactPort) -> ExactColourPortGpu {
-    let (constants, textures) = split_bind_layout(port.wgpu_layout());
+    assert_eq!(
+        port.wgpu_layout().bind_entries,
+        asset_material::runtime::standard_pass_bind_entries(),
+        "admitted material does not match the shared binding ABI",
+    );
     let vertex_buffers = crate::vertex_layouts_from_contract(port.wgpu_layout());
     ExactColourPortGpu {
-        constants_layout: super::bind_group_layout_from_entries(
-            "iw4_exact_colour_constants",
-            &constants,
-            true,
-        ),
-        textures_layout: super::bind_group_layout_from_entries(
-            "iw4_exact_colour_textures",
-            &textures,
-            true,
-        ),
         vertex_buffers,
         port: port.clone(),
     }

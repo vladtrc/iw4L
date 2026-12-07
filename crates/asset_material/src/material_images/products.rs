@@ -286,13 +286,13 @@ fn load_or_decode_cube(candidate: &asset_transport::IwdFile, forced: bool) -> Re
 // Candidate order is archive precedence. All consumers (catalog, UI and
 // queued plans) resolve through the same cooked product readers.
 pub(super) fn cached_2d(index: &asset_transport::IwdIndex, name: &str) -> Option<DecodedMips> {
-    index.image_candidates(name)?.iter().find_map(try_load_cached_mips)
+    index.image_candidates(name)?.find_map(|candidate| try_load_cached_mips(&candidate))
 }
 
 pub(super) fn decode_2d(index: &asset_transport::IwdIndex, name: &str) -> Option<Result<DecodedMips, String>> {
     let mut first_error = None;
     for candidate in index.image_candidates(name)? {
-        match load_or_decode_mips(candidate) {
+        match load_or_decode_mips(&candidate) {
             Ok(image) => return Some(Ok(image)),
             Err(error) if first_error.is_none() => first_error = Some(error),
             Err(_) => {}
@@ -307,7 +307,7 @@ pub(super) fn decode_cube_if_skybox(index: &asset_transport::IwdIndex, name: &st
     let mut saw_skybox = false;
     let mut first_error = None;
     for candidate in index.image_candidates(name)? {
-        match load_or_decode_cube(candidate, map_type == 5) {
+        match load_or_decode_cube(&candidate, map_type == 5) {
             Ok(CubeOutcome::Ready(cube)) => return Some(Ok(cube)),
             Ok(CubeOutcome::NotCube) => {}
             Ok(CubeOutcome::Rejected(error)) => {

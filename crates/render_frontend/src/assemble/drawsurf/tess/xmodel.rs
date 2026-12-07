@@ -8,7 +8,7 @@ use glam::prelude::*;
 use super::smodel::{PackedVertexRefusal, SmodelPassMaterial};
 
 pub use crate::presentation_anim::{
-    BODY_PACKED_UNAVAILABLE, DynEntAssetDraw, DynEntDrawPlan, DynEntOwnerDraw,
+    DynEntAssetDraw, DynEntDrawPlan, DynEntOwnerDraw,
     FPV_PACKED_EMPTY_PLAN, FPV_PACKED_UNAVAILABLE, FpvDrawPlan, FpvSurfaceDraw, ItemAssetDraw,
     ItemDrawPlan, ItemOwnerDraw, MissileDrawPlan, MissileOwnerDraw, RemoteBodyDrawPlan,
     RemoteBodySurfaceDraw, ScriptModelAssetDraw, ScriptModelDrawPlan, ScriptModelOwnerDraw,
@@ -16,11 +16,11 @@ pub use crate::presentation_anim::{
     XMODEL_OBJECT_ID_MISSILE_BASE, XMODEL_PACKED_EMPTY_PLAN, XMODEL_PACKED_UNAVAILABLE,
 };
 pub use crate::presentation_anim::{
-    BodyPackedSession, append_dynent_asset, append_dynent_surfaces, append_item_surfaces,
-    append_missile_surfaces, append_remote_body_cpu_blob, append_script_model_asset,
+    append_dynent_asset, append_dynent_surfaces, append_item_surfaces,
+    append_missile_surfaces, append_remote_body_topology, append_script_model_asset,
     authored_lit_xmodel_pass_material, body_lit_pass_material, bound_lit_xmodel_pass_material,
-    finish_remote_body_draw_plan, install_body_packed_session, push_remote_body_cpu_draw,
-    retain_script_model_assets, take_body_packed_session,
+    finish_remote_body_draw_plan, push_remote_body_cpu_draw,
+    retain_script_model_assets,
 };
 pub use crate::presentation_fx::{
     FxModelAssetDraw, FxModelDrawPlan, XMODEL_OBJECT_ID_FX_BASE, append_fx_model_asset,
@@ -33,11 +33,6 @@ type SkyInput<'a> = Option<(
     Vec3,
     Option<&'a render_gpu::contracts::PortalView>,
 )>;
-
-static EMPTY_PACKED_PAYLOAD: asset_world::PackedVertexPayload =
-    asset_world::PackedVertexPayload::Unavailable {
-        source_layout: XMODEL_PACKED_UNAVAILABLE,
-    };
 
 #[derive(Clone, Debug, Default)]
 pub struct XModelDrawPlan {
@@ -262,6 +257,9 @@ struct ProducerSlot<'a> {
 
 macro_rules! producer_slot {
     ($admit:expr, $plan:expr, $decoded_n:expr, $compact:expr) => {
+        producer_slot!($admit, $plan, $decoded_n, $compact, packed_source_rows($plan.packed_vertices()))
+    };
+    ($admit:expr, $plan:expr, $decoded_n:expr, $compact:expr, $packed_rows:expr) => {
         ProducerSlot {
             admit: $admit,
             generation: $plan.generation,
@@ -272,7 +270,7 @@ macro_rules! producer_slot {
                 indices: $plan.indices(),
                 surface_ranges: $plan.surface_ranges(),
                 materials: $plan.materials(),
-                packed_payload: $plan.packed_vertices(),
+                packed_rows: $packed_rows,
             },
             compact: $compact,
         }
@@ -303,20 +301,20 @@ impl<'a> XModelProducers<'a> {
                     indices: &[],
                     surface_ranges: &[],
                     materials: &[],
-                    packed_payload: &EMPTY_PACKED_PAYLOAD,
+                    packed_rows: None,
                 },
                 |s| XModelGeometrySource {
                     decoded_n: s.geometry.smodel_vertex_count as usize,
                     indices: s.geometry.indices(),
                     surface_ranges: s.geometry.surface_ranges(),
                     materials: &s.geometry.materials,
-                    packed_payload: &s.geometry.packed_vertices,
+                    packed_rows: s.geometry.packed_share.as_ref().map(|rows| rows.as_slice()),
                 },
             ),
             compact: true,
         };
         [
-            producer_slot!(ADMIT_BODY, self.bodies, self.bodies.decoded_n(), false),
+            producer_slot!(ADMIT_BODY, self.bodies, self.bodies.decoded_n(), false, None),
             producer_slot!(ADMIT_FPV, self.fpv, self.fpv.decoded_n(), false),
             producer_slot!(ADMIT_SCRIPT, self.scripts, self.scripts.vertex_count(), false),
             producer_slot!(ADMIT_MISSILE, self.missiles, self.missiles.vertices().len(), true),
@@ -463,8 +461,8 @@ impl<'a> XModelProducers<'a> {
                 let mut base = 0;
                 for (i, s) in slots.iter().enumerate() {
                     if merged.last_admitted & s.admit != 0 {
-                        append_packed_source(&mut packed, &mut packed_ok, s.geom.packed_payload,
-                            s.geom.decoded_n, base, coverage.get(i).map_or(&[][..], Vec::as_slice));
+                        append_packed_source(&mut packed, &mut packed_ok, s.geom.packed_rows,
+                            s.geom.decoded_n, s.geom.indices, base, coverage.get(i).map_or(&[][..], Vec::as_slice));
                         base += s.geom.decoded_n;
                     }
                 }
@@ -614,22 +612,39 @@ fn skinned_surface_draw(
     }
 }
 
+fn packed_source_rows(payload: &asset_world::PackedVertexPayload) -> Option<&[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]> {
+    match payload {
+        asset_world::PackedVertexPayload::Iw4(rows) => Some(rows),
+        _ => None,
+    }
+}
+
 fn append_packed_source(
     packed: &mut PackedVertexUpload,
     packed_ok: &mut bool,
-    payload: &asset_world::PackedVertexPayload,
+    payload: Option<&[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]>,
     decoded_count: usize,
+    indices: &[u32],
     base: usize,
     skin: &[std::ops::Range<usize>],
 ) {
     if !*packed_ok || decoded_count == 0 { return; }
     match payload {
-        asset_world::PackedVertexPayload::Iw4(vertices) if vertices.len() == decoded_count => {
+        Some(vertices) if vertices.len() == decoded_count => {
             let mut cursor = 0;
             for range in skin.iter().chain(std::iter::once(&(decoded_count..decoded_count))) {
                 packed.append(base + cursor, &vertices[cursor..range.start]);
                 cursor = range.end;
             }
+            packed.vertex_count += decoded_count;
+        }
+        // A GPU-only producer has no CPU rows. Every indexed vertex
+        // must be covered by a job; holes that no index references need no upload.
+        None if indices.iter().all(|&index| {
+            let index = index as usize;
+            let slot = skin.partition_point(|range| range.end <= index);
+            index < decoded_count && skin.get(slot).is_some_and(|range| range.start <= index)
+        }) => {
             packed.vertex_count += decoded_count;
         }
         _ => {
@@ -645,7 +660,7 @@ struct XModelGeometrySource<'a> {
     indices: &'a [u32],
     surface_ranges: &'a [(u32, u32)],
     materials: &'a [SmodelPassMaterial],
-    packed_payload: &'a asset_world::PackedVertexPayload,
+    packed_rows: Option<&'a [[u8; asset_iw4::size::GFX_PACKED_VERTEX]]>,
 }
 
 impl XModelGeometrySource<'_> {
@@ -689,7 +704,7 @@ impl XModelGeometrySource<'_> {
             d.material = d.material.saturating_add(mat_base);
             merged.draws.push(d);
         }
-        append_packed_source(packed, packed_ok, self.packed_payload, self.decoded_n, vert_base as usize, skin);
+        append_packed_source(packed, packed_ok, self.packed_rows, self.decoded_n, self.indices, vert_base as usize, skin);
         true
     }
 
@@ -701,9 +716,9 @@ impl XModelGeometrySource<'_> {
         used_surfaces: &[bool],
         draws: Vec<XModelSurfaceDraw>,
     ) {
-        let source_rows = match self.packed_payload {
-            asset_world::PackedVertexPayload::Iw4(rows) if rows.len() == self.decoded_n => {
-                Some(rows.as_slice())
+        let source_rows = match self.packed_rows {
+            Some(rows) if rows.len() == self.decoded_n => {
+                Some(rows)
             }
             _ => {
                 if self.decoded_n != 0 {

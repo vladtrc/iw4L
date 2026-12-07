@@ -28,6 +28,8 @@ mod mantle_hint;
 mod menus;
 mod objective_markers;
 mod overhead_names;
+mod posed_overhead;
+pub use posed_overhead::{update_overhead_posed_models, update_overhead_posed_players};
 mod playercard;
 mod plugin;
 mod presentation_scale;

@@ -41,6 +41,7 @@ struct SunEffectsGpu {
     white: SunTarget,
     history: [SunTarget; 2],
     slot: u32,
+    history_valid: bool,
     pipelines: [RenderPipeline; 4],
 }
 
@@ -235,6 +236,7 @@ impl SunEffectsGpu {
                 history_target(device, "iw4_sun_history_b"),
             ],
             slot: 0,
+            history_valid: false,
             pipelines,
         }
     }
@@ -385,6 +387,20 @@ fn draw_sun_effects(
     queue.write_buffer(&gpu.params, 0, bytemuck::bytes_of(&pack_params(&sun)));
     let device = context.render_device().clone();
     let encoder = context.command_encoder();
+    if !gpu.history_valid {
+        // The temporal history is match-owned, even though its textures and
+        // pipeline allocations may be reused across a scope boundary.
+        let mut attachment = cleared_attachment(&gpu.history[read].view);
+        attachment.ops.load = LoadOp::Clear(Color::TRANSPARENT);
+        let _clear = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("sun temporal history reset"),
+            color_attachments: &[Some(attachment)],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    }
     let history_bind = bind_sun(
         &gpu,
         device.wgpu_device(),
@@ -458,6 +474,7 @@ fn draw_sun_effects(
         );
     }
     gpu.slot = 1 - gpu.slot;
+    gpu.history_valid = true;
 }
 
 #[derive(Default)]
@@ -465,6 +482,12 @@ struct SunEffectsPass(Option<SunEffectsGpu>);
 impl NativeScenePass for SunEffectsPass {
     fn initialize(&mut self, gpu: &NativeGpuHandles) {
         self.0 = Some(SunEffectsGpu::new(gpu.device.wgpu_device(), &gpu.queue));
+    }
+    fn reset(&mut self) {
+        if let Some(gpu) = self.0.as_mut() {
+            gpu.slot = 0;
+            gpu.history_valid = false;
+        }
     }
     fn record(
         &mut self,

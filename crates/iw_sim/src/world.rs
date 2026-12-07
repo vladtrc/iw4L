@@ -125,11 +125,17 @@ pub struct SimState {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct SimCheckpoint {
-    flat: Arc<[u8]>,
+pub(crate) struct SimRuntimeCheckpoint {
     entity_collision_capabilities: Vec<EntityCollisionCapabilities>,
     collision_runtime: CollisionRuntime,
 }
+/// All fallible reconstruction happens before publishing a restored frame.
+pub(crate) struct PreparedSimRestore {
+    rows: FlatSimRows,
+    player_bodies: PlayerBodyRuntime,
+    runtime: SimRuntimeCheckpoint,
+}
+
 /// Authority-owned scalar and row state. Collision materializations and their
 /// historical geometry are kept separately from the serializable state.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -176,13 +182,30 @@ pub struct FlatSimRows {
 }
 
 impl FlatSimRows {
+    pub(crate) fn checkpoint_entity_kernel(&self) -> &crate::gentity::EntityKernel {
+        &self.entity_kernel
+    }
+
+    pub(crate) fn checkpoint_events(&self) -> &[entity_iw4::EntityState] {
+        &self.dying_missiles
+    }
+
     pub fn encode(&self) -> Result<Vec<u8>, bincode::Error> {
+        self.validate_checkpoint_rows()?;
         crate::flat_codec::encode(b"IWSIMR02", self)
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, bincode::Error> {
         let rows: Self = crate::flat_codec::decode(b"IWSIMR02", bytes)?;
-        rows.entity_kernel.validate_checkpoint_storage().map_err(|error| Box::new(bincode::ErrorKind::Custom(error.to_string())))?;
+        rows.validate_checkpoint_rows()?;
         Ok(rows)
+    }
+
+    pub(crate) fn validate_checkpoint_rows(&self) -> Result<(), bincode::Error> {
+        crate::flat_codec::unique_keys("clients", &self.clients)?;
+        crate::flat_codec::unique_keys("old_buttons", &self.old_buttons)?;
+        crate::flat_codec::unique_keys("old_cmd_angles", &self.old_cmd_angles)?;
+        self.entity_kernel.validate_checkpoint_storage()
+            .map_err(|error| Box::new(bincode::ErrorKind::Custom(error.to_string())))
     }
 }
 
@@ -225,26 +248,29 @@ impl SimState {
         self.player_bodies.checkpoint()
     }
 
-    pub(crate) fn restore_bodies(&mut self, checkpoint: &PlayerBodyCheckpoint) {
-        self.player_bodies = PlayerBodyRuntime::restore_checkpoint(checkpoint, &self.content)
-            .expect("checkpoint animation definitions match the validated live content");
-    }
-
-    pub(crate) fn checkpoint_rows(&self) -> Result<SimCheckpoint, String> {
-        Ok(SimCheckpoint {
-            flat: self.rows.encode().map_err(|error| error.to_string())?.into(),
+    pub(crate) fn checkpoint_runtime(&self) -> SimRuntimeCheckpoint {
+        SimRuntimeCheckpoint {
             entity_collision_capabilities: self.entity_collision_capabilities.clone(),
             collision_runtime: self.collision_runtime.clone(),
-        })
+        }
     }
 
-    pub(crate) fn restore_rows(&mut self, checkpoint: &SimCheckpoint) {
-        self.rows = FlatSimRows::decode(&checkpoint.flat)
-            .expect("validated checkpoint simulation rows");
-        self.entity_collision_capabilities = checkpoint.entity_collision_capabilities.clone();
-        self.collision_runtime = checkpoint.collision_runtime.clone();
-        // The old asynchronous worker captures a live collision scene and
-        // cannot be replayed as immutable data. Re-evaluate on the next tick.
+    pub(crate) fn prepare_restore(
+        &self,
+        rows: FlatSimRows,
+        bodies: &PlayerBodyCheckpoint,
+        runtime: &SimRuntimeCheckpoint,
+    ) -> Result<PreparedSimRestore, String> {
+        let player_bodies = PlayerBodyRuntime::restore_checkpoint(bodies, &self.content)?;
+        Ok(PreparedSimRestore { rows, player_bodies, runtime: runtime.clone() })
+    }
+
+    pub(crate) fn install_restore(&mut self, prepared: PreparedSimRestore) {
+        self.rows = prepared.rows;
+        self.player_bodies = prepared.player_bodies;
+        self.entity_collision_capabilities = prepared.runtime.entity_collision_capabilities;
+        self.collision_runtime = prepared.runtime.collision_runtime;
+        // Retire the worker rather than transplanting a live asynchronous job.
         self.portal_clearance_job = None;
         self.rows.portal_clearance_signature = None;
     }

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use asset_iw4::vertex_decl::D3dDeclType;
-use asset_material::runtime::{PassProgramAbi, SamplerTextureDimension};
+use super::{PassProgramAbi, SamplerTextureDimension};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WgpuVertexFormat {
@@ -132,6 +132,29 @@ pub enum WgpuLayoutRefusal {
     },
 }
 
+/// All material passes use the same two storage banks and bindless table.
+pub fn standard_pass_bind_entries() -> Vec<WgpuBindLayoutEntry> {
+    let mut bind_entries = Vec::new();
+    bind_entries.push(WgpuBindLayoutEntry {
+        group: 0,
+        binding: 0,
+        visibility: WgpuShaderVisibility::VertexFragment,
+        kind: WgpuBindingKind::ReadOnlyStorageBuffer,
+        register_packed: None,
+    });
+
+    bind_entries.push(WgpuBindLayoutEntry {
+        group: 0,
+        binding: 1,
+        visibility: WgpuShaderVisibility::VertexFragment,
+        kind: WgpuBindingKind::ReadOnlyStorageBuffer,
+        register_packed: None,
+    });
+    bind_entries.extend(texture_table_bind_entries());
+
+    bind_entries
+}
+
 pub fn derive_wgpu_pass_layout(abi: &PassProgramAbi) -> Result<WgpuPassLayout, WgpuLayoutRefusal> {
     let mut by_stream = BTreeMap::<u8, Vec<WgpuVertexAttribute>>::new();
     let mut locations = BTreeSet::new();
@@ -183,23 +206,7 @@ pub fn derive_wgpu_pass_layout(abi: &PassProgramAbi) -> Result<WgpuPassLayout, W
         })
         .collect();
 
-    let mut bind_entries = Vec::new();
-    bind_entries.push(WgpuBindLayoutEntry {
-        group: 0,
-        binding: 0,
-        visibility: WgpuShaderVisibility::VertexFragment,
-        kind: WgpuBindingKind::ReadOnlyStorageBuffer,
-        register_packed: None,
-    });
-
-    bind_entries.push(WgpuBindLayoutEntry {
-        group: 0,
-        binding: 1,
-        visibility: WgpuShaderVisibility::VertexFragment,
-        kind: WgpuBindingKind::ReadOnlyStorageBuffer,
-        register_packed: None,
-    });
-    bind_entries.extend(texture_table_bind_entries());
+    let bind_entries = standard_pass_bind_entries();
 
     Ok(WgpuPassLayout {
         vertex_buffers,
@@ -207,9 +214,9 @@ pub fn derive_wgpu_pass_layout(abi: &PassProgramAbi) -> Result<WgpuPassLayout, W
     })
 }
 
-pub fn uber_wgpu_pass_layout(class: asset_material::runtime::uber::UberClass) -> WgpuPassLayout {
+pub fn uber_wgpu_pass_layout(class: super::uber::UberClass) -> WgpuPassLayout {
     let (stride, attributes) = match class.vertex_kind() {
-        asset_material::runtime::uber::UberVertexKind::Packed => (
+        super::uber::UberVertexKind::Packed => (
             32u64,
             vec![
                 WgpuVertexAttribute {
@@ -239,7 +246,7 @@ pub fn uber_wgpu_pass_layout(class: asset_material::runtime::uber::UberClass) ->
                 },
             ],
         ),
-        asset_material::runtime::uber::UberVertexKind::World => (
+        super::uber::UberVertexKind::World => (
             44u64,
             vec![
                 WgpuVertexAttribute {
@@ -269,7 +276,7 @@ pub fn uber_wgpu_pass_layout(class: asset_material::runtime::uber::UberClass) ->
                 },
             ],
         ),
-        asset_material::runtime::uber::UberVertexKind::Cached => (
+        super::uber::UberVertexKind::Cached => (
             32u64,
             vec![
                 WgpuVertexAttribute {
@@ -300,22 +307,7 @@ pub fn uber_wgpu_pass_layout(class: asset_material::runtime::uber::UberClass) ->
             ],
         ),
     };
-    let mut bind_entries = Vec::new();
-    bind_entries.push(WgpuBindLayoutEntry {
-        group: 0,
-        binding: 0,
-        visibility: WgpuShaderVisibility::VertexFragment,
-        kind: WgpuBindingKind::ReadOnlyStorageBuffer,
-        register_packed: None,
-    });
-    bind_entries.push(WgpuBindLayoutEntry {
-        group: 0,
-        binding: 1,
-        visibility: WgpuShaderVisibility::VertexFragment,
-        kind: WgpuBindingKind::ReadOnlyStorageBuffer,
-        register_packed: None,
-    });
-    bind_entries.extend(texture_table_bind_entries());
+    let bind_entries = standard_pass_bind_entries();
     WgpuPassLayout {
         vertex_buffers: vec![WgpuVertexBufferLayout {
             stream: 0,

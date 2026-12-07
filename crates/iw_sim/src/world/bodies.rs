@@ -384,6 +384,14 @@ struct PlayerTreeCheckpoint {
     rows: PlayerAnimRows,
 }
 
+impl PlayerBodyCheckpoint {
+    pub(crate) fn validate_rows(&self) -> Result<(), bincode::Error> {
+        crate::flat_codec::unique_keys("body players", &self.players)?;
+        crate::flat_codec::unique_keys("body corpses", &self.corpses)?;
+        crate::flat_codec::unique_keys("body models", &self.models)
+    }
+}
+
 fn restore_tree(
     definition: Arc<xmodel_runtime::XAnimTreeDefinition>,
     states: &[xmodel_runtime::XAnimNodeState],

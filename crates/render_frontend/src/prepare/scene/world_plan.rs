@@ -7,7 +7,7 @@ use crate::presentation_fx::{FxWorldColorImages, PreparedFxCatalog, PreparedTrac
 use crate::assemble::drawsurf::{RuntimeImageHandles, RuntimeMaterial};
 
 use super::world::WorldScene;
-use super::world_images::WorldImageUpload;
+use render_gpu::resources::world_images::WorldImageUpload;
 
 fn exact_color_handle_for_runtime_mat(
     material: &RuntimeMaterial,

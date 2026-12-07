@@ -77,8 +77,14 @@ pub(crate) fn mix_draw_membership(id: &mut u64, item: &RetainedDrawItem) {
                 .map(|value| value.0),
         ),
     );
-    if let RetainedDrawKind::Smodel { lod_surfaces: Some(surfaces), .. } = item.kind {
-        for surface in surfaces { crate::assemble::drawsurf::list::mix_content_id(id, u64::from(surface)); }
+    if let RetainedDrawKind::Smodel {
+        lod_surfaces: Some(surfaces),
+        ..
+    } = item.kind
+    {
+        for surface in surfaces {
+            crate::assemble::drawsurf::list::mix_content_id(id, u64::from(surface));
+        }
     }
     let (kind_tag, a, b, c) = match item.kind {
         RetainedDrawKind::World {

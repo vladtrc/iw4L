@@ -86,7 +86,7 @@ pub struct UiLayers {
 
 use master_protocol::ContentFamilies;
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct UiMenuDvars {
     values: std::collections::HashMap<String, String>,
     choices: std::collections::HashMap<String, Vec<(String, String)>>,

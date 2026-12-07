@@ -29,7 +29,7 @@ pub use box_surfaces::{
 pub use clip::{
     FxMarkEmitRefuse, FxMarkStagingPoint, FxMarkStagingTri, FxWorldMarkPoint, MarkProjection,
     MarkReceiverAttributes, MarkReceiverGeometry, MarkStagingBuffer, MarkTriangleAttributes,
-    MarkWorldClipCensus, MarkWorldStaging, mark_chop_world_poly_behind_plane,
+    MarkWorldStaging, mark_chop_world_poly_behind_plane,
     mark_chop_world_triangle_points, mark_context_from_smodel, mark_context_from_world_surface, mark_context_lmap,
     mark_context_primary_light, mark_context_probe, mark_fragment_clip_planes,
     mark_is_triangle_rejected, mark_setup_world_clip_points,

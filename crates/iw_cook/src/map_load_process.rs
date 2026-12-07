@@ -83,6 +83,19 @@ impl MapLoadProcess {
         );
     }
 
+    /// Retargeting terminates the previous unfinished process, including an
+    /// admission wait after the background worker has already finished.
+    pub fn cancel(&mut self) {
+        if self.complete {
+            return;
+        }
+        self.complete = true;
+        self.progress.cancel();
+        if let Some(stage) = self.admission.take() {
+            stage.cancel();
+        }
+    }
+
     /// The session refused this client. The wait ends as a failure; whatever the
     /// load already recorded stays readable.
     pub fn fail(&mut self) {

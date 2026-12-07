@@ -464,14 +464,13 @@ fn prepare_payload(
     }
 }
 
-/// Restore the selected runtime mip tail from a full-chain snapshot reference.
-pub(crate) fn snapshot_mip_tail(
+/// Resolve a snapshot mip chain at the selected runtime residency policy.
+pub(crate) fn snapshot_mip_texture(
     key: &str,
     format: wgpu_types::TextureFormat,
     sampler: Option<wgpu_types::SamplerDescriptor<Option<&'static str>>>,
 ) -> Option<TextureData> {
     let mips = products::read_cached_mips_tail(key, products::tail_mip_max_dim())?;
-    mips.high_mip_cache_key()?;
     let mut image = mip_metadata_with(&mips, format, sampler);
     image.data = Some(mips.into_payload());
     if image.texture_descriptor.mip_level_count <= 1

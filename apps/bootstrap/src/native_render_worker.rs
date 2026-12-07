@@ -2,7 +2,7 @@
 //! shutdown explicitly over [`EngineState`].
 use frame::render_runtime::ScopeBoundaries;
 use render_gpu::resources::worker::FrameWorker;
-use render::RenderTransfer;
+use render_frontend::composition::RenderTransfer;
 use render_gpu::contracts::layers::NativeFrameLayers;
 
 use crate::engine_state::EngineState;
@@ -28,7 +28,7 @@ impl RenderBundle {
             &main.frame,
             &mut main.scene,
             &mut main.frontend,
-            &main.hud,
+            &main.hud.gpu_frame,
             &mut main.render,
             boundaries,
         );
@@ -88,10 +88,10 @@ pub(crate) struct NativeFrameLoop {
     lifecycle: frame::scope::LifecycleRuntime,
     gpu: Option<crate::engine_state::NativeGpuOwner>,
     manifest: crate::run_manifest::ManifestRuntime,
-    resolution: render::ResolutionRuntime,
-    products: render::RenderProductRuntime,
-    render_diag: render::diag::render_frame_diag::RenderDiagRuntime,
-    screenshots: render::diag::capture::CaptureRuntime,
+    resolution: render_frontend::composition::ResolutionRuntime,
+    products: render_frontend::composition::RenderProductRuntime,
+    render_diag: render_frontend::composition::diag::render_frame_diag::RenderDiagRuntime,
+    screenshots: render_frontend::composition::diag::capture::CaptureRuntime,
     retirement: session::RetirementRuntime,
     load_tasks: session::LoadTaskRuntime,
     spans: NativeFrameSpans,
@@ -137,10 +137,10 @@ impl NativeFrameLoop {
             manifest: crate::run_manifest::ManifestRuntime::from_registration(std::mem::take(
                 &mut main.manifest_registration,
             )),
-            resolution: render::ResolutionRuntime::new(config.has_runtime),
-            products: render::RenderProductRuntime::new(config.has_runtime),
+            resolution: render_frontend::composition::ResolutionRuntime::new(config.has_runtime),
+            products: render_frontend::composition::RenderProductRuntime::new(config.has_runtime),
             render_diag: Default::default(),
-            screenshots: render::diag::capture::CaptureRuntime::new(config.has_runtime),
+            screenshots: render_frontend::composition::diag::capture::CaptureRuntime::new(config.has_runtime),
             retirement: Default::default(),
             load_tasks: Default::default(),
             spans: NativeFrameSpans::new(config.has_runtime),

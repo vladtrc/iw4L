@@ -13,9 +13,6 @@ pub enum FxMarkAllow {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MarkWorldAllowCensus {
-    pub decal_list_n: u32,
-
-    pub sphere_hit: u32,
     pub keep: u32,
     pub reject: u32,
     pub unknown: u32,

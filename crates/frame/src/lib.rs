@@ -54,7 +54,7 @@ pub mod clock;
 pub mod clock_bridge;
 pub mod visual_golden;
 
-pub mod collections;
+pub use asset_core::collections;
 
 pub mod journal;
 pub use journal::{EventJournal, JournalCursor};

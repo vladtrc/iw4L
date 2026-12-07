@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use frame::{AppScreen, FrameState};
 use render_frontend::RenderFrontendState;
 
-use crate::{NativeCaptureRequests, RenderState, RgbaFrame};
+use crate::composition::RenderState;
+use render_gpu::{NativeCaptureRequests, RgbaFrame};
 
 pub const CAPTURE_SETTLE_FRAMES: u32 = 30;
 

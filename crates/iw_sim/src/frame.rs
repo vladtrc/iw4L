@@ -5,7 +5,7 @@ use crate::carrier::SimWorld;
 use crate::gentity::{EntityRunKind, ScriptMoverGentity};
 use crate::identities::ScriptModelId;
 use crate::item::DroppedItem;
-use crate::world::{ClientId, PlayerBodyCheckpoint, SimCheckpoint, SimState, Tick, blank_player_state};
+use crate::world::{ClientId, FlatSimRows, PlayerBodyCheckpoint, PreparedSimRestore, SimRuntimeCheckpoint, SimState, Tick, blank_player_state};
 use crate::{ClientLifecycle, ProjectileState};
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -58,53 +58,94 @@ impl FlatPayloadRows {
     // The old payload block grouped dynamic rows by type; version 2 encodes
     // the actual slot table, retaining vacant slots and exact index positions.
     pub fn encode(&self) -> Result<Vec<u8>, bincode::Error> {
+        self.validate_checkpoint_rows()?;
         crate::flat_codec::encode(b"IWPAYL02", self)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, bincode::Error> {
         let rows: Self = crate::flat_codec::decode(b"IWPAYL02", bytes)?;
-        let valid = rows.by_number.len() <= clipmap_iw4::trace::ENTITYNUM_WORLD as usize
-            && rows.by_number.iter().enumerate().all(|(index, slot)| {
+        rows.validate_checkpoint_rows()?;
+        Ok(rows)
+    }
+
+    fn validate_checkpoint_rows(&self) -> Result<(), bincode::Error> {
+        let valid = self.by_number.len() <= clipmap_iw4::trace::ENTITYNUM_WORLD as usize
+            && self.by_number.iter().enumerate().all(|(index, slot)| {
                 slot.as_ref().is_none_or(|payload| {
                     index >= crate::gentity::GENTITY_RESERVED_COUNT as usize
                         && payload.identity().1 == index as i32
                 })
             })
-            && rows.by_client.windows(2).all(|pair| pair[0].0 < pair[1].0);
+            && self.by_client.windows(2).all(|pair| pair[0].0 < pair[1].0);
         if !valid {
             return Err(Box::new(bincode::ErrorKind::Custom("invalid payload slot rows".into())));
         }
-        Ok(rows)
+        Ok(())
     }
 }
 
-// The collision runtime and retained animation bindings are separate from
-// the serialized scalar and payload rows in an in-process checkpoint.
+/// A single immutable byte block owns the serializable frame state. Collision
+/// history materializations remain in the in-process runtime checkpoint, not
+/// in the wire data. The body rows contain identities, not asset pointers.
 #[derive(Clone)]
 pub(crate) struct FrameCheckpoint {
-    state: SimCheckpoint,
-    bodies: PlayerBodyCheckpoint,
-    payloads: Arc<[u8]>,
+    bytes: Arc<[u8]>,
+    runtime: SimRuntimeCheckpoint,
+}
+
+// The same schema supports borrowed capture and owned decode.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FrameRows<State, Bodies, Payloads> {
+    state: State,
+    bodies: Bodies,
+    payloads: Payloads,
+}
+
+type OwnedFrameRows = FrameRows<FlatSimRows, PlayerBodyCheckpoint, FlatPayloadRows>;
+
+pub(crate) struct PreparedFrameRestore {
+    state: PreparedSimRestore,
+    payloads: FlatPayloadRows,
 }
 
 impl FrameCheckpoint {
     pub(crate) fn capture(world: &SimWorld) -> Result<Self, String> {
-        validate_entity_payloads(world)?;
-        Ok(Self {
-            state: world.state.checkpoint_rows()?,
-            bodies: world.state.checkpoint_bodies(),
-            payloads: world.payloads.encode().map_err(|error| error.to_string())?.into(),
-        })
+        let state = world.state.flat_rows();
+        let bodies = world.state.checkpoint_bodies();
+        validate_frame_rows(state, &bodies, &world.payloads)?;
+        let bytes = crate::flat_codec::encode(
+            b"IWFRAME1",
+            &FrameRows { state, bodies: &bodies, payloads: &world.payloads },
+        ).map_err(|error| error.to_string())?;
+        Ok(Self { bytes: bytes.into(), runtime: world.state.checkpoint_runtime() })
     }
 
-    pub(crate) fn restore(&self, world: &mut SimWorld) {
-        let payloads = FlatPayloadRows::decode(&self.payloads)
-            .expect("validated checkpoint payload rows");
-        world.state.restore_rows(&self.state);
-        world.state.restore_bodies(&self.bodies);
-        world.payloads = payloads;
-        validate_entity_payloads(world).expect("restored payloads match the entity kernel");
+    pub(crate) fn prepare(&self, world: &SimWorld) -> Result<PreparedFrameRestore, String> {
+        let rows: OwnedFrameRows = crate::flat_codec::decode(b"IWFRAME1", &self.bytes)
+            .map_err(|error| error.to_string())?;
+        validate_frame_rows(&rows.state, &rows.bodies, &rows.payloads)?;
+        let state = world.state.prepare_restore(rows.state, &rows.bodies, &self.runtime)?;
+        Ok(PreparedFrameRestore { state, payloads: rows.payloads })
     }
+}
+
+impl PreparedFrameRestore {
+    pub(crate) fn install(self, world: &mut SimWorld) {
+        world.state.install_restore(self.state);
+        world.payloads = self.payloads;
+        debug_assert!(validate_entity_payloads(world).is_ok());
+    }
+}
+
+fn validate_frame_rows(
+    state: &FlatSimRows,
+    bodies: &PlayerBodyCheckpoint,
+    payloads: &FlatPayloadRows,
+) -> Result<(), String> {
+    state.validate_checkpoint_rows().map_err(|error| error.to_string())?;
+    bodies.validate_rows().map_err(|error| error.to_string())?;
+    payloads.validate_checkpoint_rows().map_err(|error| error.to_string())?;
+    validate_payload_rows(state.checkpoint_entity_kernel(), state.checkpoint_events(), payloads)
 }
 
 impl SimWorld {
@@ -738,12 +779,18 @@ fn begin_script_movers_rotate_velocity_supplied(
 }
 
 pub(crate) fn validate_entity_payloads(world: &SimWorld) -> Result<(), String> {
-    let live_kernel = kernel(world);
+    validate_payload_rows(world.state.entity_kernel(), world.state.retained_missile_events(), &world.payloads)
+}
+
+fn validate_payload_rows(
+    live_kernel: &crate::gentity::EntityKernel,
+    events: &[entity_iw4::EntityState],
+    payloads: &FlatPayloadRows,
+) -> Result<(), String> {
     let kernel = live_kernel.to_snapshot();
     kernel
         .validate()
         .map_err(|error| format!("entity kernel: {error:?}"))?;
-    let events = world.state.retained_missile_events();
     for (index, slot) in kernel.slots.iter().enumerate() {
         let Some(occupied) = slot.occupied else {
             continue;
@@ -757,7 +804,7 @@ pub(crate) fn validate_entity_payloads(world: &SimWorld) -> Result<(), String> {
                 "entity {number}: event hold lacks one terminal missile event"
             ));
         }
-        let payload = payload_by_number(world, number).is_some_and(|payload| match occupied.kind {
+        let payload = payloads.by_number.get(number as usize).and_then(Option::as_ref).is_some_and(|payload| match occupied.kind {
             EntityRunKind::Missile => matches!(payload, DynamicPayload::Projectile(_)),
             EntityRunKind::Item => matches!(payload, DynamicPayload::DroppedItem(_)),
             EntityRunKind::ScriptMover => matches!(payload, DynamicPayload::ScriptMover(_)),
@@ -791,7 +838,7 @@ pub(crate) fn validate_entity_payloads(world: &SimWorld) -> Result<(), String> {
             ));
         }
     }
-    for (index, payload) in world.payloads.by_number.iter().enumerate() {
+    for (index, payload) in payloads.by_number.iter().enumerate() {
         let Some(payload) = payload else { continue };
         let number = index as i32;
         let kind = kernel

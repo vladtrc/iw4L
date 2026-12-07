@@ -133,7 +133,7 @@ pub const SUN_SHADOW_SAMPLE_EXTENT_PIXELS: f32 = 1024.0;
 
 pub const SM_SUN_PARTITION_RATIO: f32 = 4.0;
 
-pub const SUN_SHADOW_CASTER_TECH: u8 = 3;
+pub use asset_material::runtime::SUN_SHADOW_CASTER_TECH;
 
 pub const STATIC_MODEL_FLAG_NO_CAST_SHADOW: u8 = 0x10;
 

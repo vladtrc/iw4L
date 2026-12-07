@@ -579,7 +579,7 @@ pub fn fill_spot_shadow_caster_plan(
             &lod_ramp,
             world.cull.as_ref().map_or(&[][..], |cull| cull.smodel_vis.as_slice()),
             world.cull.as_ref().and_then(|cull| {
-                cull.gpu_cell_candidates.as_ref()?.model_vis.as_ref()?;
+                cull.gpu_static_candidates.as_ref()?.model_vis.as_ref()?;
                 Some((cull.dpvs.smodel_bounds.as_ref(), view.frustum_planes.as_slice()))
             }),
         ));

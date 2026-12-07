@@ -49,11 +49,7 @@ pub use frame::workers::{
 pub fn spawn_load<T: Send + 'static>(
     future: impl std::future::Future<Output = T> + Send + 'static,
 ) -> async_task::Task<T> {
-    let lease = asset_transport::iwpack::lease_active();
-    frame::workers::spawn_load(async move {
-        let _lease = lease;
-        future.await
-    })
+    frame::workers::spawn_load(asset_transport::iwpack::with_load_lease(future))
 }
 
 pub struct PreparedAtlasWorld {
@@ -96,8 +92,7 @@ pub struct PreparedMatch {
     pub lochit_table: Option<[f32; weapon_iw4::HITLOC_COUNT]>,
 
 
-    pub sound: Option<Result<asset_audio::SoundCatalog, String>>,
-    pub sound_gaps: usize,
+    pub sound: Option<Result<crate::PreparedSoundBank, String>>,
     pub script_sound_channels: Option<Vec<String>>,
     pub script_sound_aliases: Option<std::collections::BTreeMap<String, Option<bool>>>,
 }

@@ -92,7 +92,7 @@ pub(crate) fn run_diagnostics_mirror(
     net: &net::NetState,
     audio: &audio::AudioState,
     anim: &mut render_frontend::presentation_anim::RenderAnimState,
-    render: &render::RenderState,
+    render: &render_frontend::composition::RenderState,
     session: &mut session::SessionState,
     replay: &mut replay::ReplayState,
     console: &mut ConsoleDomain,

@@ -802,7 +802,6 @@ fn commit_fx_transaction(
                 "a CPU ribbon was refused at the {step}",
                 step = "material bind"
             );
-
             continue;
         };
         let Some(slot) = bind_code_mesh_for_draw(
@@ -1090,13 +1089,7 @@ fn fill_mark_mesh_plan(
 ) {
     let Some(mesh) = mesh else {
         host.gfx_mark_draw_n = None;
-        host.gfx_mark_draw_tri = None;
-        host.gfx_mark_draw_skip_why = None;
-        host.last_mark_lmap = None;
-        host.last_mark_primary_light = None;
-        host.last_mark_probe = None;
-        host.last_mark_lmap_none_n = None;
-        host.last_mark_lmap_page_n = None;
+
         plan.bump();
         plan.publish_share();
         return;
@@ -1155,23 +1148,7 @@ fn fill_mark_mesh_plan(
     plan.skip_why = skip_why;
     plan.bump();
     host.gfx_mark_draw_n = Some(plan.draws.len() as u32);
-    host.gfx_mark_draw_tri = Some(
-        plan.draws
-            .iter()
-            .map(|d| d.index_count / 3)
-            .fold(0u32, u32::saturating_add),
-    );
-    host.gfx_mark_draw_skip_why = skip_why.map(str::to_owned);
-    host.last_mark_lmap = plan.draws.first().map(|d| d.sub_key.lmap);
-    host.last_mark_primary_light = plan.draws.first().map(|d| d.sub_key.primary_light);
-    host.last_mark_probe = plan.draws.first().map(|d| d.sub_key.probe);
-    let none_n = plan
-        .draws
-        .iter()
-        .filter(|d| d.sub_key.lmap == dpvs_iw4::marks::GFX_SURFACE_LIGHTMAP_NONE)
-        .count() as u32;
-    host.last_mark_lmap_none_n = Some(none_n);
-    host.last_mark_lmap_page_n = Some((plan.draws.len() as u32).saturating_sub(none_n));
+
     plan.publish_share();
 }
 

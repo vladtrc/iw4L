@@ -82,6 +82,17 @@ pub struct NamespaceSoundIwd {
 }
 impl NamespaceSoundIwd {
     pub fn open(trees: &NamespaceTrees) -> (Self, Vec<String>) {
+        Self::open_with_policy(trees, false).expect("optional sound indices")
+    }
+
+    /// Packed/recording map admission must not silently discard an index that
+    /// could not be restored or published. Missing optional archive roots
+    /// remain explicit source gaps.
+    pub fn open_for_match(trees: &NamespaceTrees) -> Result<(Self, Vec<String>), String> {
+        Self::open_with_policy(trees, crate::iwpack::selected_pack_active() || crate::iwpack::recording())
+    }
+
+    fn open_with_policy(trees: &NamespaceTrees, required: bool) -> Result<(Self, Vec<String>), String> {
         let mut opened = Self::default();
         let mut lines = Vec::new();
         for (ns, tree) in trees.present() {
@@ -103,13 +114,14 @@ impl NamespaceSoundIwd {
                     ));
                     opened.indices.insert(ns, index);
                 }
+                Err(e) if required => return Err(format!("sound index {}: {e}", ns.as_str())),
                 Err(e) => lines.push(format!(
                     "audio: IWD sounds {} unavailable ({e})",
                     ns.as_str()
                 )),
             }
         }
-        (opened, lines)
+        Ok((opened, lines))
     }
 
     pub fn index(&self, id: FamilyId) -> Option<&crate::iwd::IwdSoundIndex> {

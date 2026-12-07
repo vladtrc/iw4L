@@ -1,13 +1,13 @@
-use crate::scene::TextureHandle;
-use crate::scene::{NativeDevice, NativeQueue};
+use crate::resources::texture::TextureHandle;
+use crate::contracts::{NativeDevice, NativeQueue};
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use asset_material::TextureData;
 
-use crate::assemble::drawsurf::RuntimeLightmapHandles;
+use crate::contracts::image_handles::RuntimeLightmapHandles;
 
-use super::world::WorldScene;
+use asset_world::WorldLightmap;
 
 type TessImageSlices<'a> = (
     &'a [Option<TextureHandle>],
@@ -15,9 +15,6 @@ type TessImageSlices<'a> = (
     &'a [Option<TextureHandle>],
 );
 
-pub(crate) const IMAGE_BYTES_PER_OVERLAY_FRAME: u64 = 256 * 1024 * 1024;
-pub(crate) const MAX_IMAGE_BYTES_PER_SLICE: u64 = 512 * 1024 * 1024;
-pub(crate) const IMAGES_PER_OVERLAY_FRAME: u32 = 16;
 
 fn image_bytes(image: &TextureData) -> u64 {
     image
@@ -29,7 +26,7 @@ fn image_bytes(image: &TextureData) -> u64 {
 
 /// Sum only the uploads that will actually occur, including debug images
 /// when the diagnostic renderer is enabled.
-fn lightmap_page_bytes(page: &super::world::WorldLightmap) -> u64 {
+fn lightmap_page_bytes(page: &WorldLightmap) -> u64 {
     page.primary_image.as_ref().map_or(0, image_bytes)
         + page.secondary_image.as_ref().map_or(0, image_bytes)
         + page.secondary_b_image.as_ref().map_or(0, image_bytes)
@@ -75,8 +72,8 @@ struct BackgroundUploadProgress {
 
 struct HighMipSource {
     cache_key: Arc<str>,
-    format: render_gpu::resources::wgpu::TextureFormat,
-    sampler: Option<render_gpu::resources::wgpu::SamplerDescriptor<'static>>,
+    format: crate::resources::wgpu::TextureFormat,
+    sampler: Option<crate::resources::wgpu::SamplerDescriptor<'static>>,
     variant: Option<asset_material::ImageVariantId>,
     common_owned: bool,
 }
@@ -112,6 +109,25 @@ struct BackgroundUploadResult {
     largest_step_ns: u64,
     largest_step_bytes: u64,
     elapsed_ms: f64,
+}
+
+/// Immutable input prepared by the CPU frontend. The GPU runtime takes
+/// ownership of the payload arrays and all subsequent residency decisions.
+pub struct WorldImagePlan {
+    pub pipeline_world_materials: Arc<HashSet<u16>>,
+    pub pipeline_smodel_materials: Arc<HashSet<u16>>,
+    pub exact_images: Vec<Option<Arc<TextureData>>>,
+    pub exact_common: Vec<bool>,
+    pub exact_variants: Vec<Option<asset_material::ImageVariantId>>,
+    pub common_profile_id: u64,
+    pub reachable_exact: HashSet<u32>,
+    pub priority_exact: HashSet<u32>,
+    pub probes: Vec<Option<TextureData>>,
+    pub lightmaps: Vec<Option<WorldLightmap>>,
+}
+
+fn spawn_pack_load<T: Send + 'static>(future: impl std::future::Future<Output = T> + Send + 'static) -> async_task::Task<T> {
+    frame::workers::spawn_load(asset_transport::iwpack::with_load_lease(future))
 }
 
 #[derive(Default)]
@@ -152,7 +168,7 @@ pub struct WorldImageUpload {
     common_profile_id: u64,
     probes: Vec<Option<TextureData>>,
     probe_handles: Vec<Option<TextureHandle>>,
-    lightmaps: Vec<Option<super::world::WorldLightmap>>,
+    lightmaps: Vec<Option<WorldLightmap>>,
     lightmap_handles: Vec<Option<RuntimeLightmapHandles>>,
     upload_stage: Option<asset_transport::StageHandle>,
     reachable_exact: HashSet<u32>,
@@ -198,43 +214,22 @@ impl WorldImageUpload {
 
     pub fn arm(
         &mut self,
-        scene: &mut WorldScene,
+        plan: WorldImagePlan,
         progress: Option<&asset_transport::LoadProgress>,
     ) {
-        self.pipeline_world_materials = Arc::new(
-            scene
-                .batches
-                .iter()
-                .filter_map(|batch| batch.material)
-                .filter_map(|id| {
-                    scene
-                        .runtime_material_catalog
-                        .derived(id)
-                        .map(|material| material.asset_id.0)
-                })
-                .collect(),
-        );
-        self.pipeline_smodel_materials = Arc::new(
-            scene
-                .static_model_meshes
-                .iter()
-                .chain(scene.sky_models.iter())
-                .flat_map(|mesh| mesh.surface_materials())
-                .flatten()
-                .filter_map(|id| {
-                    scene
-                        .runtime_material_catalog
-                        .derived(id)
-                        .map(|material| material.asset_id.0)
-                })
-                .collect(),
-        );
-        self.exact_images = std::mem::take(&mut scene.exact_material_images);
-        self.exact_common = std::mem::take(&mut scene.exact_material_common);
+        let WorldImagePlan {
+            pipeline_world_materials, pipeline_smodel_materials, exact_images, exact_common,
+            exact_variants, common_profile_id, reachable_exact, priority_exact, probes, lightmaps,
+        } = plan;
+        // A plan is a dense slot domain. Retain one owner of its payloads.
+        self.pipeline_world_materials = pipeline_world_materials;
+        self.pipeline_smodel_materials = pipeline_smodel_materials;
+        self.exact_images = exact_images;
+        self.exact_common = exact_common;
         self.exact_common.resize(self.exact_images.len(), false);
-        self.common_profile_id = scene.common_profile_id;
-        self.exact_variants = std::mem::take(&mut scene.exact_material_variants);
+        self.exact_variants = exact_variants;
         self.exact_variants.resize(self.exact_images.len(), None);
+        self.common_profile_id = common_profile_id;
         self.reused_handles = 0;
         self.reused_handle_bytes = 0;
         self.exact_handles = vec![None; self.exact_images.len()];
@@ -242,65 +237,24 @@ impl WorldImageUpload {
         self.high_mip_sources.clear();
         self.pending_high_mips.clear();
         self.high_mip_task = None;
-        self.reachable_exact = reachable_exact_image_slots(
-            &scene.runtime_material_catalog,
-            &scene.exact_material_names,
-        );
-        self.priority_exact = priority_exact_image_slots(
-            &scene.runtime_material_catalog,
-            &scene.exact_material_names,
-            &self.exact_common,
-            &self.pipeline_world_materials,
-            &self.pipeline_smodel_materials,
-        );
+        self.reachable_exact = reachable_exact;
+        self.priority_exact = priority_exact;
         self.deferred_exact.clear();
         self.uploaded_by_variant.clear();
         self.uploaded_by_identity.clear();
-
-        for slot in scene
-            .primary_light_attenuation
-            .iter()
-            .filter_map(|light| light.image)
-            .chain(scene.dynamic_light.and_then(|light| light.attenuation.image))
-            .chain(scene.outdoor_image)
-        {
-            self.reachable_exact.insert(slot);
-            self.priority_exact.insert(slot);
-        }
-        if let Some(sun) = scene.sun_effects {
-            for slot in sun.sprite_image.into_iter().chain(sun.flare_image) {
-                self.reachable_exact.insert(slot);
-                self.priority_exact.insert(slot);
-            }
-            self.pipeline_world_materials = Arc::new({
-                let mut set = (*self.pipeline_world_materials).clone();
-                for material in [sun.sprite_material, sun.flare_material]
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Ok(id) = u16::try_from(material) {
-                        set.insert(id);
-                    }
-                }
-                set
-            });
-        }
-        self.probes = std::mem::take(&mut scene.reflection_probes);
+        self.probes = probes;
         self.probe_handles = vec![None; self.probes.len()];
-        self.lightmaps = std::mem::take(&mut scene.lightmaps);
+        self.lightmaps = lightmaps;
         self.lightmap_handles = vec![None; self.lightmaps.len()];
         self.total = (self.exact_images.len()
             + self.probes.len()
-            + self.lightmaps.iter().filter(|page| page.is_some()).count())
-            as u32;
+            + self.lightmaps.iter().filter(|page| page.is_some()).count()) as u32;
         self.done = 0;
         self.skipped = 0;
         self.reused_common_handles = 0;
         self.reused_common_bytes = 0;
         self.handed_bytes = 0;
         self.bg_task = None;
-        // A rearm after a load that never got here leaves the old handle
-        // behind; it was interrupted, not finished.
         if let Some(stage) = self.upload_stage.take() {
             stage.cancel();
         }
@@ -318,8 +272,6 @@ impl WorldImageUpload {
         queue: &NativeQueue,
         common: &mut ResidentGpuImages,
         deadline: Option<std::time::Instant>,
-        _max_this_frame: u32,
-        _paced_byte_budget: u64,
     ) -> bool {
         if !self.unfinished() {
             return true;
@@ -382,10 +334,10 @@ impl WorldImageUpload {
             let wgpu_dev = device.wgpu_device().clone();
             let wgpu_queue = queue.clone();
 
-            let task = assets::spawn_load(async move {
+            let task = spawn_pack_load(async move {
                 let started = std::time::Instant::now();
-                let mut local_samplers = render_gpu::resources::texture::SamplerCache::default();
-                let mut uploader = render_gpu::resources::texture::BatchedTextureUploader::new(
+                let mut local_samplers = crate::resources::texture::SamplerCache::default();
+                let mut uploader = crate::resources::texture::BatchedTextureUploader::new(
                     &wgpu_dev,
                     &wgpu_queue,
                     &mut local_samplers,
@@ -682,7 +634,7 @@ impl WorldImageUpload {
         {
             return false;
         }
-        let requested = crate::scene::drain_requested_material_images();
+        let requested = crate::contracts::image_handles::drain_requested_material_images();
         for slot in requested {
             if self.deferred_exact.contains_key(&slot) || self.high_mip_sources.contains_key(&slot)
             {
@@ -718,7 +670,7 @@ impl WorldImageUpload {
         self.pending_high_mips = remaining_queue;
 
         if !to_spawn_high_mip.is_empty() {
-            self.high_mip_task = Some(assets::spawn_load(async move {
+            self.high_mip_task = Some(spawn_pack_load(async move {
                 let mut out = Vec::with_capacity(to_spawn_high_mip.len());
                 for (slot, src) in to_spawn_high_mip {
                     if let Some(tex) = asset_material::load_high_mip_texture(
@@ -737,8 +689,8 @@ impl WorldImageUpload {
             return false;
         }
 
-        let mut local_samplers = render_gpu::resources::texture::SamplerCache::default();
-        let mut uploader = render_gpu::resources::texture::BatchedTextureUploader::new(
+        let mut local_samplers = crate::resources::texture::SamplerCache::default();
+        let mut uploader = crate::resources::texture::BatchedTextureUploader::new(
             device.wgpu_device(),
             queue,
             &mut local_samplers,
@@ -866,73 +818,16 @@ impl WorldImageUpload {
     }
 }
 
-fn reachable_exact_image_slots(
-    catalog: &crate::assemble::drawsurf::RuntimeMaterialCatalog,
-    names: &[String],
-) -> HashSet<u32> {
-    let mut ids = HashSet::new();
-    for (index, name) in names.iter().enumerate() {
-        if name.starts_with('$') {
-            ids.insert(index as u32);
-        }
-    }
-    for material in &catalog.parts().materials {
-        for (_, texture) in &material.textures {
-            if let Some(binding) = texture {
-                ids.insert(binding.image.0);
-            }
-        }
-    }
-    if ids.is_empty() {
-        ids.extend(0..names.len() as u32);
-    }
-    ids
-}
-
-/// Slots needed immediately for map load: all map-local textures, system `$`
-/// textures, world/smodel/sky materials, and all non-`mc/` (2D/UI/HUD/FX/wc)
-/// materials. Only `exact_common` textures exclusively referenced by `mc/`
-/// (unequipped dynamic weapons, viewmodels, character skins) are deferred for
-/// on-demand GPU upload.
-fn priority_exact_image_slots(
-    catalog: &crate::assemble::drawsurf::RuntimeMaterialCatalog,
-    names: &[String],
-    exact_common: &[bool],
-    world_materials: &HashSet<u16>,
-    smodel_materials: &HashSet<u16>,
-) -> HashSet<u32> {
-    let mut ids = HashSet::new();
-    for (index, name) in names.iter().enumerate() {
-        if name.starts_with('$') || !exact_common.get(index).copied().unwrap_or(false) {
-            ids.insert(index as u32);
-        }
-    }
-    for material in &catalog.parts().materials {
-        let is_priority_mat = world_materials.contains(&material.asset_id.0)
-            || smodel_materials.contains(&material.asset_id.0)
-            || !material.name.starts_with("mc/");
-        if !is_priority_mat {
-            continue;
-        }
-        for (_, texture) in &material.textures {
-            if let Some(binding) = texture {
-                ids.insert(binding.image.0);
-            }
-        }
-    }
-    ids
-}
-
 fn film_capture_retain_cpu() -> bool {
     static RETAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *RETAIN.get_or_init(|| std::env::var_os("IW4L_FILM_CAPTURE").is_some())
 }
 
 fn upload_native_image(
-    uploader: &mut render_gpu::resources::texture::BatchedTextureUploader<'_>,
+    uploader: &mut crate::resources::texture::BatchedTextureUploader<'_>,
     texture: TextureData,
 ) -> TextureHandle {
-    uploader.push_shared(render_gpu::resources::texture::TextureUpload {
+    uploader.push_shared(crate::resources::texture::TextureUpload {
         descriptor: texture.texture_descriptor,
         data: texture.data,
         data_order: texture.data_order,
@@ -953,10 +848,10 @@ impl AsRef<[u8]> for SharedImageTexels {
 }
 
 fn upload_shared_image(
-    uploader: &mut render_gpu::resources::texture::BatchedTextureUploader<'_>,
+    uploader: &mut crate::resources::texture::BatchedTextureUploader<'_>,
     texture: Arc<TextureData>,
 ) -> TextureHandle {
-    uploader.push_shared(render_gpu::resources::texture::TextureUpload {
+    uploader.push_shared(crate::resources::texture::TextureUpload {
         descriptor: texture.texture_descriptor.clone(),
         data: texture
             .data

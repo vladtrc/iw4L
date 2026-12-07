@@ -1154,8 +1154,7 @@ struct PreparedSunPartition {
     clip: Mat4,
     authored_planes: crate::contracts::SunShadowClipPlanes,
     envelope: crate::drawsurf::backend::SunShadowPartitionPass,
-    xmodel_draws: Vec<PreparedExactDraw>,
-    skinned_draws: Vec<PreparedExactDraw>,
+    dynamic_draws: Vec<PreparedExactDraw>,
 }
 
 #[derive(Default)]
@@ -1669,7 +1668,30 @@ impl<'a> ShadowPrepareInput<'a> {
                 plan.incomplete = ctx.miss != miss_before;
             }
             ctx.product = sun;
-            let mut xmodel_gpu = Vec::with_capacity(packed.xmodel.len());
+            // A resident root owns all immutable world/smodel rows. Any
+            // partition-local world rows are moving brush instances and
+            // belong to the same dynamic arena as the other model streams.
+            let mut dynamic_gpu = Vec::new();
+            if root.is_some() {
+                ctx.prepare_world_flushes(
+                    packed.world.iter().enumerate().map(|(i, span)| crate::drawsurf::backend::TrianglesListFlush {
+                        vertex_count: span.vertex_count,
+                        base_index: span.base_index,
+                        tri_count: span.tri_count,
+                        rebind_streams: true,
+                        first_vertex: span.first_vertex,
+                        entry_start: i as u32,
+                        entry_count: 1,
+                    }),
+                    &packed.world_draw_indices,
+                    world_index_count, draw_offset, &mut dynamic_gpu,
+                );
+                ctx.prepare_model_flushes(
+                    ShadowFlushKind::Smodel, &packed.smodel, &packed.smodel_draw_indices,
+                    extracted.world.static_geometry.smodel_indices.as_slice(),
+                    draw_offset, None, &mut dynamic_gpu,
+                );
+            }
             ctx.prepare_model_flushes(
                 ShadowFlushKind::XModel,
                 &packed.xmodel,
@@ -1677,27 +1699,24 @@ impl<'a> ShadowPrepareInput<'a> {
                 &extracted.frame.xmodel_indices,
                 draw_offset,
                 None,
-                &mut xmodel_gpu,
+                &mut dynamic_gpu,
             );
-            let mut skinned_gpu = Vec::new();
             ctx.prepare_skinned_flushes(
                 &crate::drawsurf::backend::work::group_shadow_skinned(&packed.smodel_skinned),
                 &packed.smodel_skinned_draw_indices,
                 draw_offset,
-                &mut skinned_gpu,
+                &mut dynamic_gpu,
             );
 
             ctx.miss = ctx.miss.saturating_add(plan.refused);
             let refused_before = plan.refused;
-            let mut xmodel_draws = plan.push_dynamic_flushes(&xmodel_gpu);
+            let mut dynamic_draws = plan.push_dynamic_flushes(&dynamic_gpu);
             let dynamic_refused = plan.refused.saturating_sub(refused_before);
             plan.refused = refused_before;
             ctx.miss = ctx.miss.saturating_add(dynamic_refused);
-            let mut skinned_draws = plan.push_dynamic_flushes(&skinned_gpu);
             if plan.world_draws.is_empty()
                 && plan.smodel_draws.is_empty()
-                && xmodel_draws.is_empty()
-                && skinned_draws.is_empty()
+                && dynamic_draws.is_empty()
             {
                 continue;
             }
@@ -1711,7 +1730,7 @@ impl<'a> ShadowPrepareInput<'a> {
             );
             // Each partition has its own projection. Colour-view clip coordinates
             // must never be reused in a shadow pass.
-            for draw in xmodel_draws.iter_mut().chain(skinned_draws.iter_mut()) {
+            for draw in &mut dynamic_draws {
                 prepare_shadow_slice(
                     draw,
                     frame.partitions[pi].clip_from_world,
@@ -1722,13 +1741,12 @@ impl<'a> ShadowPrepareInput<'a> {
             let layout = plan
                 .world_draws
                 .iter()
-                .chain(xmodel_draws.iter())
-                .chain(skinned_draws.iter())
+                .chain(dynamic_draws.iter())
                 .chain(plan.smodel_draws.iter())
                 .find_map(|draw| {
                     self.pipeline
                         .get(draw.port)
-                        .map(|port| &port.constants_layout)
+                        .map(|_| &super::shared_material_layouts()[0])
                 });
             shadow_arena.gpu[pi].upload(
                 PackedArenaUpdate {
@@ -1747,8 +1765,7 @@ impl<'a> ShadowPrepareInput<'a> {
                 clip: frame.partitions[pi].clip_from_world,
                 authored_planes: frame.partitions[pi].clip_planes,
                 envelope,
-                xmodel_draws,
-                skinned_draws,
+                dynamic_draws,
             });
         }
         let miss = ctx.miss;
@@ -1826,7 +1843,7 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
         let (_, resized) = ensure_shadowmap_sun_target(lane.shadowmap, lane.device);
         if resized {
             sun_resized = true;
-            lane.binding_cache.textures.clear();
+            lane.binding_cache.textures[0].clear();
             lane.scratch.cached_sun = None;
         }
     }
@@ -1898,7 +1915,7 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
         return;
     }
     let textures = std::sync::RwLock::new(super::ShadowTextureState {
-        slots: std::mem::take(&mut lane.binding_cache.textures),
+        slots: std::mem::take(&mut lane.binding_cache.textures[0]),
         table: std::mem::take(&mut lane.shadow_table.0),
     });
     let input = ShadowPrepareInput {
@@ -1940,7 +1957,7 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
     let textures = textures
         .into_inner()
         .expect("shadow texture tables are never poisoned");
-    lane.binding_cache.textures = textures.slots;
+    lane.binding_cache.textures[0] = textures.slots;
     lane.shadow_table.0 = textures.table;
 }
 
@@ -2179,14 +2196,13 @@ impl ShadowRecorder<'_> {
                             groups: indirect.groups[part.pi],
                             base: indirect.offsets[part.pi],
                             world_count: plan.world_draws.len(),
-                            dynamic_count: part.xmodel_draws.len() + part.skinned_draws.len(),
+                            dynamic_count: part.dynamic_draws.len(),
                         }),
                         label: "iw4_shadowmap_sun_partition",
                     },
                     plan.world_draws
                         .iter()
-                        .chain(part.xmodel_draws.iter())
-                        .chain(part.skinned_draws.iter())
+                        .chain(part.dynamic_draws.iter())
                         .chain(plan.smodel_draws.iter()),
                 );
                 indexed = indexed.saturating_add(part_indexed);

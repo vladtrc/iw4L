@@ -4,16 +4,16 @@ pub(crate) mod external_media;
 pub(crate) mod native_decode;
 
 use crate::decode_budget::{DecodeReservation, DecodeSamples};
-use crate::media::PcmBuffer;
+use crate::pcm_buffer::PcmBuffer;
 
 #[derive(Debug)]
 pub(crate) enum DecodeError {
     Decode,
-    Native(asset_audio::NativeAudioError),
+    Native(crate::NativeAudioError),
     Read,
-    UnsupportedCodec(asset_audio::ExternalAudioCodec),
+    UnsupportedCodec(crate::ExternalAudioCodec),
     MetadataMismatch,
-    Pcm(crate::media::PcmError),
+    Pcm(crate::pcm_buffer::PcmError),
 }
 
 pub(crate) fn decode_audio_bytes(bytes: &[u8]) -> Result<PcmBuffer, DecodeError> {
@@ -68,7 +68,7 @@ pub(crate) fn decode_audio_bytes(bytes: &[u8]) -> Result<PcmBuffer, DecodeError>
         let count = decoded.spec().channels.count();
         if !(1..=2).contains(&count) {
             return Err(DecodeError::Pcm(
-                crate::media::PcmError::UnsupportedChannels,
+                crate::pcm_buffer::PcmError::UnsupportedChannels,
             ));
         }
         channels = channels.max(count as u16);
@@ -76,7 +76,7 @@ pub(crate) fn decode_audio_bytes(bytes: &[u8]) -> Result<PcmBuffer, DecodeError>
             .capacity()
             .checked_mul(count)
             .and_then(|n| n.checked_mul(size_of::<i16>()))
-            .ok_or(DecodeError::Pcm(crate::media::PcmError::MemoryLimit))?;
+            .ok_or(DecodeError::Pcm(crate::pcm_buffer::PcmError::MemoryLimit))?;
         let _interleaved = DecodeReservation::reserve(bytes).map_err(DecodeError::Pcm)?;
         let mut interleaved = SampleBuffer::<i16>::new(decoded.capacity() as u64, *decoded.spec());
         interleaved.copy_interleaved_ref(decoded);
@@ -125,7 +125,7 @@ fn riff_pcm(bytes: &[u8]) -> Option<Result<PcmBuffer, DecodeError>> {
         let width = usize::from(bits / 8);
         let frame_bytes = width * usize::from(channels);
         if !data.len().is_multiple_of(frame_bytes) {
-            return Err(DecodeError::Pcm(crate::media::PcmError::PartialFrame));
+            return Err(DecodeError::Pcm(crate::pcm_buffer::PcmError::PartialFrame));
         }
         let mut samples = DecodeSamples::for_frames(data.len() / frame_bytes, channels, rate)
             .map_err(DecodeError::Pcm)?;

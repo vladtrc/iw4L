@@ -1,3 +1,12 @@
+pub const SUN_SHADOW_CASTER_TECH: u8 = 3;
+pub mod postfx_catalog;
+pub mod compiled_shader;
+pub mod gpu_contract;
+mod program_registry;
+pub mod shader_wgsl;
+pub use compiled_shader::{CompiledPassWgsl, CompiledShaderVariant};
+pub use gpu_contract::*;
+pub use program_registry::{CookedProgramPort, ProgramRegistryError, RuntimeProgramPort, RuntimeProgramRegistry};
 pub mod argument;
 pub mod catalog;
 pub mod code_sources;

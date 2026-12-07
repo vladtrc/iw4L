@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 
 use frame::FrameState;
 use frame::clock::TimeUpdateStrategy;
-use render::{NativeCaptureRequests, RenderState, RgbaFrame};
+use render_frontend::composition::RenderState;
+use render_gpu::{NativeCaptureRequests, RgbaFrame};
 use render_frontend::presentation_anim::RenderAnimState;
 use replay::ReplayState;
 

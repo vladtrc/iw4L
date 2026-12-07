@@ -103,7 +103,6 @@ pub fn alloc_trail_elem(host: &mut FxSystemHost) -> Option<usize> {
     let dense = host.trail_elem_first_free?;
     if dense >= host.trail_elems.len() {
         host.trail_elem_first_free = None;
-        host.trail_elem_alloc_failures = host.trail_elem_alloc_failures.saturating_add(1);
         return None;
     }
     let next = host.trail_elems[dense].next_trail_elem_handle;
@@ -474,12 +473,10 @@ fn apply_trail_sample_position(
 
 pub fn alloc_trail(host: &mut FxSystemHost) -> Option<u16> {
     let Some(dense) = host.trail_first_free else {
-        host.trail_alloc_failures = host.trail_alloc_failures.saturating_add(1);
         return None;
     };
     if dense >= host.trails.len() {
         host.trail_first_free = None;
-        host.trail_alloc_failures = host.trail_alloc_failures.saturating_add(1);
         return None;
     }
     let next = host.trails[dense].next_trail_handle;

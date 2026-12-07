@@ -2,7 +2,7 @@ use frame::collections::HashSet;
 
 use glam::prelude::*;
 use dpvs_iw4::{
-    AabbTreeCull, CellClipPlanes, DpvsPlanes, DpvsVisData, GfxDrawSurf, VisBits,
+    AabbTreeCull, Bounds, CellClipPlanes, DpvsPlanes, DpvsVisData, GfxDrawSurf, VisBits,
     WalkScratch, add_aabb_tree_surfaces_in_frustum, bsp_draw_surf_run_continues, bsp_draw_surf_setup_key,
     add_sky_surfaces_dpvs, admit_cell_root_span, cell_caster_row_words, msb_get,
     or_caster_rows_for_visible, smodel_cull_dist_hides, words_for_bits,
@@ -29,8 +29,7 @@ pub struct DpvsFrameVisibility {
 }
 
 #[derive(Debug)]
-pub(crate) struct GpuCellCandidates {
-    words: Vec<u32>,
+pub(crate) struct GpuStaticCandidates {
     draw_len: usize,
     draw_id: u64,
     submitted_batches: u32,
@@ -39,60 +38,71 @@ pub(crate) struct GpuCellCandidates {
     model_revision: u64,
 }
 
-/// Immutable root-cell surface spans for the GPU world candidate lane.
-/// These refer to the existing sorted surface table; no geometry is copied.
-#[derive(Debug)]
-pub(crate) struct WorldCellCandidates {
-    spans: Vec<std::ops::Range<usize>>,
-    generated: Vec<Vec<usize>>,
+fn smodel_bounds_usable(bounds: Bounds) -> bool {
+    !bounds.is_cleared()
+        && bounds.mid().iter().all(|v| v.is_finite())
+        && bounds.half().iter().all(|v| v.is_finite() && *v >= 0.0)
 }
 
-impl WorldCellCandidates {
-    fn new(dpvs: &WorldDpvs) -> Self {
-        let table_len = dpvs.sorted_surf_index.len();
-        let spans = (0..dpvs.cell_count).map(|cell| {
-            let (start, count) = dpvs.aabb_trees.get(cell).map_or((0, 0), |tree| {
-                tree.first().map_or_else(
-                    || dpvs.cell_roots.get(cell).map_or((0, 0), |root| (root.start, root.count)),
-                    |root| (root.start_surf, root.surface_count),
-                )
-            });
-            let start = usize::from(start);
-            start.min(table_len)..(start + usize::from(count)).min(table_len)
-        }).collect();
-        let mut generated = vec![Vec::new(); dpvs.cell_count];
-        for row in &dpvs.generated_surfaces {
-            if dpvs.surface_bounds.get(row.surface).is_none() {
-                continue;
-            }
-            for &cell in &row.cells {
-                if let Some(surfaces) = generated.get_mut(cell) {
-                    surfaces.push(row.surface);
-                }
-            }
-        }
-        Self { spans, generated }
-    }
-
-    fn admit(&self, dpvs: &WorldDpvs, visible: &VisBits<'_>, out: &mut [u8]) {
-        for (cell, span) in self.spans.iter().enumerate() {
-            if !visible.get(cell) {
-                continue;
-            }
-            for surf in dpvs.sorted_surf_index[span.clone()].iter().map(|&surf| usize::from(surf))
-                .chain(self.generated[cell].iter().copied())
-            {
-                if let Some(slot) = out.get_mut(surf) {
-                    *slot = 1;
-                }
-            }
-        }
-        for &surf in &dpvs.sky_start_surfs {
-            if let Some(slot) = out.get_mut(surf as usize) {
+/// Conservative static candidate union, built once for the admitted world.
+/// The camera GPU pass owns frustum/occlusion visibility; authored cell
+/// visibility is still published for unrelated portal/lighting consumers.
+///
+/// This is a table scan, not an AABB walk: an empty frustum would admit the
+/// same rows by traversing the tree to do no clipping.
+pub(crate) fn admit_all_static_surfaces(dpvs: &WorldDpvs, out: &mut [u8]) {
+    let table_len = dpvs.sorted_surf_index.len();
+    for cell in 0..dpvs.cell_count {
+        let (start, count) = dpvs.aabb_trees.get(cell).map_or((0, 0), |tree| {
+            tree.first().map_or_else(
+                || dpvs.cell_roots.get(cell).map_or((0, 0), |root| (root.start, root.count)),
+                |root| (root.start_surf, root.surface_count),
+            )
+        });
+        let start = usize::from(start);
+        for &surf in &dpvs.sorted_surf_index[start.min(table_len)..(start + usize::from(count)).min(table_len)] {
+            if let Some(slot) = out.get_mut(usize::from(surf)) {
                 *slot = 1;
             }
         }
     }
+    for row in &dpvs.generated_surfaces {
+        if row.cells.iter().any(|&cell| cell < dpvs.cell_count)
+            && dpvs.surface_bounds.get(row.surface).is_some()
+            && let Some(slot) = out.get_mut(row.surface)
+        {
+            *slot = 1;
+        }
+    }
+    for &surf in &dpvs.sky_start_surfs {
+        if let Some(slot) = out.get_mut(surf as usize) {
+            *slot = 1;
+        }
+    }
+}
+
+/// Marks every present static model that has usable authored bounds.
+/// Returns false when a present model cannot be GPU-culled; callers keep
+/// the exact CPU frustum path in that case instead of dropping the model.
+pub(crate) fn admit_retained_static_smodels(
+    bounds: &[Bounds],
+    present: &[bool],
+    out: &mut [u8],
+) -> bool {
+    let mut complete = true;
+    for (slot, slot_out) in out.iter_mut().enumerate() {
+        if present.get(slot) != Some(&true) {
+            *slot_out = 0;
+            continue;
+        }
+        if bounds.get(slot).copied().is_some_and(smodel_bounds_usable) {
+            *slot_out = 1;
+        } else {
+            *slot_out = 0;
+            complete = false;
+        }
+    }
+    complete
 }
 
 const DRAW_DECALS: bool = true;
@@ -578,13 +588,11 @@ pub fn apply_dpvs_cull(
         }
     }
 
-    let gpu_static = !lock_pvs.enabled && !portaled && !shared;
+    let gpu_static = !lock_pvs.enabled && !portaled && !shared && !single_cell;
     cull.smodel_vis.clear();
     cull.smodel_vis.resize(cull.static_model_present.len(), 0);
     if gpu_static {
-        if let Some(held) = cull.gpu_cell_candidates.as_ref()
-            && held.words == vis.as_words()
-        {
+        if let Some(held) = cull.gpu_static_candidates.as_ref() {
             stats.gpu_smodel_candidates.clone_from(&held.model_vis);
             stats.gpu_smodel_revision = held.model_revision;
             if let Some(broad) = &held.model_vis {
@@ -626,14 +634,11 @@ pub fn apply_dpvs_cull(
             return;
         }
         let mut broad = vec![0; cull.smodel_vis.len()];
-        admit_visible_cells(dpvs, |cell| vis.get(cell), &[],
-            &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut broad });
-        let complete_bounds = broad.iter().enumerate().all(|(slot, &visible)| {
-            visible == 0 || dpvs.smodel_bounds.get(slot).is_some_and(|b| {
-                !b.is_cleared() && b.mid().iter().all(|v| v.is_finite())
-                    && b.half().iter().all(|v| v.is_finite() && *v >= 0.0)
-            })
-        });
+        let complete_bounds = admit_retained_static_smodels(
+            &dpvs.smodel_bounds,
+            &cull.static_model_present,
+            &mut broad,
+        );
         let mut revision = crate::assemble::drawsurf::list::CONTENT_ID_SEED;
         crate::assemble::drawsurf::list::mix_content_bytes(&mut revision, &broad);
         let model_vis = complete_bounds.then(|| std::sync::Arc::new(broad));
@@ -646,7 +651,7 @@ pub fn apply_dpvs_cull(
         stats.gpu_smodel_candidates = model_vis;
         stats.gpu_smodel_revision = revision;
     } else {
-        cull.gpu_cell_candidates = None;
+        cull.gpu_static_candidates = None;
     }
 
     let surf_count = cull.surface_batch_ranges.len();
@@ -657,9 +662,7 @@ pub fn apply_dpvs_cull(
     stats.g0_world_n = 0;
 
     if gpu_static {
-        cull.world_cell_candidates
-            .get_or_insert_with(|| WorldCellCandidates::new(dpvs))
-            .admit(dpvs, &vis, &mut cull.surface_vis);
+        admit_all_static_surfaces(dpvs, &mut cull.surface_vis);
     } else if !portaled {
         admit_visible_cells(
             dpvs,
@@ -827,9 +830,8 @@ pub fn apply_dpvs_cull(
     stats.submitted_batches = submitted_batches;
     publish_smodel_vis(stats, &cull.smodel_vis);
     if gpu_static {
-        let first = cull.gpu_cell_candidates.is_none();
-        cull.gpu_cell_candidates = Some(GpuCellCandidates {
-            words: words.clone(),
+        let first = cull.gpu_static_candidates.is_none();
+        cull.gpu_static_candidates = Some(GpuStaticCandidates {
             draw_len: cull.draws.items.len(),
             draw_id: cull.draws.content_id,
             submitted_batches,
@@ -837,7 +839,7 @@ pub fn apply_dpvs_cull(
             model_vis: stats.gpu_smodel_candidates.clone(),
             model_revision: stats.gpu_smodel_revision,
         });
-        if first { diag::info!(World, "GPU static cell candidates: {} world runs, {} model candidates", cull.draws.items.len(), cull.smodel_vis.iter().filter(|&&value| value != 0).count()); }
+        if first { diag::info!(World, "GPU retained static candidates: {} world runs, {} model candidates", cull.draws.items.len(), cull.smodel_vis.iter().filter(|&&value| value != 0).count()); }
     }
     scene.portal_visibility = portal_visibility;
     scene.portal_view = portal_view;

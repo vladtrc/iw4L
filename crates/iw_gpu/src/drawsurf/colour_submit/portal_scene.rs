@@ -125,7 +125,7 @@ pub(super) fn exit_class(
     }
 }
 
-pub(super) fn exit_plane_layout(device: &Device) -> BindGroupLayout {
+pub(in crate::drawsurf) fn exit_plane_layout(device: &Device) -> BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("portal exit plane"),
         entries: &[BindGroupLayoutEntry {

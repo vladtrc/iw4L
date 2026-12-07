@@ -1,6 +1,6 @@
 pub const SUN_SHADOW_PARTITION_COUNT: u32 = 2;
 
-pub const SUN_SHADOW_CASTER_TECH: u8 = 3;
+pub use asset_material::runtime::SUN_SHADOW_CASTER_TECH;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SunShadowAtlasProfile {

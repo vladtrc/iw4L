@@ -51,7 +51,7 @@ impl FrontendAudioRuntime {
             && !asset_transport::iwpack::selected_pack_active()
             && !audio.silent
             && !load.is_some_and(|state| state.pending())
-            && audio.sound_bank_compose.is_none()
+            && audio.pending_sound_bank.is_none()
             && frame.lifecycle.scope != frame::MatchScope::Loading
             && let Some(identity) = frame.launch_identity.as_ref()
             && !identity.games_root.as_os_str().is_empty()

@@ -3,13 +3,17 @@ pub mod cooked_bundle;
 pub mod discover;
 pub mod iwd;
 pub mod iwpack;
+mod iwpack_manifest;
 pub mod load_jobs;
 pub mod namespace_trees;
 pub mod progress;
+mod product_policy;
+pub use product_policy::ReferenceDomain;
+mod temporary_product;
 pub mod zone;
 
 pub use artifact_cache::{
-    CacheFlight, cache_flight, cache_get, cache_open, cache_put, cache_put_with, fnv1a64,
+    CacheFlight, cache_flight, cache_open, cache_put, cache_put_with, fnv1a64,
     fnv1a64_more,
 };
 pub use asset_core::FamilyId;

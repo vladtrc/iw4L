@@ -22,6 +22,7 @@ pub struct WorldDrawGpuPlan {
     pub range_share: Option<Arc<Vec<(u32, u32)>>>,
     pub layer_share: Option<Arc<Vec<u8>>>,
     pub world_vertex_count: u32,
+    pub draw_rows: asset_transport::cooked_bundle::CookedRows<asset_world::StaticDrawRow>,
 }
 
 impl WorldDrawGpuPlan {
@@ -89,6 +90,7 @@ impl WorldDrawGpuPlan {
         );
         let vertex_layer = std::mem::take(&mut scene.retained_vertex_layer);
         let n = scene.retained_positions.len();
+        let draw_rows = std::mem::take(&mut scene.cooked_world_draw_rows);
 
         drop(std::mem::take(&mut scene.retained_tangents));
         drop(std::mem::take(&mut scene.retained_colors));
@@ -105,6 +107,7 @@ impl WorldDrawGpuPlan {
                 range_share: Some(Arc::new(Vec::new())),
                 layer_share: Some(Arc::new(vertex_layer)),
                 world_vertex_count: n as u32,
+                draw_rows,
             };
             plan.publish_extract_shares();
             return plan;
@@ -142,6 +145,7 @@ impl WorldDrawGpuPlan {
             range_share: Some(surface_ranges),
             layer_share: Some(Arc::new(vertex_layer)),
             world_vertex_count: n as u32,
+            draw_rows,
         };
         plan.publish_extract_shares();
         plan

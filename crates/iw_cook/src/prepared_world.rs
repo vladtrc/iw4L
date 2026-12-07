@@ -1,39 +1,21 @@
 use asset_world::{IntermissionView, WorldDraw, WorldDrawPolicy};
-use std::any::Any;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
-/// Renderer-owned CPU work, transferred once even if the prepared world is cloned.
+/// Cooker-owned typed CPU work, transferred once even if the world is cloned.
 #[derive(Clone)]
-pub struct EarlyPrograms(Arc<Mutex<Option<Box<dyn Any + Send>>>>);
+pub struct EarlyPrograms(Arc<Mutex<Option<crate::material_program_compile::EarlyProgramWork>>>);
 
 impl EarlyPrograms {
-    pub fn new<T: Any + Send>(work: T) -> Self {
-        Self(Arc::new(Mutex::new(Some(Box::new(work)))))
+    pub(crate) fn new(work: crate::material_program_compile::EarlyProgramWork) -> Self {
+        Self(Arc::new(Mutex::new(Some(work))))
     }
 
-    pub fn take<T: Any + Send>(self) -> Option<T> {
-        let work = self.0.lock().unwrap_or_else(|p| p.into_inner()).take()?;
-        work.downcast::<T>().ok().map(|work| *work)
+    pub fn take(self) -> Option<crate::material_program_compile::EarlyProgramWork> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 }
 
-pub type EarlyProgramCompiler = fn(
-    &asset_material::MaterialDefinitions,
-    &asset_transport::LoadProgress,
-) -> Option<EarlyPrograms>;
-
-static EARLY_PROGRAM_COMPILER: OnceLock<EarlyProgramCompiler> = OnceLock::new();
-
-pub fn register_early_program_compiler(compiler: EarlyProgramCompiler) {
-    let _ = EARLY_PROGRAM_COMPILER.set(compiler);
-}
-
-pub(crate) fn start_early_programs(
-    materials: &asset_material::MaterialDefinitions,
-    progress: &asset_transport::LoadProgress,
-) -> Option<EarlyPrograms> {
-    EARLY_PROGRAM_COMPILER.get()?(materials, progress)
-}
+pub(crate) use crate::material_program_compile::start_early_programs;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct PreparedWorld {

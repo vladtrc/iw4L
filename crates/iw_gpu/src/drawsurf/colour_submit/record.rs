@@ -202,7 +202,7 @@ impl ColourPassRecorder<'_> {
         let cull_clip = exec_frame.clip_from_world.filter(|_| !portal);
         let first_record = self.scratch.recorded_revision != Some(self.scratch.prepared_revision);
         let mut prepared = camera_ready.then(|| std::mem::take(&mut self.scratch.prepared));
-        let mut hiz_range = prepared.as_mut().and_then(|rows| {
+        let hiz_range = prepared.as_mut().and_then(|rows| {
             self.publish_camera(rows, portal, cull_clip, &bindings)
         });
         if prepared.as_ref().is_some_and(|rows| !rows.is_empty()) {
@@ -251,7 +251,7 @@ impl ColourPassRecorder<'_> {
                 ctx.arg("cause", spot_submit.cause.as_deref().unwrap_or("unknown"));
             });
         }
-        let Some(mut prepared) = prepared else {
+        let Some(prepared) = prepared else {
             self.hiz.invalidate_history();
             return;
         };
@@ -266,31 +266,16 @@ impl ColourPassRecorder<'_> {
         let sun_shadow_produced = sun_submit.gpu != 0;
         let spot_shadow_produced = spot_submit.slots != 0 || spot_submit.gpu != 0;
         let deps = self.scratch.recorded_dependencies;
-        let may_filter = (!sun_shadow_produced && (first_record || deps.sun))
-            || (!spot_shadow_produced && (first_record || deps.spot));
-        if may_filter {
-            let held = retain_camera_draws_with_sun_content(
-                &mut prepared, sun_shadow_produced, spot_shadow_produced,
-            );
-            if held > 0 {
-                refused_draws = refused_draws.saturating_add(held);
-                self.scratch.invalidate_filtered_camera();
-                // Actual shadow failure invalidates the camera's slot domain.
-                // Republish and cull only the surviving camera rows; sun indirect
-                // commands have already been consumed and are never overwritten.
-                hiz_range = self.publish_camera(&mut prepared, portal, cull_clip, &bindings);
-                let camera_cull = self.indirect.buffer().zip(cull_clip).map(|(args, clip)| {
-                    super::gpu_cull::CameraCull {
-                        draws: &prepared,
-                        revision: self.scratch.prepared_revision,
-                        args,
-                        clip,
-                        lod: products.0.camera_lod.as_ref(),
-                        authored_planes: &products.0.camera_model_planes,
-                    }
-                });
-                self.gpu_cull.dispatch(camera_cull, None, &bindings.device, context.command_encoder());
-            }
+        if (deps.sun && !sun_shadow_produced) || (deps.spot && !spot_shadow_produced) {
+            // Required frame products are an admission contract. Never
+            // rewrite the admitted draw domain after its indirect dispatch.
+            diag::warn_once!(World, "camera frame refused: required shadow content unavailable");
+            self.hiz.invalidate_history();
+            self.gpu_cull.invalidate_visibility();
+            self.compact.invalidate();
+            self.scratch.recorded_revision = None;
+            self.scratch.prepared = prepared;
+            return;
         }
 
         if !prepared.is_empty() {

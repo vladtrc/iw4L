@@ -14,6 +14,7 @@ pub(crate) use array::ArrayValues;
 pub(crate) use lifecycle::{install, install_level, reset, reset_round};
 pub(crate) use state::MatchScript;
 pub use state::{FlatVmRows, RoundScript};
+pub(crate) use state::RoundHostCheckpoint;
 pub use table::ScriptTable;
 
 /// Instructions one resumed thread may run before it is killed as a runaway loop.

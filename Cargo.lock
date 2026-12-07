@@ -229,12 +229,15 @@ dependencies = [
  "fastfile_iw4",
  "movement_iw4",
  "serde",
+ "symphonia",
 ]
 
 [[package]]
 name = "asset_core"
 version = "0.1.0"
 dependencies = [
+ "foldhash",
+ "hashbrown 0.16.1",
  "serde",
 ]
 
@@ -288,6 +291,7 @@ dependencies = [
  "fastfile_iw4",
  "glam",
  "lighting_iw4",
+ "naga",
  "rayon",
  "serde",
  "wgpu-types",
@@ -317,6 +321,7 @@ name = "asset_transport"
 version = "0.1.0"
 dependencies = [
  "asset_core",
+ "bincode",
  "blake3",
  "bytemuck",
  "diag",
@@ -409,7 +414,6 @@ dependencies = [
  "net",
  "perf",
  "playerstate_iw4",
- "symphonia",
 ]
 
 [[package]]
@@ -644,7 +648,6 @@ dependencies = [
  "master_protocol",
  "net",
  "perf",
- "render",
  "render_frontend",
  "replay",
  "serde_json",
@@ -879,7 +882,6 @@ dependencies = [
  "master_protocol",
  "net",
  "perf",
- "render",
  "render_frontend",
  "replay",
  "rfd",
@@ -1699,9 +1701,7 @@ version = "0.1.0"
 dependencies = [
  "asset_core",
  "async-task",
- "foldhash",
  "glam",
- "hashbrown 0.16.1",
  "libc",
  "master_protocol",
  "rayon",
@@ -3859,25 +3859,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
-name = "render"
-version = "0.1.0"
-dependencies = [
- "asset_core",
- "diag",
- "frame",
- "fx",
- "glam",
- "hud",
- "image",
- "iw_gpu",
- "net",
- "perf",
- "render_frontend",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "render_frontend"
 version = "0.1.0"
 dependencies = [
@@ -3905,13 +3886,13 @@ dependencies = [
  "fx_iw4",
  "glam",
  "hud_iw4",
+ "image",
  "iw_cook",
  "iw_gpu",
  "iw_sim",
  "lighting_iw4",
  "master_protocol",
  "math_iw4",
- "naga",
  "net",
  "perf",
  "playerstate_iw4",
@@ -3919,7 +3900,6 @@ dependencies = [
  "serde",
  "serde_json",
  "weapon_iw4",
- "wgpu",
  "xmodel_runtime",
 ]
 
@@ -4711,7 +4691,6 @@ dependencies = [
  "iw_gpu",
  "iw_sim",
  "net",
- "render",
  "render_frontend",
  "replay",
  "serde",

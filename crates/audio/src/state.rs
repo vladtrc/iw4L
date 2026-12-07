@@ -3,7 +3,7 @@ use frame::controller::{GamepadRumbleRequest, Gamepads, RumbleQueue};
 
 use crate::ambient::{
     CreateFxOneshotEmitters, LoadingAudio, MapAmbientBooted, MapSources, PreparedMatchAudio,
-    ResidentSoundBank, SessionMapScriptSound, SoundBankCompose, SoundBankNamespace, SoundIwd,
+    SessionMapScriptSound, PendingSoundBank, SoundBankNamespace, SoundIwd,
 };
 use crate::backend::AudioScope;
 use crate::breath::{BreathAudio, BreathSources};
@@ -48,8 +48,7 @@ pub struct AudioState {
 
     // Loading-scoped
     pub loading_audio: LoadingAudio,
-    pub(crate) resident_sound_bank: ResidentSoundBank,
-    pub(crate) sound_bank_compose: Option<SoundBankCompose>,
+    pub(crate) pending_sound_bank: Option<PendingSoundBank>,
     pub prepared_match_audio: Option<PreparedMatchAudio>,
     pub(crate) staged_match_audio: Option<PreparedMatchAudio>,
 
@@ -125,8 +124,7 @@ impl AudioState {
             menu_sources: MenuSources::default(),
             frontend_cue_feedback: CueFeedback::default(),
             loading_audio: LoadingAudio::default(),
-            resident_sound_bank: ResidentSoundBank::default(),
-            sound_bank_compose: None,
+            pending_sound_bank: None,
             prepared_match_audio: None,
             staged_match_audio: None,
             sound_iwd: None,
@@ -191,8 +189,7 @@ impl AudioState {
 
     pub fn exit_loading_scope(&mut self) {
         self.loading_audio = LoadingAudio::default();
-        self.resident_sound_bank = ResidentSoundBank::default();
-        self.sound_bank_compose = None;
+        self.pending_sound_bank = None;
         self.prepared_match_audio = None;
     }
 

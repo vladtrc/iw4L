@@ -91,7 +91,7 @@ impl NativeRenderer {
             }
             self.shared.reset_live_scope();
             self.tiles = Default::default();
-            for pass in [&mut self.passes.scene, &mut self.passes.effects]
+            for pass in [&mut self.passes.scene, &mut self.passes.sun, &mut self.passes.effects]
                 .into_iter().flatten()
             {
                 pass.reset();

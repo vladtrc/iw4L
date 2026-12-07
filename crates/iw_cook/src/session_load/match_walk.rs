@@ -39,15 +39,14 @@ fn read_loaded_world(key: &str, path: &Path) -> Result<OpenedMap, String> {
     Ok(OpenedMap::Cooked(path.to_owned(), family, profile, Box::new(loaded)))
 }
 
-fn record_loaded_world(key: &str, profile: asset_core::RuntimeProfile, family: asset_core::FamilyId, loaded: &LoadedWorld) {
-    if !asset_transport::iwpack::recording() { return; }
-    let result = asset_transport::cache_put_with("loaded_world", key, |file| {
+fn record_loaded_world(key: &str, profile: asset_core::RuntimeProfile, family: asset_core::FamilyId, loaded: &LoadedWorld) -> Result<(), String> {
+    if !asset_transport::iwpack::recording() { return Ok(()); }
+    asset_transport::cache_put_with("loaded_world", key, |file| {
         use std::io::Write;
         let mut writer = std::io::BufWriter::with_capacity(1 << 20, file);
         bincode::serialize_into(&mut writer, &(profile, family, loaded)).map_err(std::io::Error::other)?;
         writer.flush()
-    });
-    if let Err(error) = result { diag::warn!(Zone, "cooked map products: {error}"); }
+    }).map_err(|error| format!("cooked map products: {error}"))
 }
 
 /// The match load, with the other worlds of a merged map (`atlas_worlds`)
@@ -59,7 +58,40 @@ pub async fn load_prepared_match_with_atlas(
     families: frame::AssetFamilies,
     atlas: atlas_worlds::AtlasLoad,
     expected_profile: Option<asset_core::RuntimeProfile>,
+    games: Option<asset_transport::GamesRoot>,
+    requested_zone: &str,
 ) -> MatchLoadOutcome {
+    let sound_path = zone_ff.clone();
+    let expected_sound_profile = expected_profile.unwrap_or_else(|| {
+        if requested_zone.starts_with("mp_") || requested_zone.contains(":mp_") {
+            asset_core::RuntimeProfile::Multiplayer
+        } else {
+            asset_core::RuntimeProfile::Campaign
+        }
+    });
+    let sound_task = match (&games, &sound_path) {
+        (Some(games), Ok(path)) => {
+            let (games, path, families) = (games.clone(), path.clone(), families.clone());
+            Some(crate::spawn_load(async move {
+                asset_audio::gather_sound_sources_for_profile(
+                    &games, &path, expected_sound_profile, |ns| families.enabled(ns.as_str()),
+                )
+            }))
+        }
+        _ => None,
+    };
+    let sound_iwd_task = match (&games, &sound_path) {
+        (Some(games), Ok(path)) => {
+            let (games, path, families) = (games.clone(), path.clone(), families.clone());
+            Some(crate::spawn_load(async move {
+                let mut trees = asset_transport::NamespaceTrees::discover(&games);
+                trees.adopt_zone(&path);
+                trees.retain(|ns| families.enabled(ns.as_str()));
+                asset_transport::NamespaceSoundIwd::open_for_match(&trees)
+            }))
+        }
+        _ => None,
+    };
     let mut image_trees = games_root()
         .map(|root| asset_transport::NamespaceTrees::discover(&root))
         .unwrap_or_else(|_| asset_transport::NamespaceTrees::default());
@@ -184,7 +216,7 @@ pub async fn load_prepared_match_with_atlas(
         zone_ff.as_ref().ok().map(PathBuf::as_path),
         common_mp.as_ref().ok().map(PathBuf::as_path),
         &mut donor_report,
-        families,
+        families.clone(),
         profile,
     );
     let waiting = progress.begin_scoped(StageId::CommonAssets, "shared common", None);
@@ -292,8 +324,10 @@ pub async fn load_prepared_match_with_atlas(
             let loaded = selected.load_world(
                 &path, &image, &progress, shared_surfaces, material_seed, &common_film_visions,
             );
-            if let Some(key) = pack_key.as_deref() {
-                record_loaded_world(key, profile, game, &loaded);
+            if let Some(key) = pack_key.as_deref()
+                && let Err(error) = record_loaded_world(key, profile, game, &loaded)
+            {
+                return MatchLoadOutcome::Refused(error);
             }
             (loaded, Some(game))
         }
@@ -515,9 +549,14 @@ pub async fn load_prepared_match_with_atlas(
         merge_image_batch(&mut global, label, batch, job, &mut report);
     }
     // Only image payloads and world/model links remain mutable from here.
-    if world.draw.is_some() {
-        world.early_programs = crate::prepared_world::start_early_programs(&global, &progress);
-    }
+    let early_programs = if world.draw.is_some() {
+        match crate::prepared_world::start_early_programs(&global, &progress) {
+            Ok(work) => Some(work),
+            Err(error) => return MatchLoadOutcome::Refused(error),
+        }
+    } else {
+        None
+    };
     if zone_ff.is_ok() {
         let stage = progress.begin_scoped(StageId::Images, "merged", None);
         let decoded = asset_material::decode_material_color_maps(
@@ -644,6 +683,62 @@ pub async fn load_prepared_match_with_atlas(
             Err(_) => (),
         }
     }
+    if let Some(work) = early_programs {
+        world.early_programs = match work.finish(&mut world, &map_ids, pack_key.as_deref()).await {
+            Ok(work) => Some(work),
+            Err(error) => return MatchLoadOutcome::Refused(error),
+        };
+    }
+    if progress.is_canceled() {
+        return MatchLoadOutcome::Canceled;
+    }
+    let (sound, script_sound_aliases, script_sound_channels) = match (games, sound_path) {
+        (Some(games), Ok(path)) => {
+            let sources = if profile == expected_sound_profile {
+                sound_task.expect("sound gather task").await
+            } else {
+                drop(sound_task);
+                asset_audio::gather_sound_sources_for_profile(
+                    &games, &path, profile, |ns| families.enabled(ns.as_str()),
+                )
+            };
+            let map = sound.unwrap_or_else(|| Err("the map zone never opened".into()));
+            let bank = match asset_audio::compose_sound_bank(
+                sources, requested_zone, map_namespace.expect("prepared map family"), map,
+            ) {
+                Ok(bank) => bank,
+                Err(error) => return MatchLoadOutcome::Refused(error),
+            };
+            let (iwd, lines) = match sound_iwd_task.expect("sound index task").await {
+                Ok(opened) => opened,
+                Err(error) => return MatchLoadOutcome::Refused(error),
+            };
+            for line in lines {
+                diag::info!(Audio, "{line}");
+            }
+            if asset_transport::iwpack::recording() {
+                let stage = progress.begin_scoped(StageId::Audio, "cook streams", None);
+                if let Err(error) = asset_audio::cook_map_streams(&bank.catalog, &iwd, &stage) {
+                    stage.fail();
+                    return MatchLoadOutcome::Refused(error);
+                }
+                stage.done();
+            } else if asset_transport::iwpack::selected_pack_active() {
+                if let Err(error) = asset_audio::validate_cooked_media(&bank.catalog, &iwd) {
+                    return MatchLoadOutcome::Refused(error);
+                }
+            }
+            let gaps = bank.gaps.len();
+            let aliases = Some(bank.catalog.script_alias_looping());
+            let channels = bank.catalog.channels_in(asset_core::FamilyId::IW4)
+                .map(|channels| channels.iter().map(|channel| channel.name.clone()).collect());
+            (Some(Ok(crate::PreparedSoundBank { catalog: Arc::new(bank.catalog), iwd: Arc::new(iwd), gaps })), aliases, channels)
+        }
+        _ => (Some(Err("no launch identity or map path to compose the sound bank".into())), None, None),
+    };
+    if progress.is_canceled() {
+        return MatchLoadOutcome::Canceled;
+    }
     diag::trim_allocator_memory();
     let prepared = PreparedMatch {
         campaign_hud,
@@ -676,9 +771,8 @@ pub async fn load_prepared_match_with_atlas(
         pen_table_loaded: common_pen_loaded,
         lochit_table: common_lochit_table,
         sound,
-        sound_gaps: 0,
-        script_sound_aliases: None,
-        script_sound_channels: None,
+        script_sound_aliases,
+        script_sound_channels,
     };
     MatchLoadOutcome::Ready(Box::new(prepared))
 }

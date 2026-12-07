@@ -569,6 +569,23 @@ fn upload_xmodel_streams(
         cpu_verts: verts,
         cpu_indices: indices,
     });
+    let validate_vertices = !matches!(policy, XModelUpload::Resident | XModelUpload::Rewrite { vertices: false, .. });
+    let validate_indices = !matches!(policy, XModelUpload::Resident | XModelUpload::Rewrite { indices: false, .. });
+    let vertex_valid = !(validate_vertices || validate_indices)
+        || source.xmodel_vertices.covers_indexed_vertices(&source.xmodel_indices, &source.skin_jobs);
+    let index_valid = !validate_indices || (
+        source.xmodel_indices.iter().all(|&index| (index as usize) < verts)
+            && source.xmodel_surface_ranges.iter().all(|&(start, count)| {
+                (start as usize).checked_add(count as usize).is_some_and(|end| end <= indices)
+            })
+    );
+    if !vertex_valid || !index_valid {
+        diag::error!(World, "drawsurf geometry: refused invalid sparse vertex or index topology");
+        geometry.xmodel.vertex.set_len(0);
+        geometry.xmodel.index.set_len(0);
+        geometry.xmodel_surface_ranges.clear();
+        return;
+    }
     let (write_vertices, write_indices) = match policy {
         XModelUpload::Resident => return,
         XModelUpload::Rewrite { vertices, indices } => (vertices, indices),

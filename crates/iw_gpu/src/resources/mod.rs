@@ -10,10 +10,12 @@ pub mod pipeline;
 pub mod present;
 pub mod readback;
 pub mod surface;
+pub mod scaled_target;
 pub mod texture;
 pub mod timing;
 pub mod view_target;
 pub mod worker;
+pub mod world_images;
 
 pub const UPLOAD_GRANULE: usize = 64 * 1024;
 const RANGE_GRANULE: usize = 4096;

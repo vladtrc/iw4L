@@ -15,12 +15,12 @@ pub struct ExtractedStaticGeometry {
     pub world_indices: asset_transport::cooked_bundle::CookedRows<u32>,
     pub world_surface_ranges: Arc<Vec<(u32, u32)>>,
     pub world_vertex_refusal: Option<crate::contracts::WorldVertexRefusal>,
-    pub smodel_vertices: Arc<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>,
-    pub smodel_indices: Arc<Vec<u32>>,
+    pub smodel_vertices: asset_transport::cooked_bundle::CookedRows<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
+    pub smodel_indices: asset_transport::cooked_bundle::CookedRows<u32>,
     pub smodel_surface_ranges: Arc<Vec<(u32, u32)>>,
     pub smodel_vertex_refusal: Option<crate::contracts::PackedVertexRefusal>,
     pub smodel_surface_verts: Arc<Vec<(u32, u32)>>,
-    pub smodel_vertex_lighting: Arc<Vec<[u8; 4]>>,
+    pub smodel_vertex_lighting: asset_transport::cooked_bundle::CookedRows<[u8; 4]>,
 }
 
 #[derive(Clone, Debug, Default)]

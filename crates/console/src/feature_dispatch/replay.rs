@@ -8,7 +8,7 @@ use ::replay::{
 };
 use frame::{FrameState, LaunchIdentity, RuntimeRole};
 use net::{AuthorityWorld, NetState};
-use render::RenderState;
+use render_frontend::composition::RenderState;
 use render_frontend::RenderFrontendState;
 use render_frontend::scene::RenderSceneState;
 

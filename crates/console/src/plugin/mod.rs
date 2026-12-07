@@ -60,7 +60,7 @@ pub struct ConsoleDeps<'a> {
     pub fx: &'a mut render_frontend::presentation_fx::RenderFxState,
     pub frontend: &'a mut render_frontend::RenderFrontendState,
     pub session: &'a mut session::SessionState,
-    pub render: &'a mut render::RenderState,
+    pub render: &'a mut render_frontend::composition::RenderState,
     pub ui: &'a mut ui::UiState,
     pub replay: &'a mut replay::ReplayState,
 }

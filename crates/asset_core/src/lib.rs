@@ -1,3 +1,4 @@
+pub mod collections;
 pub mod structured_data;
 mod vehicle;
 pub use vehicle::{VehicleEngineSounds, VehicleMotion, VehiclePhysics};

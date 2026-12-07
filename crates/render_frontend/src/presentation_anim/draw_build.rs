@@ -6,7 +6,7 @@ use crate::presentation_anim::anim::fpv_pose::PosedModelSurface;
 use crate::presentation_anim::anim::remote_body::RemoteBodySkinnedItem;
 use crate::presentation_anim::anim::xmodel_pose::PosedSmodelSurface;
 use crate::presentation_anim::draw::{
-    BODY_PACKED_UNAVAILABLE, DynEntAssetDraw, DynEntDrawPlan, FPV_PACKED_EMPTY_PLAN,
+    DynEntAssetDraw, DynEntDrawPlan, FPV_PACKED_EMPTY_PLAN,
     FPV_PACKED_UNAVAILABLE, FpvDrawPlan, ItemDrawPlan, MergedModelRows, MissileDrawPlan,
     RemoteBodyDrawPlan, RemoteBodySurfaceDraw, RigidModelDrawPlan, ScriptModelAssetDraw,
     ScriptModelDrawPlan, stamp_plan_geometry, topology_fingerprint,
@@ -121,42 +121,10 @@ fn lit_xmodel_pass_material(
     })
 }
 
-pub struct BodyPackedSession {
-    packed_ok: bool,
-    packed: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
-}
-
-impl BodyPackedSession {
-    pub fn reserve_packed(&mut self, n: usize) { self.packed.reserve(n); }
-}
-
-pub fn take_body_packed_session(plan: &mut RemoteBodyDrawPlan) -> BodyPackedSession {
-    let packed_ok = (plan.decoded_n == 0 && plan.vertices.is_empty())
-        || matches!(plan.packed_vertices, asset_world::PackedVertexPayload::Iw4(_));
-    let packed = match std::mem::replace(
-        &mut plan.packed_vertices,
-        asset_world::PackedVertexPayload::Unavailable { source_layout: BODY_PACKED_UNAVAILABLE },
-    ) {
-        asset_world::PackedVertexPayload::Iw4(rows) => rows,
-        asset_world::PackedVertexPayload::Unavailable { .. } => Vec::new(),
-    };
-    BodyPackedSession { packed_ok, packed }
-}
-
-pub fn install_body_packed_session(plan: &mut RemoteBodyDrawPlan, session: BodyPackedSession) {
-    plan.packed_vertices = install_retained_packed(
-        session.packed_ok,
-        session.packed,
-        plan.decoded_n,
-        XMODEL_PACKED_EMPTY_PLAN,
-        BODY_PACKED_UNAVAILABLE,
-    );
-}
-
-pub fn append_remote_body_cpu_blob(
+/// Append only topology. The skin compute jobs own every referenced output
+/// vertex; there is no CPU placeholder vertex stream for this producer.
+pub fn append_remote_body_topology(
     plan: &mut RemoteBodyDrawPlan,
-    session: &mut BodyPackedSession,
-    packed_rows: &[[u8; asset_iw4::size::GFX_PACKED_VERTEX]],
     indices: &[u32],
     decoded_n: usize,
 ) -> Option<(u32, u32)> {
@@ -166,12 +134,6 @@ pub fn append_remote_body_cpu_blob(
     let (vert_base, index_base) = (plan.decoded_n as u32, plan.indices.len() as u32);
     plan.decoded_n = plan.decoded_n.saturating_add(decoded_n);
     plan.indices.extend(indices.iter().map(|&index| vert_base + index));
-    if session.packed_ok && packed_rows.len() == decoded_n {
-        session.packed.extend_from_slice(packed_rows);
-    } else {
-        session.packed_ok = false;
-        session.packed.clear();
-    }
     Some((vert_base, index_base))
 }
 

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use crate::iwpack::{source_directory, source_entry, source_is_dir, source_is_file};
 
 const IW4_ZONE_VERSION: u32 = 0x114;
 use asset_core::{FamilyId, families};
@@ -18,7 +19,7 @@ static GAME_FOLDERS: std::sync::RwLock<Vec<PathBuf>> = std::sync::RwLock::new(Ve
 pub fn set_game_folders(folders: Vec<PathBuf>) {
     let folders = folders
         .into_iter()
-        .filter(|folder| folder.join("zone").is_dir())
+        .filter(|folder| source_is_dir(&folder.join("zone")))
         .collect();
     *GAME_FOLDERS
         .write()
@@ -40,11 +41,11 @@ pub fn folder_holds_game(folder: &Path, game: crate::FamilyId) -> bool {
     };
     let mut pending = vec![(folder.join("zone"), 0)];
     while let Some((dir, depth)) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+        let Ok(entries) = source_directory(&dir) else {
             continue;
         };
-        for path in entries.flatten().map(|entry| entry.path()) {
-            if path.is_dir() {
+        for path in entries.into_iter().flatten() {
+            if source_is_dir(&path) {
                 if depth < 2 {
                     pending.push((path, depth + 1));
                 }
@@ -157,37 +158,23 @@ pub fn files_under(roots: Vec<PathBuf>) -> impl Iterator<Item = Result<PathBuf, 
             if is_not_game_dir(&path) {
                 continue;
             }
-            let canonical = match std::fs::canonicalize(&path) {
-                Ok(path) => path,
-                Err(error) => {
-                    return Some(Err(format!("cannot access {}: {error}", path.display())));
-                }
+            let entry = match source_entry(&path) {
+                Ok(entry) => entry,
+                Err(error) => return Some(Err(error)),
             };
-            if !visited.insert(canonical) {
+            if !visited.insert(entry.canonical) {
                 continue;
             }
-            let metadata = match std::fs::metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(error) => return Some(Err(format!("cannot stat {}: {error}", path.display()))),
-            };
-            if metadata.is_file() {
+            if entry.is_file {
                 return Some(Ok(path));
             }
-            if !metadata.is_dir() {
+            if !entry.is_dir {
                 continue;
             }
-            let entries = match std::fs::read_dir(&path) {
-                Ok(entries) => entries,
-                Err(error) => return Some(Err(format!("cannot read {}: {error}", path.display()))),
+            let children = match source_directory(&path) {
+                Ok(children) => children,
+                Err(error) => return Some(Err(error)),
             };
-            let mut children = entries
-                .map(|entry| {
-                    entry.map(|entry| entry.path()).map_err(|error| {
-                        format!("cannot read entry in {}: {error}", path.display())
-                    })
-                })
-                .collect::<Vec<_>>();
-            children.sort();
             pending.extend(children);
         }
     })
@@ -365,7 +352,7 @@ fn find_named_zone_for_tree(zone_ff: &Path, zone: &str) -> Result<ZoneFile, Stri
 pub fn game_root_for_zone(zone_ff: &Path) -> Result<PathBuf, String> {
     let mut cursor = zone_ff.parent();
     while let Some(dir) = cursor {
-        if dir.join("zone").is_dir() {
+        if source_is_dir(&dir.join("zone")) {
             return Ok(dir.to_path_buf());
         }
         cursor = dir.parent();
@@ -429,7 +416,7 @@ impl LocalizedZones {
     pub fn zone(&self, stem: &str) -> Option<ZoneFile> {
         let zone_name = format!("{}{stem}", self.prefix);
         let path = self.dir.join(format!("{zone_name}.ff"));
-        path.is_file().then_some(ZoneFile { path, zone_name })
+        source_is_file(&path).then_some(ZoneFile { path, zone_name })
     }
 }
 
@@ -646,10 +633,12 @@ pub fn games_root() -> Result<GamesRoot, String> {
 }
 
 pub fn search_roots(root: &Path) -> Vec<PathBuf> {
-    PROVIDER
-        .get()
-        .expect("builder must install a games provider before discovery")
-        .search_roots(root)
+    crate::iwpack::source_roots(root, || {
+        PROVIDER
+            .get()
+            .expect("builder must install a games provider before discovery")
+            .search_roots(root)
+    })
 }
 
 pub fn configured_search_roots(root: &Path) -> Vec<PathBuf> {
@@ -705,15 +694,15 @@ fn sp_maps_in(
 pub fn video_dirs(root: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     for folder in search_roots(root) {
-        let children = std::fs::read_dir(&folder)
+        let children = source_directory(&folder)
             .into_iter()
             .flatten()
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.is_dir());
+            .filter_map(Result::ok)
+            .filter(|p| source_is_dir(p));
         for base in std::iter::once(folder.clone()).chain(children) {
             for sub in ["main/video", "video"] {
                 let dir = base.join(sub);
-                if dir.is_dir() && !dirs.contains(&dir) {
+                if source_is_dir(&dir) && !dirs.contains(&dir) {
                     dirs.push(dir);
                 }
             }

@@ -4,7 +4,7 @@ pub mod code_mesh;
 pub mod entries;
 pub mod exec;
 pub mod geometry;
-pub mod gpu_contract;
+pub use asset_material::runtime::gpu_contract;
 pub mod shadow_streams;
 pub mod shadow_geometry;
 pub mod portal;
@@ -115,7 +115,7 @@ pub mod hud_frame;
 pub mod canvas_layer;
 pub mod layers;
 
-pub mod compiled_shader;
+pub use asset_material::runtime::compiled_shader;
 pub use compiled_shader::{CompiledPassWgsl, CompiledShaderVariant};
 
 pub use asset_core::{LodMetric, LodTransform};

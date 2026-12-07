@@ -56,5 +56,3 @@ pub use crate::contracts::NativeTimingResults;
 
 
 pub use drawsurf::{NativeRenderShared, NativeScenePass, NativeScenePasses};
-
-pub use asset_world::{static_draw_rows, NO_MATERIAL};

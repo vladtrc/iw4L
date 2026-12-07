@@ -1637,7 +1637,7 @@ impl PreviewCaptureRuntime {
         theater: &mut TheaterState,
         frame: &FrameState,
         net: &net::NetState,
-        render: &mut render::RenderState,
+        render: &mut render_frontend::composition::RenderState,
         replay: &ReplayState,
         console: &console::ConsoleDomain,
     ) {
@@ -1665,7 +1665,7 @@ impl PreviewCaptureRuntime {
     fn capture(
         &mut self,
         state: &mut EditorState,
-        capture: &mut render::diag::capture::CaptureQueue,
+        capture: &mut render_frontend::composition::diag::capture::CaptureQueue,
         console_open: bool,
         recorder: &replay::ReplaySession,
         playback: Option<&replay::ReplayPlayback>,
@@ -1681,7 +1681,7 @@ impl PreviewCaptureRuntime {
                     if let Some(parent) = path.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
-                    capture.push(render::diag::capture::CaptureRequest {
+                    capture.push(render_frontend::composition::diag::capture::CaptureRequest {
                         path: path.clone(),
                         exit_after_capture: false,
                         any_screen: false,
@@ -1715,7 +1715,7 @@ impl PreviewCaptureRuntime {
         if let Some(recording) = recorder.0.as_ref() {
             if !console_open && self.previous.as_deref() != Some(recording.path()) {
                 let path = recording.path().to_path_buf();
-                capture.push(render::diag::capture::CaptureRequest {
+                capture.push(render_frontend::composition::diag::capture::CaptureRequest {
                     path: path.with_extension("png"),
                     exit_after_capture: false,
                     any_screen: false,
@@ -1732,7 +1732,7 @@ impl PreviewCaptureRuntime {
             {
                 let path = replay::resolve_playback_path(&identity.artifacts, "LATEST");
                 if path.is_file() {
-                    capture.push(render::diag::capture::CaptureRequest {
+                    capture.push(render_frontend::composition::diag::capture::CaptureRequest {
                         path: path.with_extension("png"),
                         exit_after_capture: false,
                         any_screen: false,

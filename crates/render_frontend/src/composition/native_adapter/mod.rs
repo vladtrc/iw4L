@@ -9,13 +9,10 @@ use render_frontend::RenderFrontendState;
 use render_gpu::{NativeRenderer, NativeScenePasses, SkinSupport};
 use render_frontend::scene::RenderSceneState;
 
-pub use render_gpu::{
-    ColourWorkingSet, NativeCaptureRequests, NativePresentedFrames, NativeSurfaceSource,
-    NativeTimingResults, PublishedRenderFrame, SamplerTable,
-};
+use render_gpu::{NativeCaptureRequests, NativePresentedFrames, NativeTimingResults};
 
-use crate::RenderState;
-use crate::resolution::{ExtractedScaledTarget, ScaledTargetChannel};
+use crate::composition::RenderState;
+use render_gpu::resources::scaled_target::{ExtractedScaledTarget, ScaledTargetChannel};
 
 #[derive(Default)]
 pub struct RenderTransfer {
@@ -66,13 +63,13 @@ impl RenderTransfer {
         frame: &FrameState,
         scene: &mut RenderSceneState,
         frontend: &mut RenderFrontendState,
-        hud: &hud::HudState,
+        hud_frame: &render_gpu::contracts::hud_frame::HudTessGpuFrame,
         render: &mut RenderState,
         boundaries: ScopeBoundaries,
     ) {
         if self.renderer.drawsurf_enabled() {
             self.renderer.apply_scope_boundaries(boundaries);
-            self.renderer.transfer_hud(&hud.gpu_frame);
+            self.renderer.transfer_hud(hud_frame);
         }
         {
             let state = self.renderer.frame_mut();
@@ -96,7 +93,10 @@ impl RenderTransfer {
         );
         self.renderer.set_world_ready(ready);
         transfer_products(frontend, render, self.renderer.shared_mut());
-        self.scaled_target.update(render, scene);
+        self.scaled_target.publish(
+            render.scaled_target_snapshot.clone(),
+            scene.cameras.present.is_some().then_some(crate::scene::VIEW_ID_PRESENT),
+        );
     }
 
     pub fn execute(&mut self, layers: &mut NativeFrameLayers) {
@@ -110,9 +110,9 @@ pub(crate) fn transfer_products(
     render: &mut render_gpu::NativeRenderShared,
 ) {
     extract_gpu_load_progress(frontend, render_state, render);
-    crate::extract::extract_exact_colour(render_state, render);
-    crate::extract::extract_image_handles(frontend, render);
-    crate::extract::extract_postfx(frontend, render_state, render);
+    crate::composition::extract::extract_exact_colour(render_state, render);
+    crate::composition::extract::extract_image_handles(frontend, render);
+    crate::composition::extract::extract_postfx(frontend, render_state, render);
 }
 
 fn extract_gpu_load_progress(

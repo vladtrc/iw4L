@@ -31,7 +31,6 @@ console.workspace = true
 diag.workspace = true
 frame.workspace = true
 master_protocol.workspace = true
-render.workspace = true
 render_gpu.workspace = true
 render_frontend.workspace = true
 sim.workspace = true

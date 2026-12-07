@@ -1777,9 +1777,13 @@ macro_rules! impl_zone_stream_allocation {
     ($($request:ident)?) => {
     pub fn alloc_load(&mut self, align: usize, size: usize) -> Result<Ptr> {
         let b = self.top()?;
-        let pos = align_up(self.offsets[b], align);
-        let end = pos + size;
-        if end > self.blocks[b].len() {
+        let pos = if align.is_power_of_two() {
+            self.offsets[b].checked_next_multiple_of(align).unwrap_or(usize::MAX)
+        } else {
+            usize::MAX
+        };
+        let end = pos.saturating_add(size);
+        if pos > u32::MAX as usize || end > self.blocks[b].len() {
             return Err(ZoneError::BlockOverflow {
                 block: b,
                 end,
@@ -1792,7 +1796,7 @@ macro_rules! impl_zone_stream_allocation {
             self.blocks[b][pos..end].fill(0);
         } else {
             let s = self.cursor;
-            if s + size > self.data.len() {
+            if size > self.data.len().saturating_sub(s) || s > self.data.len() {
                 return Err(ZoneError::Truncated {
                     at: s,
                     needed: size,
@@ -1846,9 +1850,9 @@ macro_rules! impl_zone_stream_allocation {
     pub fn insert_pointer_slot(&mut self) -> Result<Ptr> {
         let b = XFILE_BLOCK_VIRTUAL;
         let width = self.pointer_bytes();
-        let pos = align_up(self.offsets[b], width);
-        let end = pos + width;
-        if end > self.blocks[b].len() {
+        let pos = self.offsets[b].checked_next_multiple_of(width).unwrap_or(usize::MAX);
+        let end = pos.saturating_add(width);
+        if pos > u32::MAX as usize || end > self.blocks[b].len() {
             return Err(ZoneError::BlockOverflow {
                 block: b,
                 end,
@@ -1986,6 +1990,33 @@ macro_rules! impl_zone_stream_common {
             Ok(())
         }
 
+        /// Run one declared block scope. Restore all frames opened by the
+        /// scope even when a field or custom decoder returns an error.
+        pub fn with_block<T>(
+            &mut self,
+            block: usize,
+            read: impl FnOnce(&mut Self) -> Result<T>,
+        ) -> Result<T> {
+            let depth = self.stack_depth;
+            self.push(block)?;
+            let result = read(self);
+            let balanced = self.stack_depth == depth + 1;
+            let underflow = self.stack_depth <= depth;
+            let mut restore = Ok(());
+            while self.stack_depth > depth {
+                if let Err(error) = self.pop() {
+                    restore = Err(error);
+                    break;
+                }
+            }
+            let value = result?;
+            restore?;
+            if !balanced {
+                return Err(if underflow { ZoneError::StackUnderflow } else { ZoneError::StackOverflow });
+            }
+            Ok(value)
+        }
+
         fn top(&self) -> Result<usize> {
             if self.stack_depth == 0 {
                 return Err(ZoneError::NoBlockPushed);
@@ -1995,7 +2026,7 @@ macro_rules! impl_zone_stream_common {
 
         pub fn read_raw(&mut self, size: usize) -> Result<&[u8]> {
             let s = self.cursor;
-            if s + size > self.data.len() {
+            if size > self.data.len().saturating_sub(s) || s > self.data.len() {
                 return Err(ZoneError::Truncated {
                     at: s,
                     needed: size,
@@ -2054,9 +2085,9 @@ macro_rules! impl_zone_stream_common {
             if b >= MAX_XFILE_COUNT {
                 return Err(ZoneError::BadBlock(b));
             }
-            let s = p.offset as usize + off;
+            let s = (p.offset as usize).saturating_add(off);
             let buf = &self.blocks[b];
-            if s + len > buf.len() {
+            if s > buf.len() || len > buf.len().saturating_sub(s) {
                 return Err(self.bad_offset(b, s, buf.len()));
             }
             Ok(&buf[s..s + len])
@@ -2067,9 +2098,9 @@ macro_rules! impl_zone_stream_common {
             if b >= MAX_XFILE_COUNT {
                 return Err(ZoneError::BadBlock(b));
             }
-            let s = p.offset as usize + off;
+            let s = (p.offset as usize).saturating_add(off);
             let len = self.blocks[b].len();
-            if s + 4 > len {
+            if s > len || 4 > len.saturating_sub(s) {
                 return Err(self.bad_offset(b, s, len));
             }
             self.blocks[b][s..s + 4].copy_from_slice(&v.to_le_bytes());

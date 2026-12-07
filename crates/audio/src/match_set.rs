@@ -99,7 +99,7 @@ fn queue_match_clips(
         diag::info!(Audio, "audio: AudioReady — Silent, no clips prepared");
         return;
     }
-    if audio.sound_bank_compose.is_some() {
+    if audio.pending_sound_bank.is_some() {
         return;
     }
     let Some(clips) = audio.clip_store.as_mut() else {

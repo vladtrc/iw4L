@@ -33,7 +33,7 @@ pub use lifetime::{
 };
 pub use marks::{
     FxMarksSystemHost, GfxMarkMesh, GfxMarkMeshSurf, MarkImpactRequest, MarkImpactResult,
-    MarkReceiverEnable, MarkTraceRecord,
+    MarkReceiverEnable,
 };
 pub use motion::{FxElemCollision, FxElemMotion, evaluate_elem_physics_motion};
 pub use play::{

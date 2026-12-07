@@ -252,10 +252,7 @@ fn fill_world_filter(scene: &WorldScene, pose: &WorldMarkPose<'_>) -> Option<Wor
                 return None;
             }
             let radius_sq = pose.radius * pose.radius;
-            let mut allow = dpvs_iw4::marks::MarkWorldAllowCensus {
-                decal_list_n: list_n as u32,
-                ..dpvs_iw4::marks::MarkWorldAllowCensus::default()
-            };
+            let mut allow = dpvs_iw4::marks::MarkWorldAllowCensus::default();
             let mut unknown_receiver_material = None;
             for bit in dpvs_iw4::msb_iter(&bits.surf_bits, list_n) {
                 let Some(surf) = dpvs_iw4::marks::mark_sorted_bit_surf(&dpvs.sorted_surf_index, bit)
@@ -273,7 +270,7 @@ fn fill_world_filter(scene: &WorldScene, pose: &WorldMarkPose<'_>) -> Option<Wor
                 ) {
                     continue;
                 }
-                allow.sphere_hit = allow.sphere_hit.saturating_add(1);
+
                 let mat_slot = cull.surface_materials.get(surf).copied().flatten();
                 let (flags, recv_bits) = receiver_allow_inputs(scene, mat_slot);
                 let decision = dpvs_iw4::marks::mark_allow(flags, recv_bits, mark_bits);
@@ -375,20 +372,6 @@ fn pose_from_fx_host(host: &FxSystemHost) -> Option<WorldMarkPose<'_>> {
     })
 }
 
-pub(crate) fn box_surfaces_prelude_ran(host: &FxSystemHost, scene: &WorldScene) -> bool {
-    let Some(pose) = (|| {
-        Some(WorldMarkPose {
-            origin: host.last_decal_origin?,
-            radius: host.last_decal_size0?,
-            axis: Some(impact_mark_axis(host)?),
-            material: pose_material(host, MarkFragmentsAgainst::WorldBrushes),
-        })
-    })() else {
-        return false;
-    };
-    run_mark_box_surfaces(scene, pose.origin, pose.radius).is_some()
-}
-
 pub(crate) fn finish_impact_marks(
     host: &mut FxSystemHost,
     scene: &WorldScene,
@@ -408,7 +391,6 @@ pub(crate) fn finish_impact_marks(
     let spatial = pose_from_fx_host(host).or_else(|| pose_from_fx_host_models(host));
     let Some(spatial) = spatial else {
         if against_world {
-            host.note_box_surfaces_skip();
             host.note_world_go_skip(def_index);
         }
         if against_models {
@@ -420,7 +402,6 @@ pub(crate) fn finish_impact_marks(
     let radius = spatial.radius;
     if run_mark_box_surfaces(scene, origin, radius).is_none() {
         if against_world {
-            host.note_box_surfaces_skip();
             host.note_world_go_skip(def_index);
         }
         if against_models {
@@ -434,14 +415,10 @@ pub(crate) fn finish_impact_marks(
         if surf_any {
             complete_world_generate(host, scene, def_index);
         } else {
-            host.note_box_surfaces_run();
             host.note_world_go_skip(def_index);
         }
     } else if against_world {
-        host.note_box_surfaces_skip();
         host.note_world_go_skip(def_index);
-    } else {
-        host.note_box_surfaces_run();
     }
     if want_models {
         if smodel_any {
@@ -479,15 +456,10 @@ impl crate::presentation_fx::present::FxScene for FrontendFxScene<'_> {
             against_models,
         );
     }
-
-    fn box_surfaces_prelude_ran(&self, host: &FxSystemHost) -> bool {
-        box_surfaces_prelude_ran(host, self.world)
-    }
 }
 
 fn complete_world_generate(host: &mut FxSystemHost, scene: &WorldScene, def_index: u8) {
     let Some(pose) = pose_from_fx_host(host) else {
-        host.note_box_surfaces_skip();
         host.note_world_go_skip(def_index);
         return;
     };
@@ -498,7 +470,6 @@ fn complete_world_generate(host: &mut FxSystemHost, scene: &WorldScene, def_inde
         return;
     };
     let Some(meta) = fill_world_filter(scene, &pose) else {
-        host.note_box_surfaces_skip();
         host.note_world_go_skip(def_index);
         return;
     };
@@ -507,7 +478,7 @@ fn complete_world_generate(host: &mut FxSystemHost, scene: &WorldScene, def_inde
         host.note_world_go_skip(def_index);
         return;
     };
-    host.note_box_surfaces_run();
+
     let Some(staging) = stage_clip_retained(scene, origin, radius, axis) else {
         host.note_world_go_skip(def_index);
         return;
@@ -562,8 +533,6 @@ fn complete_world_generate(host: &mut FxSystemHost, scene: &WorldScene, def_inde
     match host.marks.alloc_mark_from_go_callback(req, &tris, &points) {
         Some(handle) => {
             host.marks.set_material_name(handle, material.as_deref());
-            host.last_mark_alloc_slot = Some(handle);
-            host.note_world_go_fire();
         }
         None => host.note_world_go_skip(def_index),
     }
@@ -750,7 +719,6 @@ fn complete_glass_marks(host: &mut FxSystemHost, scene: &WorldScene) {
             &points[..used_point as usize],
         ) {
             host.marks.set_material_name(handle, Some(&material));
-            host.last_mark_alloc_slot = Some(handle);
         }
     }
 }
@@ -863,12 +831,7 @@ fn complete_models_generate(host: &mut FxSystemHost, scene: &WorldScene, def_ind
     }
     let cpu = scene.smodel_mark_cpu.as_ref();
     let mut walked = 0u32;
-    let mut clip_kept = 0u32;
-    let mut fired = 0u32;
-    let mut no_instance = 0u32;
-    let mut no_cpu = 0u32;
-    let mut no_mesh = 0u32;
-    let mut surf_keep = 0u32;
+
     MARK_CLIP_SCRATCH.with(|clip_cell| {
         let mut clip = clip_cell.borrow_mut();
         clip.hit_smodels.clear();
@@ -887,15 +850,12 @@ fn complete_models_generate(host: &mut FxSystemHost, scene: &WorldScene, def_ind
                 .get(bit)
                 .and_then(|slot| slot.as_ref())
             else {
-                no_instance = no_instance.saturating_add(1);
                 continue;
             };
             let Some(cpu) = cpu else {
-                no_cpu = no_cpu.saturating_add(1);
                 continue;
             };
             let Some(mesh_surfs) = cpu.meshes.get(instance.mesh) else {
-                no_mesh = no_mesh.saturating_add(1);
                 continue;
             };
             let Some(staging) = stage_one_smodel(
@@ -914,20 +874,19 @@ fn complete_models_generate(host: &mut FxSystemHost, scene: &WorldScene, def_ind
             ) else {
                 continue;
             };
-            surf_keep = surf_keep.saturating_add(staging.1);
-            clip_kept = clip_kept.saturating_add(staging.0.census.clip_kept);
-            if staging.0.used_tri == 0 || staging.0.overflow {
+
+            if staging.used_tri == 0 || staging.overflow {
                 continue;
             }
-            let used_t = staging.0.used_tri as usize;
-            let used_p = staging.0.used_point as usize;
+            let used_t = staging.used_tri as usize;
+            let used_p = staging.used_point as usize;
             let Some(first_tri) = clip.tris.first() else {
                 continue;
             };
             let req = FxAllocMarkRequest {
                 any_marks: true,
-                tri_count: staging.0.used_tri,
-                point_count: staging.0.used_point,
+                tri_count: staging.used_tri,
+                point_count: staging.used_point,
                 origin: projection.origin,
                 radius: projection.radius,
                 tex_coord_axis: axis[1],
@@ -942,21 +901,11 @@ fn complete_models_generate(host: &mut FxSystemHost, scene: &WorldScene, def_ind
                 &clip.points[..used_p],
             ) {
                 host.marks.set_material_name(handle, material.as_deref());
-                if host.last_mark_alloc_slot.is_none() {
-                    host.last_mark_alloc_slot = Some(handle);
-                }
-                host.note_models_go_fire();
-                fired = fired.saturating_add(1);
             }
         }
     });
-    host.last_models_smodel_n = Some(walked);
-    host.last_models_clip_kept = Some(clip_kept);
-    host.last_models_no_instance = Some(no_instance);
-    host.last_models_no_cpu = Some(no_cpu);
-    host.last_models_no_mesh = Some(no_mesh);
-    host.last_models_surf_keep = Some(surf_keep);
-    if fired == 0 && walked == 0 {
+
+    if walked == 0 {
         host.note_models_go_skip(def_index);
     }
 }
@@ -976,7 +925,7 @@ fn stage_one_smodel(
     smodel_index: u16,
     mark_bits: Option<u32>,
     clip: &mut MarkClipScratch,
-) -> Option<(dpvs_iw4::marks::MarkWorldStaging, u32)> {
+) -> Option<dpvs_iw4::marks::MarkWorldStaging> {
     use glam::prelude::Vec3;
     let axis = projection.axis;
 
@@ -995,7 +944,7 @@ fn stage_one_smodel(
         weights: [0.0; 3],
     }; dpvs_iw4::marks::R_MARK_CHOP_MAX_POINTS];
     let mut staging = dpvs_iw4::marks::MarkWorldStaging::default();
-    let mut surf_keep = 0u32;
+    let mut has_surface = false;
     let tf = instance.transform;
     let zero_uv = [0.0f32, 0.0];
     let MarkClipScratch { tris, points, .. } = clip;
@@ -1019,7 +968,7 @@ fn stage_one_smodel(
         if lists.iter().any(|list| list.tree.is_none()) {
             continue;
         }
-        surf_keep = surf_keep.saturating_add(1);
+        has_surface = true;
         let context = dpvs_iw4::marks::mark_context_from_smodel(
             surf_i as u8,
             smodel_index,
@@ -1048,21 +997,19 @@ fn stage_one_smodel(
             let Some(&l2) = mesh.positions.get(i2) else {
                 return true;
             };
-            staging.census.tri_seen = staging.census.tri_seen.saturating_add(1);
+
             let v0 = tf.transform_point(Vec3::from(l0)).to_array();
             let v1 = tf.transform_point(Vec3::from(l1)).to_array();
             let v2 = tf.transform_point(Vec3::from(l2)).to_array();
             if dpvs_iw4::marks::mark_is_triangle_rejected(mark_dir, v0, v1, v2) {
-                staging.census.tri_rejected = staging.census.tri_rejected.saturating_add(1);
                 return true;
             }
             let pts =
                 dpvs_iw4::marks::mark_chop_world_triangle_points(&planes, v0, v1, v2, &mut fragment);
             if pts < 3 {
-                staging.census.clip_zero = staging.census.clip_zero.saturating_add(1);
                 return true;
             }
-            staging.census.clip_kept = staging.census.clip_kept.saturating_add(pts - 2);
+
             let n0 = xform_normal(tf, mesh.normals.get(i0).copied());
             let n1 = xform_normal(tf, mesh.normals.get(i1).copied());
             let n2 = xform_normal(tf, mesh.normals.get(i2).copied());
@@ -1129,10 +1076,10 @@ fn stage_one_smodel(
             return None;
         }
     }
-    if surf_keep == 0 {
+    if !has_surface {
         return None;
     }
-    Some((staging, surf_keep))
+    Some(staging)
 }
 
 fn xform_normal(tf: frame::pose::LocalPose, n: Option<[f32; 3]>) -> [f32; 3] {

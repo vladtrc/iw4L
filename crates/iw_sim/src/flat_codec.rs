@@ -26,3 +26,19 @@ pub(crate) fn decode<T: DeserializeOwned>(
         .reject_trailing_bytes()
         .deserialize(payload)
 }
+
+
+/// A row table may preserve insertion order, but must not have ambiguous
+/// ownership. Validate without reordering the decoded state.
+pub(crate) fn unique_keys<K: Ord + Copy, V>(
+    name: &str,
+    rows: &[(K, V)],
+) -> Result<(), bincode::Error> {
+    let mut keys = std::collections::BTreeSet::new();
+    if rows.iter().any(|(key, _)| !keys.insert(*key)) {
+        return Err(Box::new(bincode::ErrorKind::Custom(format!(
+            "duplicate identity in authority row table {name}"
+        ))));
+    }
+    Ok(())
+}

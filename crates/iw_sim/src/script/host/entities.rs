@@ -26,7 +26,7 @@ pub(crate) fn is_ragdoll(world: &mut crate::SimWorld, object: u64) -> bool {
     trajectory.is_some_and(|kind| (10..=12).contains(&kind))
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StringTable {
     pub columns: usize,
     pub rows: usize,
@@ -58,7 +58,7 @@ pub struct LevelData {
     pub player_data_defaults: Option<crate::PlayerDataDefaults>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum KeyType {
     Int,
     Float,

@@ -594,7 +594,7 @@ fn navigation_for(
     digest: u64,
 ) -> NavGraph {
     let key = nav_cache_key(digest);
-    if let Some(graph) = assets::cache_get(NAV_CACHE_KIND, &key)
+    if let Some(graph) = asset_transport::cooked_bundle::MappedCache::open(NAV_CACHE_KIND, &key)
         .as_deref()
         .and_then(NavGraph::cache_decode)
         && graph.digest == digest

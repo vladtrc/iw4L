@@ -349,7 +349,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             .prepared
             .iter()
             .chain(&lane.viewmodel_prepared)
-            .find_map(|draw| pipeline.get(draw.port).map(|port| &port.constants_layout));
+            .find_map(|draw| pipeline.get(draw.port).map(|_| &super::shared_material_layouts()[0]));
         lane.arena_pack.upload(
             gpu,
             layout,
@@ -1322,10 +1322,4 @@ pub(crate) struct ColourSubmitScratch {
 
     pub(super) prepared_scene_epoch: TableEpoch,
 
-}
-
-impl ColourSubmitScratch {
-    pub(super) fn invalidate_filtered_camera(&mut self) {
-        self.prepared_revision = self.prepared_revision.wrapping_add(1);
-    }
 }

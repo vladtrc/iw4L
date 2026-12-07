@@ -1,10 +1,10 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
-use asset_audio::{ExternalAudioCodec, ExternalAudioSource};
+use crate::{ExternalAudioCodec, ExternalAudioSource};
 
 use crate::decode_budget::{DecodeReservation, DecodeSamples};
-use crate::media::{PcmBuffer, PcmError};
+use crate::pcm_buffer::{PcmBuffer, PcmError};
 use crate::pcm::DecodeError;
 
 pub(crate) fn prepare(source: &ExternalAudioSource) -> Result<PcmBuffer, DecodeError> {

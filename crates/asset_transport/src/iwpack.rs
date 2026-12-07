@@ -2,9 +2,12 @@
 //! The directory is checked before exposing any range; payload checksums are
 //! checked on demand so high-mip pages need not be faulted at pack open.
 use crate::cooked_bundle::MappedCache;
+use crate::iwpack_manifest::{ManifestView, SourceManifest, SourceDirectory};
+pub(crate) use crate::iwpack_manifest::SourceKind;
+pub(crate) use crate::iwpack_manifest::SourceEntry;
 use bytemuck::{Pod, Zeroable};
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     io::{self, Write},
     path::Path,
 };
@@ -137,18 +140,24 @@ impl IwPack {
             .iter()
             .map(|row| self.name(row).expect("validated pack name"))
     }
-    fn contains(&self, kind: &str, key: &str) -> bool {
+    fn index(&self, kind: &str, key: &str) -> Option<usize> {
         let name = format!("{kind}/{key}");
-        self.rows().binary_search_by(|row| self.name(row).expect("validated name").cmp(&name)).is_ok()
+        self.rows()
+            .binary_search_by(|row| self.name(row).expect("validated name").cmp(&name))
+            .ok()
+    }
+
+    fn contains(&self, kind: &str, key: &str) -> bool {
+        self.index(kind, key).is_some()
     }
 
     pub fn get(&self, kind: &str, key: &str) -> Option<MappedCache> {
-        let name = format!("{kind}/{key}");
-        let rows = self.rows();
-        let index = rows
-            .binary_search_by(|r| self.name(r).expect("validated name").cmp(&name))
-            .ok()?;
-        let row = &rows[index];
+        self.product_at(self.index(kind, key)?)
+    }
+
+    /// All payload admission uses the same row and checksum state.
+    fn product_at(&self, index: usize) -> Option<MappedCache> {
+        let row = self.rows().get(index)?;
         let start = num(row.data_start)?;
         let slice = self
             .map
@@ -168,24 +177,31 @@ impl IwPack {
 
     /// Offline validation of every payload; runtime admission remains lazy.
     pub fn verify_all(&self) -> Result<(), String> {
-        for name in self.names() {
-            let (kind, key) = name.split_once('/').expect("validated pack name");
-            if self.get(kind, key).is_none() {
+        for (index, name) in self.names().enumerate() {
+            if self.product_at(index).is_none() {
                 return Err(format!("invalid cooked product {name}"));
             }
         }
+        if !self.source_revisions()?.verify_all() {
+            return Err("invalid source inventory value".into());
+        }
         Ok(())
+    }
+
+    fn source_revisions(&self) -> Result<ManifestView, String> {
+        let index = self.index(REVISION_KIND, REVISION_KEY)
+            .ok_or("iwpack lacks source revision manifest; recook required")?;
+        let bytes = self.product_at(index)
+            .ok_or("invalid source revision manifest checksum")?;
+        ManifestView::open(bytes).ok_or_else(|| "invalid source revision manifest".into())
     }
 
     fn release_load_products(&self) {
         let mut run: Option<std::ops::Range<usize>> = None;
         for row in self.rows() {
             let kind = self.name(row).and_then(|name| name.split_once('/')).map(|pair| pair.0);
-            let release = matches!(kind, Some(
-                "mips" | "mip_tail" | "cubemap" | "texel_payload" | "common_products" | "loaded_world" |
-                "compiled_ports" | "ui_menu_catalog" | "material_table" |
-                "startup_material"
-            ));
+            let release = kind.and_then(crate::product_policy::policy)
+                .is_some_and(|policy| policy.release_after_load());
             if release {
                 let start = num(row.data_start).expect("validated product start");
                 let end = start + num(row.data_len).expect("validated product length");
@@ -203,11 +219,9 @@ impl IwPack {
         }
     }
 
-    /// Publish a pack from the exact set of immutable cooked entries used by
-    /// the cooker. Only runtime-addressable cooked product kinds are accepted.
-    pub fn write(
+    fn write_slices<'a>(
         path: &Path,
-        entries: impl IntoIterator<Item = (String, MappedCache)>,
+        entries: impl IntoIterator<Item = (String, &'a [u8])>,
     ) -> io::Result<()> {
         let mut entries: Vec<_> = entries.into_iter().collect();
         entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -251,7 +265,7 @@ impl IwPack {
             names_len: enc(names_len),
             reserved: BLAKE3_CHECKSUM,
         };
-        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(parent)?;
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let tmp = parent.join(format!(
@@ -259,30 +273,24 @@ impl IwPack {
             std::process::id(),
             SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
-        let result = (|| {
-            let mut out = OpenOptions::new().create_new(true).write(true).open(&tmp)?;
-            out.write_all(bytemuck::bytes_of(&header))?;
-            out.write_all(bytemuck::cast_slice(&rows))?;
-            for (name, _) in &entries {
-                out.write_all(name.as_bytes())?;
-            }
-            let mut cursor = names_end;
-            for (row, (_, data)) in rows.iter().zip(&entries) {
-                let next = num(row.data_start).ok_or_else(invalid)?;
-                out.write_all(&[0; ALIGN][..next - cursor])?;
-                out.write_all(data)?;
-                cursor = next + data.len();
-            }
-            out.sync_all()?;
-            drop(out);
-            // Do not overwrite another writer's published immutable pack.
-            std::fs::hard_link(&tmp, path)?;
-            std::fs::remove_file(&tmp)
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(tmp);
+        let (mut temporary, mut out) = crate::temporary_product::TemporaryProduct::create(tmp)?;
+        out.write_all(bytemuck::bytes_of(&header))?;
+        out.write_all(bytemuck::cast_slice(&rows))?;
+        for (name, _) in &entries {
+            out.write_all(name.as_bytes())?;
         }
-        result
+        let mut cursor = names_end;
+        for (row, (_, data)) in rows.iter().zip(&entries) {
+            let next = num(row.data_start).ok_or_else(invalid)?;
+            out.write_all(&[0; ALIGN][..next - cursor])?;
+            out.write_all(data)?;
+            cursor = next + data.len();
+        }
+        out.sync_all()?;
+        drop(out);
+        // Validate before publishing and never overwrite an immutable pack.
+        IwPack::open(temporary.path())?.verify_all().map_err(io::Error::other)?;
+        temporary.publish_exclusive(path)
     }
 }
 
@@ -296,6 +304,7 @@ struct SelectedPack {
     id: u64,
     path: std::path::PathBuf,
     pack: IwPack,
+    revisions: ManifestView,
 }
 
 #[derive(Default)]
@@ -345,6 +354,7 @@ impl PackSelection {
     fn open_new(path: std::path::PathBuf) -> Result<Self, String> {
         let pack = IwPack::open(&path)
             .map_err(|e| format!("iwpack {}: {e}", path.display()))?;
+        let revisions = pack.source_revisions()?;
         diag::info!(Zone, "iwpack: opened {} ({} products)", path.display(), pack.len());
         static REPORT: std::sync::Once = std::sync::Once::new();
         REPORT.call_once(|| diag::exit::at_exit(report_access));
@@ -352,6 +362,7 @@ impl PackSelection {
             id: NEXT_SELECTION.fetch_add(1, Ordering::Relaxed),
             path,
             pack,
+            revisions,
         }))))
     }
 
@@ -393,6 +404,8 @@ pub fn selection_id() -> u64 {
 pub fn try_activate(selection: &PackSelection) -> bool {
     let mut state = active().write().unwrap_or_else(std::sync::PoisonError::into_inner);
     if state.selection.id() == selection.id() {
+        // An explicit activation supersedes a failed environment selection.
+        state.error = None;
         return true;
     }
     if state.leases != 0 {
@@ -406,12 +419,24 @@ pub fn try_activate(selection: &PackSelection) -> bool {
 
 /// Pin the active selection for a loader future, including its synchronous
 /// work on other pool threads.
-pub struct LoadPackLease;
+#[must_use = "the active pack is pinned only while the lease is held"]
+pub struct LoadPackLease {
+    _private: (),
+}
 
 pub fn lease_active() -> LoadPackLease {
     let mut state = active().write().unwrap_or_else(std::sync::PoisonError::into_inner);
     state.leases += 1;
-    LoadPackLease
+    LoadPackLease { _private: () }
+}
+
+/// Capture the active selection before a worker future is queued.
+pub fn with_load_lease<T>(future: impl std::future::Future<Output = T>) -> impl std::future::Future<Output = T> {
+    let lease = lease_active();
+    async move {
+        let _lease = lease;
+        future.await
+    }
 }
 
 impl Drop for LoadPackLease {
@@ -426,11 +451,14 @@ pub fn strict_requested() -> bool {
 }
 
 pub fn validate_selection() -> Result<(), String> {
-    let error = active().read().unwrap_or_else(std::sync::PoisonError::into_inner).error.clone();
-    if let Some(error) = error {
-        return Err(error);
+    if let Some(selection) = SCOPED.with(|slot| slot.borrow().clone()) {
+        return selection.validate();
     }
-    current_selection().validate()
+    let state = active().read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(error) = &state.error {
+        return Err(error.clone());
+    }
+    state.selection.validate()
 }
 
 /// Encoded load products and uploaded GPU texels have no CPU residency requirement.
@@ -549,29 +577,151 @@ pub(crate) fn owns_product_kind(kind: &str) -> bool {
     packable(kind) && selected_pack_active()
 }
 
+const REVISION_KIND: &str = "source_manifest";
+const REVISION_KEY: &str = crate::iwpack_manifest::KEY;
+
+fn source_path_id(path: &Path) -> [u8; 32] {
+    *blake3::hash(path.to_string_lossy().as_bytes()).as_bytes()
+}
+
+fn missing_source_inventory(path: &Path) -> String {
+    MISSES.fetch_add(1, Ordering::Relaxed);
+    let error = format!("selected iwpack has no source inventory for {}", path.display());
+    diag::warn!(Zone, "{error}");
+    error
+}
+
+pub(crate) fn source_entry(path: &Path) -> Result<SourceEntry, String> {
+    let key = source_path_id(path);
+    if let Some(selection) = current_selection().0 {
+        return selection.revisions.entry(key).unwrap_or_else(|| Err(missing_source_inventory(path)));
+    }
+    let value = (|| {
+        let canonical = std::fs::canonicalize(path)
+            .map_err(|error| format!("cannot access {}: {error}", path.display()))?;
+        let metadata = std::fs::metadata(path)
+            .map_err(|error| format!("cannot stat {}: {error}", path.display()))?;
+        Ok(SourceEntry { canonical, is_file: metadata.is_file(), is_dir: metadata.is_dir() })
+    })();
+    let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(recording) = state.as_mut() {
+        recording.revisions.observe_entry(key, value.clone());
+    }
+    value
+}
+
+pub(crate) fn source_directory(path: &Path) -> SourceDirectory {
+    let key = source_path_id(path);
+    if let Some(selection) = current_selection().0 {
+        return selection.revisions.directory(key).unwrap_or_else(|| Err(missing_source_inventory(path)));
+    }
+    let value = std::fs::read_dir(path).map(|entries| {
+        let mut rows = entries.map(|entry| entry.map(|entry| entry.path())
+            .map_err(|error| format!("cannot read entry in {}: {error}", path.display())))
+            .collect::<Vec<_>>();
+        rows.sort();
+        rows
+    }).map_err(|error| format!("cannot read {}: {error}", path.display()));
+    let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(recording) = state.as_mut() {
+        recording.revisions.observe_directory(key, value.clone());
+    }
+    value
+}
+
+pub(crate) fn source_roots(
+    root: &Path,
+    discover: impl FnOnce() -> Vec<std::path::PathBuf>,
+) -> Vec<std::path::PathBuf> {
+    let key = source_path_id(root);
+    if let Some(selection) = current_selection().0 {
+        return selection.revisions.roots(key).unwrap_or_else(|| {
+                diag::warn!(Zone, "{}", missing_source_inventory(root));
+                Vec::new()
+            });
+    }
+    let value = discover();
+    let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(recording) = state.as_mut() {
+        recording.revisions.observe_roots(key, value.clone());
+    }
+    value
+}
+
+pub(crate) fn source_is_dir(path: &Path) -> bool {
+    source_entry(path).is_ok_and(|entry| entry.is_dir)
+}
+
+pub(crate) fn source_is_file(path: &Path) -> bool {
+    source_entry(path).is_ok_and(|entry| entry.is_file)
+}
+
+/// Cooked keys use the source revision observed during cooking. Once a pack
+/// is selected, mutable filesystem metadata is no longer an authority.
+pub(crate) fn source_revision(kind: SourceKind, path: &Path, source: impl FnOnce() -> u64) -> u64 {
+    let key = source_path_id(path);
+    if let Some(selection) = current_selection().0 {
+        return selection.revisions.revision(kind, key).unwrap_or_else(|| {
+                MISSES.fetch_add(1, Ordering::Relaxed);
+                diag::warn!(Zone, "iwpack: no cooked source revision for {}", path.display());
+                0
+            });
+    }
+    let revision = source();
+    let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(recording) = state.as_mut() {
+        recording.revisions.observe_revision(kind, key, revision);
+    }
+    revision
+}
+
 // Recording is explicitly enabled by the cooker. Store only successful cache
 // hits/publications, not speculative paths or unrelated files in the cache.
 struct Recording {
     target: std::path::PathBuf,
-    products: std::collections::BTreeMap<(String, String), Result<MappedCache, String>>,
+    products: std::collections::BTreeMap<(String, String), RecordedProduct>,
+    revisions: SourceManifest,
 }
 static RECORDING: std::sync::Mutex<Option<Recording>> = std::sync::Mutex::new(None);
 
-pub fn begin_recording(target: std::path::PathBuf) -> Result<(), String> {
-    if target.exists() {
-        return Err(format!("iwpack already exists: {}", target.display()));
+/// Own the only active offline transaction. Dropping it without a successful
+/// commit discards all pinned products; cancellation and unwinding never
+/// publish a target or leave a recording active.
+#[must_use]
+pub struct RecordingTransaction {
+    active: bool,
+}
+
+impl RecordingTransaction {
+    pub fn begin(target: std::path::PathBuf) -> Result<Self, String> {
+        if target.exists() {
+            return Err(format!("iwpack already exists: {}", target.display()));
+        }
+        if selected_pack_active() || std::env::var_os("IW4L_PACK").is_some() {
+            return Err("cannot record while an iwpack is selected".into());
+        }
+        let mut recording = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if recording.is_some() {
+            return Err("iwpack recording already started".into());
+        }
+        *recording = Some(Recording { target, products: Default::default(), revisions: Default::default() });
+        Ok(Self { active: true })
     }
-    if selected_pack_active() || std::env::var_os("IW4L_PACK").is_some() {
-        return Err("cannot record while an iwpack is selected".into());
+
+    /// Publish only after every required producer has completed successfully.
+    pub fn commit(mut self) -> Result<usize, String> {
+        self.active = false;
+        finish_recording()
     }
-    let mut recording = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if recording.is_some() {
-        return Err("iwpack recording already started".into());
+}
+
+impl Drop for RecordingTransaction {
+    fn drop(&mut self) {
+        if self.active {
+            let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            *state = None;
+        }
     }
-    *recording = Some(Recording { target, products: Default::default() });
-    static EXIT_HOOK: std::sync::Once = std::sync::Once::new();
-    EXIT_HOOK.call_once(|| diag::exit::at_exit(finish_on_exit));
-    Ok(())
 }
 
 pub fn recording() -> bool {
@@ -579,77 +729,109 @@ pub fn recording() -> bool {
 }
 
 fn packable(kind: &str) -> bool {
-    matches!(
-        kind,
-        "world_geometry"
-            | "clip_geometry"
-            | "light_grid"
-            | "material_table"
-            | "mips"
-            | "mip_tail"
-            | "mip_reject"
-            | "cubemap"
-            | "compiled_ports"
-            | "localize"
-            | "typed_rows"
-            | "texel_payload"
-            | "zone_envelope"
-            | "loaded_world"
-            | "common_products"
-            | "startup_material"
-            | "ui_menu_catalog"
-            | "audio_catalog"
-            | "audio_bank"
-            | "audio_stream"
-            | "audio_stream_reject"
-            | "map_entities"
-            | "static_draws"
-            | "gpu_materials"
-            | "iwd_image_index"
-            | "iwd_sound_index"
-            | "iwd_named"
-    )
+    crate::product_policy::policy(kind).is_some()
 }
 
-/// Pin the exact published inode while cooking. A concurrent cache sweep
-/// may unlink the loose name, but cannot change bytes of this mapping.
-pub(crate) fn record_product_file(kind: &str, key: &str, file: &File, replace: bool) {
-    if !packable(kind) { return; }
-    let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(recording) = state.as_mut() else { return; };
-    let id = (kind.to_owned(), key.to_owned());
-    if replace || !recording.products.contains_key(&id) {
-        recording.products.insert(id, MappedCache::from_file(file)
-            .ok_or_else(|| format!("cannot pin cooked product {kind}/{key}")));
+/// One product key owns its latest candidate and any exact immutable
+/// dependency observed by serializers. A later publication must not silently
+/// invalidate a reference emitted under the same key.
+#[derive(Default)]
+struct RecordedProduct {
+    candidate: Option<Result<MappedCache, String>>,
+    dependency: Option<MappedCache>,
+    conflicting_dependencies: bool,
+}
+
+impl RecordedProduct {
+    fn observe(&mut self, data: &MappedCache) {
+        if self.candidate.is_none() {
+            self.candidate = Some(Ok(data.clone()));
+        }
+    }
+
+    fn reference(&mut self, data: MappedCache) {
+        if let Some(previous) = &self.dependency {
+            self.conflicting_dependencies |= !previous.same_payload(&data);
+        } else {
+            self.dependency = Some(data);
+        }
+    }
+
+    fn finalize(self, name: &str) -> Result<MappedCache, String> {
+        if self.conflicting_dependencies {
+            return Err(format!("conflicting immutable references to {name}"));
+        }
+        match (self.candidate, self.dependency) {
+            (Some(candidate), dependency) => {
+                let candidate = candidate?;
+                if dependency.is_some_and(|pinned| !candidate.same_payload(&pinned)) {
+                    return Err(format!("published product changed after reference: {name}"));
+                }
+                Ok(candidate)
+            }
+            (None, Some(dependency)) => Ok(dependency),
+            (None, None) => Err(format!("missing recorded product {name}")),
+        }
     }
 }
 
-pub(crate) fn record_product_mapping(kind: &str, key: &str, data: MappedCache) {
+fn record_product(kind: &str, key: &str, update: impl FnOnce(&mut RecordedProduct)) {
     if !packable(kind) { return; }
     let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(recording) = state.as_mut() else { return; };
-    recording.products.entry((kind.to_owned(), key.to_owned())).or_insert(Ok(data));
+    update(recording.products.entry((kind.to_owned(), key.to_owned())).or_default());
+}
+
+/// Cache reads record the exact mapping returned to the caller, rather
+/// than mapping the same inode independently for the transaction.
+pub(crate) fn record_product_read(kind: &str, key: &str, data: &MappedCache) {
+    record_product(kind, key, |product| product.observe(data));
+}
+
+pub(crate) fn record_product_file_read(kind: &str, key: &str, file: &File) {
+    record_product(kind, key, |product| {
+        if product.candidate.is_none() {
+            product.candidate = Some(MappedCache::from_file(file)
+                .ok_or_else(|| format!("cannot pin cooked product {kind}/{key}")));
+        }
+    });
+}
+
+pub(crate) fn record_product_publication(kind: &str, key: &str, file: &File) {
+    record_product(kind, key, |product| {
+        product.candidate = Some(MappedCache::from_file(file)
+            .ok_or_else(|| format!("cannot pin cooked product {kind}/{key}")));
+    });
+}
+
+pub(crate) fn record_product_reference(kind: &str, key: &str, data: MappedCache) {
+    record_product(kind, key, |product| product.reference(data));
 }
 
 /// Finalize the current recording after all producers have retired.
 /// Returns publication failures to the caller rather than only logging them
 /// during process exit. No recorded products survive into the next session.
-pub fn finish_recording() -> Result<Option<usize>, String> {
+fn finish_recording() -> Result<usize, String> {
     let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(recording) = state.take() else {
-        return Ok(None);
+        return Err("pack recording was not active".into());
     };
+    let revisions = recording.revisions.encode()?;
     let entries = recording.products.into_iter()
-        .map(|((kind, key), data)| Ok((format!("{kind}/{key}"), data?)))
+        .map(|((kind, key), data)| {
+            let name = format!("{kind}/{key}");
+            let mapped = data.finalize(&name)?;
+            Ok((name, mapped))
+        })
         .collect::<Result<Vec<_>, String>>()?;
-    let count = entries.len();
-    IwPack::write(&recording.target, entries).map_err(|e| e.to_string())?;
-    diag::info!(Zone, "iwpack: wrote {} with {count} products", recording.target.display());
-    Ok(Some(count))
-}
-
-fn finish_on_exit() {
-    if let Err(e) = finish_recording() {
-        diag::error!(Zone, "iwpack: recording failed: {e}");
+    if entries.is_empty() {
+        return Err("cannot publish an empty pack".into());
     }
+    let count = entries.len() + 1;
+    IwPack::write_slices(&recording.target, entries.iter()
+        .map(|(name, data)| (name.clone(), &data[..]))
+        .chain([(format!("{REVISION_KIND}/{REVISION_KEY}"), revisions.as_slice())]))
+        .map_err(|e| e.to_string())?;
+    diag::info!(Zone, "iwpack: wrote {} with {count} products", recording.target.display());
+    Ok(count)
 }

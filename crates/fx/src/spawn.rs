@@ -3,7 +3,7 @@ use fx_iw4::{
     FX_ELEM_RUN_RELATIVE_TO_SPAWN, FX_ELEM_RUNNER_USES_RAND_ROT, FX_ELEM_TYPE_SPARK_CLOUD,
     FX_ELEM_TYPE_SPARK_FOUNTAIN, FX_ELEM_TYPE_TRAIL, FX_SPARK_CLOUD_HANDLE_NONE,
     FX_WARN_ELEM_LIMIT, FxElemType, FxRandomChannel, elem_random_seed, elem_run_mode,
-    looping_catchup_begin, looping_spawn_schedule, randomly_rotate_axis, runner_rand_rot_degrees,
+    looping_catchup_begin, looping_spawn_schedule, randomly_rotate_axis,
     sample_life_span_msec, sample_oneshot_spawn_count, sample_u16, spawn_effect_status,
     world_delta_to_local,
 };
@@ -354,7 +354,6 @@ fn spawn_elem(
         effect_origin,
         effect_axis,
         random_seed,
-        parent_name,
         catalog_index,
         bolt,
         mark_entity,
@@ -368,7 +367,6 @@ fn spawn_elem(
             e.origin,
             e.axis,
             e.random_seed,
-            e.def_name.as_str(),
             e.catalog_index,
             e.bolt,
             e.mark_entity,
@@ -392,9 +390,7 @@ fn spawn_elem(
             if products == crate::FxSpawnProducts::Marks {
                 return;
             }
-            let parent_name = parent_name.to_owned();
             host.pending_sounds.push(crate::PendingSoundSpawn {
-                parent_name,
                 catalog_index,
                 def_index,
                 msec_begin,
@@ -407,14 +403,11 @@ fn spawn_elem(
             if products == crate::FxSpawnProducts::Transient {
                 return;
             }
-            let parent_name = parent_name.to_owned();
 
             host.pending_decals.push(crate::PendingDecalSpawn {
                 mark_entity,
-                parent_name,
                 catalog_index,
                 def_index,
-                msec_begin,
                 random_seed: life_idx,
                 origin: effect_origin,
                 bolt,
@@ -423,28 +416,21 @@ fn spawn_elem(
             return;
         }
         Some(FxElemType::Runner) => {
-            let parent_name = parent_name.to_owned();
-
             let origin = spawn_origin_world(elem_def, effect_origin, effect_axis, life_idx);
-            let (axis, rot_deg) = if (elem_def.flags & FX_ELEM_RUNNER_USES_RAND_ROT) != 0 {
-                (
-                    randomly_rotate_axis(effect_axis, life_idx),
-                    Some(runner_rand_rot_degrees(life_idx)),
-                )
+            let axis = if (elem_def.flags & FX_ELEM_RUNNER_USES_RAND_ROT) != 0 {
+                randomly_rotate_axis(effect_axis, life_idx)
             } else {
-                (effect_axis, None)
+                effect_axis
             };
             host.pending_runners.push(crate::PendingRunnerSpawn {
                 products,
                 mark_entity,
-                parent_name,
                 catalog_index,
                 def_index,
                 msec_begin,
                 random_seed: life_idx,
                 origin,
                 axis,
-                rot_deg,
             });
             return;
         }

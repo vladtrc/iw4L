@@ -267,7 +267,6 @@ pub struct RemoteSkinCache {
 #[derive(Clone, Default)]
 pub struct CpuBodyGeom {
     pub skin_jobs: Vec<render_gpu::contracts::skinning::PackedSkinJob>,
-    pub packed: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
     pub indices: Vec<u32>,
     pub decoded_n: usize,
     pub surfaces: Vec<CpuSurfMeta>,
@@ -342,7 +341,6 @@ pub fn take_unique_geom(pose_hashes: &mut RemoteSkinCache) -> CpuBodyGeom {
     pose_hashes.reskinning = Some((cached.geometry_revision, cached.layout));
     match Arc::try_unwrap(cached.geom) {
         Ok(mut geom) => {
-            geom.packed.clear();
             geom.indices.clear();
             geom.surfaces.clear();
             geom.decoded_n = 0;

@@ -42,8 +42,35 @@ impl IwdFile {
 
 #[derive(Debug, Default)]
 pub struct IwdIndex {
-    images: HashMap<String, Vec<IwdFile>>,
+    images: ImageIndexStorage,
     archives: usize,
+}
+
+#[derive(Debug)]
+enum ImageIndexStorage {
+    Source(HashMap<String, Vec<IwdFile>>),
+    Cooked(cooked::CookedImageIndex),
+}
+
+impl Default for ImageIndexStorage {
+    fn default() -> Self { Self::Source(HashMap::new()) }
+}
+
+pub struct IwdImageCandidates<'a>(ImageCandidatesBacking<'a>);
+
+enum ImageCandidatesBacking<'a> {
+    Source(std::slice::Iter<'a, IwdFile>),
+    Cooked(cooked::ImageCandidates<'a>),
+}
+
+impl<'a> Iterator for IwdImageCandidates<'a> {
+    type Item = std::borrow::Cow<'a, IwdFile>;
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.0 {
+            ImageCandidatesBacking::Source(rows) => rows.next().map(std::borrow::Cow::Borrowed),
+            ImageCandidatesBacking::Cooked(rows) => rows.next().map(std::borrow::Cow::Owned),
+        }
+    }
 }
 
 type IndexKey = (PathBuf, u64, u64);
@@ -71,7 +98,15 @@ impl IwdIndex {
                 return Err(format!("selected iwpack is missing image index for {}", directory.display()));
             }
             let index = Self::open_uncached(directory)?;
-            let _ = cooked::store_images(directory, key.1, &index);
+            let ImageIndexStorage::Source(images) = &index.images else { unreachable!("native index") };
+            if cooked::store_images(directory, key.1, images, index.archives).is_some()
+                && let Some(mapped) = cooked::open_images(directory, key.1)
+            {
+                return Ok(Arc::new(mapped));
+            }
+            if crate::iwpack::recording() {
+                return Err(format!("could not publish image index for {}", directory.display()));
+            }
             Ok(Arc::new(index))
         }).clone();
         if built.is_err() {
@@ -96,10 +131,13 @@ impl IwdIndex {
         self.archives
     }
 
-    pub fn image_candidates(&self, name: &str) -> Option<&[IwdFile]> {
-        self.images
-            .get(&name.to_ascii_lowercase())
-            .map(Vec::as_slice)
+    pub fn image_candidates(&self, name: &str) -> Option<IwdImageCandidates<'_>> {
+        let name = name.to_ascii_lowercase();
+        let candidates = match &self.images {
+            ImageIndexStorage::Source(images) => ImageCandidatesBacking::Source(images.get(&name)?.iter()),
+            ImageIndexStorage::Cooked(images) => ImageCandidatesBacking::Cooked(images.candidates(&name)?),
+        };
+        Some(IwdImageCandidates(candidates))
     }
 
     fn open_uncached(directory: &Path) -> Result<Self, String> {
@@ -147,7 +185,7 @@ impl IwdIndex {
             }
         }
         Ok(Self {
-            images,
+            images: ImageIndexStorage::Source(images),
             archives: archives.len(),
         })
     }
@@ -345,7 +383,7 @@ fn read_entry_bytes<R: Read>(
 pub fn game_main_for_zone(zone_ff: &Path) -> Result<PathBuf, String> {
     for ancestor in zone_ff.ancestors() {
         let main = ancestor.join("main");
-        if main.is_dir() {
+        if crate::iwpack::source_is_dir(&main) {
             return Ok(main);
         }
     }
@@ -363,13 +401,12 @@ pub fn game_mains_by_root(games_root: &Path) -> Vec<Vec<PathBuf>> {
             let mut stack = vec![root];
             while let Some(dir) = stack.pop() {
                 let main = dir.join("main");
-                if main.is_dir() {
+                if crate::iwpack::source_is_dir(&main) {
                     mains.push(main);
                 }
-                if let Ok(entries) = std::fs::read_dir(&dir) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if path.is_dir() {
+                if let Ok(entries) = crate::iwpack::source_directory(&dir) {
+                    for path in entries.into_iter().flatten() {
+                        if crate::iwpack::source_is_dir(&path) {
                             stack.push(path);
                         }
                     }
@@ -482,7 +519,17 @@ pub fn inflate_deflate(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
 pub struct IwdSoundIndex {
     dir: PathBuf,
 
-    sounds: HashMap<String, (PathBuf, String)>,
+    sounds: SoundIndexStorage,
+}
+
+#[derive(Debug, Clone)]
+enum SoundIndexStorage {
+    Source(HashMap<String, (PathBuf, String)>),
+    Cooked(cooked::CookedSoundIndex),
+}
+
+impl Default for SoundIndexStorage {
+    fn default() -> Self { Self::Source(HashMap::new()) }
 }
 
 fn sound_key(relative: &str) -> String {
@@ -539,12 +586,15 @@ impl IwdSoundIndex {
                     .or_insert_with(|| (path.clone(), name.to_owned()));
             }
         }
-        let index = Self {
-            dir: directory.to_path_buf(),
-            sounds,
-        };
-        let _ = cooked::store_sounds(directory, revision, &index);
-        Ok(index)
+        if cooked::store_sounds(directory, revision, &sounds).is_some()
+            && let Some(index) = cooked::open_sounds(directory, revision)
+        {
+            return Ok(index);
+        }
+        if crate::iwpack::recording() {
+            return Err(format!("could not publish sound index for {}", directory.display()));
+        }
+        Ok(Self { dir: directory.to_owned(), sounds: SoundIndexStorage::Source(sounds) })
     }
 
     pub fn indexed_dir(&self) -> &Path {
@@ -552,7 +602,24 @@ impl IwdSoundIndex {
     }
 
     pub fn sound_count(&self) -> usize {
-        self.sounds.len()
+        match &self.sounds {
+            SoundIndexStorage::Source(sounds) => sounds.len(),
+            SoundIndexStorage::Cooked(sounds) => sounds.len(),
+        }
+    }
+
+    fn sound_location(&self, relative: &str) -> Option<(std::borrow::Cow<'_, Path>, &str)> {
+        let name = sound_key(relative);
+        match &self.sounds {
+            SoundIndexStorage::Source(sounds) => {
+                let (archive, entry) = sounds.get(&name)?;
+                Some((std::borrow::Cow::Borrowed(archive.as_path()), entry))
+            }
+            SoundIndexStorage::Cooked(sounds) => {
+                let (archive, entry) = sounds.lookup(&name)?;
+                Some((std::borrow::Cow::Owned(self.dir.join(archive)), entry))
+            }
+        }
     }
 
     /// Stable cooked media identity, without inflating the archive entry.
@@ -562,8 +629,8 @@ impl IwdSoundIndex {
         family: crate::FamilyId,
         revision: u32,
     ) -> Option<String> {
-        let (archive, entry) = self.sounds.get(&sound_key(relative))?;
-        let source_revision = file_revision(archive);
+        let (archive, entry) = self.sound_location(relative)?;
+        let source_revision = file_revision(&archive);
         Some(crate::artifact_cache::cooked_key(
             "audio_stream",
             &[
@@ -578,12 +645,16 @@ impl IwdSoundIndex {
 
     /// Source-only audio bytes. Packed consumers use cooked PCM products.
     pub fn read_sound_source(&self, relative: &str) -> Option<Result<Vec<u8>, String>> {
-        let (archive, entry) = self.sounds.get(&sound_key(relative))?;
-        Some(read_archive_entry(archive, entry, file_revision(archive), None, None))
+        let (archive, entry) = self.sound_location(relative)?;
+        Some(read_archive_entry(&archive, entry, file_revision(&archive), None, None))
     }
 }
 
 pub fn installation_revision(root: &Path) -> u64 {
+    crate::iwpack::source_revision(crate::iwpack::SourceKind::Installation, root, || installation_revision_native(root))
+}
+
+fn installation_revision_native(root: &Path) -> u64 {
     use std::hash::{Hash, Hasher};
     fn visit(
         path: &Path,
@@ -623,6 +694,10 @@ pub fn installation_revision(root: &Path) -> u64 {
 }
 
 pub fn file_revision(path: &Path) -> u64 {
+    crate::iwpack::source_revision(crate::iwpack::SourceKind::File, path, || file_revision_native(path))
+}
+
+fn file_revision_native(path: &Path) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     if let Ok(meta) = std::fs::metadata(path) {

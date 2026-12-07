@@ -12,7 +12,7 @@ use render_gpu::{
     PublishedRenderFrame, SamplerTable,
 };
 
-use crate::RenderState;
+use crate::composition::RenderState;
 
 fn take_published<T>(share: Option<&Arc<Vec<T>>>) -> Arc<Vec<T>> {
     share.cloned().unwrap_or_default()
@@ -213,8 +213,8 @@ fn seal_render_frame(
         };
         let empty_smodel = || {
             (
-                Arc::new(Vec::new()),
-                Arc::new(Vec::new()),
+                Default::default(),
+                Default::default(),
                 Arc::new(Vec::new()),
                 None,
                 Arc::new(Vec::new()),
@@ -229,8 +229,8 @@ fn seal_render_frame(
         ) = match smodel.as_ref() {
             Some(plan) => match plan.exact_packed_vertices() {
                 Ok(_) => {
-                    let verts = take_published(plan.packed_share.as_ref());
-                    let inds = take_published(plan.index_share.as_ref());
+                    let verts = plan.packed_share.clone().unwrap_or_default();
+                    let inds = plan.index_share.clone().unwrap_or_default();
                     let ranges = take_published(plan.range_share.as_ref());
                     let vert_ranges = take_published(plan.vert_range_share.as_ref());
                     (verts, inds, ranges, None, vert_ranges)
@@ -244,55 +244,18 @@ fn seal_render_frame(
         };
         let smodel_vertex_lighting = match smodel.as_ref() {
             Some(plan) if smodel_vertex_refusal.is_none() => {
-                take_published(plan.vertex_lighting_share.as_ref())
+                plan.vertex_lighting_share.clone().unwrap_or_default()
             }
-            _ => Arc::new(Vec::new()),
+            _ => Default::default(),
         };
-        let material_ids = |material: Option<asset_core::MaterialIndex>| {
-            material
-                .and_then(|id| runtime.gpu_materials.materials.get(id.order()))
-                .map_or([render_gpu::NO_MATERIAL; 2], |row| {
-                    [row.material_id, row.technique_set_id]
-                })
-        };
-        let world_ids: Vec<_> = frontend
-            .world_scene
-            .as_ref()
-            .or(frontend.staged_world_scene.as_ref())
-            .and_then(|scene| scene.cull.as_ref())
-            .map(|cull| {
-                cull.surface_materials
-                    .iter()
-                    .copied()
-                    .map(material_ids)
-                    .collect()
-            })
+        let world_draw_rows = world.as_ref()
+            .filter(|_| world_vertex_refusal.is_none())
+            .map(|plan| plan.draw_rows.clone())
             .unwrap_or_default();
-        let mut smodel_ids = vec![[render_gpu::NO_MATERIAL; 2]; smodel_surface_ranges.len()];
-        if let Some(plan) = smodel.as_ref() {
-            for &(surface, material) in plan
-                .meshes
-                .iter()
-                .flat_map(|mesh| mesh.surfaces_by_lod.iter())
-                .flatten()
-            {
-                if let Some(slot) = smodel_ids.get_mut(surface as usize) {
-                    *slot = material_ids(material);
-                }
-            }
-        }
-        let world_draw_rows = render_gpu::static_draw_rows(
-            &world_vertices,
-            &world_indices,
-            &world_surface_ranges,
-            &world_ids,
-        );
-        let smodel_draw_rows = render_gpu::static_draw_rows(
-            &smodel_vertices,
-            &smodel_indices,
-            &smodel_surface_ranges,
-            &smodel_ids,
-        );
+        let smodel_draw_rows = smodel.as_ref()
+            .filter(|_| smodel_vertex_refusal.is_none())
+            .map(|plan| plan.draw_rows.clone())
+            .unwrap_or_default();
         let world_authored_bounds = frontend.world_scene.as_ref()
             .or(frontend.staged_world_scene.as_ref())
             .and_then(|scene| scene.cull.as_ref())

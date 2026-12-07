@@ -348,7 +348,7 @@ pub fn load_localize_catalog_in_lane(path: &Path) -> Result<LocalizeCatalog, Str
 }
 
 fn cached_localize_catalog(key: Option<&str>, russian: bool) -> Option<LocalizeCatalog> {
-    LocalizeCatalog::cache_decode(&asset_transport::cache_get("localize", key?)?, russian)
+    LocalizeCatalog::cache_decode(&asset_transport::cooked_bundle::MappedCache::open("localize", key?)?, russian)
 }
 
 pub const MP_LOCALIZED_ZONES: &[&str] = &[

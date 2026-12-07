@@ -24,7 +24,6 @@ audio = { workspace = true }
 bink.workspace = true
 input_iw4.workspace = true
 net = { workspace = true }
-render = { workspace = true }
 render_frontend.workspace = true
 render_gpu.workspace = true
 session = { workspace = true }

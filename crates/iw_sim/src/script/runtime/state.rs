@@ -4,85 +4,224 @@ use std::sync::Arc;
 use crate::script::host;
 use crate::script::{Fault, Native, Program, StringTable, Value};
 
-// Host storage is declared once; checkpoint copies omit the VM rows that
-// already have a serialized authority representation.
+// Define the live host and the checkpoint row ownership together. Installed
+// program/native/asset bindings are never copied into the mutable checkpoint.
 macro_rules! round_host {
-    ($( $vis:vis $field:ident: $ty:ty, )*) => {
+    (bindings { $( $bvis:vis $binding:ident: $bty:ty, )* }
+     flat { $( $fvis:vis $flat:ident: $fty:ty, )* }
+     rows { $( $vis:vis $field:ident: $ty:ty, )* }) => {
         #[derive(Clone, Debug, Default)]
         pub struct RoundScript {
             pub(crate) vm: FlatVmRows,
+            $( $bvis $binding: $bty, )*
+            $( $fvis $flat: $fty, )*
             $( $vis $field: $ty, )*
+            pub(crate) restart: Option<Arc<host::restart::RestartPlan>>,
+        }
+
+        #[derive(Clone)]
+        pub(crate) struct RoundHostCheckpoint {
+            flat: Arc<[u8]>,
+            rows: RoundHostRows,
+            identity: RoundBindingIdentity,
+        }
+
+        #[derive(serde::Serialize)]
+        struct FlatHostRefs<'a> {
+            $( $flat: &'a $fty, )*
+        }
+
+        #[derive(serde::Deserialize)]
+        struct FlatHostRows {
+            $( $flat: $fty, )*
+        }
+
+        #[derive(Clone)]
+        struct RoundHostRows {
+            $( $field: $ty, )*
         }
 
         impl RoundScript {
-            pub(crate) fn checkpoint_host(&self) -> Self {
-                Self { vm: FlatVmRows::default(), $( $field: self.$field.clone(), )* }
+            pub(crate) fn checkpoint_host(&self) -> Result<RoundHostCheckpoint, String> {
+                let flat = crate::flat_codec::encode(b"IWHOST01", &FlatHostRefs {
+                    $( $flat: &self.$flat, )*
+                }).map_err(|error| error.to_string())?;
+                Ok(RoundHostCheckpoint {
+                    flat: flat.into(),
+                    identity: RoundBindingIdentity::capture(self)?,
+                    rows: RoundHostRows { $( $field: self.$field.clone(), )* },
+                })
+            }
+        }
+
+        impl RoundHostCheckpoint {
+            pub(crate) fn prepare(&self, live: &RoundScript) -> Result<RoundScript, String> {
+                let flat: FlatHostRows = crate::flat_codec::decode(b"IWHOST01", &self.flat)
+                    .map_err(|error| error.to_string())?;
+                let restart = self.identity.prepare(live)?;
+                Ok(RoundScript {
+                    vm: FlatVmRows::default(),
+                    $( $binding: live.$binding.clone(), )*
+                    $( $flat: flat.$flat, )*
+                    $( $field: self.rows.$field.clone(), )*
+                    restart,
+                })
+            }
+
+            pub(crate) fn player_ids(&self) -> impl Iterator<Item = &u32> {
+                self.rows.players.keys()
+            }
+
+            pub(crate) fn player_menu(&self, id: u32) -> Option<&str> {
+                self.rows.players.get(&id)?.menu.as_deref()
             }
         }
     };
 }
 
+/// Only the authored identity and monotonic presentation delivery counter
+/// survive independently of the current installed restart bindings.
+#[derive(Clone)]
+struct RoundBindingIdentity {
+    program: Option<[u8; 32]>,
+    profile: asset_core::RuntimeProfile,
+    restart: Option<RestartIdentity>,
+}
+
+#[derive(Clone)]
+struct RestartIdentity {
+    authored_digest: [u8; 32],
+    presentation_requests: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl RestartIdentity {
+    fn digest(plan: &host::restart::RestartPlan) -> Result<[u8; 32], String> {
+        use bincode::Options;
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        digest.update(b"IWRESTART1");
+        bincode::DefaultOptions::new().with_fixint_encoding().serialize_into(
+            &mut digest,
+            &(
+                &plan.entities, &plan.path_nodes, &plan.path_visibility, &plan.keys,
+                &plan.absent_effects, &plan.tables,
+            ),
+        ).map_err(|error| error.to_string())?;
+        Ok(digest.finalize().into())
+    }
+
+    fn capture(plan: &host::restart::RestartPlan) -> Result<Self, String> {
+        Ok(Self {
+            authored_digest: Self::digest(plan)?,
+            presentation_requests: plan.presentation_requests.clone(),
+        })
+    }
+}
+
+impl RoundBindingIdentity {
+    fn capture(round: &RoundScript) -> Result<Self, String> {
+        Ok(Self {
+            program: round.program.as_ref().map(|program| program.fingerprint()),
+            profile: round.profile,
+            restart: round.restart.as_deref().map(RestartIdentity::capture).transpose()?,
+        })
+    }
+
+    fn prepare(&self, live: &RoundScript) -> Result<Option<Arc<host::restart::RestartPlan>>, String> {
+        if self.program != live.program.as_ref().map(|program| program.fingerprint())
+            || self.profile != live.profile
+        {
+            return Err("checkpoint program or runtime profile differs from installed bindings".into());
+        }
+        match (&self.restart, &live.restart) {
+            (None, None) => Ok(None),
+            (Some(saved), Some(installed)) => {
+                if saved.authored_digest != RestartIdentity::digest(installed)? {
+                    return Err("checkpoint authored level differs from installed bindings".into());
+                }
+                // Keep monotonic delivery identity even when the map host was
+                // recreated. Every other installed binding belongs to the
+                // fresh host, not a clone of the old executable environment.
+                use std::sync::atomic::Ordering;
+                saved.presentation_requests.fetch_max(
+                    installed.presentation_requests.load(Ordering::Relaxed),
+                    Ordering::Relaxed,
+                );
+                let mut plan = (**installed).clone();
+                plan.presentation_requests = saved.presentation_requests.clone();
+                Ok(Some(Arc::new(plan)))
+            }
+            _ => Err("checkpoint authored level differs from installed bindings".into()),
+        }
+    }
+}
+
 round_host! {
-    pub(crate) anim_trees: Arc<BTreeMap<String, host::animations::ScriptAnimTree>>,
-    pub(crate) animators: BTreeMap<u64, host::animations::Animator>,
-    pub(crate) profile: asset_core::RuntimeProfile,
-    pub(crate) actors: super::ScriptTable<host::actors::Actor>,
-    pub(crate) actor_corpses: host::actors::corpses::Corpses,
-    pub(crate) weapon_drops: Vec<host::actors::weapon_drops::Pending>,
-    pub(crate) ai_event_listeners: host::ai_events::Listeners,
-    pub(crate) sentients: BTreeMap<u64, host::sentients::Sentient>,
-    pub(crate) threat_groups: host::sentients::ThreatGroups,
-    pub(crate) spawners: BTreeMap<u64, host::spawners::Spawner>,
-    pub(crate) command_notifies: Vec<host::commands::CommandNotify>,
-    pub(crate) path_nodes: host::path_nodes::PathNodes,
-    pub(crate) bad_places: host::actors::bad_places::BadPlaces,
-    pub(crate) program: Option<Arc<Program>>,
-    pub(crate) natives: Vec<Option<Native>>,
-    pub presented: BTreeMap<&'static str, Vec<Value>>,
-    pub(crate) unsupported: BTreeMap<&'static str, u64>,
-    pub entities: super::ScriptTable<host::entities::ScriptEntity>,
-    pub(crate) hud_slots: BTreeMap<u64, usize>,
-    pub(crate) next_entity_number: i32,
-    pub tables: Arc<BTreeMap<String, StringTable>>,
-    pub(crate) engine: host::entities::EngineState,
-    pub players: BTreeMap<u32, host::players::PlayerSlot>,
-    pub(crate) menu_answers: BTreeMap<u32, VecDeque<host::players::MenuAnswer>>,
-    pub(crate) team_ranks: BTreeMap<u32, (i32, i32)>,
-    pub(crate) ranks_sent: bool,
-    pub(crate) selected_classes: BTreeMap<u32, u32>,
-    pub(crate) thrown_insertions: BTreeMap<u32, (Arc<str>, u64)>,
-    pub(crate) insertion_spots: Vec<([f32; 3], Arc<str>)>,
-    pub(crate) disconnects: std::collections::BTreeSet<u32>,
-    pub(crate) kicks: BTreeMap<u32, String>,
-    pub(crate) joined: std::collections::BTreeSet<u32>,
-    pub(crate) current_hit: Option<crate::script_player::Hit>,
-    pub(crate) deaths: VecDeque<(u32, &'static str, Vec<Value>)>,
-    pub(crate) exit_level: bool,
-    pub(crate) next_campaign_level: Option<String>,
-    pub(crate) shown: BTreeMap<u64, host::presence::Shown>,
-    pub(crate) collision_settlement: host::presence::CollisionSettlement,
-    pub(crate) retired_presence: Vec<(crate::ScriptModelId, bool)>,
-    pub(crate) blasts: Vec<host::entity_damage::ScriptBlast>,
-    pub hits: Vec<host::entity_damage::ScriptHit>,
-    pub(crate) use_held: std::collections::BTreeSet<u32>,
-    pub(crate) fired_once: std::collections::BTreeSet<u64>,
-    pub(crate) require_look_at: std::collections::BTreeSet<u64>,
-    pub(crate) server_info: std::collections::BTreeSet<String>,
-    pub(crate) server_info_defaults: BTreeMap<String, String>,
-    pub(crate) missiles: BTreeMap<crate::ProjectileId, u64>,
-    pub(crate) grenade_touches: Vec<host::triggers::GrenadeTouch>,
-    pub(crate) lingering: Vec<(i64, u64)>,
-    retired_items: Vec<u64>,
-    finishing: std::collections::BTreeSet<u64>,
-    finishing_order: Vec<u64>,
-    pub(crate) vehicles: BTreeMap<u64, host::vehicles::Heli>,
-    pub(crate) planes: BTreeMap<u64, host::vehicles::Plane>,
-    pub(crate) use_selected: BTreeMap<u32, u64>,
-    pub extensions: crate::script::extensions::RoundExtensions,
-    pub(crate) restart: Option<Arc<host::restart::RestartPlan>>,
-    pub(crate) finished: bool,
-    pub(crate) pending_restart: Option<bool>,
-    pub(crate) restored_pers: BTreeMap<u32, host::restart::Detached>,
+    bindings {
+        pub(crate) anim_trees: Arc<BTreeMap<String, host::animations::ScriptAnimTree>>,
+        pub(crate) profile: asset_core::RuntimeProfile,
+        pub(crate) program: Option<Arc<Program>>,
+        pub(crate) natives: Vec<Option<Native>>,
+        pub tables: Arc<BTreeMap<String, StringTable>>,
+    }
+    flat {
+        pub(crate) hud_slots: BTreeMap<u64, usize>,
+        pub(crate) next_entity_number: i32,
+        pub(crate) team_ranks: BTreeMap<u32, (i32, i32)>,
+        pub(crate) ranks_sent: bool,
+        pub(crate) selected_classes: BTreeMap<u32, u32>,
+        pub(crate) thrown_insertions: BTreeMap<u32, (Arc<str>, u64)>,
+        pub(crate) insertion_spots: Vec<([f32; 3], Arc<str>)>,
+        pub(crate) disconnects: std::collections::BTreeSet<u32>,
+        pub(crate) kicks: BTreeMap<u32, String>,
+        pub(crate) joined: std::collections::BTreeSet<u32>,
+        pub(crate) exit_level: bool,
+        pub(crate) next_campaign_level: Option<String>,
+        pub(crate) retired_presence: Vec<(crate::ScriptModelId, bool)>,
+        pub(crate) use_held: std::collections::BTreeSet<u32>,
+        pub(crate) fired_once: std::collections::BTreeSet<u64>,
+        pub(crate) require_look_at: std::collections::BTreeSet<u64>,
+        pub(crate) server_info: std::collections::BTreeSet<String>,
+        pub(crate) server_info_defaults: BTreeMap<String, String>,
+        pub(crate) missiles: BTreeMap<crate::ProjectileId, u64>,
+        pub(crate) lingering: Vec<(i64, u64)>,
+        retired_items: Vec<u64>,
+        finishing: std::collections::BTreeSet<u64>,
+        finishing_order: Vec<u64>,
+        pub(crate) use_selected: BTreeMap<u32, u64>,
+        pub(crate) finished: bool,
+        pub(crate) pending_restart: Option<bool>,
+    }
+    rows {
+        pub(crate) animators: BTreeMap<u64, host::animations::Animator>,
+        pub(crate) actors: super::ScriptTable<host::actors::Actor>,
+        pub(crate) actor_corpses: host::actors::corpses::Corpses,
+        pub(crate) weapon_drops: Vec<host::actors::weapon_drops::Pending>,
+        pub(crate) ai_event_listeners: host::ai_events::Listeners,
+        pub(crate) sentients: BTreeMap<u64, host::sentients::Sentient>,
+        pub(crate) threat_groups: host::sentients::ThreatGroups,
+        pub(crate) spawners: BTreeMap<u64, host::spawners::Spawner>,
+        pub(crate) command_notifies: Vec<host::commands::CommandNotify>,
+        pub(crate) path_nodes: host::path_nodes::PathNodes,
+        pub(crate) bad_places: host::actors::bad_places::BadPlaces,
+        pub presented: BTreeMap<&'static str, Vec<Value>>,
+        pub(crate) unsupported: BTreeMap<&'static str, u64>,
+        pub entities: super::ScriptTable<host::entities::ScriptEntity>,
+        pub(crate) engine: host::entities::EngineState,
+        pub players: BTreeMap<u32, host::players::PlayerSlot>,
+        pub(crate) menu_answers: BTreeMap<u32, VecDeque<host::players::MenuAnswer>>,
+        pub(crate) current_hit: Option<crate::script_player::Hit>,
+        pub(crate) deaths: VecDeque<(u32, &'static str, Vec<Value>)>,
+        pub(crate) shown: BTreeMap<u64, host::presence::Shown>,
+        pub(crate) collision_settlement: host::presence::CollisionSettlement,
+        pub(crate) blasts: Vec<host::entity_damage::ScriptBlast>,
+        pub hits: Vec<host::entity_damage::ScriptHit>,
+        pub(crate) grenade_touches: Vec<host::triggers::GrenadeTouch>,
+        pub(crate) vehicles: BTreeMap<u64, host::vehicles::Heli>,
+        pub(crate) planes: BTreeMap<u64, host::vehicles::Plane>,
+        pub extensions: crate::script::extensions::RoundExtensions,
+        pub(crate) restored_pers: BTreeMap<u32, host::restart::Detached>,
+    }
 }
 
 /// The live VM data block; the same rows are used for checkpoint serialization.
@@ -126,6 +265,9 @@ mod thread_rows {
     pub fn serialize<S: Serializer>(rows: &Rows, serializer: S) -> Result<S::Ok, S::Error> {
         let mut seq = serializer.serialize_seq(Some(rows.len()))?;
         for pair in rows {
+            if *pair.0 != pair.1.serial {
+                return Err(serde::ser::Error::custom("VM row thread identity is invalid"));
+            }
             seq.serialize_element(&pair)?;
         }
         seq.end()

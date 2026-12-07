@@ -1,7 +1,7 @@
 use crate::Tick;
 use crate::carrier::SimWorld;
-use crate::frame::FrameCheckpoint;
-use crate::script::{MatchScript, RoundScript};
+use crate::frame::{FrameCheckpoint, PreparedFrameRestore};
+use crate::script::{MatchScript, RoundHostCheckpoint, RoundScript};
 
 /// An in-process campaign checkpoint. Immutable asset and program data remain
 /// shared; mutable simulation, VM, animation and entity payload state is owned.
@@ -12,7 +12,7 @@ pub struct CampaignCheckpoint {
     save_info: Option<CampaignSaveInfo>,
     tick: Tick,
     frame: FrameCheckpoint,
-    round: RoundScript,
+    round: RoundHostCheckpoint,
     vm_rows: Vec<u8>,
     match_script: MatchScript,
     mechanics: crate::script::Mechanics,
@@ -43,7 +43,7 @@ impl CampaignCheckpoint {
             save_info: None,
             tick,
             frame: FrameCheckpoint::capture(world)?,
-            round: round.checkpoint_host(),
+            round: round.checkpoint_host()?,
             vm_rows,
             match_script: world.match_script.clone(),
             mechanics: world.mechanics.clone(),
@@ -51,8 +51,8 @@ impl CampaignCheckpoint {
         })
     }
 
-    fn prepare_round(&self) -> Result<(RoundScript, Vec<crate::ScriptAudioCommand>), String> {
-        let mut round = self.round.clone();
+    fn prepare_round(&self, live: &RoundScript) -> Result<(RoundScript, Vec<crate::ScriptAudioCommand>), String> {
+        let mut round = self.round.prepare(live)?;
         round.restore_vm_rows(&self.vm_rows)?;
         let audio = crate::script::host::audio::waits::restore_pending(&mut round)?;
         if let Some(cinematic) = round.engine.cinematic.as_mut() {
@@ -68,6 +68,7 @@ impl CampaignCheckpoint {
     fn apply(
         &self,
         world: &mut SimWorld,
+        frame: PreparedFrameRestore,
         round: RoundScript,
         audio: Vec<crate::ScriptAudioCommand>,
     ) -> Tick {
@@ -95,7 +96,7 @@ impl CampaignCheckpoint {
                 .map(|(k, v)| (k.clone(), v.clone())),
         );
 
-        self.frame.restore(world);
+        frame.install(world);
         world.round_script = round;
         world.match_script = match_script;
         world.mechanics = self.mechanics.clone();
@@ -112,11 +113,7 @@ impl CampaignCheckpoint {
             // The menu command tail is delivery history, not an active menu stack.
             // Reconstruct the current menu without replaying consumed responses.
             for client in world.client_ids_sorted() {
-                let active = self
-                    .round
-                    .players
-                    .get(&client.0)
-                    .and_then(|slot| slot.menu.as_ref());
+                let active = self.round.player_menu(client.0);
                 world.client_meta_mut(client).menu_commands.clear();
                 if let Some(menu) = active {
                     if let Some(index) = hud_iw4::script_menu_cs_index(menu) {
@@ -189,48 +186,26 @@ impl CampaignCheckpointLoad {
     pub(crate) fn install(&self, world: &mut SimWorld) -> Result<Tick, String> {
         quiescent(world)?;
         let round = &world.round_script;
-        let same_program = round
-            .program
-            .as_ref()
-            .zip(self.checkpoint.round.program.as_ref())
-            .is_some_and(|(a, b)| a.fingerprint() == b.fingerprint());
-        let same_authored_level = round
-            .restart
-            .as_ref()
-            .zip(self.checkpoint.round.restart.as_ref())
-            .is_some_and(|(a, b)| {
-                a.entities == b.entities
-                    && a.path_nodes == b.path_nodes
-                    && a.keys == b.keys
-                    && a.absent_effects == b.absent_effects
-            });
         let state = &world.state;
-        if !same_program
-            || !same_authored_level
-            || state.checkpoint_content_digest() != self.checkpoint.content_digest
-        {
-            return Err(
-                "campaign checkpoint program or map content differs from the prepared map".into(),
-            );
+        if state.checkpoint_content_digest() != self.checkpoint.content_digest {
+            return Err("campaign checkpoint map content differs from prepared map".into());
         }
-        if !round
-            .players
-            .keys()
-            .eq(self.checkpoint.round.players.keys())
-        {
-            return Err("campaign checkpoint local player differs from the prepared map".into());
+        if !round.players.keys().eq(self.checkpoint.round.player_ids()) {
+            return Err("campaign checkpoint local player differs from prepared map".into());
         }
-        if round.vm.started || round.vm.last_tick.is_some() {
+        if round.program.is_none() || round.restart.is_none()
+            || round.vm.started || round.vm.last_tick.is_some() {
             return Err("campaign checkpoint load requires a fresh map installation".into());
         }
         let map_epoch = state.world_objects().map_round_epoch();
-        let (round, audio) = self.checkpoint.prepare_round()?;
+        let frame = self.checkpoint.frame.prepare(world)?;
+        let (round, audio) = self.checkpoint.prepare_round(&world.round_script)?;
         world.match_script.dvars = self.dvars.clone();
         world.match_script.latched_dvars = self.latched_dvars.clone();
         world.local_profile = self.profile;
         world.local_key_bindings = self.bindings.clone();
         world.persistent_data = self.persistent.clone();
-        let tick = self.checkpoint.apply(world, round, audio);
+        let tick = self.checkpoint.apply(world, frame, round, audio);
         world.world_objects_mut().set_map_round_epoch(map_epoch);
         let saves = world.save_memory.as_mut().expect("campaign save memory");
         saves.next_id = self.next_save_id;

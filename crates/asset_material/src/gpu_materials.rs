@@ -75,14 +75,17 @@ impl GpuMaterialTable {
             && constant_end as usize == table.constants.len())
         .then_some(table)
     }
-    pub fn from_catalog(catalog: &RuntimeMaterialCatalog) -> Self {
+    pub fn from_catalog(catalog: &RuntimeMaterialCatalog) -> Result<Self, String> {
         let source = &catalog.parts().materials;
         if source.is_empty() {
-            return Self::default();
+            return Ok(Self::default());
         }
         let key = catalog.parts().source_key.as_deref();
         if let Some(table) = key.and_then(|key| Self::open(key, source.len())) {
-            return table;
+            return Ok(table);
+        }
+        if asset_transport::iwpack::selected_pack_active() {
+            return Err("selected iwpack has no valid GPU material table; recook required".into());
         }
         let mut materials = Vec::with_capacity(source.len());
         let mut textures = Vec::new();
@@ -162,13 +165,16 @@ impl GpuMaterialTable {
             .is_ok()
         {
             if let Some(table) = Self::open(key, source.len()) {
-                return table;
+                return Ok(table);
             }
         }
-        Self {
+        if asset_transport::iwpack::recording() {
+            return Err("could not publish cooked GPU material table".into());
+        }
+        Ok(Self {
             materials: materials.into(),
             textures: textures.into(),
             constants: constants.into(),
-        }
+        })
     }
 }

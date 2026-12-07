@@ -14,7 +14,7 @@ use super::command_context::LightAttenuationBind;
 use super::TechType;
 use super::material_runtime::{
     MaterialGenerationId, PreparedMaterialTable, RuntimeCodeSources, RuntimeMaterialCatalog,
-    RuntimeProgramPort, RuntimeProgramRegistry, SurfaceSamplerInputs,
+    RuntimeProgramRegistry, SurfaceSamplerInputs,
 };
 use super::retained_list::{RetainedDrawItem, RetainedDrawKind};
 pub use render_gpu::contracts::{
@@ -198,24 +198,20 @@ pub struct MaterialFrameInputs {
 
 pub(crate) fn admit_material_generation(
     catalog: Arc<RuntimeMaterialCatalog>,
+    gpu_materials: Arc<asset_material::GpuMaterialTable>,
     programs: RuntimeProgramRegistry,
+    prepared: Arc<PreparedMaterialTable>,
     profile: asset_core::RuntimeProfile,
     shader_decode_errors: u32,
 ) -> MaterialGeneration {
-    let prepared = PreparedMaterialTable::from_catalog(&catalog, |pass, vertex_type| {
-        programs
-            .port_for(pass, vertex_type)
-            .map(RuntimeProgramPort::admitted_facts)
-    });
     let postfx = super::build_runtime_postfx(&catalog, &prepared, &programs);
     let blood = super::build_runtime_blood(&catalog, &prepared, &programs, profile)
         .inspect_err(|cause| diag::warn!(World, "blood material admission: RED cause={cause:?}"))
         .ok();
-    let gpu_materials = Arc::new(asset_material::GpuMaterialTable::from_catalog(&catalog));
     MaterialGeneration {
         catalog,
         gpu_materials,
-        prepared: Arc::new(prepared),
+        prepared,
         programs,
         shader_decode_errors: Some(shader_decode_errors),
         postfx,
@@ -882,8 +878,6 @@ impl Default for SpotProduct {
 }
 
 struct ResidentSunBsp {
-    words: Vec<u32>,
-    all_cells: bool,
     sun_light: Option<u8>,
     rows: SunShadowCasterPlan,
     smodel_vis: Option<Vec<u8>>,
@@ -978,37 +972,38 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
         // and placement rules. The root world has one ordinary authored surface
         // table, which the GPU can cull independently for both cascades.
         let root_resident = cull.cell_vis_world == 0 && cull.atlas_layers.is_empty()
-            && scene.portal_view.is_none();
+            && scene.portal_view.is_none() && cull.gpu_static_candidates.is_some();
         if root_resident
             && resident.bsp.as_ref().is_none_or(|bsp| {
-                bsp.words != cell_vis || bsp.all_cells != cell_vis_all
-                    || bsp.sun_light != scene.active_sun_light
+                bsp.sun_light != scene.active_sun_light
             })
         {
-            // Capture all authored caster surfaces in the same caster cells
-            // as the old per-partition DPVS path, without clipping by camera.
-            // The actual cascade clipping is performed in the unified GPU pass.
+            // Conservative union of caster cells for the entire admitted map.
+            // Retain one immutable static domain for both cascades, independent
+            // of camera cell changes; the unified GPU pass clips each cascade.
             let mut broad = vec![0; surf_n];
             let mut broad_smodels = vec![0; smodel_n];
-            crate::prepare::scene::cull::add_world_surfaces_frustum_only(
-                dpvs, &[], cell_vis, cell_vis_all, &mut broad, &mut broad_smodels,
-                &mut sun_frustum_draw_msb[0],
-            );
+            crate::prepare::scene::cull::admit_all_static_surfaces(dpvs, &mut broad);
+            let complete_bounds = if let Some(held) = cull
+                .gpu_static_candidates
+                .as_ref()
+                .and_then(|held| held.model_vis.as_ref())
+                .filter(|held| held.len() == smodel_n)
+            {
+                broad_smodels.clone_from(held.as_ref());
+                true
+            } else {
+                crate::prepare::scene::cull::admit_retained_static_smodels(
+                    &dpvs.smodel_bounds,
+                    &cull.static_model_present,
+                    &mut broad_smodels,
+                )
+            };
             let rows = super::retained_list::bake_resident_sun_bsp(
                 &broad, cull, world_plan, catalog, &mut casters.bsp_ids,
             );
-            // Authored model bounds are required for GPU plane selection.
-            // A world with incomplete bounds retains its exact authored path.
-            let complete_bounds = broad_smodels.iter().enumerate().all(|(slot, &visible)| {
-                visible == 0 || dpvs.smodel_bounds.get(slot).is_some_and(|b| {
-                    !b.is_cleared() && b.mid().iter().all(|v| v.is_finite())
-                        && b.half().iter().all(|v| v.is_finite() && *v >= 0.0)
-                })
-            });
             resident.root_selection.invalidate();
             resident.bsp = Some(ResidentSunBsp {
-                words: cell_vis.to_vec(),
-                all_cells: cell_vis_all,
                 sun_light: scene.active_sun_light,
                 rows,
                 smodel_vis: complete_bounds.then_some(broad_smodels),
@@ -1022,10 +1017,10 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
         } else {
             sun_smodel_vis.iter_mut().for_each(Vec::clear);
         }
-        let extra_brushes = super::retained_list::extra_bmodel_surfs_with_pose(
-            &cull.brush_models, &cull.capture.casters, &cull.bmodel_world_from_local,
-        ).next().is_some();
-        let exact_surface_vis = resident_bsp.is_none() || extra_brushes;
+        // Moving brushes are enumerated from the pose list, not by walking
+        // the world AABB tree. Only portal/atlas/incomplete-bounds lanes
+        // still need a CPU frustum vis buffer for static surfaces.
+        let exact_surface_vis = resident_bsp.is_none();
         if exact_surface_vis {
             fill_vis_in_place(&mut sun_surface_vis[0], surf_n);
             fill_vis_in_place(&mut sun_surface_vis[1], surf_n);

@@ -35,9 +35,9 @@ pub enum StageId {
     WorldImages,
     /// Compiling material programs on the worker pool.
     Programs,
-    /// Absorbing the compiled outcomes on the main thread.
+    /// Merging compiled outcomes in the cooker.
     ProgramMerge,
-    /// Admitting the absorbed ports as shaders.
+    /// Admitting the cooked CPU program registry and material rows.
     Shaders,
     /// Images actually resident on the GPU. A gauge, not a monotonic count.
     GpuTextures,
@@ -484,6 +484,11 @@ impl LoadProgress {
     /// offsets from it; a stage's own elapsed is not.
     pub fn requested_at(&self) -> Instant {
         self.0.requested_at
+    }
+
+    /// Whether both handles observe the same request, not merely the same target.
+    pub fn same_request(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     pub fn cancel(&self) {

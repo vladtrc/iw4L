@@ -1,4 +1,4 @@
-use super::smodel::{SmodelGpuPlan, SmodelPassMaterial, pack_smodel_meshes, runtime_maps};
+use super::smodel::{SmodelGpuPlan, SmodelPassMaterial, runtime_maps};
 use super::xmodel::XModelSurfaceDraw;
 use glam::prelude::*;
 use render_gpu::contracts::SourceRevisions;
@@ -17,7 +17,7 @@ pub fn build_sky_model_draw_plan(frontend: &mut crate::RenderFrontendState) {
     if frontend.sky_model_draw_plan.is_some() {
         return;
     }
-    let Some(scene) = frontend.world_scene.as_ref() else {
+    let Some(scene) = frontend.world_scene.as_mut() else {
         return;
     };
     let job = &frontend.world_spawn_job;
@@ -28,7 +28,11 @@ pub fn build_sky_model_draw_plan(frontend: &mut crate::RenderFrontendState) {
     if exact.is_empty() {
         return;
     }
-    let (mut geometry, _, _, _, _) = pack_smodel_meshes(&scene.sky_models, &[], false);
+    let Some(geometry) = scene.cooked_sky_geometry.take() else {
+        diag::warn!(World, "sky geometry was not prepared by cooker");
+        return;
+    };
+    let mut geometry = SmodelGpuPlan::from(geometry);
     let mut draws = Vec::new();
     let mut worlds = Vec::new();
     let sky_surfaces: Vec<_> = geometry

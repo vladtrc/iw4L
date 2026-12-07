@@ -25,7 +25,6 @@ pub struct RemoteBodySurfaceDraw {
 pub const FPV_PACKED_UNAVAILABLE: &str =
     "fpv GfxPackedVertex missing or count-mismatched; decoded float is not packed VB";
 pub const FPV_PACKED_EMPTY_PLAN: &str = "fpv plan has no vertices";
-pub const BODY_PACKED_UNAVAILABLE: &str = "remote body GfxPackedVertex not retained";
 
 pub const XMODEL_OBJECT_ID_BODY_BASE: u16 = 2;
 pub const XMODEL_OBJECT_ID_MISSILE_BASE: u16 = 0x400;
@@ -47,7 +46,6 @@ macro_rules! impl_plan_rows {
 #[derive(Clone, Debug, Default)]
 pub struct RemoteBodyDrawPlan {
     pub skin_jobs: Vec<render_gpu::contracts::skinning::PackedSkinJob>,
-    pub(crate) vertices: Vec<SmodelVertex>,
     pub(crate) decoded_n: usize,
     pub(crate) indices: Vec<u32>,
     pub(crate) surface_ranges: Vec<(u32, u32)>,
@@ -56,29 +54,25 @@ pub struct RemoteBodyDrawPlan {
     pub revision: u64,
     pub generation: u64,
     pub revisions: SourceRevisions,
-    pub(crate) packed_vertices: asset_world::PackedVertexPayload,
     pub last_packed_id: Option<u64>,
     pub last_draw_id: Option<u64>,
 }
 
-impl_plan_rows!(RemoteBodyDrawPlan, RemoteBodySurfaceDraw);
-
 impl RemoteBodyDrawPlan {
     pub fn decoded_n(&self) -> usize { self.decoded_n }
-    pub fn vertices(&self) -> &[SmodelVertex] { &self.vertices }
+    pub fn draws(&self) -> &[RemoteBodySurfaceDraw] { &self.draws }
+    pub fn materials(&self) -> &[SmodelPassMaterial] { &self.materials }
+    pub fn indices(&self) -> &[u32] { &self.indices }
+    pub fn surface_ranges(&self) -> &[(u32, u32)] { &self.surface_ranges }
 
     pub fn clear_geometry(&mut self) {
         let had_rows = !self.draws.is_empty() || self.decoded_n != 0;
         self.skin_jobs.clear();
-        self.vertices.clear();
         self.decoded_n = 0;
         self.indices.clear();
         self.surface_ranges.clear();
         self.materials.clear();
         self.draws.clear();
-        self.packed_vertices = asset_world::PackedVertexPayload::Unavailable {
-            source_layout: BODY_PACKED_UNAVAILABLE,
-        };
         self.last_packed_id = None;
         self.last_draw_id = None;
         if had_rows {

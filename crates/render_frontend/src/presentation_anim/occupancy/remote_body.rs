@@ -12,8 +12,8 @@ use crate::presentation_anim::anim::world_weapon::PreparedItemCompositions;
 use crate::presentation_anim::anim::xmodel_pose::{build_skin_layout, stream_lod_surface_rigid};
 use crate::presentation_anim::lighting_box_half;
 use crate::presentation_anim::{
-    RemoteBodyDrawPlan, append_remote_body_cpu_blob, finish_remote_body_draw_plan,
-    install_body_packed_session, push_remote_body_cpu_draw, take_body_packed_session,
+    RemoteBodyDrawPlan, append_remote_body_topology, finish_remote_body_draw_plan,
+    push_remote_body_cpu_draw,
     topology_fingerprint,
 };
 use anim_iw4::{PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
@@ -1303,11 +1303,9 @@ fn skin_slot_into(
 
     let layout = build_skin_layout(skel, stream.lod, |lod_local| stream.draws(lod_local))
         .ok_or_else(|| "skin_model refused the posed skeleton".to_string())?;
-    let dest_first = geom.packed.len();
-    geom.packed.resize(
-        dest_first.saturating_add(layout.dest_vertex_n),
-        [0u8; asset_iw4::size::GFX_PACKED_VERTEX],
-    );
+    let dest_first = geom.decoded_n;
+    geom.decoded_n = dest_first.checked_add(layout.dest_vertex_n)
+        .ok_or("body skin vertex domain overflow")?;
     let rigid = |surface| stream.rigid(skel, surface);
     if layout.dest_vertex_n != 0 {
         let shape = skin_shapes.shape(
@@ -1381,7 +1379,6 @@ fn skin_slot_into(
             material: source.material(surf.surface_index),
         });
     }
-    geom.decoded_n = geom.packed.len();
     Ok(())
 }
 
@@ -1655,26 +1652,18 @@ fn submit_remote_bodies(scene: &crate::scene::RenderSceneState, anim: &mut crate
     }
 
     plan.clear_geometry();
-    let vert_n: usize = seated
-        .iter()
-        .map(|(item, _, _, _)| item.geom.decoded_n)
-        .sum();
     let idx_n: usize = seated
         .iter()
         .map(|(item, _, _, _)| item.geom.indices.len())
         .sum();
     plan.indices.reserve(idx_n);
-    let mut session = take_body_packed_session(plan);
-    session.reserve_packed(vert_n);
     let mut mat_by_key: HashMap<asset_core::MaterialKey, u32> = HashMap::new();
     let mut submitted_verts = 0usize;
     let mut any_missing_material = false;
     for (item, handle, scene_light, probe) in seated {
         let before = plan.decoded_n;
-        let appended = append_remote_body_cpu_blob(
+        let appended = append_remote_body_topology(
             plan,
-            &mut session,
-            &item.geom.packed,
             &item.geom.indices,
             item.geom.decoded_n,
         );
@@ -1742,7 +1731,6 @@ fn submit_remote_bodies(scene: &crate::scene::RenderSceneState, anim: &mut crate
             submitted_verts += plan.decoded_n - before;
         }
     }
-    install_body_packed_session(plan, session);
     if submitted_verts > 0 && !any_missing_material {
         plan.revisions.bump_surfaces();
         plan.revisions.bump_draws();

@@ -347,7 +347,7 @@ pub(crate) fn update(s: &mut EngineState) {
         let aa = anim_assets!(s);
         script_model::run_script_model_pose_and_commit(&mut s.scene, &s.net, &mut s.anim, aa);
     }
-    render::update_overhead_posed_players(&s.frame, &s.anim, &s.net, &mut s.hud);
+    hud::update_overhead_posed_players(&s.frame, &s.anim, &s.net, &mut s.hud);
     {
         let _s = perf::span!("present_fx_and_glass", "iw4l.frame");
         let fa = frontend_assets!(s);
@@ -369,7 +369,7 @@ pub(crate) fn update(s: &mut EngineState) {
             &mut s.scene.spot_shadow_origin_track,
         );
     }
-    render::update_overhead_posed_models(&s.frame, &s.anim, &mut s.hud);
+    hud::update_overhead_posed_models(&s.frame, &s.anim, &mut s.hud);
     if s.frame.in_match() {
         missile::run_publish_missile_dobj_poses(&mut s.anim);
     }

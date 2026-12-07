@@ -11,7 +11,7 @@ use assets::{
     LoadingPreviewSource, LoadingScreen, MatchLoadRequest, NamespaceSoundIwd, NamespaceTrees,
 };
 use frame::window::PresentMode;
-use render::diag::capture::CaptureRequest;
+use render_frontend::composition::diag::capture::CaptureRequest;
 use replay::{Playback, ReplayPlayback};
 use session::StartupCommands;
 use ui::{AppScreen, ClassLoadoutCatalog, MenuMapList, UiAssetRoot};

@@ -8,31 +8,36 @@ macro_rules! zone_struct {
             pointer: $ptr:ty,
             header($s:ident, $p:ident, $align:expr, $size:expr);
             $($field:ident : $field_ty:ty = $read:expr;)*
-            #[block($block:expr)]
-            {
-                $(#[ $kind:ident($value:expr)] $member:ident : $member_ty:ty;)*
-            }
+            $(
+                #[block($block:expr)]
+                {
+                    $(#[ $kind:ident($value:expr)] $member:ident : $member_ty:ty;)*
+                }
+            )+
         }
     ) => {
         $(const _: () = $crate::zone_struct!(@family $family);)+
         $vis struct $name {
             pub parent: $ptr,
             $(pub $field: $field_ty,)*
-            $(pub $member: $member_ty,)*
+            $($(pub $member: $member_ty,)*)+
         }
 
         impl $name {
             $vis fn read($s: &mut $stream) -> $result<Self> {
                 let $p = $s.alloc_load($align, $size)?;
                 $(let $field: $field_ty = $read;)*
-                $s.push($block)?;
-                $(let $member: $member_ty =
-                    $crate::zone_struct!(@field $s, $p, $kind, $value);)*
-                $s.pop()?;
+                $(
+                    let ($($member,)*) = $s.with_block($block, |$s| {
+                        $(let $member: $member_ty =
+                            $crate::zone_struct!(@field $s, $p, $kind, $value);)*
+                        Ok(($($member,)*))
+                    })?;
+                )+
                 Ok(Self {
                     parent: $p,
                     $($field,)*
-                    $($member,)*
+                    $($($member,)*)+
                 })
             }
         }
@@ -76,6 +81,10 @@ macro_rules! zone_struct {
         let (offset, align, elem, count) = $layout;
         $s.plain_array($p, offset, align, elem, count)?
     }};
+    (@field $s:ident, $p:ident, bytes, $layout:expr) => {{
+        let (offset, align, count) = $layout;
+        $s.plain_array($p, offset, align, 1, count)?
+    }};
     (@field $s:ident, $p:ident, custom, $expression:expr) => {
         $expression
     };
@@ -102,7 +111,7 @@ macro_rules! raw_file_layout {
                 #[block($block)]
                 {
                     #[string(0)] _name: Option<$ptr>;
-                    #[array((s.layout(12, 16), 1, 1, bytes))] data: Option<$ptr>;
+                    #[bytes((s.layout(12, 16), 1, bytes))] data: Option<$ptr>;
                 }
             }
         }

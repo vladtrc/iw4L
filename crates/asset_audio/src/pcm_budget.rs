@@ -29,7 +29,7 @@ pub fn pcm_memory() -> PcmMemory {
 pub(crate) struct PcmReservation(usize);
 
 impl PcmReservation {
-    pub fn reserve(bytes: usize) -> Result<Self, crate::media::PcmError> {
+    pub fn reserve(bytes: usize) -> Result<Self, crate::pcm_buffer::PcmError> {
         if let Ok(before) = LIVE.try_update(Ordering::AcqRel, Ordering::Relaxed, |live| {
             live.checked_add(bytes)
                 .filter(|&total| total <= limit_bytes())
@@ -38,16 +38,16 @@ impl PcmReservation {
             return Ok(Self(bytes));
         }
         REFUSED.fetch_add(1, Ordering::Relaxed);
-        Err(crate::media::PcmError::MemoryLimit)
+        Err(crate::pcm_buffer::PcmError::MemoryLimit)
     }
 }
 
 impl PcmReservation {
-    pub fn shrink_to(&mut self, bytes: usize) -> Result<(), crate::media::PcmError> {
+    pub fn shrink_to(&mut self, bytes: usize) -> Result<(), crate::pcm_buffer::PcmError> {
         let released = self
             .0
             .checked_sub(bytes)
-            .ok_or(crate::media::PcmError::MemoryLimit)?;
+            .ok_or(crate::pcm_buffer::PcmError::MemoryLimit)?;
         self.0 = bytes;
         LIVE.fetch_sub(released, Ordering::AcqRel);
         Ok(())

@@ -11,7 +11,7 @@ pub mod view_parms;
 pub mod world;
 pub(crate) mod world_bindings;
 pub mod world_gpu;
-pub mod world_images;
+mod world_image_plan;
 pub mod world_occupancy;
 pub mod world_plan;
 

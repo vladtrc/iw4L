@@ -218,7 +218,6 @@ fn parse_material_stamp(log: &str, map: &str) -> Result<[u32; 4], String> {
 #[derive(Clone, Copy)]
 enum PackMode<'a> {
     None,
-    Cook(&'a Path),
     Use(&'a Path, bool),
 }
 
@@ -328,11 +327,8 @@ fn capture(
                 .open(&log)
                 .map_err(|e| e.to_string())?,
         ));
-    cmd.env_remove("IW4L_PACK").env_remove("IW4L_COOK_PACK").env_remove("IW4L_PACK_STRICT").env("IW4L_PACK_DISABLE_AUTO", "1");
+    cmd.env_remove("IW4L_PACK").env_remove("IW4L_PACK_STRICT").env("IW4L_PACK_DISABLE_AUTO", "1");
     match pack_mode {
-        PackMode::Cook(pack) => {
-            cmd.env("IW4L_COOK_PACK", pack);
-        }
         PackMode::Use(pack, strict) => {
             cmd.env("IW4L_PACK", pack);
             if strict { cmd.env("IW4L_PACK_STRICT", "1"); }
@@ -345,10 +341,7 @@ fn capture(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("start {}: {e}", bin.display()))?;
-    // A cold cook enumerates and bakes every bound streamed sound, not
-    // merely the sounds reached by the golden frame. Runtime captures retain
-    // their strict three-minute deadline.
-    let deadline = Instant::now() + Duration::from_secs(if matches!(pack_mode, PackMode::Cook(_)) { 1200 } else { 180 });
+    let deadline = Instant::now() + Duration::from_secs(180);
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
             break s;
@@ -378,12 +371,6 @@ fn capture(
     let (pipeline_not_ready, decode_errors) = parse_evidence(&log_text, &image)?;
     let visible_frames = Some(parse_health_summary(&log_text)?);
     let material_stamp = Some(parse_material_stamp(&log_text, map)?);
-    if let PackMode::Cook(pack) = pack_mode {
-        let marker = format!("iwpack: wrote {} with ", pack.display());
-        if !log_text.lines().any(|line| line.contains(&marker)) {
-            return Err(format!("{map}: no successful pack publication evidence"));
-        }
-    }
     let (pack_hits, pack_fallback, raw_sources) = if let PackMode::Use(_, strict) = pack_mode {
         let (hits, fallback) = pack_access(&log_text)?;
         let raw = raw_sources(&log_text)?;
@@ -573,7 +560,22 @@ pub fn cook_pack(root: &Path, args: &[String]) -> bool {
         let pack = stage.join("map.iwpack");
         let bin = bin.canonicalize().map_err(|e| e.to_string())?;
         let env = crate::dotenv::Env::load(root)?;
-        let evidence = capture(root, &bin, &stage, map, &env, PackMode::Cook(&pack))?;
+        let log = stage.join("cook.log");
+        let mut command = Command::new(&bin);
+        command.current_dir(root)
+            .args(["cook-products", map])
+            .arg(&pack)
+            .env_remove("IW4L_PACK")
+            .env_remove("IW4L_PACK_STRICT")
+            .stdout(Stdio::from(fs::File::create(&log).map_err(|e| e.to_string())?))
+            .stderr(Stdio::from(fs::OpenOptions::new().append(true).open(&log).map_err(|e| e.to_string())?));
+        if let Some(games) = env.get("IW4L_GAMES") {
+            command.env("IW4L_GAMES", games);
+        }
+        let status = command.status().map_err(|e| format!("start CPU cooker: {e}"))?;
+        if !status.success() {
+            return Err(format!("CPU cooker failed: {status}; diagnostics: {}", log.display()));
+        }
         let verification = Command::new(&bin)
             .arg("verify-pack")
             .arg(&pack)
@@ -586,11 +588,6 @@ pub fn cook_pack(root: &Path, args: &[String]) -> bool {
         if !verification.status.success() {
             return Err(format!("cooked pack verification failed: {}", verification.status));
         }
-        fs::write(
-            stage.join("capture.json"),
-            serde_json::to_vec_pretty(&evidence).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
         // The target and staging file live on the same filesystem. Linking
         // atomically refuses existing destinations, unlike an overwrite rename.
         fs::hard_link(&pack, &out).map_err(|e| format!("publish {}: {e}", out.display()))?;

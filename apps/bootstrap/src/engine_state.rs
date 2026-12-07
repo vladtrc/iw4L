@@ -16,7 +16,7 @@ pub struct EngineState {
     pub fx: render_frontend::presentation_fx::RenderFxState,
     pub frontend: render_frontend::RenderFrontendState,
     pub session: session::SessionState,
-    pub render: render::RenderState,
+    pub render: render_frontend::composition::RenderState,
     pub ui: ui::UiState,
     pub replay: replay::ReplayState,
     pub console: console::ConsoleDomain,
@@ -26,7 +26,7 @@ pub struct EngineState {
     pub(crate) config: crate::engine_state::RuntimeConfig,
     pub(crate) gpu: Option<crate::engine_state::NativeGpuOwner>,
     pub(crate) audio_worker: Option<audio::AudioWorker>,
-    pub(crate) render_transfer: Option<render::RenderTransfer>,
+    pub(crate) render_transfer: Option<render_frontend::composition::RenderTransfer>,
     pub(crate) render_layers: NativeFrameLayers,
     pub(crate) custom_update: Option<Box<dyn FnMut(&mut EngineState) + Send + Sync>>,
     pub(crate) manifest_registration: crate::run_manifest::ManifestRegistration,
@@ -36,9 +36,8 @@ pub struct EngineState {
 
 impl EngineState {
     pub fn new() -> Self {
-        render_frontend::register_early_program_compiler();
         let mut scene = render_frontend::scene::RenderSceneState::default();
-        let (render, render_transfer) = render::RenderState::new(&mut scene);
+        let (render, render_transfer) = render_frontend::composition::RenderState::new(&mut scene);
         let ui = ui::UiState::default();
         let render_layers = NativeFrameLayers {
             ui: Some(Box::new(ui::native_ui::NativeUiLayer::new(
@@ -306,17 +305,7 @@ pub fn init_default_runtime(state: &mut EngineState, mut window: WindowPlugin) {
     if let Some(primary) = window.primary_window.as_mut() {
         primary.desired_maximum_frame_latency = core::num::NonZeroU32::new(frame_latency());
     }
-    let mut options = render_gpu::resources::device::GpuOptions::from_env();
-    use render_gpu::resources::wgpu::Features;
-    options.required = Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
-        | Features::TEXTURE_FORMAT_16BIT_NORM
-        | Features::TEXTURE_COMPRESSION_BC
-        | Features::POLYGON_MODE_LINE
-        | Features::TEXTURE_BINDING_ARRAY
-        | Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
-        | Features::PARTIALLY_BOUND_BINDING_ARRAY
-        | Features::INDIRECT_FIRST_INSTANCE
-        | Features::MULTI_DRAW_INDIRECT_COUNT;
+    let options = render_gpu::resources::device::GpuOptions::retained_renderer();
     let gpu = std::sync::Arc::new(
         futures_lite::future::block_on(render_gpu::resources::device::GpuRuntime::open(&options))
             .unwrap_or_else(|error| panic!("native renderer initialization: {error}")),

@@ -57,7 +57,6 @@ members = [
     "crates/net",
     "crates/perf",
     "crates/playerstate_iw4",
-    "crates/render",
     "crates/render_frontend",
     "crates/replay",
     "crates/session",
@@ -162,7 +161,6 @@ net = { path = "crates/net" }
 perf = { path = "crates/perf" }
 playerstate_iw4 = { path = "crates/playerstate_iw4" }
 png = "0.18"
-render = { path = "crates/render" }
 render_frontend = { path = "crates/render_frontend" }
 render_gpu = { package = "iw_gpu", path = "crates/iw_gpu" }
 replay = { path = "crates/replay" }

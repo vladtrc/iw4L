@@ -1,5 +1,6 @@
 use super::common::{
-    item_uses_distortion_lane, mix_draw_membership, push_direct_lane_item, retained_draw_order_tie, with_catalog,
+    item_uses_distortion_lane, mix_draw_membership, push_direct_lane_item, retained_draw_order_tie,
+    with_catalog,
 };
 use crate::assemble::drawsurf::tess::fx::FxCodeMeshPlan;
 use crate::assemble::drawsurf::tess::glass::GfxGlassMeshPlan;
@@ -23,16 +24,11 @@ pub struct FxDrawLane {
     pub(crate) payload_revision: u64,
 }
 
-fn glass_depth_order(
-    item: &RetainedDrawItem,
-    eye: [f32; 3],
-    glass: &GfxGlassMeshPlan,
-) -> u32 {
+fn glass_depth_order(item: &RetainedDrawItem, eye: [f32; 3], glass: &GfxGlassMeshPlan) -> u32 {
     let RetainedDrawKind::Glass { draw, .. } = item.kind else {
         return 0;
     };
-    let Some(origin) = glass.draws.get(draw as usize).map(|d| d.origin)
-    else {
+    let Some(origin) = glass.draws.get(draw as usize).map(|d| d.origin) else {
         return 0;
     };
     let dx = origin[0] - eye[0];
@@ -82,7 +78,13 @@ fn update_membership(
         mix_content_id(&mut id, rows.len() as u64);
         for item in rows {
             mix_draw_membership(&mut id, item);
-            if let RetainedDrawKind::MarkMesh { lighting_handle, packed, glass, .. } = item.kind {
+            if let RetainedDrawKind::MarkMesh {
+                lighting_handle,
+                packed,
+                glass,
+                ..
+            } = item.kind
+            {
                 mix_content_id(&mut id, u64::from(lighting_handle));
                 mix_content_id(&mut id, u64::from(packed));
                 mix_content_id(&mut id, u64::from(glass));
@@ -190,7 +192,6 @@ pub(crate) fn rebuild_fx_draw_lane_into(
             continue;
         };
         let Some(material_sorted_index) = mat.material_sorted_index else {
-
             continue;
         };
         let key = pack_code_mesh_draw_surf(
@@ -236,7 +237,6 @@ pub(crate) fn rebuild_fx_draw_lane_into(
             continue;
         };
         let Some(material_sorted_index) = mat.material_sorted_index else {
-
             continue;
         };
         let key = pack_particle_cloud_draw_surf(
@@ -267,12 +267,10 @@ pub(crate) fn rebuild_fx_draw_lane_into(
             continue;
         };
         let Some(material_sorted_index) = mat.material_sorted_index else {
-
             continue;
         };
         let mut sub_key = draw.sub_key;
         let Some(lighting_handle) = mark_lighting.resolve(&mut sub_key) else {
-
             continue;
         };
         let key = pack_mark_mesh_draw_surf(
@@ -308,7 +306,6 @@ pub(crate) fn rebuild_fx_draw_lane_into(
             continue;
         };
         let Some(material_sorted_index) = mat.material_sorted_index else {
-
             continue;
         };
         let key = pack_glass_mesh_draw_surf(

@@ -2,7 +2,7 @@ use frame::FrameState;
 
 pub use render_gpu::diag::render_frame_diag::RenderFrameDiag;
 
-use crate::RenderState;
+use crate::composition::RenderState;
 
 #[derive(Default)]
 pub struct RenderDiagRuntime {

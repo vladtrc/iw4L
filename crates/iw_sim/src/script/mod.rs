@@ -14,7 +14,7 @@ pub(crate) mod vm;
 pub(crate) use std::collections::{BTreeMap, VecDeque};
 pub(crate) use std::sync::Arc;
 
-pub(crate) use runtime::MatchScript;
+pub(crate) use runtime::{MatchScript, RoundHostCheckpoint};
 pub use runtime::{FlatVmRows, RoundScript, ScriptTable};
 
 pub use error::{Fault, Location};
