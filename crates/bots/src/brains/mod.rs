@@ -47,7 +47,7 @@ pub const REGISTRY: &[BrainSpec] = &[
     },
     BrainSpec {
         id: "osprey",
-        summary: "Claude's scoped-sweep Rust sniper duelist",
+        summary: "Claude's quickscoping Rust sniper duelist",
         build: |seed| Box::new(osprey::Osprey::new(seed)),
     },
 ];

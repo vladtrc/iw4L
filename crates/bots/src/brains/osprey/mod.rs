@@ -1,10 +1,12 @@
 //! Osprey — a 1v1 sniper duel brain for `mp_rust`.
 //!
-//! The duel is decided by who has the other inside the 90° sensor cone first:
-//! a fully scoped Intervention with a settled spread kills on the first tick a
-//! chest is in view. So the bot stays scoped, keeps a belief of where the
-//! opponent can be over the navigation graph, points its cone at the most
-//! probable visible mass, and walks toward the mass it cannot see from here.
+//! The duel is decided by who has the other inside the 90° sensor cone first
+//! and finishes the 400 ms scope-in with a settled spread: a fully scoped
+//! Intervention kills on the first round to the chest. The bot keeps a belief
+//! of where the opponent can be over the navigation graph, points its cone at
+//! the most probable visible mass, walks toward the mass it cannot see from
+//! here, and quickscopes: it scopes only for a shot, never past the arena's
+//! three-second limit.
 //! Everything it knows about the opponent comes from `BotObservation`, its own
 //! deaths and kills, and the budgeted world queries.
 
@@ -34,6 +36,19 @@ const RUN_SPEED: f32 = 190.0;
 const PROBE_RAYS: u32 = 24;
 const LOOK_BINS: usize = 36;
 const LOOK_WINDOW: usize = 8;
+/// Without a contact a chosen heading is kept this long and approached at a
+/// bounded rate: sweeping must not read as a spinning or flickering camera.
+const LOOK_DWELL_TICKS: u32 = 10;
+const LOOK_TURN_DEG: f32 = 36.0;
+/// Arena rule: no more than 3 s (60 ticks) scoped in a row. Scope only for a
+/// shot, leave a margin, and rest unscoped before the next scope-in.
+const ADS_MAX_TICKS: u32 = 54;
+const ADS_REST_TICKS: u32 = 12;
+/// Start scoping in while the bolt finishes, so the scope arrives with it.
+const SCOPE_LEAD_MS: i32 = 400;
+/// A held angle gets a short scoped line check, then a long unscoped gap.
+const PEEK_TICKS: u32 = 20;
+const PEEK_GAP_TICKS: u32 = 60;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Params {
@@ -43,6 +58,8 @@ pub struct Params {
     pub self_lead: f32,
     /// Share of the belief the current view must cover to stop and hold.
     pub hold_frac: f32,
+    /// Visible belief mass that earns a short scoped line check.
+    pub peek_frac: f32,
     pub fight_strafe: bool,
 }
 
@@ -52,6 +69,7 @@ impl Default for Params {
             lead_ticks: -1.0,
             self_lead: 1.0,
             hold_frac: 0.55,
+            peek_frac: 0.3,
             fight_strafe: false,
         }
     }
@@ -75,9 +93,13 @@ struct MapModel {
 pub struct Osprey {
     params: Params,
     kind: &'static str,
+    seed: u64,
     life: Option<LifeSequence>,
     track: Option<Track>,
     prev_attack: bool,
+    ads_streak: u32,
+    ads_rest_until: u32,
+    peek_from: u32,
     prev_move: bool,
     damage_event: u32,
     map: Option<MapModel>,
@@ -87,6 +109,7 @@ pub struct Osprey {
     goal: Option<(u16, u32)>,
     bad_goals: Vec<(u16, u32)>,
     look: Option<f32>,
+    look_since: u32,
     spread: f32,
     no_shot_since: Option<u32>,
     progress: ([f32; 3], u32),
@@ -102,13 +125,17 @@ impl Osprey {
         Self::with_params(seed, "osprey", Params::default())
     }
 
-    pub fn with_params(_seed: u64, kind: &'static str, params: Params) -> Self {
+    pub fn with_params(seed: u64, kind: &'static str, params: Params) -> Self {
         Self {
             params,
             kind,
+            seed,
             life: None,
             track: None,
             prev_attack: false,
+            ads_streak: 0,
+            ads_rest_until: 0,
+            peek_from: 0,
             prev_move: false,
             damage_event: 0,
             map: None,
@@ -118,6 +145,7 @@ impl Osprey {
             goal: None,
             bad_goals: Vec::new(),
             look: None,
+            look_since: 0,
             spread: 1.0,
             no_shot_since: None,
             progress: ([0.0; 3], 0),
@@ -134,6 +162,7 @@ impl Osprey {
         self.life = Some(obs.self_state.life_sequence);
         self.track = None;
         self.prev_attack = false;
+        self.ads_streak = 0;
         self.prev_move = false;
         self.damage_event = obs.self_state.damage_event;
         self.path.clear();
@@ -332,6 +361,15 @@ impl Osprey {
         Some((yaw, pitch, best.1))
     }
 
+    /// Seeded 0.9..1.1 factor, so seeds play out different matches.
+    fn jitter(&self, cell: u16, epoch: u32) -> f32 {
+        let mut x = self.seed ^ (u64::from(cell) << 32) ^ u64::from(epoch);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+        0.9 + 0.2 * (x >> 40) as f32 / (1u64 << 24) as f32
+    }
+
     fn pick_goal(&mut self, obs: &BotObservation) -> Option<u16> {
         let m = self.map.as_ref()?;
         let here = obs.self_state.origin;
@@ -352,7 +390,7 @@ impl Osprey {
             if d < 96.0 {
                 continue;
             }
-            let score = s / (1.0 + d / 900.0);
+            let score = s / (1.0 + d / 900.0) * self.jitter(cid, tick / 30);
             if best.is_none_or(|(_, bs)| score > bs) {
                 best = Some((cid, score));
             }
@@ -530,7 +568,7 @@ impl BotBrain for Osprey {
         };
         let mut look: Option<[f32; 2]> = None;
         let mut move_to: Option<[f32; 3]> = None;
-        let mut want_ads = true;
+        let mut want_ads = false;
         let mut attack = false;
         let mut jump = false;
 
@@ -625,6 +663,7 @@ impl BotBrain for Osprey {
                 && me.weapon_action == WeaponAction::Ready
                 && me.weapon_time_ms <= 0
                 && me.ammo_clip > 0;
+            want_ads = me.weapon_time_ms <= SCOPE_LEAD_MS;
             if shot.is_some() && ready && settled && !self.prev_attack {
                 attack = true;
                 if aim.is_some() {
@@ -695,19 +734,37 @@ impl BotBrain for Osprey {
                     t.pos[2] + 50.0,
                 ];
                 look = Some(look_angles(eye, guess));
+                want_ads = me.weapon_time_ms <= SCOPE_LEAD_MS;
                 self.note = "watch:lost";
             } else if let Some((yaw, pitch, cover)) = self.choose_look(obs) {
-                look = Some([pitch, yaw]);
-                self.look = Some(yaw);
+                let target = match self.look {
+                    Some(cur) if obs.tick < self.look_since + LOOK_DWELL_TICKS => cur,
+                    Some(cur) if angle_subtract(yaw, cur).abs() < 1.0 => cur,
+                    _ => {
+                        self.look_since = obs.tick;
+                        yaw
+                    }
+                };
+                self.look = Some(target);
+                let turn =
+                    angle_subtract(target, me.viewangles[1]).clamp(-LOOK_TURN_DEG, LOOK_TURN_DEG);
+                look = Some([pitch, me.viewangles[1] + turn]);
+                let since = obs.tick.saturating_sub(self.peek_from);
+                if since >= PEEK_TICKS + PEEK_GAP_TICKS && cover >= self.params.peek_frac {
+                    self.peek_from = obs.tick;
+                }
+                let peek =
+                    obs.tick.saturating_sub(self.peek_from) < PEEK_TICKS && me.weapon_time_ms <= 0;
+                want_ads = peek;
                 if cover >= self.params.hold_frac {
-                    self.note = "hold";
+                    self.note = if peek { "hold:peek" } else { "hold" };
                 } else {
-                    self.note = "hunt";
+                    self.note = if peek { "hunt:peek" } else { "hunt" };
                 }
             } else {
                 self.note = "hunt:blind";
             }
-            if self.note != "hold" && self.note != "watch:lost" {
+            if !self.note.starts_with("hold") && self.note != "watch:lost" {
                 if let Some(goal) = self.escape_target(me.origin, ctx.world, ctx.nav) {
                     move_to = Some(goal);
                     self.note = "escape";
@@ -739,9 +796,19 @@ impl BotBrain for Osprey {
                 self.reload_after_kill = false;
             }
         }
-        if me.weapon_action == WeaponAction::Reloading {
+        if me.weapon_action == WeaponAction::Reloading || obs.tick < self.ads_rest_until {
             want_ads = false;
         }
+        if want_ads && self.ads_streak >= ADS_MAX_TICKS {
+            want_ads = false;
+            attack = false;
+            self.ads_rest_until = obs.tick + ADS_REST_TICKS;
+            self.note = "scope:rest";
+            if self.kill_check.is_some_and(|(t, _, _)| t == obs.tick) {
+                self.kill_check = None;
+            }
+        }
+        self.ads_streak = if want_ads { self.ads_streak + 1 } else { 0 };
 
         let [pitch, yaw] = look.unwrap_or([me.viewangles[0], me.viewangles[1]]);
         let pitch = pitch.clamp(-70.0, 70.0);
