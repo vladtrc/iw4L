@@ -588,7 +588,10 @@ pub fn apply_dpvs_cull(
         }
     }
 
-    let gpu_static = !lock_pvs.enabled && !portaled && !shared && !single_cell;
+    // BSP portal pairs are the CPU DPVS graph. They must not disable the
+    // retained GPU static domain: Hi-Z/frustum already own ordinary visibility.
+    // Debug lock-PVS and IW4L_SINGLE_CELL keep the authored CPU path.
+    let gpu_static = !lock_pvs.enabled && !single_cell;
     cull.smodel_vis.clear();
     cull.smodel_vis.resize(cull.static_model_present.len(), 0);
     if gpu_static {
@@ -609,7 +612,7 @@ pub fn apply_dpvs_cull(
             stats.g0_world_n = held.g0_world_n;
             stats.submitted_batches = submitted_batches;
             publish_smodel_vis(stats, &cull.smodel_vis);
-            let vis_all = eye_cell.is_none();
+            let vis_all = true;
             publish_cell_vis(
                 stats,
                 cull,
@@ -630,6 +633,7 @@ pub fn apply_dpvs_cull(
                     vis_all,
                 }],
             );
+            scene.portal_view = portal_view;
             perf::counter!("batches", "iw4l.render", f64::from(submitted_batches));
             return;
         }
@@ -641,13 +645,8 @@ pub fn apply_dpvs_cull(
         );
         let mut revision = crate::assemble::drawsurf::list::CONTENT_ID_SEED;
         crate::assemble::drawsurf::list::mix_content_bytes(&mut revision, &broad);
+        cull.smodel_vis.clone_from(&broad);
         let model_vis = complete_bounds.then(|| std::sync::Arc::new(broad));
-        if let Some(broad) = &model_vis {
-            cull.smodel_vis.clone_from(broad);
-        } else {
-            admit_visible_cells(dpvs, |cell| vis.get(cell), &pvs.frustum_planes,
-                &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut cull.smodel_vis });
-        }
         stats.gpu_smodel_candidates = model_vis;
         stats.gpu_smodel_revision = revision;
     } else {
@@ -663,6 +662,24 @@ pub fn apply_dpvs_cull(
 
     if gpu_static {
         admit_all_static_surfaces(dpvs, &mut cull.surface_vis);
+        for layer in &cull.atlas_layers {
+            let start = layer.surface_base;
+            let end = start + layer.surface_count;
+            if let Some(surfaces) = cull.surface_vis.get_mut(start..end) {
+                admit_all_static_surfaces(&layer.dpvs, surfaces);
+            }
+            if let Some(smodels) = cull.smodel_vis.get_mut(layer.smodel_base..) {
+                let present = cull
+                    .static_model_present
+                    .get(layer.smodel_base..)
+                    .unwrap_or(&[]);
+                let _ = admit_retained_static_smodels(
+                    &layer.dpvs.smodel_bounds,
+                    present,
+                    smodels,
+                );
+            }
+        }
     } else if !portaled {
         admit_visible_cells(
             dpvs,
@@ -675,7 +692,7 @@ pub fn apply_dpvs_cull(
         );
     }
 
-    if shared {
+    if shared && !gpu_static {
         // Native BSP portal walks describe each map's enclosed rooms, not
         // visibility between overlapping maps. Cull all cells in one frustum.
         for layer in &cull.atlas_layers {
@@ -701,21 +718,23 @@ pub fn apply_dpvs_cull(
     if !portaled && !gpu_static {
         admit_sky_without_far(dpvs, &pvs.frustum_planes, &mut cull.surface_vis);
     }
-    if let Some(view) = portal_view.as_mut() {
-        let (reports, root_cells) = portal_cull.admit_views(
-            dpvs,
-            &cull.atlas_layers,
-            view,
-            &pvs,
-            &mut DpvsVisData {
-                surface_vis: &mut cull.surface_vis,
-                smodel_vis: &mut cull.smodel_vis,
-            },
-        );
-        portal_visibility = reports;
-        vis.clear();
-        for cell in root_cells {
-            vis.set(cell);
+    if !gpu_static {
+        if let Some(view) = portal_view.as_mut() {
+            let (reports, root_cells) = portal_cull.admit_views(
+                dpvs,
+                &cull.atlas_layers,
+                view,
+                &pvs,
+                &mut DpvsVisData {
+                    surface_vis: &mut cull.surface_vis,
+                    smodel_vis: &mut cull.smodel_vis,
+                },
+            );
+            portal_visibility = reports;
+            vis.clear();
+            for cell in root_cells {
+                vis.set(cell);
+            }
         }
     }
 
@@ -773,7 +792,9 @@ pub fn apply_dpvs_cull(
         }
     }
     // Root-sized bitsets cannot index the cells of another world.
-    let vis_all = !portaled && (shared || eye_cell.is_none());
+    // GPU-retained static draws do not consume this bitset; dynents/audio
+    // get a conservative vis_all rather than a CPU portal walk.
+    let vis_all = gpu_static || (!portaled && (shared || eye_cell.is_none()));
     let mut views: Vec<_> = portal_visibility
         .iter()
         .map(|report| {
@@ -796,7 +817,7 @@ pub fn apply_dpvs_cull(
             }
         })
         .collect();
-    if !portaled {
+    if gpu_static || !portaled {
         views.push(crate::scene::PublishedCellView {
             view: 0,
             world: camera_world,
