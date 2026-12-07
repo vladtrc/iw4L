@@ -1,5 +1,6 @@
 mod gemini_apex;
 mod kestrel;
+mod osprey;
 
 use crate::brain::BotBrain;
 use crate::controller::HostController;
@@ -43,6 +44,11 @@ pub const REGISTRY: &[BrainSpec] = &[
         id: "gemini_apex",
         summary: "Gemini Apex — mp_rust 1v1 Sniper FFA contestant",
         build: build_gemini_apex,
+    },
+    BrainSpec {
+        id: "osprey",
+        summary: "Claude's scoped-sweep Rust sniper duelist",
+        build: |seed| Box::new(osprey::Osprey::new(seed)),
     },
 ];
 
