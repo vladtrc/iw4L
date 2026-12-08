@@ -318,11 +318,13 @@ fn mix_optional_native_vision(
     }
     .filter(|bloom| bloom.strength > 0.0);
     let tone_strength = mix(from.tone_strength, to.tone_strength);
-    (film.is_some() || bloom.is_some() || tone_strength > 0.0).then_some(asset_world::NativeVision {
-        film,
-        bloom,
-        tone_strength,
-    })
+    (film.is_some() || bloom.is_some() || tone_strength > 0.0).then_some(
+        asset_world::NativeVision {
+            film,
+            bloom,
+            tone_strength,
+        },
+    )
 }
 
 pub fn run_film_vision_view(

@@ -1,9 +1,9 @@
 use crate::contracts::NativeDevice;
 use std::sync::{Arc, Mutex};
 
+use crate::resources::pipeline::VertexLayout as VertexBufferLayout;
 use async_task::Task;
 use futures_lite::future;
-use crate::resources::pipeline::VertexLayout as VertexBufferLayout;
 use std::collections::HashMap;
 use wgpu::{
     ColorTargetState, DepthStencilState, FragmentState, MultisampleState,
@@ -120,21 +120,33 @@ impl ExactPipelineRegistry {
             .clone()
     }
 
-    pub(super) fn material_pipeline_layout(&self, device: &NativeDevice, clipped: bool) -> wgpu::PipelineLayout {
+    pub(super) fn material_pipeline_layout(
+        &self,
+        device: &NativeDevice,
+        clipped: bool,
+    ) -> wgpu::PipelineLayout {
         let mut cache = self.material_layouts.lock().expect("material layout cache");
-        cache[usize::from(clipped)].get_or_insert_with(|| {
-            let [constants, textures] = super::colour_submit::shared_material_layouts();
-            let constants = self.bind_group_layout(device, constants);
-            let textures = self.bind_group_layout(device, textures);
-            let exit = clipped.then(|| super::colour_submit::portal_scene::exit_plane_layout(device.wgpu_device()));
-            let mut layouts = vec![Some(&constants), Some(&textures)];
-            if let Some(exit) = &exit { layouts.push(Some(exit)); }
-            device.wgpu_device().create_pipeline_layout(&PipelineLayoutDescriptor {
-                label: Some("shared material pipeline layout"),
-                bind_group_layouts: &layouts,
-                immediate_size: 0,
+        cache[usize::from(clipped)]
+            .get_or_insert_with(|| {
+                let [constants, textures] = super::colour_submit::shared_material_layouts();
+                let constants = self.bind_group_layout(device, constants);
+                let textures = self.bind_group_layout(device, textures);
+                let exit = clipped.then(|| {
+                    super::colour_submit::portal_scene::exit_plane_layout(device.wgpu_device())
+                });
+                let mut layouts = vec![Some(&constants), Some(&textures)];
+                if let Some(exit) = &exit {
+                    layouts.push(Some(exit));
+                }
+                device
+                    .wgpu_device()
+                    .create_pipeline_layout(&PipelineLayoutDescriptor {
+                        label: Some("shared material pipeline layout"),
+                        bind_group_layouts: &layouts,
+                        immediate_size: 0,
+                    })
             })
-        }).clone()
+            .clone()
     }
 
     pub(super) fn portal_masks(
@@ -169,10 +181,6 @@ impl ExactPipelineRegistry {
             Some(SlotState::Ready(pipeline)) => Some(pipeline),
             _ => None,
         }
-    }
-
-    pub(super) fn is_ready(&self, slot: ExactPipelineSlot) -> bool {
-        matches!(self.slots.get(slot.0 as usize), Some(SlotState::Ready(_)))
     }
 
     pub(super) fn request(
@@ -218,7 +226,8 @@ impl ExactPipelineRegistry {
         if self.pipeline_cache.is_none() && gpu.features().contains(wgpu::Features::PIPELINE_CACHE)
         {
             let key = "exact_v1".to_owned();
-            let bytes = asset_transport::cooked_bundle::MappedCache::open("vk_pipeline_cache", &key);
+            let bytes =
+                asset_transport::cooked_bundle::MappedCache::open("vk_pipeline_cache", &key);
             // SAFETY: cache bytes are from wgpu's get_data; wgpu validates the backend header.
             self.pipeline_cache = Some(unsafe {
                 gpu.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
@@ -235,19 +244,6 @@ impl ExactPipelineRegistry {
             self.jobs.push(frame::workers::spawn_load(async move {
                 build_port(&device, module, source, plans, cache.as_ref())
             }));
-        }
-    }
-
-    pub(super) fn poll(&mut self) {
-        let mut index = 0;
-        while index < self.jobs.len() {
-            let Some(build) = future::block_on(future::poll_once(&mut self.jobs[index])) else {
-                index += 1;
-                continue;
-            };
-
-            drop(self.jobs.swap_remove(index));
-            self.install_build(build);
         }
     }
 
@@ -342,7 +338,11 @@ fn build_port(
     plans: Vec<(ExactPipelineSlot, ExactPipelinePlan)>,
     cache: Option<&wgpu::PipelineCache>,
 ) -> PortBuild {
-    let digest: String = module.wgsl_hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    let digest: String = module
+        .wgsl_hash
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     let label = format!("iw4_exact_colour/{digest}/{}", module.wgsl_len);
 
     let shader = {

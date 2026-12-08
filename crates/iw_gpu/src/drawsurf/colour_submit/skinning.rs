@@ -3,8 +3,10 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::sync::{Arc, Weak};
 
+use crate::contracts::skinning::{
+    PackedSkinJob, PackedSkinShape, SkinBatchLimits, plan_skin_batches,
+};
 use crate::resources::commands::CommandBatch;
-use crate::contracts::skinning::{PackedSkinJob, PackedSkinShape, SkinBatchLimits, plan_skin_batches};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
 
@@ -47,6 +49,7 @@ pub(super) struct SkinGpu {
     retired: Vec<Buffer>,
     retired_bytes: Arc<std::sync::atomic::AtomicU64>,
     last_dispatch: Option<(Buffer, usize, u64, Skinned)>,
+    last_rigid_upload: Option<(Buffer, u64)>,
 }
 
 fn hash_skin_jobs(jobs: &[PackedSkinJob]) -> u64 {
@@ -134,9 +137,54 @@ impl SkinGpu {
         }
         if jobs.is_empty() {
             self.last_dispatch = None;
+            self.last_rigid_upload = None;
             return Ok(Skinned::default());
         }
         let output = output.ok_or("unsupported skin product")?;
+        let (jobs, rigid) = if let Some((rigid, dynamic)) = jobs.split_last()
+            && rigid.destination == 0
+            && rigid.offset == [0.0; 3]
+            && rigid.shape.required_bones() == 0
+            && rigid.ranges.iter().all(|range| {
+                let end = (range.start as usize).saturating_add(range.count as usize);
+                range.rigid
+                    && end <= rigid.shape.vertices().len()
+                    && end as u64 * VERTEX_BYTES <= output.size()
+            }) {
+            (dynamic, Some(rigid))
+        } else {
+            (jobs, None)
+        };
+        if let Some(rigid) = rigid {
+            let changed = self
+                .last_rigid_upload
+                .as_ref()
+                .is_none_or(|(buffer, shape)| buffer != output || *shape != rigid.shape.id());
+            if changed {
+                let vertices = rigid.shape.vertices();
+                for range in rigid.ranges.iter().filter(|range| range.count != 0) {
+                    let start = range.start as usize;
+                    let end = start + range.count as usize;
+                    let rows: Vec<_> = vertices[start..end]
+                        .iter()
+                        .map(|vertex| vertex.packed)
+                        .collect();
+                    queue.write_buffer(
+                        output,
+                        start as u64 * VERTEX_BYTES,
+                        bytemuck::cast_slice(&rows),
+                    );
+                }
+                self.last_rigid_upload = Some((output.clone(), rigid.shape.id()));
+            }
+        } else {
+            self.last_rigid_upload = None;
+        }
+        if jobs.is_empty() {
+            self.last_dispatch = None;
+            self.output_bytes = output.size();
+            return Ok(Skinned::default());
+        }
         let jobs_hash = hash_skin_jobs(jobs);
         if let Some((prev_buf, prev_verts, prev_hash, prev_skinned)) = self.last_dispatch.as_ref()
             && prev_buf == output
@@ -303,8 +351,12 @@ impl SkinGpu {
                     .copy_from_slice(bone_bytes);
                 bone_cursor += bone_bytes.len();
                 for range in job.ranges.iter().filter(|range| range.count != 0) {
+                    let destination = (u64::from(job.destination) + u64::from(range.start))
+                        .checked_sub(batch.output_offset / VERTEX_BYTES)
+                        .and_then(|value| u32::try_from(value).ok())
+                        .ok_or("invalid skin range")?;
                     let params = [
-                        job.destination - (batch.output_offset / VERTEX_BYTES) as u32,
+                        destination,
                         range.count,
                         base,
                         range.start,

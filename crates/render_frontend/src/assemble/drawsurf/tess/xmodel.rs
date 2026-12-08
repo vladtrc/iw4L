@@ -1,4 +1,7 @@
-use render_gpu::contracts::skinning::{PackedVertexUpload, skin_output_ranges};
+use render_gpu::contracts::skinning::{
+    PackedSkinJob, PackedSkinShape, PackedSkinVertex, PackedVertexLayout, SkinVertexRange,
+    skin_output_ranges,
+};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -8,24 +11,23 @@ use glam::prelude::*;
 use super::smodel::{PackedVertexRefusal, SmodelPassMaterial};
 
 pub use crate::presentation_anim::{
-    DynEntAssetDraw, DynEntDrawPlan, DynEntOwnerDraw,
-    FPV_PACKED_EMPTY_PLAN, FPV_PACKED_UNAVAILABLE, FpvDrawPlan, FpvSurfaceDraw, ItemAssetDraw,
-    ItemDrawPlan, ItemOwnerDraw, MissileDrawPlan, MissileOwnerDraw, RemoteBodyDrawPlan,
-    RemoteBodySurfaceDraw, ScriptModelAssetDraw, ScriptModelDrawPlan, ScriptModelOwnerDraw,
-    XMODEL_OBJECT_ID_BODY_BASE, XMODEL_OBJECT_ID_DYNENT_BASE, XMODEL_OBJECT_ID_ITEM_BASE,
-    XMODEL_OBJECT_ID_MISSILE_BASE, XMODEL_PACKED_EMPTY_PLAN, XMODEL_PACKED_UNAVAILABLE,
+    DynEntAssetDraw, DynEntDrawPlan, DynEntOwnerDraw, FPV_PACKED_EMPTY_PLAN,
+    FPV_PACKED_UNAVAILABLE, FpvDrawPlan, FpvSurfaceDraw, ItemAssetDraw, ItemDrawPlan,
+    ItemOwnerDraw, MissileDrawPlan, MissileOwnerDraw, RemoteBodyDrawPlan, RemoteBodySurfaceDraw,
+    ScriptModelAssetDraw, ScriptModelDrawPlan, ScriptModelOwnerDraw, XMODEL_OBJECT_ID_BODY_BASE,
+    XMODEL_OBJECT_ID_DYNENT_BASE, XMODEL_OBJECT_ID_ITEM_BASE, XMODEL_OBJECT_ID_MISSILE_BASE,
+    XMODEL_PACKED_EMPTY_PLAN, XMODEL_PACKED_UNAVAILABLE,
 };
 pub use crate::presentation_anim::{
-    append_dynent_asset, append_dynent_surfaces, append_item_surfaces,
-    append_missile_surfaces, append_remote_body_topology, append_script_model_asset,
-    authored_lit_xmodel_pass_material, body_lit_pass_material, bound_lit_xmodel_pass_material,
-    finish_remote_body_draw_plan, push_remote_body_cpu_draw,
-    retain_script_model_assets,
+    append_dynent_asset, append_dynent_surfaces, append_item_surfaces, append_missile_surfaces,
+    append_remote_body_topology, append_script_model_asset, authored_lit_xmodel_pass_material,
+    body_lit_pass_material, bound_lit_xmodel_pass_material, finish_remote_body_draw_plan,
+    push_remote_body_cpu_draw, retain_script_model_assets,
 };
 pub use crate::presentation_fx::{
     FxModelAssetDraw, FxModelDrawPlan, XMODEL_OBJECT_ID_FX_BASE, append_fx_model_asset,
 };
-pub use crate::scene::{XModelColourRefusal, XModelSurfaceDraw};
+pub use crate::scene::XModelSurfaceDraw;
 pub use render_gpu::contracts::XMODEL_OBJECT_ID_VIEWMODEL;
 
 type SkyInput<'a> = Option<(
@@ -33,6 +35,38 @@ type SkyInput<'a> = Option<(
     Vec3,
     Option<&'a render_gpu::contracts::PortalView>,
 )>;
+
+#[derive(Default)]
+struct PackedVertexAssembly {
+    vertex_count: usize,
+    rows: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
+    spans: Vec<(usize, std::ops::Range<usize>)>,
+}
+
+impl PackedVertexAssembly {
+    fn clear(&mut self) {
+        self.vertex_count = 0;
+        self.rows.clear();
+        self.spans.clear();
+    }
+
+    fn append(&mut self, destination: usize, rows: &[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]) {
+        if rows.is_empty() {
+            return;
+        }
+        let start = self.rows.len();
+        self.rows.extend_from_slice(rows);
+        let end = self.rows.len();
+        if let Some((previous, range)) = self.spans.last_mut()
+            && *previous + range.len() == destination
+            && range.end == start
+        {
+            range.end = end;
+        } else {
+            self.spans.push((destination, start..end));
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct XModelDrawPlan {
@@ -45,17 +79,16 @@ pub struct XModelDrawPlan {
     pub fx_object_id_exhausted: u32,
     pub revision: u64,
     pub topology_revision: u64,
-    pub packed_share: Option<Arc<PackedVertexUpload>>,
+    pub packed_share: Option<Arc<PackedVertexLayout>>,
     published_packed: Option<PackedContentKey>,
+    rigid_shape: Option<Arc<PackedSkinShape>>,
     pub index_share: Option<Arc<Vec<u32>>>,
     pub range_share: Option<Arc<Vec<(u32, u32)>>>,
-    packed_scratch: PackedVertexUpload,
     skin_coverage: [Vec<std::ops::Range<usize>>; 3],
     index_banks: super::ShareBanks<u32>,
     range_banks: super::ShareBanks<(u32, u32)>,
     last_input: Option<XModelMergeStamp>,
     last_topology: Option<XModelTopologyKey>,
-    concat_layout: bool,
     last_admitted: u8,
 }
 
@@ -69,11 +102,11 @@ impl XModelDrawPlan {
         self.draws.clear();
         self.fx_object_id_exhausted = 0;
         self.packed_share = None;
+        self.rigid_shape = None;
         self.index_share = None;
         self.range_share = None;
         self.last_input = None;
         self.last_topology = None;
-        self.concat_layout = false;
         self.last_admitted = 0;
         self.skin_coverage.iter_mut().for_each(Vec::clear);
     }
@@ -90,7 +123,7 @@ impl XModelDrawPlan {
         super::published_rows(&self.range_share)
     }
 
-    pub fn exact_packed_vertices(&self) -> Result<&Arc<PackedVertexUpload>, PackedVertexRefusal> {
+    pub fn exact_packed_vertices(&self) -> Result<&Arc<PackedVertexLayout>, PackedVertexRefusal> {
         let table_stride =
             asset_iw4::vertex_decl::stream_extent(asset_iw4::vertex_decl::PACKED_VERTEX_TYPE, 0);
         if table_stride != Some(asset_iw4::size::GFX_PACKED_VERTEX as u16) {
@@ -98,7 +131,11 @@ impl XModelDrawPlan {
         }
         let Some(vertices) = self.packed_share.as_ref() else {
             return Err(PackedVertexRefusal::ForeignLayout {
-                source_layout: if self.decoded_n == 0 { XMODEL_PACKED_EMPTY_PLAN } else { XMODEL_PACKED_UNAVAILABLE },
+                source_layout: if self.decoded_n == 0 {
+                    XMODEL_PACKED_EMPTY_PLAN
+                } else {
+                    XMODEL_PACKED_UNAVAILABLE
+                },
             });
         };
         if vertices.vertex_count != self.decoded_n {
@@ -115,10 +152,16 @@ impl XModelDrawPlan {
         prev_index: Option<Arc<Vec<u32>>>,
         prev_range: Option<Arc<Vec<(u32, u32)>>>,
     ) {
-        let indices_same = prev_index.as_ref().is_some_and(|p| p.as_slice() == self.indices.as_slice());
-        let ranges_same = prev_range.as_ref().is_some_and(|p| p.as_slice() == self.surface_ranges.as_slice());
-        self.index_banks.put_write(std::mem::take(&mut self.indices));
-        self.range_banks.put_write(std::mem::take(&mut self.surface_ranges));
+        let indices_same = prev_index
+            .as_ref()
+            .is_some_and(|p| p.as_slice() == self.indices.as_slice());
+        let ranges_same = prev_range
+            .as_ref()
+            .is_some_and(|p| p.as_slice() == self.surface_ranges.as_slice());
+        self.index_banks
+            .put_write(std::mem::take(&mut self.indices));
+        self.range_banks
+            .put_write(std::mem::take(&mut self.surface_ranges));
         if indices_same && ranges_same {
             self.index_share = prev_index;
             self.range_share = prev_range;
@@ -131,9 +174,9 @@ impl XModelDrawPlan {
 
     fn publish_packed(
         &mut self,
-        prev: Option<Arc<PackedVertexUpload>>,
+        prev: Option<Arc<PackedVertexLayout>>,
         packed_ok: bool,
-        packed: PackedVertexUpload,
+        packed: PackedVertexAssembly,
         stamp: &XModelMergeStamp,
         coverage_changed: bool,
     ) {
@@ -146,11 +189,13 @@ impl XModelDrawPlan {
             };
             if !coverage_changed && self.published_packed == Some(key) && prev.is_some() {
                 self.packed_share = prev;
-                self.packed_scratch = packed;
                 return;
             }
+            self.rigid_shape = rigid_skin_shape(&packed);
             self.revision = self.revision.wrapping_add(1);
-            self.packed_share = Some(Arc::new(packed));
+            self.packed_share = Some(Arc::new(PackedVertexLayout {
+                vertex_count: packed.vertex_count,
+            }));
             self.published_packed = Some(key);
         } else {
             if prev.is_some() {
@@ -158,13 +203,31 @@ impl XModelDrawPlan {
             }
             self.packed_share = None;
             self.published_packed = None;
-            self.packed_scratch = packed;
-        }
-        if let Some(previous) = prev.and_then(|previous| Arc::try_unwrap(previous).ok()) {
-            self.packed_scratch = previous;
+            self.rigid_shape = None;
         }
     }
+}
 
+fn rigid_skin_shape(packed: &PackedVertexAssembly) -> Option<Arc<PackedSkinShape>> {
+    if packed.spans.is_empty() {
+        return None;
+    }
+    let mut vertices = vec![
+        PackedSkinVertex {
+            bones: [u32::MAX; 4],
+            ..Default::default()
+        };
+        packed.vertex_count
+    ];
+    for (destination, source) in &packed.spans {
+        for (offset, row) in packed.rows[source.clone()].iter().enumerate() {
+            let vertex = &mut vertices[*destination + offset];
+            for (word, bytes) in vertex.packed.iter_mut().zip(row.as_chunks::<4>().0) {
+                *word = u32::from_le_bytes(*bytes);
+            }
+        }
+    }
+    Some(PackedSkinShape::new(vertices))
 }
 
 #[must_use]
@@ -183,8 +246,6 @@ fn scene_ent_admitted(scene: Option<&crate::GfxScene>, entnum: Option<u32>) -> b
 #[must_use]
 fn script_draw_admitted(scene: Option<&crate::GfxScene>, draw: &XModelSurfaceDraw) -> bool {
     scene_ent_admitted(scene, draw.scene_entnum)
-        || (draw.colour_refusal.is_some()
-            && draw.scene_entnum.is_some_and(|n| scene.is_some_and(|s| s.scene_ent_hidden(n))))
 }
 
 const PRODUCER_COUNT: usize = 8;
@@ -252,14 +313,18 @@ struct ProducerSlot<'a> {
     revisions: render_gpu::contracts::SourceRevisions,
     producer_revision: u64,
     geom: XModelGeometrySource<'a>,
-    compact: bool,
 }
 
 macro_rules! producer_slot {
-    ($admit:expr, $plan:expr, $decoded_n:expr, $compact:expr) => {
-        producer_slot!($admit, $plan, $decoded_n, $compact, packed_source_rows($plan.packed_vertices()))
+    ($admit:expr, $plan:expr, $decoded_n:expr) => {
+        producer_slot!(
+            $admit,
+            $plan,
+            $decoded_n,
+            packed_source_rows($plan.packed_vertices())
+        )
     };
-    ($admit:expr, $plan:expr, $decoded_n:expr, $compact:expr, $packed_rows:expr) => {
+    ($admit:expr, $plan:expr, $decoded_n:expr, $packed_rows:expr) => {
         ProducerSlot {
             admit: $admit,
             generation: $plan.generation,
@@ -272,7 +337,6 @@ macro_rules! producer_slot {
                 materials: $plan.materials(),
                 packed_rows: $packed_rows,
             },
-            compact: $compact,
         }
     };
 }
@@ -289,11 +353,16 @@ pub struct XModelProducers<'a> {
 }
 
 impl<'a> XModelProducers<'a> {
-    fn slots(self, sky: Option<&'a super::sky::SkyModelDrawPlan>) -> [ProducerSlot<'a>; PRODUCER_COUNT] {
+    fn slots(
+        self,
+        sky: Option<&'a super::sky::SkyModelDrawPlan>,
+    ) -> [ProducerSlot<'a>; PRODUCER_COUNT] {
         let sky_slot = ProducerSlot {
             admit: ADMIT_SKY,
             generation: sky.map_or(0, |s| s.generation),
-            revisions: sky.map_or_else(render_gpu::contracts::SourceRevisions::default, |s| s.revisions),
+            revisions: sky.map_or_else(render_gpu::contracts::SourceRevisions::default, |s| {
+                s.revisions
+            }),
             producer_revision: 0,
             geom: sky.map_or(
                 XModelGeometrySource {
@@ -311,16 +380,15 @@ impl<'a> XModelProducers<'a> {
                     packed_rows: s.geometry.packed_share.as_ref().map(|rows| rows.as_slice()),
                 },
             ),
-            compact: true,
         };
         [
-            producer_slot!(ADMIT_BODY, self.bodies, self.bodies.decoded_n(), false, None),
-            producer_slot!(ADMIT_FPV, self.fpv, self.fpv.decoded_n(), false),
-            producer_slot!(ADMIT_SCRIPT, self.scripts, self.scripts.vertex_count(), false),
-            producer_slot!(ADMIT_MISSILE, self.missiles, self.missiles.vertices().len(), true),
-            producer_slot!(ADMIT_ITEM, self.items, self.items.vertices().len(), true),
-            producer_slot!(ADMIT_FX, self.fx_models, self.fx_models.vertices().len(), false),
-            producer_slot!(ADMIT_DYNENT, self.dynents, self.dynents.vertices().len(), true),
+            producer_slot!(ADMIT_BODY, self.bodies, self.bodies.decoded_n(), None),
+            producer_slot!(ADMIT_FPV, self.fpv, self.fpv.decoded_n()),
+            producer_slot!(ADMIT_SCRIPT, self.scripts, self.scripts.vertex_count()),
+            producer_slot!(ADMIT_MISSILE, self.missiles, self.missiles.vertices().len()),
+            producer_slot!(ADMIT_ITEM, self.items, self.items.vertices().len()),
+            producer_slot!(ADMIT_FX, self.fx_models, self.fx_models.vertices().len()),
+            producer_slot!(ADMIT_DYNENT, self.dynents, self.dynents.vertices().len()),
             sky_slot,
         ]
     }
@@ -428,22 +496,50 @@ impl<'a> XModelProducers<'a> {
             [
                 body_draws,
                 fpv_draws,
-                self.scripts.draws().iter().copied().filter(|d| script_draw_admitted(scene, d)).collect(),
-                self.missiles.draws().iter().copied().filter(|d| scene_ent_admitted(scene, d.scene_entnum)).collect(),
-                self.items.draws().iter().copied().filter(|d| scene_ent_admitted(scene, d.scene_entnum)).collect(),
+                self.scripts
+                    .draws()
+                    .iter()
+                    .copied()
+                    .filter(|d| script_draw_admitted(scene, d))
+                    .collect(),
+                self.missiles
+                    .draws()
+                    .iter()
+                    .copied()
+                    .filter(|d| scene_ent_admitted(scene, d.scene_entnum))
+                    .collect(),
+                self.items
+                    .draws()
+                    .iter()
+                    .copied()
+                    .filter(|d| scene_ent_admitted(scene, d.scene_entnum))
+                    .collect(),
                 fx_draws,
                 self.dynents.draws().to_vec(),
-                sky.map(|(s, eye, view)| s.draws_at(eye, view).collect()).unwrap_or_default(),
+                sky.map(|(s, eye, view)| s.draws_at(eye, view).collect())
+                    .unwrap_or_default(),
             ],
             fx_exhausted,
         )
     }
 
-    pub fn merge_into(self, merged: &mut XModelDrawPlan, scene: Option<&crate::GfxScene>, sky: SkyInput<'a>) {
+    pub fn merge_into(
+        self,
+        merged: &mut XModelDrawPlan,
+        scene: Option<&crate::GfxScene>,
+        sky: SkyInput<'a>,
+    ) {
         let slots = self.slots(sky.map(|(s, _, _)| s));
         let stamp = self.merge_stamp(&slots, scene, sky);
         let mut coverage: [Vec<std::ops::Range<usize>>; 3] = Default::default();
-        for (i, jobs) in [self.bodies.skin_jobs.as_slice(), self.fpv.skin_jobs.as_slice(), self.scripts.skin_jobs.as_slice()].into_iter().enumerate() {
+        for (i, jobs) in [
+            self.bodies.skin_jobs.as_slice(),
+            self.fpv.skin_jobs.as_slice(),
+            self.scripts.skin_jobs.as_slice(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             skin_output_ranges(jobs, slots[i].geom.decoded_n, &mut coverage[i]);
         }
         let coverage_changed = merged.skin_coverage != coverage;
@@ -451,18 +547,25 @@ impl<'a> XModelProducers<'a> {
             publish_skin_jobs(merged, self.fpv, self.bodies, self.scripts);
             return;
         }
-        if merged.last_topology == Some(stamp.topology) && merged.concat_layout {
+        if merged.last_topology == Some(stamp.topology) {
             let prev = merged.last_input;
             if coverage_changed || prev.is_none_or(|p| p.vertices != stamp.vertices) {
                 let prev_packed = merged.packed_share.take();
-                let mut packed = std::mem::take(&mut merged.packed_scratch);
+                let mut packed = PackedVertexAssembly::default();
                 let mut packed_ok = true;
                 packed.clear();
                 let mut base = 0;
                 for (i, s) in slots.iter().enumerate() {
                     if merged.last_admitted & s.admit != 0 {
-                        append_packed_source(&mut packed, &mut packed_ok, s.geom.packed_rows,
-                            s.geom.decoded_n, s.geom.indices, base, coverage.get(i).map_or(&[][..], Vec::as_slice));
+                        append_packed_source(
+                            &mut packed,
+                            &mut packed_ok,
+                            s.geom.packed_rows,
+                            s.geom.decoded_n,
+                            s.geom.indices,
+                            base,
+                            coverage.get(i).map_or(&[][..], Vec::as_slice),
+                        );
                         base += s.geom.decoded_n;
                     }
                 }
@@ -497,7 +600,7 @@ impl<'a> XModelProducers<'a> {
         let prev_packed = merged.packed_share.take();
         let prev_index = merged.index_share.take();
         let prev_range = merged.range_share.take();
-        let mut packed = std::mem::take(&mut merged.packed_scratch);
+        let mut packed = PackedVertexAssembly::default();
         packed.clear();
         let indices = merged.index_banks.take_write();
         let ranges = merged.range_banks.take_write();
@@ -506,15 +609,19 @@ impl<'a> XModelProducers<'a> {
         merged.surface_ranges = ranges;
         merged.indices.clear();
         merged.surface_ranges.clear();
-        merged.concat_layout = true;
 
         let mut packed_ok = true;
         let mut admitted = 0u8;
         let (slot_draws, fx_exhausted) = self.collect_draws(scene, sky);
         merged.fx_object_id_exhausted = fx_exhausted;
         for (i, (slot, draws)) in slots.iter().zip(slot_draws).enumerate() {
-            if slot.geom.append(merged, &mut packed, &mut packed_ok, draws, slot.compact,
-                coverage.get(i).map_or(&[][..], Vec::as_slice)) {
+            if slot.geom.append(
+                merged,
+                &mut packed,
+                &mut packed_ok,
+                draws,
+                coverage.get(i).map_or(&[][..], Vec::as_slice),
+            ) {
                 admitted |= slot.admit;
             }
         }
@@ -539,7 +646,11 @@ fn publish_skin_jobs(
     for (admit, count, jobs) in [
         (ADMIT_BODY, bodies.decoded_n(), bodies.skin_jobs.as_slice()),
         (ADMIT_FPV, fpv.decoded_n(), fpv.skin_jobs.as_slice()),
-        (ADMIT_SCRIPT, scripts.vertex_count(), scripts.skin_jobs.as_slice()),
+        (
+            ADMIT_SCRIPT,
+            scripts.vertex_count(),
+            scripts.skin_jobs.as_slice(),
+        ),
     ] {
         if merged.last_admitted & admit == 0 {
             continue;
@@ -552,7 +663,38 @@ fn publish_skin_jobs(
                 .expect("xmodel skin destination fits u32");
             merged.skin_jobs.push(job);
         }
-        base = base.checked_add(count).expect("xmodel vertex base overflow");
+        base = base
+            .checked_add(count)
+            .expect("xmodel vertex base overflow");
+    }
+    let Some(shape) = merged.rigid_shape.clone() else {
+        return;
+    };
+    let mut covered = Vec::new();
+    skin_output_ranges(&merged.skin_jobs, merged.decoded_n, &mut covered);
+    let mut ranges = Vec::new();
+    let mut cursor = 0_usize;
+    for range in covered
+        .into_iter()
+        .chain(std::iter::once(merged.decoded_n..merged.decoded_n))
+    {
+        if cursor < range.start {
+            ranges.push(SkinVertexRange {
+                start: cursor as u32,
+                count: (range.start - cursor) as u32,
+                rigid: true,
+            });
+        }
+        cursor = range.end;
+    }
+    if !ranges.is_empty() {
+        merged.skin_jobs.push(PackedSkinJob {
+            shape,
+            bones: Arc::from([glam::Mat4::IDENTITY.to_cols_array_2d()]),
+            ranges: ranges.into(),
+            destination: 0,
+            offset: [0.0; 3],
+        });
     }
 }
 
@@ -561,7 +703,9 @@ fn dense_fx_object_ids(
     max_non_fx: Option<u16>,
 ) -> (Vec<XModelSurfaceDraw>, u32) {
     let mut next = match max_non_fx {
-        Some(max_id) => max_id.checked_add(1).map(|id| id.max(XMODEL_OBJECT_ID_FX_BASE)),
+        Some(max_id) => max_id
+            .checked_add(1)
+            .map(|id| id.max(XMODEL_OBJECT_ID_FX_BASE)),
         None => Some(XMODEL_OBJECT_ID_FX_BASE),
     };
     let (mut previous_source, mut current, mut exhausted) = (None, None, 0u32);
@@ -600,7 +744,6 @@ fn skinned_surface_draw(
         world_from_local,
         lighting_handle,
         pending_lighting: None,
-        colour_refusal: None,
         object_id,
         scene_light_index,
         reflection_probe_index,
@@ -612,7 +755,9 @@ fn skinned_surface_draw(
     }
 }
 
-fn packed_source_rows(payload: &asset_world::PackedVertexPayload) -> Option<&[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]> {
+fn packed_source_rows(
+    payload: &asset_world::PackedVertexPayload,
+) -> Option<&[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]> {
     match payload {
         asset_world::PackedVertexPayload::Iw4(rows) => Some(rows),
         _ => None,
@@ -620,7 +765,7 @@ fn packed_source_rows(payload: &asset_world::PackedVertexPayload) -> Option<&[[u
 }
 
 fn append_packed_source(
-    packed: &mut PackedVertexUpload,
+    packed: &mut PackedVertexAssembly,
     packed_ok: &mut bool,
     payload: Option<&[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]>,
     decoded_count: usize,
@@ -628,11 +773,16 @@ fn append_packed_source(
     base: usize,
     skin: &[std::ops::Range<usize>],
 ) {
-    if !*packed_ok || decoded_count == 0 { return; }
+    if !*packed_ok || decoded_count == 0 {
+        return;
+    }
     match payload {
         Some(vertices) if vertices.len() == decoded_count => {
             let mut cursor = 0;
-            for range in skin.iter().chain(std::iter::once(&(decoded_count..decoded_count))) {
+            for range in skin
+                .iter()
+                .chain(std::iter::once(&(decoded_count..decoded_count)))
+            {
                 packed.append(base + cursor, &vertices[cursor..range.start]);
                 cursor = range.end;
             }
@@ -644,7 +794,8 @@ fn append_packed_source(
             let index = index as usize;
             let slot = skin.partition_point(|range| range.end <= index);
             index < decoded_count && skin.get(slot).is_some_and(|range| range.start <= index)
-        }) => {
+        }) =>
+        {
             packed.vertex_count += decoded_count;
         }
         _ => {
@@ -667,26 +818,13 @@ impl XModelGeometrySource<'_> {
     fn append(
         self,
         merged: &mut XModelDrawPlan,
-        packed: &mut PackedVertexUpload,
+        packed: &mut PackedVertexAssembly,
         packed_ok: &mut bool,
         draws: Vec<XModelSurfaceDraw>,
-        compact: bool,
         skin: &[std::ops::Range<usize>],
     ) -> bool {
         if draws.is_empty() {
             return false;
-        }
-        if compact {
-            let mut used = vec![false; self.surface_ranges.len()];
-            for d in &draws {
-                if let Some(slot) = used.get_mut(d.surface as usize) {
-                    *slot = true;
-                }
-            }
-            if used.is_empty() || !used.iter().all(|&live| live) {
-                self.compact_admitted(merged, packed, packed_ok, &used, draws);
-                return true;
-            }
         }
         let vert_base = merged.decoded_n as u32;
         let index_base = merged.indices.len() as u32;
@@ -694,96 +832,30 @@ impl XModelGeometrySource<'_> {
         let mat_base = merged.materials.len() as u32;
         merged.decoded_n = merged.decoded_n.saturating_add(self.decoded_n);
         merged.indices.reserve(self.indices.len());
-        merged.indices.extend(self.indices.iter().map(|&i| i.saturating_add(vert_base)));
         merged
-            .surface_ranges
-            .extend(self.surface_ranges.iter().map(|&(s, c)| (s.saturating_add(index_base), c)));
+            .indices
+            .extend(self.indices.iter().map(|&i| i.saturating_add(vert_base)));
+        merged.surface_ranges.extend(
+            self.surface_ranges
+                .iter()
+                .map(|&(s, c)| (s.saturating_add(index_base), c)),
+        );
         merged.materials.extend_from_slice(self.materials);
         for mut d in draws {
             d.surface = d.surface.saturating_add(range_base);
             d.material = d.material.saturating_add(mat_base);
             merged.draws.push(d);
         }
-        append_packed_source(packed, packed_ok, self.packed_rows, self.decoded_n, self.indices, vert_base as usize, skin);
+        append_packed_source(
+            packed,
+            packed_ok,
+            self.packed_rows,
+            self.decoded_n,
+            self.indices,
+            vert_base as usize,
+            skin,
+        );
         true
-    }
-
-    fn compact_admitted(
-        self,
-        merged: &mut XModelDrawPlan,
-        packed: &mut PackedVertexUpload,
-        packed_ok: &mut bool,
-        used_surfaces: &[bool],
-        draws: Vec<XModelSurfaceDraw>,
-    ) {
-        let source_rows = match self.packed_rows {
-            Some(rows) if rows.len() == self.decoded_n => {
-                Some(rows)
-            }
-            _ => {
-                if self.decoded_n != 0 {
-                    *packed_ok = false;
-                    packed.clear();
-                }
-                None
-            }
-        };
-        const UNMAPPED: u32 = u32::MAX;
-        let mut vert_remap = vec![UNMAPPED; self.decoded_n];
-        let mut surf_remap = vec![UNMAPPED; self.surface_ranges.len()];
-        let vert_base = merged.decoded_n as u32;
-        let mut new_verts = 0u32;
-        for (si, &(start, count)) in self.surface_ranges.iter().enumerate() {
-            if !used_surfaces.get(si).copied().unwrap_or(false) {
-                continue;
-            }
-            let start = start as usize;
-            let Some(span) = self.indices.get(start..start.saturating_add(count as usize)) else {
-                continue;
-            };
-            let new_start = merged.indices.len() as u32;
-            for &old in span {
-                let old = old as usize;
-                let Some(slot) = vert_remap.get_mut(old) else { continue };
-                if *slot == UNMAPPED {
-                    *slot = vert_base.saturating_add(new_verts);
-                    if *packed_ok && let Some(rows) = source_rows {
-                        packed.append((vert_base + new_verts) as usize, &rows[old..old + 1]);
-                    }
-                    new_verts = new_verts.saturating_add(1);
-                }
-                merged.indices.push(*slot);
-            }
-            surf_remap[si] = merged.surface_ranges.len() as u32;
-            merged.surface_ranges.push((new_start, count));
-        }
-        let mut mat_remap = vec![UNMAPPED; self.materials.len()];
-        let mut used_mat = vec![false; self.materials.len()];
-        for d in &draws {
-            if let Some(slot) = used_mat.get_mut(d.material as usize) {
-                *slot = true;
-            }
-        }
-        for (mi, &live) in used_mat.iter().enumerate() {
-            if live {
-                mat_remap[mi] = merged.materials.len() as u32;
-                merged.materials.push(self.materials[mi].clone());
-            }
-        }
-        merged.decoded_n = merged.decoded_n.saturating_add(new_verts as usize);
-        if *packed_ok {
-            packed.vertex_count = packed.vertex_count.saturating_add(new_verts as usize);
-        }
-        merged.concat_layout = false;
-        for mut d in draws {
-            if let Some(&mapped) = surf_remap.get(d.surface as usize) && mapped != UNMAPPED {
-                d.surface = mapped;
-            }
-            if let Some(&mapped) = mat_remap.get(d.material as usize) && mapped != UNMAPPED {
-                d.material = mapped;
-            }
-            merged.draws.push(d);
-        }
     }
 }
 
@@ -803,5 +875,6 @@ pub fn apply_resolved_fx_model_lighting(
     fx: &mut crate::presentation_fx::RenderFxState,
     scene_state: &crate::scene::RenderSceneState,
 ) {
-    fx.model_draw_plan.finalize_lighting(&scene_state.resolved_model_lighting);
+    fx.model_draw_plan
+        .finalize_lighting(&scene_state.resolved_model_lighting);
 }

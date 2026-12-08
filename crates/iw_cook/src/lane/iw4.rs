@@ -2,10 +2,7 @@ use std::path::Path;
 
 use fastfile_iw4::load_zone;
 
-use super::helpers::{
-    decode_reflection_probes,
-    smodel_lighting_samples,
-};
+use super::helpers::{decode_reflection_probes, smodel_lighting_samples};
 use super::sink::{CommonWalkSink, MaterialPopulationSink, ZoneWalkSink};
 use crate::{CommonCensus, LaneGap, LoadedWorld, MaterialPopulation, ZoneLane};
 use crate::{
@@ -16,8 +13,8 @@ use asset_core::FamilyId;
 use asset_material::decode_material_color_maps;
 use asset_transport::{LoadProgress, StageId, ZoneImage, ZoneMemory};
 use asset_world::{
-    WorldDrawPolicy, dm_spawn_points,
-    intermission_view, map_ents_entity_string, minimap_corners, worldspawn_north_yaw,
+    WorldDrawPolicy, dm_spawn_points, intermission_view, map_ents_entity_string, minimap_corners,
+    worldspawn_north_yaw,
 };
 
 pub struct Iw4Lane;
@@ -351,8 +348,13 @@ impl Iw4Lane {
             };
         };
 
-        let world_draw =
-            asset_world::world_draw::build_world_draw_region_cached(&stream, geometry, materials, region, Some(path));
+        let world_draw = asset_world::world_draw::build_world_draw_region_cached(
+            &stream,
+            geometry,
+            materials,
+            region,
+            Some(path),
+        );
         stage.finish_from(&world_draw);
         match world_draw {
             Ok((draw, map_materials)) => {
@@ -393,8 +395,11 @@ impl Iw4Lane {
 
                 stage.done();
                 let stage = progress.begin_scoped(StageId::MapAssets, "lighting", None);
-                let light_grid =
-                    asset_model::OwnedLightGrid::from_stream_cached(&stream, geometry.light_grid, path);
+                let light_grid = asset_model::OwnedLightGrid::from_stream_cached(
+                    &stream,
+                    geometry.light_grid,
+                    path,
+                );
                 let smodel_lighting_samples = match &light_grid {
                     Some(grid) => smodel_lighting_samples(
                         grid,
@@ -404,9 +409,7 @@ impl Iw4Lane {
                         &static_model_instances,
                         clip.as_ref(),
                     ),
-                    None => {
-                        Vec::new()
-                    }
+                    None => Vec::new(),
                 };
                 stage.done();
                 let handoff = progress.begin_scoped(StageId::MapAssets, "handoff", None);
@@ -419,10 +422,7 @@ impl Iw4Lane {
                 let arena_bytes = memory.total_bytes();
                 drop(memory);
 
-
-
-                let reflection_probe_images =
-                    decode_reflection_probes(&draw, &map_materials);
+                let reflection_probe_images = decode_reflection_probes(&draw, &map_materials);
 
                 let min = draw.stats.min;
                 let max = draw.stats.max;
@@ -828,7 +828,10 @@ impl ZoneLane for Iw4Lane {
             report
                 .push("common_mp mp_lochit_dmgtable: missing — location scale is identity".into());
         }
-        report.push(format!("world weapons: {} captured", sink.world_weapons.len()));
+        report.push(format!(
+            "world weapons: {} captured",
+            sink.world_weapons.len()
+        ));
         report.push(format!(
             "common_mp XAnim catalog: {} clips captured ({} gaps)",
             sink.xanims.len(),

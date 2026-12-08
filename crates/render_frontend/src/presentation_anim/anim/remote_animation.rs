@@ -36,33 +36,6 @@ pub struct PoseClips {
 pub struct AdvancedRemoteTree {
     pub runtime: xmodel_runtime::XAnimTreeRuntime,
     pub clips: Option<PoseClips>,
-    pub reused: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SkinAfterPose {
-    Culled,
-    ReuseCache,
-    Blend,
-}
-
-pub fn skin_after_pose(culled: bool, pose_same: bool, has_cache: bool) -> SkinAfterPose {
-    if culled {
-        SkinAfterPose::Culled
-    } else if pose_same && has_cache {
-        SkinAfterPose::ReuseCache
-    } else {
-        SkinAfterPose::Blend
-    }
-}
-
-pub fn skip_frozen_corpse_dobj(
-    is_corpse: bool,
-    tree_reused: bool,
-    last_was_cache_hit: bool,
-    has_cache: bool,
-) -> bool {
-    is_corpse && tree_reused && last_was_cache_hit && has_cache
 }
 
 pub fn fresh_corpse_clip_time(age_ms: i32, clip_length_ms: i32) -> f32 {
@@ -308,7 +281,6 @@ pub fn advance_remote_tree(
     Ok(AdvancedRemoteTree {
         runtime: slot.runtime.clone(),
         clips,
-        reused,
     })
 }
 

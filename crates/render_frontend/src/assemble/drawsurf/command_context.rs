@@ -504,9 +504,9 @@ pub fn update_command_context_code_sources(
     // The visual gate compares the same material-animation phase regardless
     // of host loading speed or rendered-frame cadence. Normal play is unchanged.
     static GOLDEN_TIME: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    mat_frame.float_time = if *GOLDEN_TIME.get_or_init(|| {
-        std::env::var_os("IW4L_VISUAL_GOLDEN").is_some_and(|v| v == "1")
-    }) {
+    mat_frame.float_time = if *GOLDEN_TIME
+        .get_or_init(|| std::env::var_os("IW4L_VISUAL_GOLDEN").is_some_and(|v| v == "1"))
+    {
         1.0
     } else {
         float_time_ms as f32 / 1000.0

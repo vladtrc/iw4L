@@ -134,7 +134,9 @@ pub(super) fn finish_pose(
         Arc::clone(found)
     } else {
         let geometry = Arc::new(build_geometry(catalog, skels, &pre.signature)?);
-        cache.geometries.insert(pre.signature, Arc::clone(&geometry));
+        cache
+            .geometries
+            .insert(pre.signature, Arc::clone(&geometry));
         geometry
     };
     for (part, surface) in geometry.parts.iter().zip(geometry.surfaces.iter()) {
@@ -170,11 +172,7 @@ fn build_geometry(
         }
         let visible = |surface: usize| key.surfaces.get(surface).is_none_or(|flags| flags & 1 != 0);
         let first_surface = skel.surfaces_for_lod(lod).start;
-        let posed = script_model_surfaces(
-            skel,
-            lod,
-            |local| visible(first_surface + local),
-        )?;
+        let posed = script_model_surfaces(skel, lod, |local| visible(first_surface + local))?;
         let mut layout = build_skin_layout(skel, lod, |_| true)?;
         // The legacy whole-mesh form has one implicit surface.
         if layout.surfaces.is_empty() && !skel.positions.is_empty() {

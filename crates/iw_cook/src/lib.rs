@@ -1,10 +1,10 @@
 pub mod material_program_compile;
 pub mod material_programs;
 pub mod pack;
-pub use fastfile_iw4::zone_struct;
+pub use asset_core::zone_struct;
 
-mod cooked_entities;
 mod common_sources;
+mod cooked_entities;
 pub use common_sources::*;
 mod asset_graph;
 mod lane;
@@ -29,19 +29,18 @@ mod match_load;
 pub mod prepared;
 pub mod session_load;
 
-pub use asset_transport::{cache_flight, cache_put, fnv1a64, fnv1a64_more};
 pub(crate) use asset_graph::stamp_match_destructible_death;
 pub use asset_graph::{
-    AssetEdge, AssetEdgeReason, AssetGraphLinker,
-    DESTRUCTIBLE_DEATH_HINTS, DeathClipEdge, DeathHuskEdge, DestructibleDeathHint,
-    DestructibleDeathRow, FpvMeshIndex, FpvMeshSpace, FxIndex, FxModelIndex, FxModelSpace, FxSpace,
-    LoadedSoundIndex, LoadedSoundSpace, MapXModelIndex, MapXModelSpace, MaterialIndex,
-    MaterialSpace, ProjectileModelIndex, ProjectileModelSpace, SoundAliasIndex, SoundAliasSpace,
-    TechniqueSetIndex, TechniqueSetSpace, TracerIndex, TracerSpace, WorldWeaponIndex,
-    WorldWeaponSpace, XAnimIndex, XAnimSpace,
+    AssetEdge, AssetEdgeReason, AssetGraphLinker, DESTRUCTIBLE_DEATH_HINTS, DeathClipEdge,
+    DeathHuskEdge, DestructibleDeathHint, DestructibleDeathRow, FpvMeshIndex, FpvMeshSpace,
+    FxIndex, FxModelIndex, FxModelSpace, FxSpace, LoadedSoundIndex, LoadedSoundSpace,
+    MapXModelIndex, MapXModelSpace, MaterialIndex, MaterialSpace, ProjectileModelIndex,
+    ProjectileModelSpace, SoundAliasIndex, SoundAliasSpace, TechniqueSetIndex, TechniqueSetSpace,
+    TracerIndex, TracerSpace, WorldWeaponIndex, WorldWeaponSpace, XAnimIndex, XAnimSpace,
 };
-pub use fastfile_iw4::GlyphCapture;
 pub use asset_transport::{IwdSoundIndex, NamespaceSoundIwd, NamespaceTree, NamespaceTrees};
+pub use asset_transport::{cache_flight, cache_put, fnv1a64, fnv1a64_more};
+pub use fastfile_iw4::GlyphCapture;
 mod lanes;
 mod zone_lane;
 pub use lane::{REFERENCE_ZONE_LANE, shared_lane, shared_sink};
@@ -51,20 +50,19 @@ pub use lighting_iw4::MODEL_LIGHTING_TILE_BYTES;
 pub use loading_screen::{LoadingPreviewSource, LoadingScreen};
 pub use map_load_process::MapLoadProcess;
 pub use match_load::{
-    LoadRuntime, MatchLoadAccepted, MatchLoadRequest, PreparedMatchSound, PreparedSoundBank, PendingMapResolution,
+    LoadRuntime, MatchLoadAccepted, MatchLoadRequest, PendingMapResolution, PreparedMatchSound,
+    PreparedSoundBank,
 };
 pub use prepared::{
     ActiveUiImages, BoundWeapons, CampaignHudCatalog, FrontendContent, MapFacts, MatchMaterials,
     MatchType10SoundHints, PreparedBodies, PreparedDestructibleDeath, PreparedFpvMeshes,
     PreparedGaps, PreparedLocalizedStrings, PreparedMap, PreparedModelContent,
     PreparedProjectileMeshes, PreparedSceneModels, PreparedWeapons, PreparedWorldWeapons,
-    PreparedXAnims, SessionCompass, SessionPresentation,
-    SessionTeamSettings,
+    PreparedXAnims, SessionCompass, SessionPresentation, SessionTeamSettings,
 };
 pub use session_load::{
-    MatchLoadOutcome, PreparedAtlasWorld, PreparedMatch, ShellCommon, load_pool,
-    load_shell_common, load_workers, prewarm_match_common,
-    publish_process_cpus, spawn_load, use_process_cpus,
+    MatchLoadOutcome, PreparedAtlasWorld, PreparedMatch, ShellCommon, load_pool, load_shell_common,
+    load_workers, prewarm_match_common, publish_process_cpus, spawn_load, use_process_cpus,
 };
 pub use zone_lane::*;
 
@@ -73,18 +71,13 @@ pub use script_sources::{ScriptSourceOrigin, ScriptSources, ScriptTable};
 
 mod map_model_catalog;
 pub use map_model_catalog::{
-    MapXModelCatalog, DestructibleInitial, link_model_placements, normalize_bomb_sites,
+    DestructibleInitial, MapXModelCatalog, link_model_placements, normalize_bomb_sites,
 };
 
-pub use lane::helpers::{
-    decode_reflection_probes,
-    smodel_lighting_samples,
-};
+pub use lane::helpers::{decode_reflection_probes, smodel_lighting_samples};
 
 mod prepared_world;
-pub use prepared_world::{
-    EarlyPrograms, PreparedWorld,
-};
+pub use prepared_world::{EarlyPrograms, PreparedWorld};
 
 mod map_script_family;
 pub use map_script_family::{
@@ -132,4 +125,8 @@ pub fn projectile_visual_donor(id: u32) -> u32 {
 }
 
 mod static_geometry;
-pub use static_geometry::{CookedModelGeometry, PackedModelStatus, PackedModelGeometry, PreparedStaticModels, PreparedStaticGeometry, PreparedSkyModels, SmodelMeshSurfaces, WorldStaticModelMesh, WorldStaticModelSurface};
+pub use static_geometry::{
+    CookedModelGeometry, PackedModelGeometry, PackedModelStatus, PreparedSkyModels,
+    PreparedStaticGeometry, PreparedStaticModels, SmodelMeshSurfaces, WorldStaticModelMesh,
+    WorldStaticModelSurface,
+};

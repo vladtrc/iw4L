@@ -1,9 +1,9 @@
 use super::encode::RecordMesh;
 use super::{ExactTessBind, PreparedExactDraw};
+use crate::contracts::SunShadowViewport;
 use crate::drawsurf::backend::{D3dScissorRect, SHADOWMAP_CLEAR_Z};
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::shadowmap_sun_gpu::scissor_xywh;
-use crate::contracts::SunShadowViewport;
 use wgpu::{BindGroup, Buffer, TextureView};
 use wgpu::{
     CommandEncoder, IndexFormat, LoadOp, Operations, RenderPassColorAttachment,
@@ -40,13 +40,11 @@ impl<'a> ShadowGeometry<'a> {
     }
 }
 
-pub(super) struct StaticIndirect<'a> {
+pub(super) struct SunIndirect<'a> {
     pub(super) buffer: &'a Buffer,
     pub(super) counts: &'a Buffer,
     pub(super) groups: &'a [super::gpu_cull::SunGroup],
     pub(super) base: u32,
-    pub(super) world_count: usize,
-    pub(super) dynamic_count: usize,
 }
 
 pub(super) struct ShadowPassInputs<'a> {
@@ -60,7 +58,7 @@ pub(super) struct ShadowPassInputs<'a> {
     pub(super) viewport: SunShadowViewport,
     pub(super) cleared: bool,
     pub(super) tile_clear: Option<&'a wgpu::RenderPipeline>,
-    pub(super) static_indirect: Option<StaticIndirect<'a>>,
+    pub(super) sun_indirect: Option<SunIndirect<'a>>,
 }
 
 #[derive(Default)]
@@ -85,7 +83,7 @@ pub(super) fn record_shadowmap_draws<'a>(
         viewport,
         cleared,
         tile_clear,
-        static_indirect,
+        sun_indirect,
     } = inputs;
     let mut result = ShadowRecordResult::default();
     let (sx, sy, sw, sh) = scissor_xywh(scissor);
@@ -154,40 +152,32 @@ pub(super) fn record_shadowmap_draws<'a>(
     let mut indexed = 0u32;
     // Only the first owner in each GPU compacted group binds render state.
     // All remaining owners share that state and are emitted by the count draw.
-    let mut groups = static_indirect.as_ref().map_or(&[][..], |lane| lane.groups).iter();
+    let mut groups = sun_indirect
+        .as_ref()
+        .map_or(&[][..], |lane| lane.groups)
+        .iter();
     let mut draws = draws.into_iter();
     let mut draw_index = 0;
     while let Some(draw) = draws.next() {
         let index = draw_index;
         draw_index += 1;
-        let indirect = if let Some(lane) = static_indirect.as_ref() {
-            let slot = if index < lane.world_count {
-                Some(index)
-            } else if index >= lane.world_count + lane.dynamic_count {
-                Some(index - lane.dynamic_count)
-            } else {
-                None
+        let indirect = if let Some(lane) = sun_indirect.as_ref() {
+            let row = lane.base + index as u32;
+            let Some(group) = groups.next().filter(|group| group.first == row) else {
+                diag::warn_once!(World, "resident sun group ownership mismatch");
+                break;
             };
-            if let Some(slot) = slot {
-                let row = lane.base + slot as u32;
-                let Some(group) = groups.next().filter(|group| group.first == row) else {
-                    diag::warn_once!(World, "resident sun group ownership mismatch");
+            // The source is a chain of resident slices, so nth skips
+            // the remaining group owners without inspecting their state.
+            let skip = group.count as usize - 1;
+            if skip != 0 {
+                if draws.nth(skip - 1).is_none() {
+                    diag::warn_once!(World, "resident sun group outside draw list");
                     break;
-                };
-                // The source is a chain of resident slices, so nth skips
-                // the remaining group owners without inspecting their state.
-                let skip = group.count as usize - 1;
-                if skip != 0 {
-                    if draws.nth(skip - 1).is_none() {
-                        diag::warn_once!(World, "resident sun group outside draw list");
-                        break;
-                    }
-                    draw_index += skip;
                 }
-                Some((lane, group))
-            } else {
-                None
+                draw_index += skip;
             }
+            Some((lane, group))
         } else {
             None
         };
@@ -260,8 +250,10 @@ pub(super) fn record_shadowmap_draws<'a>(
         }
         if let Some((lane, group)) = indirect {
             pass.multi_draw_indexed_indirect_count(
-                lane.buffer, u64::from(group.first) * 20,
-                lane.counts, u64::from(group.first) * 4,
+                lane.buffer,
+                u64::from(group.first) * 20,
+                lane.counts,
+                u64::from(group.first) * 4,
                 group.count,
             );
             indexed = indexed.saturating_add(group.count);

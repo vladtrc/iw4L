@@ -35,9 +35,8 @@ GPU modules live in `render_gpu/src/drawsurf/colour_submit/`:
 
 `extract.rs` replaces `InstalledRenderWorld` when geometry, ports or SMC maps
 change and publishes `PublishedRenderFrame` each frame. `d3d9_sm3` (including its `decl` and `state` modules) describes D3D9 semantics; GPU adapters convert them to wgpu.
-`session` installs matches; `assets` supplies bytes. Runtime switches use env
-variables (`IW4L_SINGLE_CELL`, `IW4L_SUN_SHADOW_*`); observation uses
-[`PERF.md`](PERF.md).
+`session` installs matches; `assets` supplies bytes. Sun-shadow runtime switches
+use `IW4L_SUN_SHADOW_*`; observation uses [`PERF.md`](PERF.md).
 
 Film vision presets come from map/common fastfiles. Console `visionSetNaked`
 and `visionReset` transition `FilmVisionView` between presets.

@@ -3,9 +3,9 @@
 use super::PreparedExactDraw;
 use super::encode::{ColourPassInputs, ColourRecordResult, record_colour_pass};
 
+use crate::contracts::portal_stencil::{PORTAL_LEVEL_MASK, PortalStencilTransition};
 use crate::resources::texture::ColourSurface;
 use crate::resources::timing::{RecordDiagnostics, TimingRecorder as DiagnosticsRecorder};
-use crate::contracts::portal_stencil::{PORTAL_LEVEL_MASK, PortalStencilTransition};
 use std::sync::Arc;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
@@ -508,13 +508,14 @@ impl ApertureFrame {
             if !plan.settings.tint {
                 tint[3] = 0.;
             }
-            let mut fog =
-                if aperture.fallback == Some(crate::contracts::portal_plan::PortalFallback::Blocked) {
-                    // A solid closed panel, never a fog-filled view of the exit.
-                    [0.16, 0.13, 0.10, 1.]
-                } else {
-                    fog_for_view(frame, view, aperture.child)
-                };
+            let mut fog = if aperture.fallback
+                == Some(crate::contracts::portal_plan::PortalFallback::Blocked)
+            {
+                // A solid closed panel, never a fog-filled view of the exit.
+                [0.16, 0.13, 0.10, 1.]
+            } else {
+                fog_for_view(frame, view, aperture.child)
+            };
             fog[3] = 1.0;
             if aperture.fallback.is_some() && blocked == 0.0 {
                 let opening = view.openings[aperture.opening];
@@ -702,17 +703,35 @@ impl PortalScene<'_, '_> {
     ) -> ColourRecordResult {
         if frame.portal.is_none() {
             let span = self.diagnostics.time_span(encoder, "portal_v0_opaque");
-            let mut out = self.retained_runs.record(false, self.retained_revision, self.input,
-                encoder, self.target, [self.binds[0], self.binds[1]], self.draws, "portal view opaque");
+            let mut out = self.retained_runs.record(
+                false,
+                self.retained_revision,
+                self.input,
+                encoder,
+                self.target,
+                [self.binds[0], self.binds[1]],
+                self.draws,
+                "portal view opaque",
+            );
             span.end(encoder);
             if self.retained_runs.has_late() {
                 let span = self.diagnostics.time_span(encoder, "portal_v0_resolve");
                 let ready = resolve(encoder);
                 span.end(encoder);
                 if ready {
-                    let span = self.diagnostics.time_span(encoder, crate::diag::render_frame_diag::GPU_SPAN_EMISSIVE);
-                    out.add(self.retained_runs.record(true, self.retained_revision, self.input,
-                        encoder, self.target, [self.binds[2], self.binds[3]], self.draws, "portal view late"));
+                    let span = self
+                        .diagnostics
+                        .time_span(encoder, crate::diag::render_frame_diag::GPU_SPAN_EMISSIVE);
+                    out.add(self.retained_runs.record(
+                        true,
+                        self.retained_revision,
+                        self.input,
+                        encoder,
+                        self.target,
+                        [self.binds[2], self.binds[3]],
+                        self.draws,
+                        "portal view late",
+                    ));
                     span.end(encoder);
                 }
             }

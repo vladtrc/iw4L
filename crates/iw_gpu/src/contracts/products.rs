@@ -1,4 +1,4 @@
-use crate::contracts::{ShadowGeometryStreams, RetainedDrawItem};
+use crate::contracts::{RetainedDrawItem, ShadowGeometryStreams};
 use asset_material::runtime::{MaterialDrawKey, MaterialGenerationId, MaterialRefusal, TechType};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -168,7 +168,8 @@ pub struct FrameProduct {
     pub status: FrameProductStatus,
     pub ordered_draws: Vec<RetainedDrawItem>,
     pub camera_static: Option<Arc<FrameProduct>>,
-    pub camera_material_rows: Vec<Result<asset_material::runtime::MaterialPassRows, MaterialRefusal>>,
+    pub camera_material_rows:
+        Vec<Result<asset_material::runtime::MaterialPassRows, MaterialRefusal>>,
     pub camera_code_owners: Vec<CameraCodeOwner>,
     pub camera_code_owner_ids: Vec<Option<u32>>,
 
@@ -176,6 +177,7 @@ pub struct FrameProduct {
 
     pub sun_packed: Option<Arc<[ShadowGeometryStreams; 2]>>,
     pub sun_static: Option<Arc<FrameProduct>>,
+    pub sun_dynamic: Option<Arc<FrameProduct>>,
     pub sun_lod: Option<ModelLodFrame>,
 
     pub spot_slots: Vec<SpotShadowFrameSlot>,
@@ -222,6 +224,7 @@ impl FrameProduct {
         self.sun_near_n = 0;
         self.sun_packed = None;
         self.sun_static = None;
+        self.sun_dynamic = None;
         self.sun_lod = None;
         self.spot_slots.clear();
         self.draw_tech.clear();
@@ -233,7 +236,9 @@ impl FrameProduct {
     }
 
     fn camera_static_len(&self) -> usize {
-        self.camera_static.as_ref().map_or(0, |root| root.ordered_draws.len())
+        self.camera_static
+            .as_ref()
+            .map_or(0, |root| root.ordered_draws.len())
     }
 
     pub fn camera_draw_count(&self) -> usize {
@@ -244,12 +249,19 @@ impl FrameProduct {
         let n = self.camera_static_len();
         let (table, row) = if index < n {
             (self.camera_static.as_ref()?.as_ref(), index)
-        } else { (self, index - n) };
+        } else {
+            (self, index - n)
+        };
         Some(CameraProductRow {
             item: table.ordered_draws.get(row)?,
             tech: table.draw_tech.get(row).copied(),
             material: table.camera_material_rows.get(row),
-            code_owner: table.camera_code_owner_ids.get(row).copied().flatten().map(|id| (table.kind, id)),
+            code_owner: table
+                .camera_code_owner_ids
+                .get(row)
+                .copied()
+                .flatten()
+                .map(|id| (table.kind, id)),
             static_row: (index < n).then_some((table.kind, row as u32)),
         })
     }
@@ -258,7 +270,10 @@ impl FrameProduct {
     /// static descriptors into the frame bank. The indices address the two
     /// underlying tables, independent of their interleaved render order.
     pub fn camera_rows(&self) -> impl Iterator<Item = (usize, &RetainedDrawItem)> {
-        let root = self.camera_static.as_ref().map_or(&[][..], |p| p.ordered_draws.as_slice());
+        let root = self
+            .camera_static
+            .as_ref()
+            .map_or(&[][..], |p| p.ordered_draws.as_slice());
         let dynamic = self.ordered_draws.as_slice();
         let (mut a, mut b) = (0, 0);
         std::iter::from_fn(move || {
@@ -269,9 +284,13 @@ impl FrameProduct {
                 (None, None) => return None,
             };
             if take_root {
-                let i = a; a += 1; Some((i, &root[i]))
+                let i = a;
+                a += 1;
+                Some((i, &root[i]))
             } else {
-                let i = b; b += 1; Some((root.len() + i, &dynamic[i]))
+                let i = b;
+                b += 1;
+                Some((root.len() + i, &dynamic[i]))
             }
         })
     }
@@ -281,15 +300,36 @@ impl FrameProduct {
     }
 
     pub fn sun_draw_count(&self) -> usize {
-        self.ordered_draws.len().saturating_add(
-            self.sun_static.as_ref().map_or(0, |root| root.ordered_draws.len().saturating_mul(2)),
-        )
+        self.ordered_draws
+            .len()
+            .saturating_add(
+                self.sun_static
+                    .as_ref()
+                    .map_or(0, |root| root.ordered_draws.len().saturating_mul(2)),
+            )
+            .saturating_add(
+                self.sun_dynamic
+                    .as_ref()
+                    .map_or(0, |dynamic| dynamic.ordered_draws.len().saturating_mul(2)),
+            )
     }
 
     pub fn sun_items(&self, partition: usize) -> impl Iterator<Item = &RetainedDrawItem> {
         let near = self.sun_near_n.min(self.ordered_draws.len());
-        let dynamic = if partition == 0 { &self.ordered_draws[..near] } else { &self.ordered_draws[near..] };
-        self.sun_static.iter().flat_map(|root| root.ordered_draws.iter()).chain(dynamic)
+        let local = if partition == 0 {
+            &self.ordered_draws[..near]
+        } else {
+            &self.ordered_draws[near..]
+        };
+        self.sun_static
+            .iter()
+            .flat_map(|root| root.ordered_draws.iter())
+            .chain(local)
+            .chain(
+                self.sun_dynamic
+                    .iter()
+                    .flat_map(|dynamic| dynamic.ordered_draws.iter()),
+            )
     }
 
     pub fn binds_code_texture(&self, index: u32) -> bool {
@@ -364,6 +404,7 @@ impl FrameProduct {
             sun_near_n: 0,
             sun_packed: None,
             sun_static: None,
+            sun_dynamic: None,
             sun_lod: None,
             spot_slots: Vec::new(),
             list_digest: 0,

@@ -1,7 +1,7 @@
-use super::indirect::{ExactIndirectDraws, IndirectBatch};
 use super::PreparedExactDraw;
-use glam::Mat4;
+use super::indirect::{ExactIndirectDraws, IndirectBatch};
 use crate::contracts::{NativeDevice, NativeQueue};
+use glam::Mat4;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages,
@@ -49,8 +49,11 @@ struct Group {
 }
 
 fn same_group(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
-    a.pipeline == b.pipeline && a.tess == b.tess && a.arena_lane == b.arena_lane
-        && a.depth_min == b.depth_min && a.depth_max == b.depth_max
+    a.pipeline == b.pipeline
+        && a.tess == b.tess
+        && a.arena_lane == b.arena_lane
+        && a.depth_min == b.depth_min
+        && a.depth_max == b.depth_max
         && a.after_scene_resolve == b.after_scene_resolve
         && a.state.srgb_write_enable() == b.state.srgb_write_enable()
         && a.slice_clip.as_deref() == b.slice_clip.as_deref()
@@ -70,7 +73,10 @@ fn groups(draws: &[PreparedExactDraw], rows: &mut Vec<Group>) {
         {
             group.count += 1;
         } else {
-            rows.push(Group { first: slot, count: 1 });
+            rows.push(Group {
+                first: slot,
+                count: 1,
+            });
         }
         previous = Some(draw);
     }
@@ -85,7 +91,10 @@ pub(super) struct CompactedIndirect<'a> {
 
 impl CompactedIndirect<'_> {
     pub(super) fn issue(&self, pass: &mut wgpu::RenderPass<'_>, batch: IndirectBatch) -> bool {
-        let Ok(index) = self.groups.binary_search_by_key(&batch.first(), |group| group.first) else {
+        let Ok(index) = self
+            .groups
+            .binary_search_by_key(&batch.first(), |group| group.first)
+        else {
             return false;
         };
         if self.groups[index].count != batch.count() {
@@ -126,13 +135,20 @@ pub(super) struct GpuIndirectCompactor {
 
 fn buffer(device: &wgpu::Device, label: &'static str, size: u64, usage: BufferUsages) -> Buffer {
     device.create_buffer(&BufferDescriptor {
-        label: Some(label), size, usage, mapped_at_creation: false,
+        label: Some(label),
+        size,
+        usage,
+        mapped_at_creation: false,
     })
 }
 
 impl GpuIndirectCompactor {
     fn ensure(&mut self, device: &NativeDevice) {
-        if self.device.as_ref().is_some_and(|old| old.wgpu_device() == device.wgpu_device()) {
+        if self
+            .device
+            .as_ref()
+            .is_some_and(|old| old.wgpu_device() == device.wgpu_device())
+        {
             return;
         }
         *self = Self::default();
@@ -144,7 +160,9 @@ impl GpuIndirectCompactor {
                 ty: if index == 4 {
                     BufferBindingType::Uniform
                 } else {
-                    BufferBindingType::Storage { read_only: index <= 1 }
+                    BufferBindingType::Storage {
+                        read_only: index <= 1,
+                    }
                 },
                 has_dynamic_offset: false,
                 min_binding_size: None,
@@ -152,22 +170,37 @@ impl GpuIndirectCompactor {
             count: None,
         });
         let layout = dev.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("retained_indirect_compact"), entries: &entries,
+            label: Some("retained_indirect_compact"),
+            entries: &entries,
         });
         let module = dev.create_shader_module(ShaderModuleDescriptor {
-            label: Some("retained_indirect_compact"), source: ShaderSource::Wgsl(COMPACT.into()),
+            label: Some("retained_indirect_compact"),
+            source: ShaderSource::Wgsl(COMPACT.into()),
         });
         let pipeline_layout = dev.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("retained_indirect_compact"),
-            bind_group_layouts: &[Some(&layout)], immediate_size: 0,
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
         });
         let pipeline = dev.create_compute_pipeline(&ComputePipelineDescriptor {
-            label: Some("retained_indirect_compact"), layout: Some(&pipeline_layout),
-            module: &module, entry_point: Some("compact"), compilation_options: Default::default(),
+            label: Some("retained_indirect_compact"),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("compact"),
+            compilation_options: Default::default(),
             cache: None,
         });
-        let params = buffer(dev, "retained_indirect_params", 16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
-        self.resources = Some(Resources { layout, pipeline, params });
+        let params = buffer(
+            dev,
+            "retained_indirect_params",
+            16,
+            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        );
+        self.resources = Some(Resources {
+            layout,
+            pipeline,
+            params,
+        });
         self.device = Some(device.clone());
     }
 
@@ -186,7 +219,11 @@ impl GpuIndirectCompactor {
         }
         self.ensure(device);
         let matrix = clip.to_cols_array().map(f32::to_bits);
-        if self.last.as_ref().is_some_and(|(old, view, src)| *old == revision && *view == matrix && src == source) {
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|(old, view, src)| *old == revision && *view == matrix && src == source)
+        {
             return true;
         }
         let dev = device.wgpu_device();
@@ -198,7 +235,12 @@ impl GpuIndirectCompactor {
                 std::mem::swap(&mut self.group_rows, &mut self.group_scratch);
             }
             if self.revision.is_none() {
-                diag::info!(World, "retained indirect count: {} groups, {} candidate draws", self.group_rows.len(), draws.len());
+                diag::info!(
+                    World,
+                    "retained indirect count: {} groups, {} candidate draws",
+                    self.group_rows.len(),
+                    draws.len()
+                );
             }
             self.revision = Some(revision);
         }
@@ -209,15 +251,29 @@ impl GpuIndirectCompactor {
         if n > self.capacity {
             self.capacity = n.next_power_of_two();
             let usage = BufferUsages::INDIRECT | BufferUsages::STORAGE;
-            self.args = Some(buffer(dev, "retained_indirect_args", self.capacity as u64 * 20, usage));
-            self.counts = Some(buffer(dev, "retained_indirect_counts", self.capacity as u64 * 4, usage));
+            self.args = Some(buffer(
+                dev,
+                "retained_indirect_args",
+                self.capacity as u64 * 20,
+                usage,
+            ));
+            self.counts = Some(buffer(
+                dev,
+                "retained_indirect_counts",
+                self.capacity as u64 * 4,
+                usage,
+            ));
             self.bind = None;
         }
         let mut upload_groups = groups_changed;
         if self.group_rows.len() > self.group_capacity {
             self.group_capacity = self.group_rows.len().next_power_of_two();
-            self.groups = Some(buffer(dev, "retained_indirect_groups", self.group_capacity as u64 * 8,
-                BufferUsages::STORAGE | BufferUsages::COPY_DST));
+            self.groups = Some(buffer(
+                dev,
+                "retained_indirect_groups",
+                self.group_capacity as u64 * 8,
+                BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            ));
             self.bind = None;
             upload_groups = true;
         }
@@ -225,23 +281,31 @@ impl GpuIndirectCompactor {
         let rows = self.groups.as_ref().expect("compaction groups");
         if upload_groups {
             queue.write_buffer(rows, 0, bytemuck::cast_slice(&self.group_rows));
-            queue.write_buffer(&resources.params, 0, bytemuck::cast_slice(&[self.group_rows.len() as u32, 0, 0, 0]));
+            queue.write_buffer(
+                &resources.params,
+                0,
+                bytemuck::cast_slice(&[self.group_rows.len() as u32, 0, 0, 0]),
+            );
         }
         if self.bind.as_ref().is_none_or(|(old, _)| old != source) {
             let args = self.args.as_ref().expect("compacted args");
             let counts = self.counts.as_ref().expect("compacted counts");
             let buffers = [source, rows, args, counts, &resources.params];
             let entries = std::array::from_fn::<_, 5, _>(|index| BindGroupEntry {
-                binding: index as u32, resource: buffers[index].as_entire_binding(),
+                binding: index as u32,
+                resource: buffers[index].as_entire_binding(),
             });
             let bind = dev.create_bind_group(&BindGroupDescriptor {
-                label: Some("retained_indirect_compact"), layout: &resources.layout, entries: &entries,
+                label: Some("retained_indirect_compact"),
+                layout: &resources.layout,
+                entries: &entries,
             });
             self.bind = Some((source.clone(), bind));
         }
         let (_, bind) = self.bind.as_ref().expect("compaction bindings");
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-            label: Some("retained_indirect_compact"), timestamp_writes: None,
+            label: Some("retained_indirect_compact"),
+            timestamp_writes: None,
         });
         pass.set_pipeline(&resources.pipeline);
         pass.set_bind_group(0, bind, &[]);
@@ -250,11 +314,15 @@ impl GpuIndirectCompactor {
         true
     }
 
-    pub(super) fn invalidate(&mut self) { self.last = None; }
+    pub(super) fn invalidate(&mut self) {
+        self.last = None;
+    }
 
     pub(super) fn view(&self) -> Option<CompactedIndirect<'_>> {
         Some(CompactedIndirect {
-            args: self.args.as_ref()?, counts: self.counts.as_ref()?, groups: &self.group_rows,
+            args: self.args.as_ref()?,
+            counts: self.counts.as_ref()?,
+            groups: &self.group_rows,
         })
     }
 }

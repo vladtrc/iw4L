@@ -1,6 +1,7 @@
 pub mod collections;
 pub mod structured_data;
 mod vehicle;
+mod zone_struct;
 pub use vehicle::{VehicleEngineSounds, VehicleMotion, VehiclePhysics};
 pub mod atlas;
 mod game_folder;
@@ -15,12 +16,12 @@ pub mod ident;
 
 pub use asset_key::{AssetKey, AssetKeyError, AssetKind, MaterialKey};
 pub use ident::{
-    AssetEdge, AssetEdgeReason, AssetRef, BoundTarget,
-    CatalogIndex, FpvMeshIndex, FpvMeshSpace, FxIndex, FxModelIndex, FxModelSpace, FxSpace,
-    IndexSpace, LoadedSoundIndex, LoadedSoundSpace, MapXModelIndex, MapXModelSpace, MaterialIndex,
-    MaterialSpace, ProjectileModelIndex, ProjectileModelSpace, SoundAliasIndex, SoundAliasSpace,
-    TechniqueSetIndex, TechniqueSetSpace, TracerIndex, TracerSpace, WalkLocalMaterialIndex,
-    WorldWeaponIndex, WorldWeaponSpace, XAnimIndex, XAnimSpace, ZoneOwner,
+    AssetEdge, AssetEdgeReason, AssetRef, BoundTarget, CatalogIndex, FpvMeshIndex, FpvMeshSpace,
+    FxIndex, FxModelIndex, FxModelSpace, FxSpace, IndexSpace, LoadedSoundIndex, LoadedSoundSpace,
+    MapXModelIndex, MapXModelSpace, MaterialIndex, MaterialSpace, ProjectileModelIndex,
+    ProjectileModelSpace, SoundAliasIndex, SoundAliasSpace, TechniqueSetIndex, TechniqueSetSpace,
+    TracerIndex, TracerSpace, WalkLocalMaterialIndex, WorldWeaponIndex, WorldWeaponSpace,
+    XAnimIndex, XAnimSpace, ZoneOwner,
 };
 
 mod runtime_profile;

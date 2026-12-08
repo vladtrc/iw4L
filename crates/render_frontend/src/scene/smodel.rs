@@ -1,6 +1,6 @@
 use crate::scene::TextureHandle;
-use glam::Vec3;
 use asset_material::runtime::RuntimeMaterialCatalog;
+use glam::Vec3;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,28 +168,47 @@ impl ModelLodPublication {
             return;
         };
         let key = (world, generation, ramp.view_key(None));
-        if self.key.as_ref() == Some(&key) { return; }
-        self.owners = Arc::new(plan.authored_placement_indices.iter().enumerate().map(|(slot, placement)| {
-            let placement = placement.and_then(|i| plan.placements.get(i));
-            let inst = plan.shadow_draw_insts.get(slot);
-            let program = placement.and_then(|placement| plan.meshes.get(placement.mesh).map(|mesh| {
-                smodel_lod_program(mesh.lod, placement.scale, ramp)
-            })).unwrap_or_else(|| asset_core::LodProgram::fixed(None));
-            render_gpu::contracts::ModelLodOwner {
-                origin: placement.map_or([0.0; 3], |p| p.origin),
-                cull_origin: inst.map_or([0.0; 3], |i| i.origin),
-                cull_distance: inst.map_or(0, |i| i.cull_dist),
-                program,
-            }
-        }).collect());
+        if self.key.as_ref() == Some(&key) {
+            return;
+        }
+        self.owners = Arc::new(
+            plan.authored_placement_indices
+                .iter()
+                .enumerate()
+                .map(|(slot, placement)| {
+                    let placement = placement.and_then(|i| plan.placements.get(i));
+                    let inst = plan.shadow_draw_insts.get(slot);
+                    let program = placement
+                        .and_then(|placement| {
+                            plan.meshes
+                                .get(placement.mesh)
+                                .map(|mesh| smodel_lod_program(mesh.lod, placement.scale, ramp))
+                        })
+                        .unwrap_or_else(|| asset_core::LodProgram::fixed(None));
+                    render_gpu::contracts::ModelLodOwner {
+                        origin: placement.map_or([0.0; 3], |p| p.origin),
+                        cull_origin: inst.map_or([0.0; 3], |i| i.origin),
+                        cull_distance: inst.map_or(0, |i| i.cull_dist),
+                        program,
+                    }
+                })
+                .collect(),
+        );
         self.key = Some(key);
         self.revision = self.revision.wrapping_add(1);
     }
 
-    pub(crate) fn frame(&self, eye: Option<[f32; 3]>, scale_last: Option<f32>) -> Option<render_gpu::contracts::ModelLodFrame> {
+    pub(crate) fn frame(
+        &self,
+        eye: Option<[f32; 3]>,
+        scale_last: Option<f32>,
+    ) -> Option<render_gpu::contracts::ModelLodFrame> {
         self.key.as_ref()?;
         Some(render_gpu::contracts::ModelLodFrame {
-            owners: Arc::clone(&self.owners), eye, scale_last, revision: self.revision,
+            owners: Arc::clone(&self.owners),
+            eye,
+            scale_last,
+            revision: self.revision,
         })
     }
 }
@@ -199,17 +218,25 @@ pub fn smodel_lod_program(
     scale: f32,
     ramp: &LodRampArgs,
 ) -> asset_core::LodProgram {
-    let Some(lod) = lod else { return asset_core::LodProgram::fixed(Some(0)); };
-    let Some(view) = ramp.profiles.get(&lod.family) else { return asset_core::LodProgram::fixed(None); };
-    (view.policy.program)(lod, asset_model::LodSelectionSample {
-        offset: [0.0; 3],
-        placement_scale: scale,
-        scale_mid: ramp.scale_mid,
-        bias_mid: ramp.bias_mid,
-        scale_last: ramp.scale_last,
-        world_unit: ramp.world_unit,
-        no_cull_out: ramp.no_lod_cull_out,
-    }, view.projection)
+    let Some(lod) = lod else {
+        return asset_core::LodProgram::fixed(Some(0));
+    };
+    let Some(view) = ramp.profiles.get(&lod.family) else {
+        return asset_core::LodProgram::fixed(None);
+    };
+    (view.policy.program)(
+        lod,
+        asset_model::LodSelectionSample {
+            offset: [0.0; 3],
+            placement_scale: scale,
+            scale_mid: ramp.scale_mid,
+            bias_mid: ramp.bias_mid,
+            scale_last: ramp.scale_last,
+            world_unit: ramp.world_unit,
+            no_cull_out: ramp.no_lod_cull_out,
+        },
+        view.projection,
+    )
 }
 
 pub fn smodel_camera_lod(

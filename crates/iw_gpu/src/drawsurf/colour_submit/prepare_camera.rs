@@ -1,31 +1,23 @@
-use super::{
-    ArenaPack, MaterialGenerationId, PreparedExactDraw, ConstantBankIntern, TableEpoch,
-};
-use dpvs_iw4::GfxDrawSurf;
+use super::{ArenaPack, ConstantBankIntern, MaterialGenerationId, PreparedExactDraw, TableEpoch};
 use crate::contracts::native_camera::{FrameCamera, NativeFrameViews};
+use dpvs_iw4::GfxDrawSurf;
 
 use super::shadow_prepare::{ShadowLane, open_shadow_table_epoch, prepare_shadow_passes};
 use super::{
-    COLOUR_PREPARE_LANES, CameraPrepareState, ColourPlan,
-    ColourRowPlan, ColourPlanRowRef, ExactColourBindingCache, ExactColourGeometry,
-    ExactColourPipeline, ExactConstantArena, ExactFloatZResolve,
-    ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache,
-    ExactTessBind, ExtractedColourRefs, ExtractedRenderFrameProducts, FrameProduct,
-    FrameProductKind, FrameProductStatus, GpuSubmitRefusal, Mat4, MaterialExecView,
-    MaterialRefusal, MaterialDrawExecutor, NativeDevice, NativeMsaa, NativeQueue, NativeView,
-    PrepareTextureTables, PreparedColourRow, PublishedRenderFrame,
-    RetainedDrawKind, RuntimeUploadedImageRegistry, SCENE_DEPTH_FORMAT,
-    SamplerTable, SceneDepthTexture, SceneTextureState, SceneTextureTables, ShadowSubmitScratch,
-    ShadowTextureTable, ShadowmapSpotArena, ShadowmapSpotGpu, ShadowmapSunArena, ShadowmapSunGpu,
-    Vec3, Vec4, ViewTarget, as_u32,
-    plan_colour_draw,
-    colour_plan_key, colour_row_at,
-    exec_tables, floatz,
-    is_viewmodel_colour_draw,
-    publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view,
-    spot_rt_for_light, spot_shadow_view_missing,
-    sun_shadow_view_missing,
-     world_geometry_key,
+    COLOUR_PREPARE_LANES, CameraPrepareState, ColourPlan, ColourPlanRowRef, ColourRowPlan,
+    ExactColourBindingCache, ExactColourGeometry, ExactColourPipeline, ExactConstantArena,
+    ExactFloatZResolve, ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget,
+    ExactShadowBindingCache, ExactTessBind, ExtractedColourRefs, ExtractedRenderFrameProducts,
+    FrameProduct, FrameProductKind, FrameProductStatus, Mat4, MaterialDrawExecutor,
+    MaterialExecView, MaterialRefusal, NativeDevice, NativeMsaa, NativeQueue, NativeView,
+    PrepareTextureTables, PreparedColourRow, PublishedRenderFrame, RetainedDrawKind,
+    RuntimeUploadedImageRegistry, SCENE_DEPTH_FORMAT, SamplerTable, SceneDepthTexture,
+    SceneTextureState, SceneTextureTables, ShadowSubmitScratch, ShadowTextureTable,
+    ShadowmapSpotArena, ShadowmapSpotGpu, ShadowmapSunArena, ShadowmapSunGpu, Vec3, Vec4,
+    ViewTarget, as_u32, colour_plan_key, colour_row_at, exec_tables, floatz,
+    is_viewmodel_colour_draw, plan_colour_draw, publish_this_frame_spot_shadow_views,
+    publish_this_frame_sun_shadow_view, spot_rt_for_light, spot_shadow_view_missing,
+    sun_shadow_view_missing, world_geometry_key,
 };
 
 fn run_colour_lanes(camera: CameraLane<'_>, shadow: ShadowLane<'_>) {
@@ -157,7 +149,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let needs_floatz = installed.camera.needs_floatz;
     let needs_resolved_scene = installed.camera.needs_resolved_scene;
 
-
     let world_run_surfs = products.0.world_run_surfs.as_slice();
     let world_key = world_geometry_key(
         colour,
@@ -199,11 +190,13 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     for (product, table) in tables.iter().enumerate() {
         let root = table.camera_static.as_ref();
         let same_root = match (colour_plan.roots[product].as_ref(), root) {
-            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a,b),
-            (None,None) => true,
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            (None, None) => true,
             _ => false,
         };
-        if same_root && !static_geometry_changed { continue; }
+        if same_root && !static_geometry_changed {
+            continue;
+        }
         rebuilt = true;
         colour_plan.roots[product] = root.cloned();
         let rows = &mut colour_plan.resident_rows[product];
@@ -213,15 +206,33 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         if let Some(root) = root {
             for (id, item) in root.ordered_draws.iter().enumerate() {
                 let start = rows.len();
-                let tech = root.draw_tech.get(id).copied().unwrap_or(asset_material::runtime::TechType(0));
-                plan_colour_draw(product as u8, id as u32, item, tech, world_run_surfs,
-                    &geometry.world_surface_ranges, &geometry.smodel_surface_ranges,
-                    &geometry.xmodel_surface_ranges, rows);
+                let tech = root
+                    .draw_tech
+                    .get(id)
+                    .copied()
+                    .unwrap_or(asset_material::runtime::TechType(0));
+                plan_colour_draw(
+                    product as u8,
+                    id as u32,
+                    item,
+                    tech,
+                    world_run_surfs,
+                    &geometry.world_surface_ranges,
+                    &geometry.smodel_surface_ranges,
+                    &geometry.xmodel_surface_ranges,
+                    rows,
+                );
                 ranges.push(start..rows.len());
             }
             if plan_key.gpu_model_lod {
-                attach_variant_geometry(rows, colour, light, emissive,
-                    &geometry.smodel_surface_ranges, static_geometry);
+                attach_variant_geometry(
+                    rows,
+                    colour,
+                    light,
+                    emissive,
+                    &geometry.smodel_surface_ranges,
+                    static_geometry,
+                );
             }
         }
     }
@@ -233,18 +244,41 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             for (id, item) in table.camera_rows() {
                 let primary = GfxDrawSurf { packed: item.key }.primary_sort_key();
                 if let Some(range) = colour_plan.resident_ranges[product].get(id) {
-                    colour_plan.order.extend(range.clone().map(|index| ColourPlanRowRef {
-                        product: product as u8, resident: true, index: index as u32, primary,
-                    }));
+                    colour_plan
+                        .order
+                        .extend(range.clone().map(|index| ColourPlanRowRef {
+                            product: product as u8,
+                            resident: true,
+                            index: index as u32,
+                            primary,
+                        }));
                 } else {
                     let start = colour_plan.dynamic_rows.len();
-                    let tech = table.camera_row_at(id).and_then(|row| row.tech).unwrap_or(asset_material::runtime::TechType(0));
-                    plan_colour_draw(product as u8, id as u32, item, tech, world_run_surfs,
-                        &geometry.world_surface_ranges, &geometry.smodel_surface_ranges,
-                        &geometry.xmodel_surface_ranges, &mut colour_plan.dynamic_rows);
-                    colour_plan.order.extend((start..colour_plan.dynamic_rows.len()).map(|index| ColourPlanRowRef {
-                        product: product as u8, resident: false, index: index as u32, primary,
-                    }));
+                    let tech = table
+                        .camera_row_at(id)
+                        .and_then(|row| row.tech)
+                        .unwrap_or(asset_material::runtime::TechType(0));
+                    plan_colour_draw(
+                        product as u8,
+                        id as u32,
+                        item,
+                        tech,
+                        world_run_surfs,
+                        &geometry.world_surface_ranges,
+                        &geometry.smodel_surface_ranges,
+                        &geometry.xmodel_surface_ranges,
+                        &mut colour_plan.dynamic_rows,
+                    );
+                    colour_plan
+                        .order
+                        .extend((start..colour_plan.dynamic_rows.len()).map(|index| {
+                            ColourPlanRowRef {
+                                product: product as u8,
+                                resident: false,
+                                index: index as u32,
+                                primary,
+                            }
+                        }));
                 }
             }
         }
@@ -252,8 +286,14 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         // but only compact references move, never static geometry descriptors.
         colour_plan.order.sort_by_key(|row| row.primary);
         if plan_key.gpu_model_lod {
-            attach_variant_geometry(&mut colour_plan.dynamic_rows, colour, light, emissive,
-                &geometry.smodel_surface_ranges, static_geometry);
+            attach_variant_geometry(
+                &mut colour_plan.dynamic_rows,
+                colour,
+                light,
+                emissive,
+                &geometry.smodel_surface_ranges,
+                static_geometry,
+            );
         }
     }
     let exec_frame = &extracted.frame.exec_frame;
@@ -262,7 +302,9 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     {
         let _owners = perf::span!("camera_owner_sources", "iw4l.render");
         scratch.static_owner_sources.fill(
-            exec_view.filter(|_| exec_frame.portal.is_none()), colour, emissive,
+            exec_view.filter(|_| exec_frame.portal.is_none()),
+            colour,
+            emissive,
         );
     }
     let prepare_target = ExactPrepareTarget {
@@ -278,9 +320,17 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         format: prepare_target.color,
         samples,
         sun_ready: sun_shadow_view_ready,
-        base_shape: exec_frame.code_sources.live_constants().map(|(i, rows)| (i, rows.len())).collect(),
+        base_shape: exec_frame
+            .code_sources
+            .live_constants()
+            .map(|(i, rows)| (i, rows.len()))
+            .collect(),
     };
-    if scratch.resident_epoch.as_ref().is_none_or(|held| !held.same(&resident_epoch)) {
+    if scratch
+        .resident_epoch
+        .as_ref()
+        .is_none_or(|held| !held.same(&resident_epoch))
+    {
         for lane in &mut scratch.lanes {
             for (rows, root) in lane.resident_rows.iter_mut().zip(&resident_epoch.roots) {
                 rows.clear();
@@ -337,11 +387,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     });
     // Queue staging and buffer creation share backend locks. Publish only
     // after the parallel CPU preparation has joined, in lane order.
-    for (lane, gpu) in scratch
-        .lanes
-        .iter_mut()
-        .zip(&mut constant_arena.gpu)
-    {
+    for (lane, gpu) in scratch.lanes.iter_mut().zip(&mut constant_arena.gpu) {
         if lane.prepared.is_empty() && lane.viewmodel_prepared.is_empty() {
             continue;
         }
@@ -349,7 +395,11 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             .prepared
             .iter()
             .chain(&lane.viewmodel_prepared)
-            .find_map(|draw| pipeline.get(draw.port).map(|_| &super::shared_material_layouts()[0]));
+            .find_map(|draw| {
+                pipeline
+                    .get(draw.port)
+                    .map(|_| &super::shared_material_layouts()[0])
+            });
         lane.arena_pack.upload(
             gpu,
             layout,
@@ -382,7 +432,10 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         prepared.append(&mut lane.prepared);
         viewmodel_prepared.append(&mut lane.viewmodel_prepared);
     }
-    let CameraRowTally { ready_draws, refused_draws, pipeline_not_ready } = tally;
+    let CameraRowTally {
+        ready_draws,
+        refused_draws,
+    } = tally;
     // Viewmodel rows are last for depth-hack order, never held behind a
     // separate pipeline retry gate.
     prepared.append(&mut viewmodel_prepared);
@@ -392,11 +445,14 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     cam.needs_resolved_scene = needs_resolved_scene;
     cam.ready_draws = ready_draws;
     cam.refused_draws = refused_draws;
-    cam.pipeline_not_ready = pipeline_not_ready;
+    cam.pipeline_not_ready = 0;
     super::coalesce_exact_draws(&mut prepared);
     let unchanged = exec_frame.portal.is_none()
         && prepared.len() == scratch.prepared.len()
-        && prepared.iter().zip(&scratch.prepared).all(|(a,b)| a.same_submission(b));
+        && prepared
+            .iter()
+            .zip(&scratch.prepared)
+            .all(|(a, b)| a.same_submission(b));
     if !unchanged {
         std::mem::swap(&mut prepared, &mut scratch.prepared);
         scratch.prepared_revision = scratch.prepared_revision.wrapping_add(1);
@@ -725,20 +781,39 @@ struct StaticCameraSources {
 }
 
 impl StaticCameraSources {
-    fn fill(&mut self, view: Option<MaterialExecView<'_>>, colour: &FrameProduct, emissive: &FrameProduct) {
-        let Some(view) = view else { self.active = false; return; };
+    fn fill(
+        &mut self,
+        view: Option<MaterialExecView<'_>>,
+        colour: &FrameProduct,
+        emissive: &FrameProduct,
+    ) {
+        let Some(view) = view else {
+            self.active = false;
+            return;
+        };
         self.active = true;
         let changed = std::sync::atomic::AtomicBool::new(false);
         frame::workers::compute_pool().in_place_scope(|scope| {
-            for (lane, root) in self.lanes.iter_mut().zip([colour.camera_static.as_ref(), emissive.camera_static.as_ref()]) {
+            for (lane, root) in self.lanes.iter_mut().zip([
+                colour.camera_static.as_ref(),
+                emissive.camera_static.as_ref(),
+            ]) {
                 let Some(root) = root else {
-                    if !lane.is_empty() { changed.store(true, std::sync::atomic::Ordering::Relaxed); }
-                    lane.clear(); continue;
+                    if !lane.is_empty() {
+                        changed.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    lane.clear();
+                    continue;
                 };
-                if lane.len() != root.camera_code_owners.len() { changed.store(true, std::sync::atomic::Ordering::Relaxed); }
+                if lane.len() != root.camera_code_owners.len() {
+                    changed.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 lane.resize_with(root.camera_code_owners.len(), Default::default);
                 let changed = &changed;
-                for (sources, owners) in lane.chunks_mut(128).zip(root.camera_code_owners.chunks(128)) {
+                for (sources, owners) in lane
+                    .chunks_mut(128)
+                    .zip(root.camera_code_owners.chunks(128))
+                {
                     scope.spawn(move |_| {
                         for (source, owner) in sources.iter_mut().zip(owners) {
                             let item = &root.ordered_draws[owner.representative as usize];
@@ -755,34 +830,54 @@ impl StaticCameraSources {
         }
     }
 
-    fn canonical_source(&self, mut key: super::constant_patch::ConstantSourceKey)
-        -> super::constant_patch::ConstantSourceKey
-    {
-        if self.owner_by_id(key.owner).is_some_and(|owner| !owner.has_overlay(key.index)) {
+    fn canonical_source(
+        &self,
+        mut key: super::constant_patch::ConstantSourceKey,
+    ) -> super::constant_patch::ConstantSourceKey {
+        if self
+            .owner_by_id(key.owner)
+            .is_some_and(|owner| !owner.has_overlay(key.index))
+        {
             key.owner = u64::MAX;
         }
         key
     }
 
-    fn owner_by_id(&self, owner: u64) -> Option<&super::super::backend::material_exec::StaticOwnerSources> {
+    fn owner_by_id(
+        &self,
+        owner: u64,
+    ) -> Option<&super::super::backend::material_exec::StaticOwnerSources> {
         let domain = (owner >> 32) as u32;
-        let kind = if domain == FrameProductKind::Colour as u32 { FrameProductKind::Colour }
-            else if domain == FrameProductKind::Emissive as u32 { FrameProductKind::Emissive }
-            else { return None; };
+        let kind = if domain == FrameProductKind::Colour as u32 {
+            FrameProductKind::Colour
+        } else if domain == FrameProductKind::Emissive as u32 {
+            FrameProductKind::Emissive
+        } else {
+            return None;
+        };
         self.get(kind, owner as u32)
     }
 
-    fn constant_word(&self, key: super::constant_patch::ConstantSourceKey,
-        base: &asset_material::runtime::RuntimeCodeSources) -> Option<[u32; 4]>
-    {
-        if key.owner == u64::MAX { return base.constant_word(key.index, key.row); }
-        self.owner_by_id(key.owner)?.constant_word(base, key.index, key.row)
+    fn constant_word(
+        &self,
+        key: super::constant_patch::ConstantSourceKey,
+        base: &asset_material::runtime::RuntimeCodeSources,
+    ) -> Option<[u32; 4]> {
+        if key.owner == u64::MAX {
+            return base.constant_word(key.index, key.row);
+        }
+        self.owner_by_id(key.owner)?
+            .constant_word(base, key.index, key.row)
     }
 
-    fn get(&self, kind: FrameProductKind, owner: u32)
-        -> Option<&super::super::backend::material_exec::StaticOwnerSources>
-    {
-        if !self.active { return None; }
+    fn get(
+        &self,
+        kind: FrameProductKind,
+        owner: u32,
+    ) -> Option<&super::super::backend::material_exec::StaticOwnerSources> {
+        if !self.active {
+            return None;
+        }
         let lane = match kind {
             FrameProductKind::Colour => 0,
             FrameProductKind::Emissive => 1,
@@ -824,14 +919,12 @@ fn lane_rows(rows: &[ColourPlanRowRef], share: usize, index: usize) -> &[ColourP
 struct CameraRowTally {
     ready_draws: u32,
     refused_draws: u32,
-    pipeline_not_ready: u32,
 }
 
 impl CameraRowTally {
     fn absorb(&mut self, next: Self) {
         self.ready_draws = self.ready_draws.saturating_add(next.ready_draws);
         self.refused_draws = self.refused_draws.saturating_add(next.refused_draws);
-        self.pipeline_not_ready = self.pipeline_not_ready.saturating_add(next.pipeline_not_ready);
     }
 }
 
@@ -846,15 +939,35 @@ fn attach_variant_geometry(
     geometry: &[asset_world::StaticDrawRow],
 ) {
     for row in rows {
-        let Some(item) = colour_row_at(colour, light, emissive, row.product, row.draw_index as usize).map(|row| row.item) else { continue; };
-        let RetainedDrawKind::Smodel { lod_surfaces: Some(surfaces), world_from_local, .. } = item.kind else { continue; };
+        let Some(item) = colour_row_at(
+            colour,
+            light,
+            emissive,
+            row.product,
+            row.draw_index as usize,
+        )
+        .map(|row| row.item) else {
+            continue;
+        };
+        let RetainedDrawKind::Smodel {
+            lod_surfaces: Some(surfaces),
+            world_from_local,
+            ..
+        } = item.kind
+        else {
+            continue;
+        };
         let mut union: Option<([f32; 3], [f32; 3])> = None;
         let mut complete_bounds = true;
         let variants = surfaces.map(|surface| {
-            let Some(&(start, count)) = ranges.get(surface as usize).filter(|(_, count)| *count > 0) else {
+            let Some(&(start, count)) =
+                ranges.get(surface as usize).filter(|(_, count)| *count > 0)
+            else {
                 return super::CameraLodVariant::default();
             };
-            let bounds = geometry.get(surface as usize).and_then(asset_world::StaticDrawRow::bounds)
+            let bounds = geometry
+                .get(surface as usize)
+                .and_then(asset_world::StaticDrawRow::bounds)
                 .map(|(lo, hi)| super::transform_aabb(lo, hi, world_from_local));
             if let Some((lo, hi)) = bounds {
                 union = Some(match union {
@@ -864,8 +977,14 @@ fn attach_variant_geometry(
                         std::array::from_fn(|i| b[i].max(hi[i])),
                     ),
                 });
-            } else { complete_bounds = false; }
-            super::CameraLodVariant { start, count, bounds }
+            } else {
+                complete_bounds = false;
+            }
+            super::CameraLodVariant {
+                start,
+                count,
+                bounds,
+            }
         });
         row.rigid_variants = Some(std::sync::Arc::new(variants));
         row.rigid_bounds = if complete_bounds { union } else { None };
@@ -904,7 +1023,6 @@ fn prepare_camera_rows(
             == d3d9_sm3::ExitClipMode::FragmentDiscard;
     let mut ready_draws = 0u32;
     let mut refused_draws = 0u32;
-    let mut pipeline_not_ready = 0u32;
     let mut prepared = std::mem::take(&mut lane.prepared);
     let mut viewmodel_prepared = std::mem::take(&mut lane.viewmodel_prepared);
     prepared.clear();
@@ -941,19 +1059,35 @@ fn prepare_camera_rows(
     exact_prepare.bank_intern.begin_pack_intern_frame();
     for &id in rows {
         let planned = plan.row(id);
-        let Some(row) = colour_row_at(colour, light, emissive, planned.product, planned.draw_index as usize)
-        else {
+        let Some(row) = colour_row_at(
+            colour,
+            light,
+            emissive,
+            planned.product,
+            planned.draw_index as usize,
+        ) else {
             continue;
         };
         let live = row.item;
         let admitted_tech = row.tech;
         let admitted_material = row.material;
-        let static_row = row.static_row.filter(|_| planned.world_surface_override.is_none()).and_then(|(kind, id)| {
-            let domain = match kind { FrameProductKind::Colour => 0, FrameProductKind::Emissive => 1, _ => return None };
-            Some((domain, id as usize))
-        });
-        let static_owner = row.code_owner.and_then(|(kind, owner)| owner_sources.get(kind, owner));
-        exact_prepare.resident_constant_owner = row.code_owner.filter(|_| static_owner.is_some())
+        let static_row = row
+            .static_row
+            .filter(|_| planned.world_surface_override.is_none())
+            .and_then(|(kind, id)| {
+                let domain = match kind {
+                    FrameProductKind::Colour => 0,
+                    FrameProductKind::Emissive => 1,
+                    _ => return None,
+                };
+                Some((domain, id as usize))
+            });
+        let static_owner = row
+            .code_owner
+            .and_then(|(kind, owner)| owner_sources.get(kind, owner));
+        exact_prepare.resident_constant_owner = row
+            .code_owner
+            .filter(|_| static_owner.is_some())
             .map(|(kind, id)| (u64::from(kind as u32) << 32) | u64::from(id));
         if let RetainedDrawKind::Glass { draw, .. } = live.kind
             && let Some(planes) = glass_cull.as_ref()
@@ -977,19 +1111,26 @@ fn prepare_camera_rows(
         };
         let index_span = planned.index_span;
         if let (Some(key), Some(owner)) = (static_row, static_owner)
-            && let Some(template) = lane.resident_rows[key.0].get(key.1).and_then(Option::as_deref)
+            && let Some(template) = lane.resident_rows[key.0]
+                .get(key.1)
+                .and_then(Option::as_deref)
             && template.tech == tech
             && owner.shape_revision() == Some(template.owner_shape)
             && template.textures.iter().all(|guard| {
-                owner.texture_word(&extracted.frame.exec_frame.code_sources, guard.0) == Some((guard.1, guard.2))
+                owner.texture_word(&extracted.frame.exec_frame.code_sources, guard.0)
+                    == Some((guard.1, guard.2))
             })
         {
             let start = prepared.len();
             let mut valid = true;
             for held in &template.draws {
-                let Some(base) = held.resident_constant.and_then(|handle| {
-                    exact_prepare.arena.as_deref_mut()?.hold_resident(handle)
-                }) else { valid = false; break; };
+                let Some(base) = held
+                    .resident_constant
+                    .and_then(|handle| exact_prepare.arena.as_deref_mut()?.hold_resident(handle))
+                else {
+                    valid = false;
+                    break;
+                };
                 let mut draw = held.clone();
                 draw.constant_base = Some(base);
                 prepared.push(draw);
@@ -1053,11 +1194,20 @@ fn prepare_camera_rows(
                     continue;
                 }
                 let mut sky_item;
-                let item = if matches!(item.kind, RetainedDrawKind::XModel { object_id: u16::MAX, .. })
-                    && let Some(view) = exec_view
+                let item = if matches!(
+                    item.kind,
+                    RetainedDrawKind::XModel {
+                        object_id: u16::MAX,
+                        ..
+                    }
+                ) && let Some(view) = exec_view
                 {
                     sky_item = *item;
-                    if let RetainedDrawKind::XModel { ref mut world_from_local, .. } = sky_item.kind {
+                    if let RetainedDrawKind::XModel {
+                        ref mut world_from_local,
+                        ..
+                    } = sky_item.kind
+                    {
                         // Only the sky centre follows the unfolded camera.
                         world_from_local.w_axis = view.in_world(portal_tag).view_origin.extend(1.0);
                     }
@@ -1073,8 +1223,12 @@ fn prepare_camera_rows(
                     |view| {
                         let view = view.in_world(portal_tag);
 
-                        let admitted = (admitted_tech == Some(tech)).then_some(admitted_material).flatten();
-                        let owner = (admitted_tech == Some(tech)).then_some(static_owner).flatten();
+                        let admitted = (admitted_tech == Some(tech))
+                            .then_some(admitted_material)
+                            .flatten();
+                        let owner = (admitted_tech == Some(tech))
+                            .then_some(static_owner)
+                            .flatten();
                         executor.execute_admitted(view, item, tech, admitted, owner)
                     },
                 );
@@ -1144,7 +1298,8 @@ fn prepare_camera_rows(
                             let mut span_ok = true;
                             for draw in &mut dest[dest_start..] {
                                 if matches!(draw.tess, ExactTessBind::World) {
-                                    let logical_len = as_u32(geometry.static_identity.world_index_count);
+                                    let logical_len =
+                                        as_u32(geometry.static_identity.world_index_count);
                                     if start.saturating_add(count) > logical_len {
                                         span_ok = false;
                                         break;
@@ -1153,8 +1308,7 @@ fn prepare_camera_rows(
                                     draw.count = count;
                                 } else if matches!(
                                     draw.tess,
-                                    ExactTessBind::Smodel
-                                        | ExactTessBind::XModel
+                                    ExactTessBind::Smodel | ExactTessBind::XModel
                                 ) {
                                     draw.start = start;
                                     draw.count = count;
@@ -1172,17 +1326,31 @@ fn prepare_camera_rows(
                                 draw.cull_bounds = planned.rigid_bounds;
                             }
                         }
-                        if let (Some(key), Some(owner_shape)) = (static_row, static_owner.and_then(|owner| owner.shape_revision()))
-                            && !viewmodel && !dependencies.spot && dest.len() > dest_start
-                            && dest[dest_start..].iter().all(|draw| draw.resident_constant.is_some())
+                        if let (Some(key), Some(owner_shape)) = (
+                            static_row,
+                            static_owner.and_then(|owner| owner.shape_revision()),
+                        ) && !viewmodel
+                            && !dependencies.spot
+                            && dest.len() > dest_start
+                            && dest[dest_start..]
+                                .iter()
+                                .all(|draw| draw.resident_constant.is_some())
                         {
-                            let mut textures: Vec<_> = execution.iter_passes().flat_map(|pass| {
-                                pass.code_samplers.iter().map(|lane| (lane.index, lane.sampler_state, lane.image))
-                            }).collect();
+                            let mut textures: Vec<_> = execution
+                                .iter_passes()
+                                .flat_map(|pass| {
+                                    pass.code_samplers
+                                        .iter()
+                                        .map(|lane| (lane.index, lane.sampler_state, lane.image))
+                                })
+                                .collect();
                             textures.sort_by_key(|row| row.0);
                             textures.dedup();
                             lane.resident_rows[key.0][key.1] = Some(Box::new(ResidentCameraRow {
-                                tech, owner_shape, textures, draws: dest[dest_start..].to_vec(),
+                                tech,
+                                owner_shape,
+                                textures,
+                                draws: dest[dest_start..].to_vec(),
                             }));
                         }
                         ready_draws = ready_draws.saturating_add(1);
@@ -1202,13 +1370,6 @@ fn prepare_camera_rows(
                             );
                         }
                         refused_draws = refused_draws.saturating_add(1);
-                        if matches!(cause, GpuSubmitRefusal::PipelineNotReady) {
-                            if !extracted.frame.warm_pipelines && std::env::var_os("IW4L_VISUAL_GOLDEN").is_some_and(|v| v == "1") {
-                                diag::warn_once!(World, "visual-golden pipeline wait: material={:?} tech={}", item.material_id, tech.0);
-                            }
-                            pipeline_not_ready = pipeline_not_ready.saturating_add(1);
-                        }
-
                     }
                 }
             }
@@ -1235,7 +1396,6 @@ fn prepare_camera_rows(
     CameraRowTally {
         ready_draws,
         refused_draws,
-        pipeline_not_ready,
     }
 }
 
@@ -1282,14 +1442,20 @@ struct ResidentCameraEpoch {
 impl ResidentCameraEpoch {
     fn same(&self, other: &Self) -> bool {
         self.generation == other.generation
-            && self.replaced_revision == other.replaced_revision && self.format == other.format
-            && self.samples == other.samples && self.sun_ready == other.sun_ready
+            && self.replaced_revision == other.replaced_revision
+            && self.format == other.format
+            && self.samples == other.samples
+            && self.sun_ready == other.sun_ready
             && self.base_shape == other.base_shape
-            && self.roots.iter().zip(&other.roots).all(|(a,b)| match (a,b) {
-                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a,b),
-                (None,None) => true,
-                _ => false,
-            })
+            && self
+                .roots
+                .iter()
+                .zip(&other.roots)
+                .all(|(a, b)| match (a, b) {
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                })
     }
 }
 
@@ -1321,5 +1487,4 @@ pub(crate) struct ColourSubmitScratch {
     resident_epoch: Option<ResidentCameraEpoch>,
 
     pub(super) prepared_scene_epoch: TableEpoch,
-
 }

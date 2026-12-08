@@ -1,9 +1,11 @@
 use frame::pose::{LocalPose, WorldPose};
-use render_gpu::resources::colour::Rgba;
 use render_gpu::contracts::native_camera::NativeViewId;
+use render_gpu::resources::colour::Rgba;
 
 pub use render_gpu::contracts::camera_state::*;
-pub use render_gpu::contracts::camera_state::{Camera as CameraState, Projection as ProjectionState};
+pub use render_gpu::contracts::camera_state::{
+    Camera as CameraState, Projection as ProjectionState,
+};
 
 pub const VIEW_ID_SCENE: NativeViewId = NativeViewId(1);
 pub const VIEW_ID_FRONTEND: NativeViewId = NativeViewId(2);

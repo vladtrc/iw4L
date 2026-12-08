@@ -179,11 +179,17 @@ impl ScriptSources {
         references
     }
 
-    pub fn schemas(&self) -> &BTreeMap<String, std::sync::Arc<asset_core::structured_data::DefinitionSet>> {
+    pub fn schemas(
+        &self,
+    ) -> &BTreeMap<String, std::sync::Arc<asset_core::structured_data::DefinitionSet>> {
         &self.schemas
     }
 
-    pub fn capture_schema(&mut self, name: String, schema: asset_core::structured_data::DefinitionSet) {
+    pub fn capture_schema(
+        &mut self,
+        name: String,
+        schema: asset_core::structured_data::DefinitionSet,
+    ) {
         self.schemas
             .insert(normalize(&name), std::sync::Arc::new(schema));
     }
@@ -198,10 +204,13 @@ impl ScriptSources {
 
     pub fn take_entities(&mut self) -> Vec<Vec<(String, String)>> {
         self.entity_text = None;
-        self.entities.take().map(|data| match std::sync::Arc::try_unwrap(data) {
-            Ok(data) => data.rows,
-            Err(shared) => shared.rows.clone(),
-        }).unwrap_or_default()
+        self.entities
+            .take()
+            .map(|data| match std::sync::Arc::try_unwrap(data) {
+                Ok(data) => data.rows,
+                Err(shared) => shared.rows.clone(),
+            })
+            .unwrap_or_default()
     }
 
     pub fn config(&self, name: &str) -> Option<&str> {

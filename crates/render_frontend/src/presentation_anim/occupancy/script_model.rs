@@ -1,21 +1,23 @@
-use frame::pose::LocalPose;
 use crate::scene::camera_state::SceneVisibility;
+use frame::pose::LocalPose;
 mod gaze;
 pub(crate) mod gpu_skin;
 use std::collections::{HashMap, HashSet};
 
 use glam::prelude::*;
 
-use crate::presentation_anim::anim::scene_submission::{AnimDObjSceneModel, AnimDObjSceneSubmission};
+use crate::presentation_anim::anim::scene_submission::{
+    AnimDObjSceneModel, AnimDObjSceneSubmission,
+};
 use crate::presentation_anim::anim::xmodel_pose::{
-    PosedModelSurface, lod_local_surface, bake_model_bind_pose, stream_lod_surface_rigid,
+    PosedModelSurface, bake_model_bind_pose, lod_local_surface, stream_lod_surface_rigid,
 };
 use crate::presentation_anim::occupancy::dyn_ent::{fpv_frustum_planes, sphere_behind_frustum};
 use crate::presentation_anim::{
     ScriptModelOwnerDraw, append_script_model_asset, finish_script_model_draw_plan,
     retain_script_model_assets,
 };
-use crate::scene::{LodRampArgs, XModelColourRefusal, XModelSurfaceDraw, smodel_camera_lod};
+use crate::scene::{LodRampArgs, XModelSurfaceDraw, smodel_camera_lod};
 use crate::scene::{ModelLightingOwner, ModelLightingRequest};
 use crate::scene::{WorldScriptModelHandle, WorldScriptModelInstance, WorldScriptModelStore};
 
@@ -194,8 +196,6 @@ impl ScriptModelPoseProduct {
         self.rows.clear();
         self.producer_unavailable = false;
     }
-
-
 }
 
 struct ScriptSceneSlot<'a> {
@@ -496,7 +496,9 @@ fn occupy_script_model_scene_ents(
             for descriptor in &owner.dobj_state.composition.models {
                 let why = match scene_models.0.get_name(&descriptor.model) {
                     None => "not in the scene catalog",
-                    Some(asset_world::MapXModelSceneAsset::Unavailable { reason }) => reason.as_str(),
+                    Some(asset_world::MapXModelSceneAsset::Unavailable { reason }) => {
+                        reason.as_str()
+                    }
                     Some(asset_world::MapXModelSceneAsset::Captured { skel, .. })
                         if skel.pose.is_none() =>
                     {
@@ -651,10 +653,7 @@ fn pose_script_models(
         let slot = entnum.map(|entnum| script_scene_slot(&gfx_scene.scene, entnum));
         let portal_views = !cell_vis.views.is_empty();
         let mut walk_hidden = entnum.is_some_and(|entnum| gfx_scene.scene.scene_ent_hidden(entnum));
-        if slot.as_ref().and_then(|slot| slot.skip).is_some()
-            && !walk_hidden
-            && !portal_views
-        {
+        if slot.as_ref().and_then(|slot| slot.skip).is_some() && !walk_hidden && !portal_views {
             continue;
         }
         let Some(skels) = presented_skels(&scene_models.0, &owner.dobj_state) else {
@@ -672,7 +671,9 @@ fn pose_script_models(
             let origin_bits = origin.map(f32::to_bits);
             let radius_bits = radius.to_bits();
             if let Some(hit) = locals.visibility.get(&entity)
-                && hit.world == world && hit.origin == origin_bits && hit.radius == radius_bits
+                && hit.world == world
+                && hit.origin == origin_bits
+                && hit.radius == radius_bits
             {
                 return hit.visible;
             }
@@ -685,9 +686,15 @@ fn pose_script_models(
                         )
                 })
             });
-            locals.visibility.insert(entity, ScriptVisibility {
-                world, origin: origin_bits, radius: radius_bits, visible,
-            });
+            locals.visibility.insert(
+                entity,
+                ScriptVisibility {
+                    world,
+                    origin: origin_bits,
+                    radius: radius_bits,
+                    visible,
+                },
+            );
             visible
         });
         if let Some(visible) = visible_in_view {
@@ -699,7 +706,9 @@ fn pose_script_models(
             continue;
         }
 
-        let eye = crate::presentation_anim::occupancy::dyn_ent::portal_lod_eye(cell_vis, world, origin, eye);
+        let eye = crate::presentation_anim::occupancy::dyn_ent::portal_lod_eye(
+            cell_vis, world, origin, eye,
+        );
         if lod_culled(&skels, origin, eye, &skinned_ramp) {
             continue;
         }
@@ -1025,13 +1034,14 @@ fn commit_script_model_draw_plan(
                 placement.vertex_count as usize,
                 "script skin placement count"
             );
-            plan.skin_jobs.push(render_gpu::contracts::skinning::PackedSkinJob {
-                shape: std::sync::Arc::clone(&part.shape),
-                bones: std::sync::Arc::clone(&posed.gpu.palettes[part.model]),
-                ranges: std::sync::Arc::clone(&part.ranges),
-                destination: placement.first_vertex,
-                offset: [0.0; 3],
-            });
+            plan.skin_jobs
+                .push(render_gpu::contracts::skinning::PackedSkinJob {
+                    shape: std::sync::Arc::clone(&part.shape),
+                    bones: std::sync::Arc::clone(&posed.gpu.palettes[part.model]),
+                    ranges: std::sync::Arc::clone(&part.ranges),
+                    destination: placement.first_vertex,
+                    offset: [0.0; 3],
+                });
         }
     }
 
@@ -1065,9 +1075,6 @@ fn commit_script_model_draw_plan(
                 world_from_local: row.world_from_local,
                 lighting_handle: 0,
                 pending_lighting,
-                colour_refusal: row
-                    .camera_hidden
-                    .then_some(XModelColourRefusal::CameraFrustum),
                 object_id,
                 scene_light_index: 0,
                 reflection_probe_index: 0,

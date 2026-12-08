@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use async_task::Task;
 use crate::material_programs::{CompileJob, PassOutcome, compile_jobs_parallel};
+use async_task::Task;
 
-use asset_material::runtime::postfx_catalog::{POSTFX_TECH_TYPE, POSTFX_VERTEX_TYPE, postfx_compile_location};
 use asset_material::runtime::SUN_SHADOW_CASTER_TECH;
+use asset_material::runtime::postfx_catalog::{
+    POSTFX_TECH_TYPE, POSTFX_VERTEX_TYPE, postfx_compile_location,
+};
 use asset_material::runtime::{
     PortId, RuntimeMaterialCatalog, RuntimeProgramPort, RuntimeProgramRegistry, RuntimeTechnique,
     TechType,
@@ -45,7 +47,14 @@ fn log_catalog_generation(catalog: &RuntimeMaterialCatalog) {
         baked_materials += usize::from(material.baked_draw_surf.is_some());
         state_entry_n += usize::from(material.state_bits_entry.is_some());
     }
-    diag::info!(World, "Material stamp iw4={} iw5={} t5={} t6={}", stamp[0], stamp[1], stamp[2], stamp[3]);
+    diag::info!(
+        World,
+        "Material stamp iw4={} iw5={} t5={} t6={}",
+        stamp[0],
+        stamp[1],
+        stamp[2],
+        stamp[3]
+    );
     match &catalog.parts().sorted_materials {
         asset_material::runtime::RuntimeSortedMaterialTable::Ready {
             asset_ids_by_ordinal,
@@ -158,7 +167,11 @@ impl MaterialProgramCompile {
         let jobs = plan_jobs(&catalog);
         let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
         stage.set_total(u64::from(total));
-        diag::info!(World, "world spawn compile pool: jobs={total} workers={}", crate::load_workers());
+        diag::info!(
+            World,
+            "world spawn compile pool: jobs={total} workers={}",
+            crate::load_workers()
+        );
         let outcomes = match compile_jobs_parallel(catalog, jobs, &stage) {
             Ok(outcomes) => outcomes,
             Err(error) => {
@@ -168,11 +181,17 @@ impl MaterialProgramCompile {
         };
         stage.set_completed(u64::from(total));
         stage.done();
-        let mut result = Self { total, ..Self::default() };
+        let mut result = Self {
+            total,
+            ..Self::default()
+        };
         if outcomes.is_empty() {
             progress.record_skipped(asset_transport::StageId::ProgramMerge);
         } else {
-            let merge = progress.begin(asset_transport::StageId::ProgramMerge, Some(outcomes.len() as u64));
+            let merge = progress.begin(
+                asset_transport::StageId::ProgramMerge,
+                Some(outcomes.len() as u64),
+            );
             let mut port_by_id = HashMap::new();
             let count = outcomes.len() as u64;
             for outcome in outcomes {
@@ -181,8 +200,12 @@ impl MaterialProgramCompile {
             merge.set_completed(count);
             merge.done();
         }
-        diag::info!(World, "world spawn compile pool: finished jobs={total} ports={} {:.1}ms",
-            result.ports.len(), started.elapsed().as_secs_f32() * 1000.0);
+        diag::info!(
+            World,
+            "world spawn compile pool: finished jobs={total} ports={} {:.1}ms",
+            result.ports.len(),
+            started.elapsed().as_secs_f32() * 1000.0
+        );
         Ok(result)
     }
     fn admit(
@@ -192,11 +215,20 @@ impl MaterialProgramCompile {
     ) -> Result<CookedMaterialPrograms, String> {
         let stage = progress.begin(asset_transport::StageId::Shaders, None);
         let shader_decode_errors = [
-            &self.world_causes, &self.packed_causes, &self.pos_tex_causes, &self.postfx_causes,
-        ].into_iter().map(|causes| {
-            causes.get("Decode").copied().unwrap_or(0)
+            &self.world_causes,
+            &self.packed_causes,
+            &self.pos_tex_causes,
+            &self.postfx_causes,
+        ]
+        .into_iter()
+        .map(|causes| {
+            causes
+                .get("Decode")
+                .copied()
+                .unwrap_or(0)
                 .saturating_add(causes.get("Abi/InvalidProgram").copied().unwrap_or(0))
-        }).fold(0u32, u32::saturating_add);
+        })
+        .fold(0u32, u32::saturating_add);
         let ports = self.take_ports();
         let world_port_count = ports
             .iter()
@@ -258,9 +290,14 @@ impl MaterialProgramCompile {
             }
         };
 
-        let prepared = asset_material::runtime::PreparedMaterialTable::from_catalog(catalog, |pass, vertex_type| {
-            programs.port_for(pass, vertex_type).map(RuntimeProgramPort::admitted_facts)
-        });
+        let prepared = asset_material::runtime::PreparedMaterialTable::from_catalog(
+            catalog,
+            |pass, vertex_type| {
+                programs
+                    .port_for(pass, vertex_type)
+                    .map(RuntimeProgramPort::admitted_facts)
+            },
+        );
         stage.set_total(programs.ports().len() as u64);
         stage.set_completed(programs.ports().len() as u64);
         stage.done();
@@ -271,7 +308,6 @@ impl MaterialProgramCompile {
             shader_decode_errors,
         })
     }
-
 }
 
 fn plan_jobs(catalog: &RuntimeMaterialCatalog) -> Vec<CompileJob> {
@@ -315,9 +351,8 @@ fn plan_jobs(catalog: &RuntimeMaterialCatalog) -> Vec<CompileJob> {
     let mut pruned_vtypes = 0u32;
     for tech in techs {
         let tech_type = TechType(tech);
-        let variants = RuntimeProgramRegistry::catalog_unique_pass_indices_in(
-            catalog, tech_type, only_sets,
-        );
+        let variants =
+            RuntimeProgramRegistry::catalog_unique_pass_indices_in(catalog, tech_type, only_sets);
         for &(set_i, pass_i) in &variants {
             let Some(set) = catalog.parts().technique_sets.get(set_i) else {
                 continue;
@@ -385,7 +420,9 @@ fn plan_jobs(catalog: &RuntimeMaterialCatalog) -> Vec<CompileJob> {
                     pass_i,
                 });
             }
-            Err(asset_material::runtime::postfx_catalog::PostFxAdmissionRefusal::MaterialMissing) => {}
+            Err(
+                asset_material::runtime::postfx_catalog::PostFxAdmissionRefusal::MaterialMissing,
+            ) => {}
             Err(cause) => {
                 diag::warn!(
                     World,
@@ -394,7 +431,12 @@ fn plan_jobs(catalog: &RuntimeMaterialCatalog) -> Vec<CompileJob> {
             }
         }
     }
-    diag::info!(World, "world spawn compile armed: jobs={} unique_passes={} pruned_vtypes={pruned_vtypes} vertex_type_hist={type_hist:?}", jobs.len(), jobs.len());
+    diag::info!(
+        World,
+        "world spawn compile armed: jobs={} unique_passes={} pruned_vtypes={pruned_vtypes} vertex_type_hist={type_hist:?}",
+        jobs.len(),
+        jobs.len()
+    );
     jobs
 }
 
@@ -432,12 +474,24 @@ impl PendingProgramWork {
         let draw = world.draw.as_ref().expect("drawable world");
         let world_draw_rows = match draw.packed_vertices.type2_stream0() {
             Ok(vertices) if vertices.len() == draw.positions.len() => {
-                let ids: Vec<_> = draw.surface_materials.iter().map(|local| {
-                    local.and_then(|local| map_ids.get(local).copied().flatten())
-                        .and_then(|id| self.gpu_materials.materials.get(id))
-                        .map_or([asset_world::NO_MATERIAL; 2], |row| [row.material_id, row.technique_set_id])
-                }).collect();
-                asset_world::static_draw_rows(vertices, &draw.packed_indices, &draw.surface_index_ranges, &ids)?
+                let ids: Vec<_> = draw
+                    .surface_materials
+                    .iter()
+                    .map(|local| {
+                        local
+                            .and_then(|local| map_ids.get(local).copied().flatten())
+                            .and_then(|id| self.gpu_materials.materials.get(id))
+                            .map_or([asset_world::NO_MATERIAL; 2], |row| {
+                                [row.material_id, row.technique_set_id]
+                            })
+                    })
+                    .collect();
+                asset_world::static_draw_rows(
+                    vertices,
+                    &draw.packed_indices,
+                    &draw.surface_index_ranges,
+                    &ids,
+                )?
             }
             _ => Default::default(), // frontend preserves the vertex-layout refusal
         };
@@ -450,11 +504,17 @@ impl PendingProgramWork {
             map_key,
         )?;
         let sky_models = crate::static_geometry::prepare_sky_models(
-            world.draw.as_mut().expect("drawable world"), map_ids, &self.gpu_materials, map_key,
+            world.draw.as_mut().expect("drawable world"),
+            map_ids,
+            &self.gpu_materials,
+            map_key,
         )?;
         let compiled = self.task.await?;
         let released = Arc::make_mut(&mut self.catalog).release_compiled_shader_sources();
-        diag::info!(World, "material admission: detached shader bytecode capacity={released} bytes");
+        diag::info!(
+            World,
+            "material admission: detached shader bytecode capacity={released} bytes"
+        );
         Ok(crate::EarlyPrograms::new(EarlyProgramWork {
             catalog: self.catalog,
             gpu_materials: self.gpu_materials,
@@ -471,13 +531,19 @@ pub(crate) fn start_early_programs(
     progress: &asset_transport::LoadProgress,
 ) -> Result<PendingProgramWork, String> {
     // The runtime generation uses the finalized IDs, not the decoded pixels.
-    let catalog = Arc::new(asset_material::compile_material_catalog(source)
-        .map_err(|error| error.to_string())?);
+    let catalog = Arc::new(
+        asset_material::compile_material_catalog(source).map_err(|error| error.to_string())?,
+    );
     let gpu_materials = Arc::new(asset_material::GpuMaterialTable::from_catalog(&catalog)?);
     let worker_catalog = Arc::clone(&catalog);
     let progress = progress.clone();
     let task = crate::spawn_load(async move {
-        MaterialProgramCompile::compile(worker_catalog.clone(), &progress)?.admit(&worker_catalog, &progress)
+        MaterialProgramCompile::compile(worker_catalog.clone(), &progress)?
+            .admit(&worker_catalog, &progress)
     });
-    Ok(PendingProgramWork { catalog, gpu_materials, task })
+    Ok(PendingProgramWork {
+        catalog,
+        gpu_materials,
+        task,
+    })
 }

@@ -110,7 +110,6 @@ pub struct PreparedWorldWeapons(pub std::sync::Arc<WorldWeaponCatalog>);
 #[derive(Clone, Debug, Default)]
 pub struct PreparedProjectileMeshes(pub asset_model::ProjectileMeshCatalog);
 
-
 #[derive(Clone, Debug)]
 pub struct PreparedXAnims(
     pub std::sync::Arc<XAnimCatalog>,

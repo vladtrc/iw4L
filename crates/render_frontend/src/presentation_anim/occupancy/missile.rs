@@ -1,9 +1,11 @@
-use glam::prelude::*;
 use crate::scene::camera_state::SceneVisibility;
+use glam::prelude::*;
 
 use crate::presentation_anim::anim::xmodel_pose::PosedModelSurface;
 use crate::presentation_anim::{MissileDrawPlan, MissileOwnerDraw, XMODEL_OBJECT_ID_MISSILE_BASE};
-use crate::scene::{ModelLightingOwner, SmodelPassMaterial, WorldModelLightingAtlas, XModelSurfaceDraw};
+use crate::scene::{
+    ModelLightingOwner, SmodelPassMaterial, WorldModelLightingAtlas, XModelSurfaceDraw,
+};
 
 use super::item::{
     RigidDrawMeta, RigidSceneSlot, pose_rigid_bind_dobj, push_rigid_scene_submission,
@@ -94,7 +96,9 @@ pub fn run_occupy_missile_scene_ents(
     anim.missile_occupancy.rows.clear();
     let snapshot = &net.presented;
     let mut rows: Vec<_> = net.centity_slots.iter_projectiles().collect();
-    rows.sort_by_key(|(entity, _, identity, _)| (identity.map_or(u16::MAX, |id| id.number()), *entity));
+    rows.sort_by_key(|(entity, _, identity, _)| {
+        (identity.map_or(u16::MAX, |id| id.number()), *entity)
+    });
     let at_time = if net.frame_clock.started() {
         net.frame_clock.time()
     } else {
@@ -102,8 +106,13 @@ pub fn run_occupy_missile_scene_ents(
     };
     let at_time = snapshot.trajectory_time_ms(at_time);
     let bound = assets.weapons.map(|w| w.bound());
-    let weapons_reg = bound.as_ref().map(|w| w.registry()).filter(|r| !r.is_empty());
-    let Some(catalog) = missile_pose_catalog(assets.models.map(|s| &s.projectiles)) else { return };
+    let weapons_reg = bound
+        .as_ref()
+        .map(|w| w.registry())
+        .filter(|r| !r.is_empty());
+    let Some(catalog) = missile_pose_catalog(assets.models.map(|s| &s.projectiles)) else {
+        return;
+    };
     let piloted = snapshot
         .snapshot()
         .and_then(|s| s.meta.for_client(net.local_present_client.0))
@@ -114,7 +123,12 @@ pub fn run_occupy_missile_scene_ents(
     for (index, (entity, motion, identity, runtime)) in rows.iter().enumerate() {
         let entnum = identity.map(|id| id.number());
         let authoritative = entnum.and_then(|n| snapshot.projectile(n));
-        if entity_iw4::missile_nodraw(runtime.map_or(0, |r| r.next_state.e_flags), motion.launch_time, at_time).is_some()
+        if entity_iw4::missile_nodraw(
+            runtime.map_or(0, |r| r.next_state.e_flags),
+            motion.launch_time,
+            at_time,
+        )
+        .is_some()
             || (piloted.is_some() && authoritative.map(|p| p.id) == piloted)
         {
             continue;
@@ -124,7 +138,9 @@ pub fn run_occupy_missile_scene_ents(
         }) else {
             continue;
         };
-        let Some(entry) = catalog.get(ns, name).filter(|e| e.skel.pose.is_some()) else { continue };
+        let Some(entry) = catalog.get(ns, name).filter(|e| e.skel.pose.is_some()) else {
+            continue;
+        };
         let origin = match authoritative {
             Some(p) => snapshot.projectile_origin_at(p, at_time),
             None => motion.origin_at(at_time),
@@ -153,7 +169,9 @@ pub fn run_occupy_missile_scene_ents(
             ignited: weapons_reg
                 .and_then(|reg| reg.bind_published_row(motion.weapon).ok())
                 .and_then(|w| w.event_facts())
-                .is_none_or(|f| at_time >= motion.spawn_time_ms.saturating_add(f.ignition_delay_ms)),
+                .is_none_or(|f| {
+                    at_time >= motion.spawn_time_ms.saturating_add(f.ignition_delay_ms)
+                }),
             origin: pose.origin,
             angles: pose.angles,
             name: name.to_owned(),
@@ -166,7 +184,9 @@ pub fn run_occupy_missile_scene_ents(
         if entry.visibility == SceneVisibility::Hidden {
             continue;
         }
-        let Some(entnum) = entry.instance.gentity_number.map(u32::from) else { continue };
+        let Some(entnum) = entry.instance.gentity_number.map(u32::from) else {
+            continue;
+        };
         let Some((namespace, name, proj)) = entry
             .instance
             .dobj_state
@@ -177,7 +197,11 @@ pub fn run_occupy_missile_scene_ents(
             .find_map(|attached| {
                 let weapon = sim::weapon_model_attachment(&attached.model)?;
                 let (ns, name) = weapons_reg?.projectile_model_reference_of(weapon)?;
-                Some((ns, name, catalog.get(ns, name).filter(|e| e.skel.pose.is_some())?))
+                Some((
+                    ns,
+                    name,
+                    catalog.get(ns, name).filter(|e| e.skel.pose.is_some())?,
+                ))
             })
         else {
             continue;
@@ -215,7 +239,10 @@ pub fn run_occupy_missile_scene_ents(
 pub fn run_publish_missile_dobj_poses(anim: &mut crate::presentation_anim::RenderAnimState) {
     for row in &anim.missile_occupancy.rows {
         let Some(entnum) = row.entnum else { continue };
-        let Some(dobj) = anim.prepared_model_materials.projectile_dobj(row.namespace, &row.name) else {
+        let Some(dobj) = anim
+            .prepared_model_materials
+            .projectile_dobj(row.namespace, &row.name)
+        else {
             continue;
         };
         let entity_world = rigid_world_from_local(row.origin, row.angles);
@@ -227,7 +254,9 @@ pub fn run_publish_missile_dobj_poses(anim: &mut crate::presentation_anim::Rende
         ) else {
             continue;
         };
-        let _ = anim.host_dobj_pose_frame.publish(entnum, true, 0, entity_world, &local);
+        let _ = anim
+            .host_dobj_pose_frame
+            .publish(entnum, true, 0, entity_world, &local);
     }
 }
 
@@ -247,13 +276,22 @@ fn pose_missiles(
 ) {
     let product = &mut anim.missile_pose_product;
     product.rows.clear();
-    let Some(catalog) = missile_pose_catalog(assets.models.map(|s| &s.projectiles)) else { return };
+    let Some(catalog) = missile_pose_catalog(assets.models.map(|s| &s.projectiles)) else {
+        return;
+    };
     for row in &anim.missile_occupancy.rows {
         let slot = row
             .entnum
             .map(|e| rigid_scene_slot(&scene.host_gfx_scene.scene, e))
-            .unwrap_or(RigidSceneSlot { hidden: false, skin_entries: &[] });
-        let probe = (sim::world_graph::world_at(row.origin), slot.hidden, slot.skin_entries.len());
+            .unwrap_or(RigidSceneSlot {
+                hidden: false,
+                skin_entries: &[],
+            });
+        let probe = (
+            sim::world_graph::world_at(row.origin),
+            slot.hidden,
+            slot.skin_entries.len(),
+        );
         if product.last_probe != Some(probe) {
             diag::info!(
                 World,
@@ -269,8 +307,13 @@ fn pose_missiles(
         if slot.hidden {
             continue;
         }
-        let Some(entry) = catalog.get(row.namespace, &row.name) else { continue };
-        let Some(dobj) = anim.prepared_model_materials.projectile_dobj(row.namespace, &row.name) else {
+        let Some(entry) = catalog.get(row.namespace, &row.name) else {
+            continue;
+        };
+        let Some(dobj) = anim
+            .prepared_model_materials
+            .projectile_dobj(row.namespace, &row.name)
+        else {
             continue;
         };
         let Some((surfaces, _)) = pose_rigid_bind_dobj(
@@ -320,11 +363,17 @@ fn append_missile_draws(
     };
     let tess_catalog = std::sync::Arc::clone(scene.tess_materials.catalog());
     for row in &product.rows {
-        let Some(entry) = catalog.get(row.namespace, &row.name) else { continue };
+        let Some(entry) = catalog.get(row.namespace, &row.name) else {
+            continue;
+        };
         let materials: Vec<Option<SmodelPassMaterial>> = row
             .surfaces
             .iter()
-            .map(|s| prepared.projectile_material(&tess_catalog, entry.material_index(s.surface_index)?).cloned())
+            .map(|s| {
+                prepared
+                    .projectile_material(&tess_catalog, entry.material_index(s.surface_index)?)
+                    .cloned()
+            })
             .collect();
         if materials.iter().all(Option::is_none) {
             continue;
@@ -340,11 +389,13 @@ fn append_missile_draws(
             continue;
         }
         let object_id = XMODEL_OBJECT_ID_MISSILE_BASE.saturating_add(row.index as u16);
-        locals.owners.push(MissileOwnerDraw { object_id, model: row.name.clone() });
+        locals.owners.push(MissileOwnerDraw {
+            object_id,
+            model: row.name.clone(),
+        });
         RigidDrawMeta {
             world_from_local: rigid_world_from_local(row.origin, row.angles),
             pending_lighting,
-            colour_refusal: None,
             object_id,
             scene_entnum: row.entnum,
             caster_bound: rigid_caster_bound(row.origin, entry.skel.radius),

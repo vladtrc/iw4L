@@ -6,7 +6,9 @@ use lighting_iw4::{
     spot_shadow_entity_origin_track_index, spot_shadow_entity_should_relink,
 };
 
-use crate::scene::{AddBModelArgs, AddBModelPose, AddDObjArgs, AddDObjPose, GfxScene, scene_info_entnum};
+use crate::scene::{
+    AddBModelArgs, AddBModelPose, AddDObjArgs, AddDObjPose, GfxScene, scene_info_entnum,
+};
 
 #[derive(Default)]
 pub struct HostGfxScene {

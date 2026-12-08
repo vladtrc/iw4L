@@ -1,8 +1,8 @@
 use frame::pose::LocalPose;
 
 use dpvs_iw4::{
-    Bounds, CellPortalGraph, PortalView, bounds_from_origin_axis,
-    cell_caster_matrix_words, generate_shadow_map_caster_cells,
+    Bounds, CellPortalGraph, PortalView, bounds_from_origin_axis, cell_caster_matrix_words,
+    generate_shadow_map_caster_cells,
 };
 use glam::prelude::*;
 
@@ -78,6 +78,9 @@ pub struct WorldCull {
 
     pub bmodel_world_from_local: Vec<Mat4>,
     pub dpvs: WorldDpvs,
+    /// Bounds indexed like the merged draw and visibility slots, including atlas layers.
+    pub static_surface_bounds: asset_transport::cooked_bundle::CookedRows<Bounds>,
+    pub static_model_bounds: asset_transport::cooked_bundle::CookedRows<Bounds>,
 
     pub batch_count: u32,
 
@@ -155,12 +158,12 @@ pub struct WorldScene {
     pub(crate) cooked_sky_geometry: Option<assets::CookedModelGeometry>,
     pub batches: Vec<WorldBatchGeometry>,
 
-    pub(crate) early_programs:
-        Option<crate::assemble::drawsurf::CookedMaterialPrograms>,
+    pub(crate) early_programs: Option<crate::assemble::drawsurf::CookedMaterialPrograms>,
 
     pub runtime_material_catalog: std::sync::Arc<crate::assemble::drawsurf::RuntimeMaterialCatalog>,
     pub(crate) gpu_materials: std::sync::Arc<asset_material::GpuMaterialTable>,
-    pub(crate) cooked_world_draw_rows: asset_transport::cooked_bundle::CookedRows<asset_world::StaticDrawRow>,
+    pub(crate) cooked_world_draw_rows:
+        asset_transport::cooked_bundle::CookedRows<asset_world::StaticDrawRow>,
 
     pub exact_material_images: Vec<Option<std::sync::Arc<asset_material::TextureData>>>,
     pub common_profile_id: u64,
@@ -312,14 +315,7 @@ pub struct WorldScene {
 
     pub sun_effects: Option<render_gpu::contracts::SunEffectsDef>,
 
-
-
-
-
-
-
     pub spawned: bool,
-
 }
 
 impl WorldScene {
@@ -661,6 +657,8 @@ impl WorldScene {
             brush_models: draw.brush_models,
             brush_model_bounds: draw.brush_model_bounds,
             bmodel_world_from_local: draw.bmodel_world_from_local,
+            static_surface_bounds: dpvs.surface_bounds.clone(),
+            static_model_bounds: dpvs.smodel_bounds.clone(),
             dpvs,
             batch_count,
             surface_vis: Vec::new(),
@@ -818,7 +816,9 @@ impl std::fmt::Display for WorldSceneBuildError {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::SurfaceMaterial(error) => std::fmt::Display::fmt(error, output),
-            Self::MissingCookedMaterialWork => output.write_str("world has no prepared cooker material work"),
+            Self::MissingCookedMaterialWork => {
+                output.write_str("world has no prepared cooker material work")
+            }
         }
     }
 }
@@ -929,7 +929,9 @@ pub fn world_scene_from_draw(
         .iter()
         .map(|probe| probe.origin)
         .collect();
-    let work = world.early_programs.and_then(|work| work.take())
+    let work = world
+        .early_programs
+        .and_then(|work| work.take())
         .ok_or(WorldSceneBuildError::MissingCookedMaterialWork)?;
     let runtime_material_catalog = work.catalog;
     let gpu_materials = work.gpu_materials;
@@ -1111,8 +1113,15 @@ pub fn world_scene_from_draw(
         })
         .collect();
 
-    let assets::PreparedSkyModels { worlds: sky_worlds, meshes: sky_models, geometry: cooked_sky_geometry } = work.sky_models;
-    let assets::PreparedStaticModels { meshes: static_model_meshes, geometry: cooked_smodel_geometry } = work.static_models;
+    let assets::PreparedSkyModels {
+        worlds: sky_worlds,
+        meshes: sky_models,
+        geometry: cooked_sky_geometry,
+    } = work.sky_models;
+    let assets::PreparedStaticModels {
+        meshes: static_model_meshes,
+        geometry: cooked_smodel_geometry,
+    } = work.static_models;
 
     let static_model_instances = world
         .static_model_instances
@@ -1260,6 +1269,30 @@ pub fn world_scene_from_draw(
         policy,
     );
     if let Some(cull) = scene.cull.as_mut() {
+        if !atlas_layers.is_empty() {
+            cull.static_surface_bounds = cull
+                .dpvs
+                .surface_bounds
+                .iter()
+                .copied()
+                .chain(
+                    atlas_layers
+                        .iter()
+                        .flat_map(|layer| layer.dpvs.surface_bounds.iter().copied()),
+                )
+                .collect();
+            cull.static_model_bounds = cull
+                .dpvs
+                .smodel_bounds
+                .iter()
+                .copied()
+                .chain(
+                    atlas_layers
+                        .iter()
+                        .flat_map(|layer| layer.dpvs.smodel_bounds.iter().copied()),
+                )
+                .collect();
+        }
         cull.atlas_layers = atlas_layers;
     }
     scene.fx_glass = fx_glass;

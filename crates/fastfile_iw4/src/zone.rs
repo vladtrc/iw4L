@@ -162,7 +162,9 @@ impl core::fmt::Display for ZoneError {
 
 pub type Result<T> = core::result::Result<T, ZoneError>;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, Debug, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub struct Ptr {
     pub block: u8,
     pub offset: u32,
@@ -1527,8 +1529,6 @@ impl<'a> ZoneStream<'a> {
         None
     }
 
-
-
     pub fn next_ptr(&self, align: usize) -> Result<Ptr> {
         let block = self.top()?;
         Ok(Ptr {
@@ -1536,10 +1536,6 @@ impl<'a> ZoneStream<'a> {
             offset: align_up(self.offsets[block], align) as u32,
         })
     }
-
-
-
-
 
     fn bind_pending_insert(&mut self, body: Ptr) -> Result<()> {
         let Some(slot) = self.pending_insert.take() else {
@@ -2012,7 +2008,11 @@ macro_rules! impl_zone_stream_common {
             let value = result?;
             restore?;
             if !balanced {
-                return Err(if underflow { ZoneError::StackUnderflow } else { ZoneError::StackOverflow });
+                return Err(if underflow {
+                    ZoneError::StackUnderflow
+                } else {
+                    ZoneError::StackOverflow
+                });
             }
             Ok(value)
         }

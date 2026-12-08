@@ -17,10 +17,12 @@ impl TessMaterials {
         prepared: Arc<PreparedMaterialTable>,
     ) -> Result<Self, asset_material::runtime::MaterialRefusal> {
         if catalog.generation_id() != prepared.generation_id() {
-            return Err(asset_material::runtime::MaterialRefusal::StaleMaterialGeneration {
-                retained: prepared.generation_id(),
-                current: catalog.generation_id(),
-            });
+            return Err(
+                asset_material::runtime::MaterialRefusal::StaleMaterialGeneration {
+                    retained: prepared.generation_id(),
+                    current: catalog.generation_id(),
+                },
+            );
         }
         Ok(Self {
             catalog,

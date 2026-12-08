@@ -104,13 +104,16 @@ pub fn decode_reflection_probes(
     draw: &asset_world::WorldDraw,
     materials: &MaterialCatalog,
 ) -> Vec<Option<asset_material::TextureData>> {
-    draw.reflection_probes.iter().map(|probe| {
-        let source = materials.images.get(probe.image?)?;
-        if let Some(decoded) = &source.decoded {
-            return Some(decoded.as_ref().clone());
-        }
-        asset_material::decode_reflection_probe_cubemap(source).ok()
-    }).collect()
+    draw.reflection_probes
+        .iter()
+        .map(|probe| {
+            let source = materials.images.get(probe.image?)?;
+            if let Some(decoded) = &source.decoded {
+                return Some(decoded.as_ref().clone());
+            }
+            asset_material::decode_reflection_probe_cubemap(source).ok()
+        })
+        .collect()
 }
 
 pub fn smodel_lighting_samples(
@@ -119,9 +122,7 @@ pub fn smodel_lighting_samples(
     placements: &[Option<StaticModelPlacement>],
     clip: Option<&asset_world::ClipCollision>,
 ) -> Vec<asset_model::SmodelLightingSample> {
-    use asset_model::model_lighting::{
-        build_smodel_lighting_samples_with_sight,
-    };
+    use asset_model::model_lighting::build_smodel_lighting_samples_with_sight;
     use lighting_iw4::LIGHT_GRID_SIGHT_CONTENT_MASK as MASK;
     let origins: Vec<_> = origins
         .into_iter()

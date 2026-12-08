@@ -1,20 +1,24 @@
 use glam::prelude::*;
 
-use crate::presentation_anim::anim::scene_submission::{AnimDObjSceneModel, AnimDObjSceneSubmission};
+use crate::presentation_anim::anim::scene_submission::{
+    AnimDObjSceneModel, AnimDObjSceneSubmission,
+};
 use crate::presentation_anim::anim::world_weapon::ItemComposition;
 use crate::presentation_anim::anim::xmodel_pose::PosedModelSurface;
-use crate::presentation_anim::occupancy::script_model::{DObjLodView, pose_script_dobj_with_materials};
+use crate::presentation_anim::occupancy::script_model::{
+    DObjLodView, pose_script_dobj_with_materials,
+};
 use crate::presentation_anim::{
     ItemAssetDraw, ItemAssetSurface, ItemOwnerDraw, RigidModelDrawPlan, RigidModelOwnerDraw,
     XMODEL_OBJECT_ID_ITEM_BASE, lighting_box_half, stamp_plan_geometry,
 };
+use crate::scene::{
+    ModelLightingOwner, ModelLightingRequest, SmodelPassMaterial, XModelCasterBound,
+    XModelSurfaceDraw, scene_quat_from_angles,
+};
 use anim_iw4::DOBJ_RADIUS_PARENT_ROOT;
 use entity_iw4::{ET_ITEM, Trajectory, evaluate_trajectory};
 use playerstate_iw4::PERK_SCAVENGER;
-use crate::scene::{
-    ModelLightingOwner, ModelLightingRequest, SmodelPassMaterial, XModelCasterBound,
-    XModelColourRefusal, XModelSurfaceDraw, scene_quat_from_angles,
-};
 
 pub const ITEM_LIGHTING_Z_OFS: f32 = 4.0;
 
@@ -38,7 +42,12 @@ pub(super) fn rigid_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Mat4
     let [pitch, yaw, roll] = angles;
     frame::pose::LocalPose {
         translation: Vec3::from_array(origin),
-        rotation: Quat::from_euler(EulerRot::ZYX, yaw.to_radians(), pitch.to_radians(), roll.to_radians()),
+        rotation: Quat::from_euler(
+            EulerRot::ZYX,
+            yaw.to_radians(),
+            pitch.to_radians(),
+            roll.to_radians(),
+        ),
         scale: Vec3::ONE,
     }
     .to_matrix()
@@ -81,7 +90,15 @@ pub(super) fn pose_rigid_bind_dobj(
     let request = xmodel_runtime::DObjSemanticState::bind_pose(bind_name, 1, 1)
         .resolve_request(|_| None)
         .ok()?;
-    pose_script_dobj_with_materials(catalog, skels, model_names, dobj, &request, lod_view, skin_entries)
+    pose_script_dobj_with_materials(
+        catalog,
+        skels,
+        model_names,
+        dobj,
+        &request,
+        lod_view,
+        skin_entries,
+    )
 }
 
 #[derive(Default)]
@@ -93,7 +110,9 @@ pub(super) struct RigidDrawCacheKey {
 }
 
 impl RigidDrawCacheKey {
-    pub(super) fn clear(&mut self) { self.last_material_generation = None; }
+    pub(super) fn clear(&mut self) {
+        self.last_material_generation = None;
+    }
 
     pub(super) fn check_reset(
         &mut self,
@@ -101,13 +120,17 @@ impl RigidDrawCacheKey {
         atlas: Option<&crate::scene::WorldModelLightingAtlas>,
         tess: &frame::Tracked<crate::scene::TessMaterials>,
     ) -> bool {
-        let (atlas_id, tess_rev, mat_gen) =
-            (atlas.map(|a| a.image.clone()), Some(tess.rev()), tess.catalog().generation_id());
+        let (atlas_id, tess_rev, mat_gen) = (
+            atlas.map(|a| a.image.clone()),
+            Some(tess.rev()),
+            tess.catalog().generation_id(),
+        );
         let changed = self.last_catalog_rev != catalog_rev
             || self.last_atlas != atlas_id
             || self.last_tess_rev != tess_rev
             || self.last_material_generation != Some(mat_gen);
-        (self.last_catalog_rev, self.last_atlas, self.last_tess_rev) = (catalog_rev, atlas_id, tess_rev);
+        (self.last_catalog_rev, self.last_atlas, self.last_tess_rev) =
+            (catalog_rev, atlas_id, tess_rev);
         if changed {
             self.last_material_generation = Some(mat_gen);
         }
@@ -132,14 +155,19 @@ pub(super) fn request_rigid_lighting(
     })
 }
 
-pub(super) fn rigid_caster_bound(origin: [f32; 3], radius: Option<f32>) -> Option<XModelCasterBound> {
-    radius.map(|r| XModelCasterBound { origin, radius: r.max(1.0) })
+pub(super) fn rigid_caster_bound(
+    origin: [f32; 3],
+    radius: Option<f32>,
+) -> Option<XModelCasterBound> {
+    radius.map(|r| XModelCasterBound {
+        origin,
+        radius: r.max(1.0),
+    })
 }
 
 pub(super) struct RigidDrawMeta {
     pub world_from_local: Mat4,
     pub pending_lighting: Option<ModelLightingRequest>,
-    pub colour_refusal: Option<XModelColourRefusal>,
     pub object_id: u16,
     pub scene_entnum: Option<u32>,
     pub caster_bound: Option<XModelCasterBound>,
@@ -158,7 +186,6 @@ impl RigidDrawMeta {
                 world_from_local: self.world_from_local,
                 lighting_handle: 0,
                 pending_lighting: self.pending_lighting,
-                colour_refusal: self.colour_refusal,
                 object_id: self.object_id,
                 scene_light_index: 0,
                 reflection_probe_index: 0,
@@ -245,7 +272,10 @@ pub fn run_occupy_item_scene_ents(
     assets: crate::presentation_anim::RenderAnimAssets<'_>,
 ) {
     anim.item_occupancy.rows.clear();
-    let (Some(weapons), Some(world)) = (assets.weapons.map(|t| &**t), assets.models.map(|t| &t.world_weapons)) else {
+    let (Some(weapons), Some(world)) = (
+        assets.weapons.map(|t| &**t),
+        assets.models.map(|t| &t.world_weapons),
+    ) else {
         anim.prepared_item_compositions.clear();
         return;
     };
@@ -265,26 +295,52 @@ pub fn run_occupy_item_scene_ents(
     };
     let space = net.client_level.content.atlas().map(|atlas| &atlas.space);
 
-    for (index, es) in snapshot.meta.entities.iter().filter(|es| es.e_type == ET_ITEM).enumerate() {
-        let Some(weapon) = u32::try_from(es.index).ok().filter(|&w| w != 0) else { continue };
+    for (index, es) in snapshot
+        .meta
+        .entities
+        .iter()
+        .filter(|es| es.e_type == ET_ITEM)
+        .enumerate()
+    {
+        let Some(weapon) = u32::try_from(es.index).ok().filter(|&w| w != 0) else {
+            continue;
+        };
         if es.e_flags & 0x20 != 0 {
             continue;
         }
-        let Some(metadata) = snapshot.meta.item_ammo.iter().find(|row| row.entnum == es.number) else {
+        let Some(metadata) = snapshot
+            .meta
+            .item_ammo
+            .iter()
+            .find(|row| row.entnum == es.number)
+        else {
             continue;
         };
         if hide_scavenger && metadata.scavenger != 0 {
             continue;
         }
-        let Some(handle) = weapons.bound().row(weapon).map(|w| w.handle()) else { continue };
-        let Ok(composition) = anim.prepared_item_compositions.prepare(weapons, world, handle, es.weapon_model) else {
+        let Some(handle) = weapons.bound().row(weapon).map(|w| w.handle()) else {
             continue;
         };
-        let Some(entry) = catalog.get_at(composition.model.order()) else { continue };
-        let mut models = vec![anim.anim_dobj_scene_skels.shared(&composition.name, &entry.skel, 0)];
+        let Ok(composition) =
+            anim.prepared_item_compositions
+                .prepare(weapons, world, handle, es.weapon_model)
+        else {
+            continue;
+        };
+        let Some(entry) = catalog.get_at(composition.model.order()) else {
+            continue;
+        };
+        let mut models = vec![
+            anim.anim_dobj_scene_skels
+                .shared(&composition.name, &entry.skel, 0),
+        ];
         models.extend(composition.attachments.iter().filter_map(|i| {
             let att = catalog.get_at(i.order())?;
-            Some(anim.anim_dobj_scene_skels.shared(att.skel.name.as_str(), &att.skel, 0))
+            Some(
+                anim.anim_dobj_scene_skels
+                    .shared(att.skel.name.as_str(), &att.skel, 0),
+            )
         }));
         let origin = evaluate_trajectory(
             &Trajectory {
@@ -337,13 +393,19 @@ pub fn run_pose_items(
     assets: crate::presentation_anim::RenderAnimAssets<'_>,
 ) {
     let product = &mut anim.item_pose_product;
-    let (weapons_rev, models_rev) = (assets.weapons.map(frame::Tracked::rev), assets.models.map(frame::Tracked::rev));
+    let (weapons_rev, models_rev) = (
+        assets.weapons.map(frame::Tracked::rev),
+        assets.models.map(frame::Tracked::rev),
+    );
     product.owners.clear();
     if weapons_rev != product.last_weapons_rev || models_rev != product.last_models_rev {
         (product.last_weapons_rev, product.last_models_rev) = (weapons_rev, models_rev);
         product.assets.clear();
     }
-    let (weapons, world) = (assets.weapons.map(|t| &**t), assets.models.map(|t| &t.world_weapons));
+    let (weapons, world) = (
+        assets.weapons.map(|t| &**t),
+        assets.models.map(|t| &t.world_weapons),
+    );
     let Some(catalog) = world.map(|p| &p.0).filter(|c| !c.is_empty()) else {
         product.assets.clear();
         return;
@@ -354,37 +416,47 @@ pub fn run_pose_items(
             continue;
         }
         let composition = &row.composition;
-        if weapons.zip(world).is_none_or(|(w, c)| !composition.owned_by(w, c)) {
+        if weapons
+            .zip(world)
+            .is_none_or(|(w, c)| !composition.owned_by(w, c))
+        {
             continue;
         }
-        let asset_index = if let Some(index) = product.assets.iter().position(|a| a.key == composition.key) {
-            index
-        } else {
-            let mut skels = Vec::with_capacity(1 + composition.attachments.len());
-            let mut model_indices = Vec::with_capacity(1 + composition.attachments.len());
-            for index in std::iter::once(&composition.model).chain(&composition.attachments) {
-                let Some(entry) = catalog.get_at(index.order()) else { break };
-                skels.push(&*entry.skel);
-                model_indices.push(*index);
-            }
-            if skels.len() != 1 + composition.attachments.len() {
-                continue;
-            }
-            let Some((surfaces, _)) = pose_rigid_bind_dobj(
-                None,
-                &skels,
-                &[],
-                &composition.dobj,
-                composition.name.clone(),
-                None,
-                &[],
-            ) else {
-                continue;
+        let asset_index =
+            if let Some(index) = product.assets.iter().position(|a| a.key == composition.key) {
+                index
+            } else {
+                let mut skels = Vec::with_capacity(1 + composition.attachments.len());
+                let mut model_indices = Vec::with_capacity(1 + composition.attachments.len());
+                for index in std::iter::once(&composition.model).chain(&composition.attachments) {
+                    let Some(entry) = catalog.get_at(index.order()) else {
+                        break;
+                    };
+                    skels.push(&*entry.skel);
+                    model_indices.push(*index);
+                }
+                if skels.len() != 1 + composition.attachments.len() {
+                    continue;
+                }
+                let Some((surfaces, _)) = pose_rigid_bind_dobj(
+                    None,
+                    &skels,
+                    &[],
+                    &composition.dobj,
+                    composition.name.clone(),
+                    None,
+                    &[],
+                ) else {
+                    continue;
+                };
+                let index = product.assets.len();
+                product.assets.push(ItemPosedAsset {
+                    key: composition.key.clone(),
+                    models: model_indices,
+                    surfaces,
+                });
+                index
             };
-            let index = product.assets.len();
-            product.assets.push(ItemPosedAsset { key: composition.key.clone(), models: model_indices, surfaces });
-            index
-        };
         product.owners.push(ItemPosedOwner {
             asset_index,
             index: row.index,
@@ -411,11 +483,9 @@ pub fn run_append_item_draws(
     let model_materials = &anim.prepared_model_materials;
     locals.draws.clear();
     locals.owners.clear();
-    let Some(catalog) = assets
-        .models
-        .map(|s| &s.world_weapons.0)
-        .filter(|c| !c.is_empty() && scene.model_lighting_atlas.is_some() && scene.world_present_facts.spawned)
-    else {
+    let Some(catalog) = assets.models.map(|s| &s.world_weapons.0).filter(|c| {
+        !c.is_empty() && scene.model_lighting_atlas.is_some() && scene.world_present_facts.spawned
+    }) else {
         plan.reset_keeping_revisions(false);
         plan.publish_no_rows();
         locals.cache.clear();
@@ -431,14 +501,16 @@ pub fn run_append_item_draws(
     let tess_catalog = std::sync::Arc::clone(scene.tess_materials.catalog());
     for row in &product.owners {
         let posed = &product.assets[row.asset_index];
-        let asset_index = if let Some(index) = plan.assets.iter().position(|a| a.model == posed.key) {
+        let asset_index = if let Some(index) = plan.assets.iter().position(|a| a.model == posed.key)
+        {
             index
         } else {
             let materials: Vec<Option<SmodelPassMaterial>> = posed
                 .surfaces
                 .iter()
                 .map(|surface| {
-                    let entry = catalog.get_at(posed.models.get(usize::from(surface.model))?.order())?;
+                    let entry =
+                        catalog.get_at(posed.models.get(usize::from(surface.model))?.order())?;
                     if !entry.material_edges.get(surface.surface_index)?.is_bound() {
                         return None;
                     }
@@ -452,11 +524,19 @@ pub fn run_append_item_draws(
             let mut surfaces = Vec::new();
             for (surface, material) in posed.surfaces.iter().zip(&materials) {
                 let model = usize::from(surface.model);
-                let Some(entry) = posed.models.get(model).and_then(|i| catalog.get_at(i.order())) else {
+                let Some(entry) = posed
+                    .models
+                    .get(model)
+                    .and_then(|i| catalog.get_at(i.order()))
+                else {
                     continue;
                 };
-                let Some(slot) = row.composition.dobj.models.get(model) else { continue };
-                let Some(bits) = entry.skel.surface_part_bits.get(surface.surface_index) else { continue };
+                let Some(slot) = row.composition.dobj.models.get(model) else {
+                    continue;
+                };
+                let Some(bits) = entry.skel.surface_part_bits.get(surface.surface_index) else {
+                    continue;
+                };
                 let mut part_bits = [0; anim_iw4::PartBits::WORDS];
                 anim_iw4::or_shift_part_bits(&mut part_bits, *bits, slot.base as u32);
                 for (surface_id, material_id) in plan.append_surfaces(
@@ -480,10 +560,15 @@ pub fn run_append_item_draws(
                 continue;
             }
             let index = plan.assets.len();
-            plan.assets.push(ItemAssetDraw { model: posed.key.clone(), surfaces });
+            plan.assets.push(ItemAssetDraw {
+                model: posed.key.clone(),
+                surfaces,
+            });
             index
         };
-        let Some(entry) = catalog.get_at(row.model.order()) else { continue };
+        let Some(entry) = catalog.get_at(row.model.order()) else {
+            continue;
+        };
         let pending_lighting = Some(request_rigid_lighting(
             scene,
             ModelLightingOwner::Item(row.entnum),
@@ -491,7 +576,10 @@ pub fn run_append_item_draws(
             entry.skel.radius,
         ));
         let object_id = XMODEL_OBJECT_ID_ITEM_BASE.saturating_add(row.index as u16);
-        locals.owners.push(ItemOwnerDraw { object_id, model: row.name.clone() });
+        locals.owners.push(ItemOwnerDraw {
+            object_id,
+            model: row.name.clone(),
+        });
         let gfx_slot = rigid_scene_slot(&scene.host_gfx_scene.scene, row.entnum);
         if gfx_slot.hidden {
             continue;
@@ -499,7 +587,6 @@ pub fn run_append_item_draws(
         RigidDrawMeta {
             world_from_local: rigid_world_from_local(row.origin, row.angles),
             pending_lighting,
-            colour_refusal: None,
             object_id,
             scene_entnum: Some(row.entnum),
             caster_bound: rigid_caster_bound(row.origin, entry.skel.radius),

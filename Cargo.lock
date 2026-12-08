@@ -1605,6 +1605,7 @@ checksum = "af9673d8203fcb076b19dfd17e38b3d4ae9f44959416ea532ce72415a6020365"
 name = "fastfile_iw4"
 version = "0.1.0"
 dependencies = [
+ "asset_core",
  "asset_iw4",
  "serde",
 ]

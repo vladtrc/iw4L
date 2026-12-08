@@ -152,11 +152,16 @@ impl Drop for FlightGuard {
             *slot = None;
         }
         drop(slot);
-        let _ = flight.set.set_blocking(Err(format!("common set for {} was not prepared", flight.key)));
+        let _ = flight.set.set_blocking(Err(format!(
+            "common set for {} was not prepared",
+            flight.key
+        )));
     }
 }
 
-pub(super) async fn ensure_common(key: CommonKey) -> Result<(Arc<CommonSet>, &'static str), String> {
+pub(super) async fn ensure_common(
+    key: CommonKey,
+) -> Result<(Arc<CommonSet>, &'static str), String> {
     let selection = asset_transport::iwpack::selection_id();
     let (flight, reach) = {
         let mut slot = COMMON.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -201,7 +206,8 @@ pub(super) async fn ensure_common(key: CommonKey) -> Result<(Arc<CommonSet>, &'s
 pub struct ShellCommon {
     pub player_defaults_config: Option<String>,
     pub challenges: Option<crate::script_sources::ScriptTable>,
-    pub player_schemas: std::collections::BTreeMap<String, Arc<asset_core::structured_data::DefinitionSet>>,
+    pub player_schemas:
+        std::collections::BTreeMap<String, Arc<asset_core::structured_data::DefinitionSet>>,
     pub ui_images: asset_material::UiImagePublication,
     pub weapons: asset_game::EditorWeaponCatalog,
     pub strings: LocalizeCatalog,
@@ -373,8 +379,13 @@ fn walk_shell_family(
 /// evidence is needed for the same native dependency and camouflage checks
 /// as a match, but no match materials, geometry, FX, or image plans survive.
 pub async fn load_shell_common(games: asset_transport::GamesRoot) -> Result<ShellCommon, String> {
-    if asset_transport::iwpack::selected_pack_active() || asset_transport::iwpack::strict_requested() {
-        return Err("shell CAC requires source mode; selected map packs do not contain shell products".into());
+    if asset_transport::iwpack::selected_pack_active()
+        || asset_transport::iwpack::strict_requested()
+    {
+        return Err(
+            "shell CAC requires source mode; selected map packs do not contain shell products"
+                .into(),
+        );
     }
     let started = std::time::Instant::now();
     let progress = LoadProgress::default();
@@ -654,12 +665,17 @@ pub async fn load_shell_common(games: asset_transport::GamesRoot) -> Result<Shel
 }
 
 type PackedCommon = (
-    CommonProducts, asset_material::UiImagePublication,
-    Vec<(asset_core::FamilyId, String, ImageDemandPlan)>, Option<ImageDemandPlan>,
+    CommonProducts,
+    asset_material::UiImagePublication,
+    Vec<(asset_core::FamilyId, String, ImageDemandPlan)>,
+    Option<ImageDemandPlan>,
 );
 
 fn common_pack_key(key: &CommonKey) -> String {
-    asset_transport::artifact_cache::cooked_key("common_products_v6", &[format!("{key:?}").as_bytes()])
+    asset_transport::artifact_cache::cooked_key(
+        "common_products_v6",
+        &[format!("{key:?}").as_bytes()],
+    )
 }
 
 fn common_label(label: &str) -> Option<&'static str> {
@@ -675,7 +691,8 @@ fn common_label(label: &str) -> Option<&'static str> {
 
 fn restore_common(key: &str) -> Option<Arc<CommonSet>> {
     let mapped = asset_transport::iwpack::selected_product("common_products", key)?;
-    let (mut products, ui_images, donors, mut fpv_plan) = bincode::deserialize::<PackedCommon>(&mapped).ok()?;
+    let (mut products, ui_images, donors, mut fpv_plan) =
+        bincode::deserialize::<PackedCommon>(&mapped).ok()?;
     products.xanims.restore_cooked_decode_slots();
     products.seed_xanims.restore_cooked_decode_slots();
     products.map_payloads.restore_cooked();
@@ -696,7 +713,9 @@ fn restore_common(key: &str) -> Option<Arc<CommonSet>> {
     }
     let update = |materials: &mut MaterialCatalog| {
         for image in &mut materials.images {
-            image.pending_decode = image.pending_decode.and_then(|old| plan_ids.get(&old).copied());
+            image.pending_decode = image
+                .pending_decode
+                .and_then(|old| plan_ids.get(&old).copied());
             image.decoded_by = image.decoded_by.and_then(|old| plan_ids.get(&old).copied());
         }
     };
@@ -716,20 +735,42 @@ fn restore_common(key: &str) -> Option<Arc<CommonSet>> {
 }
 
 fn record_common(key: &str, common: &CommonSet) {
-    if !asset_transport::iwpack::recording() { return; }
-    if common.donor_plans.iter().any(|(_, held)| common_label(held.label).is_none()) {
+    if !asset_transport::iwpack::recording() {
+        return;
+    }
+    if common
+        .donor_plans
+        .iter()
+        .any(|(_, held)| common_label(held.label).is_none())
+    {
         diag::warn!(Zone, "common products: unknown image plan");
         return;
     }
-    let donors: Vec<_> = common.donor_plans.iter().map(|(family, held)| {
-        let family = asset_core::families().iter().find(|candidate| candidate.id().as_str() == *family).expect("common donor family").id();
-        (family, held.label, &held.plan)
-    }).collect();
+    let donors: Vec<_> = common
+        .donor_plans
+        .iter()
+        .map(|(family, held)| {
+            let family = asset_core::families()
+                .iter()
+                .find(|candidate| candidate.id().as_str() == *family)
+                .expect("common donor family")
+                .id();
+            (family, held.label, &held.plan)
+        })
+        .collect();
     let result = asset_transport::cache_put_with("common_products", key, |file| {
         use std::io::Write;
         let mut writer = std::io::BufWriter::with_capacity(1 << 20, file);
-        bincode::serialize_into(&mut writer, &(&common.products, &common.ui_images, donors, &common.fpv_plan))
-            .map_err(std::io::Error::other)?;
+        bincode::serialize_into(
+            &mut writer,
+            &(
+                &common.products,
+                &common.ui_images,
+                donors,
+                &common.fpv_plan,
+            ),
+        )
+        .map_err(std::io::Error::other)?;
         writer.flush()
     });
     if let Err(error) = result {
@@ -741,9 +782,14 @@ async fn prepare_common(key: CommonKey) -> Result<Arc<CommonSet>, String> {
     let started = std::time::Instant::now();
     let pack_key = common_pack_key(&key);
     if asset_transport::iwpack::selected_pack_active() {
-        let common = restore_common(&pack_key)
-            .ok_or_else(|| format!("selected iwpack is missing or invalid common products for {key}"))?;
-        diag::info!(World, "common set: {key} loaded from iwpack in {:.0}ms", started.elapsed().as_secs_f32() * 1000.0);
+        let common = restore_common(&pack_key).ok_or_else(|| {
+            format!("selected iwpack is missing or invalid common products for {key}")
+        })?;
+        diag::info!(
+            World,
+            "common set: {key} loaded from iwpack in {:.0}ms",
+            started.elapsed().as_secs_f32() * 1000.0
+        );
         return Ok(common);
     }
     let progress = LoadProgress::default();
@@ -865,7 +911,6 @@ async fn prepare_common(key: CommonKey) -> Result<Arc<CommonSet>, String> {
         images: seed_images,
     } = walk_seeded_common(seeded_prep.await, &progress, material_seed);
 
-
     let mut runtime_family = None;
     let mut runtime = crate::CommonCensus::default();
     let mut donor_plans = Vec::new();
@@ -889,9 +934,9 @@ async fn prepare_common(key: CommonKey) -> Result<Arc<CommonSet>, String> {
                         );
                         material_seed = std::mem::take(&mut runtime.material_population);
                     }
-                    None => {},
+                    None => {}
                 },
-                Err(_) => {},
+                Err(_) => {}
             }
         }
         let SupplementalCommonProducts {
@@ -908,7 +953,6 @@ async fn prepare_common(key: CommonKey) -> Result<Arc<CommonSet>, String> {
             images,
             report: _,
         } = supplemental_walk.await;
-
 
         // One common capture supplies both a material seed and weapon products when
         // the requested donor path is already among the supplemental sources.
@@ -961,9 +1005,9 @@ async fn prepare_common(key: CommonKey) -> Result<Arc<CommonSet>, String> {
                         );
                         material_seed = std::mem::take(&mut runtime.material_population);
                     }
-                    None => {},
+                    None => {}
                 },
-                Err(_) => {},
+                Err(_) => {}
             }
         }
     }

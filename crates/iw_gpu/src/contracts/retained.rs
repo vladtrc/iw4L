@@ -45,8 +45,6 @@ pub enum RetainedDrawKind {
         owner_world_from_local: Mat4,
 
         stream: Option<lighting_iw4::SmodelSurfPath>,
-
-
     },
 
     XModel {
@@ -58,6 +56,7 @@ pub enum RetainedDrawKind {
 
         object_id: u16,
         world_from_local: Mat4,
+        cull_bounds: Option<([f32; 3], [f32; 3])>,
         lighting_handle: u32,
 
         packed_lighting: Option<[u8; 4]>,
@@ -99,10 +98,14 @@ pub enum RetainedDrawKind {
 
 impl RetainedDrawKind {
     pub fn material_vertex_type(&self) -> asset_material::runtime::MaterialVertexType {
-        use asset_material::runtime::MaterialVertexType::{Fixed, World, AuthoredWorld};
+        use asset_material::runtime::MaterialVertexType::{AuthoredWorld, Fixed, World};
         match self {
-            Self::Smodel { .. } | Self::CodeMesh { .. } | Self::Glass { .. }
-            | Self::MarkMesh { packed: true, .. } => Fixed(asset_iw4::vertex_decl::PACKED_VERTEX_TYPE),
+            Self::Smodel { .. }
+            | Self::CodeMesh { .. }
+            | Self::Glass { .. }
+            | Self::MarkMesh { packed: true, .. } => {
+                Fixed(asset_iw4::vertex_decl::PACKED_VERTEX_TYPE)
+            }
             Self::XModel { .. } => Fixed(crate::contracts::xmodel_tess_info_vert_decl_type(1)),
             Self::World { .. } => World,
             Self::MarkMesh { packed: false, .. } => AuthoredWorld,
@@ -114,8 +117,10 @@ impl RetainedDrawKind {
         match *self {
             Self::World { surf, .. } => u32::from(surf),
             Self::Smodel { surface, .. } | Self::XModel { surface, .. } => surface,
-            Self::CodeMesh { draw, .. } | Self::ParticleCloud { draw, .. }
-            | Self::MarkMesh { draw, .. } | Self::Glass { draw, .. } => draw,
+            Self::CodeMesh { draw, .. }
+            | Self::ParticleCloud { draw, .. }
+            | Self::MarkMesh { draw, .. }
+            | Self::Glass { draw, .. } => draw,
         }
     }
 
@@ -199,18 +204,35 @@ pub struct CameraCodeOwnerKey {
 impl RetainedDrawItem {
     pub fn camera_code_owner(&self) -> Option<CameraCodeOwnerKey> {
         let (kind, placement, world, lighting_handle, packed_lighting) = match self.kind {
-            RetainedDrawKind::World { world_from_local, .. } =>
-                (0, 0, world_from_local, 0, None),
-            RetainedDrawKind::Smodel { placement, world_from_local, lighting_handle,
-                packed_lighting, stream, .. } =>
-                (1, placement, if stream == Some(lighting_iw4::SmodelSurfPath::Skinned) {
+            RetainedDrawKind::World {
+                world_from_local, ..
+            } => (0, 0, world_from_local, 0, None),
+            RetainedDrawKind::Smodel {
+                placement,
+                world_from_local,
+                lighting_handle,
+                packed_lighting,
+                stream,
+                ..
+            } => (
+                1,
+                placement,
+                if stream == Some(lighting_iw4::SmodelSurfPath::Skinned) {
                     Mat4::IDENTITY
-                } else { world_from_local }, lighting_handle, packed_lighting),
+                } else {
+                    world_from_local
+                },
+                lighting_handle,
+                packed_lighting,
+            ),
             _ => return None,
         };
         Some(CameraCodeOwnerKey {
-            kind, placement, world: world.to_cols_array().map(f32::to_bits),
-            lighting_handle, packed_lighting,
+            kind,
+            placement,
+            world: world.to_cols_array().map(f32::to_bits),
+            lighting_handle,
+            packed_lighting,
             reflection_probe: self.surface_samplers.reflection_probe,
             scene_light: dpvs_iw4::GfxDrawSurf { packed: self.key }.scene_light_index(),
         })

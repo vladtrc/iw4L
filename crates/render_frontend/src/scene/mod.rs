@@ -41,12 +41,12 @@ pub use model_lighting::{
     ResolvedModelLightingTable,
 };
 pub use present::{TessMaterials, WorldPresentFacts};
+pub use render_gpu::contracts::image_handles::{
+    drain_requested_material_images, request_material_image,
+};
 pub use render_gpu::contracts::model_lighting_atlas::{
     ModelLightingAtlasTileWrite, ModelLightingAtlasTileWrites, WorldModelLightingAtlas,
     model_lighting_tile_texels,
-};
-pub use render_gpu::contracts::image_handles::{
-    drain_requested_material_images, request_material_image,
 };
 pub(crate) use smodel::ModelLodPublication;
 pub use smodel::{
@@ -62,9 +62,7 @@ pub use world_instances::{
     WorldDynEntEntry, WorldDynEntId, WorldDynEntInstance, WorldDynEntStore, WorldScriptModelEntry,
     WorldScriptModelHandle, WorldScriptModelInstance, WorldScriptModelStore,
 };
-pub use xmodel_draw::{
-    PreparedSunShadowFrame, XModelCasterBound, XModelColourRefusal, XModelSurfaceDraw,
-};
+pub use xmodel_draw::{PreparedSunShadowFrame, XModelCasterBound, XModelSurfaceDraw};
 
 #[derive(Default)]
 pub struct PortalRenderControls(pub render_gpu::contracts::portal_plan::PortalRenderSettings);

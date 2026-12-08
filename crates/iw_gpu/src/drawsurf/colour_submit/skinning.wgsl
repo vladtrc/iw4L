@@ -31,7 +31,7 @@ fn point(matrix: mat4x4<f32>, p: vec3<f32>) -> vec3<f32> {
 fn skin_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= params.count { return; }
     let vertex = vertices[params.source + id.x];
-    let base = (params.destination + params.source + id.x) * 8u;
+    let base = (params.destination + id.x) * 8u;
     for (var word = 0u; word < 8u; word += 1u) {
         output[base + word] = vertex.packed[word];
     }

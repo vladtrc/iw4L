@@ -170,7 +170,6 @@ pub struct CommonCensus {
     pub pen_table_loaded: bool,
     pub lochit_table: Option<[f32; weapon_iw4::HITLOC_COUNT]>,
 
-
     /// Bytes the common_mp arenas held while the walk read them; the arenas
     /// themselves do not outlive it.
     pub s1_common_bytes: usize,

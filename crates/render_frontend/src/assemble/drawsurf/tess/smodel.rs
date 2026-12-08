@@ -1,14 +1,13 @@
 use crate::scene::TextureHandle;
-use std::sync::Arc;
 use asset_transport::cooked_bundle::CookedRows;
+use std::sync::Arc;
 
 use glam::prelude::*;
 
-
-pub use render_gpu::contracts::{PackedVertexRefusal, SmodelVertex};
 pub use crate::scene::{
     AuthoredMaps, LodRampArgs, SmodelPassMaterial, runtime_maps, smodel_camera_lod,
 };
+pub use render_gpu::contracts::{PackedVertexRefusal, SmodelVertex};
 
 pub use assets::SmodelMeshSurfaces;
 
@@ -93,9 +92,13 @@ impl SmodelGpuPlan {
         if table_stride != Some(asset_iw4::size::GFX_PACKED_VERTEX as u16) {
             return Err(PackedVertexRefusal::StrideMismatch { table_stride });
         }
-        let vertices = self.packed_share.as_ref().ok_or(PackedVertexRefusal::ForeignLayout {
-            source_layout: self.status.refusal(),
-        })?.as_slice();
+        let vertices = self
+            .packed_share
+            .as_ref()
+            .ok_or(PackedVertexRefusal::ForeignLayout {
+                source_layout: self.status.refusal(),
+            })?
+            .as_slice();
         if vertices.len() != self.smodel_vertex_count as usize {
             return Err(PackedVertexRefusal::VertexCountMismatch {
                 packed: vertices.len(),
@@ -112,8 +115,6 @@ impl SmodelGpuPlan {
     pub fn surface_ranges(&self) -> &[(u32, u32)] {
         super::published_rows(&self.range_share)
     }
-
-
 }
 
 #[repr(C)]
@@ -264,7 +265,9 @@ pub fn build_smodel_gpu_plan(frontend: &mut crate::RenderFrontendState) {
         if authored_row.is_empty() {
             continue;
         }
-        let lit = lighting.and_then(|l| l.handles.get(index)).is_some_and(|&handle| handle != 0);
+        let lit = lighting
+            .and_then(|l| l.handles.get(index))
+            .is_some_and(|&handle| handle != 0);
         if lit {
             let probe_index = instance.reflection_probe_index;
             for &authored in authored_row {

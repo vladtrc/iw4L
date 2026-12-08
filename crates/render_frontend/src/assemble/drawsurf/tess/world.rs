@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-
 use crate::assemble::drawsurf::{
     SurfaceLightmapId, SurfaceReflectionProbeId, SurfaceSamplerInputs,
 };
@@ -17,7 +16,8 @@ pub struct WorldDrawGpuPlan {
     pub surface_sampler_inputs: Vec<SurfaceSamplerInputs>,
 
     pub upload_pending: bool,
-    pub vertex_share: Option<asset_transport::cooked_bundle::CookedRows<[u8; asset_iw4::size::GFX_WORLD_VERTEX]>>,
+    pub vertex_share:
+        Option<asset_transport::cooked_bundle::CookedRows<[u8; asset_iw4::size::GFX_WORLD_VERTEX]>>,
     pub index_share: Option<asset_transport::cooked_bundle::CookedRows<u32>>,
     pub range_share: Option<Arc<Vec<(u32, u32)>>>,
     pub layer_share: Option<Arc<Vec<u8>>>,
@@ -54,7 +54,9 @@ impl WorldDrawGpuPlan {
     }
 
     pub fn indices(&self) -> &[u32] {
-        self.index_share.as_ref().map_or(&[], |rows| rows.as_slice())
+        self.index_share
+            .as_ref()
+            .map_or(&[], |rows| rows.as_slice())
     }
 
     pub fn surface_ranges(&self) -> &[(u32, u32)] {

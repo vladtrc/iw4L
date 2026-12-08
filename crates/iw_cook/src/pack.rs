@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 
 fn valid_zone(zone: &str) -> bool {
     !zone.is_empty()
-        && zone.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':'))
+        && zone
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':'))
 }
 
 fn auto_disabled() -> bool {
@@ -30,7 +32,11 @@ impl CookFamilies {
     pub fn from_dvars(dvars: &frame::UiMenuDvars) -> Result<Self, String> {
         let mut overrides = std::collections::BTreeMap::new();
         for (family, setting) in frame::AssetFamilies::settings() {
-            let env = std::env::var(format!("IW4L_ASSETS_{}", family.as_str().to_ascii_uppercase())).ok();
+            let env = std::env::var(format!(
+                "IW4L_ASSETS_{}",
+                family.as_str().to_ascii_uppercase()
+            ))
+            .ok();
             if let Some(value) = dvars.get(&setting).or(env.as_deref()) {
                 let enabled = match value {
                     "0" => false,
@@ -40,12 +46,22 @@ impl CookFamilies {
                 overrides.insert(family.as_str().to_owned(), enabled);
             }
         }
-        Ok(if overrides.is_empty() { Self::Default } else { Self::Overrides(overrides) })
+        Ok(if overrides.is_empty() {
+            Self::Default
+        } else {
+            Self::Overrides(overrides)
+        })
     }
 
     pub fn parse_exact(value: &str) -> Result<Self, String> {
-        let tokens = value.split(',').filter(|value| !value.is_empty()).collect::<Vec<_>>();
-        if tokens.iter().any(|token| asset_transport::FamilyId::parse(token).is_none()) {
+        let tokens = value
+            .split(',')
+            .filter(|value| !value.is_empty())
+            .collect::<Vec<_>>();
+        if tokens
+            .iter()
+            .any(|token| asset_transport::FamilyId::parse(token).is_none())
+        {
             return Err("unknown family in cooker request".into());
         }
         Ok(Self::Exact(frame::AssetFamilies::from_families(tokens)))
@@ -54,11 +70,22 @@ impl CookFamilies {
     pub fn parse_overrides(value: &str) -> Result<Self, String> {
         let mut overrides = std::collections::BTreeMap::new();
         for pair in value.split(',') {
-            let (token, enabled) = pair.split_once('=').ok_or("invalid cooker family override")?;
-            let family = asset_transport::FamilyId::parse(token).ok_or("unknown family in cooker request")?;
-            if family == asset_transport::FamilyId::IW4 { return Err("primary family cannot be overridden".into()); }
-            let enabled = match enabled { "0" => false, "1" => true, _ => return Err("invalid family override value".into()) };
-            if overrides.insert(token.to_owned(), enabled).is_some() { return Err("duplicate family override".into()); }
+            let (token, enabled) = pair
+                .split_once('=')
+                .ok_or("invalid cooker family override")?;
+            let family = asset_transport::FamilyId::parse(token)
+                .ok_or("unknown family in cooker request")?;
+            if family == asset_transport::FamilyId::IW4 {
+                return Err("primary family cannot be overridden".into());
+            }
+            let enabled = match enabled {
+                "0" => false,
+                "1" => true,
+                _ => return Err("invalid family override value".into()),
+            };
+            if overrides.insert(token.to_owned(), enabled).is_some() {
+                return Err("duplicate family override".into());
+            }
         }
         Ok(Self::Overrides(overrides))
     }
@@ -66,8 +93,17 @@ impl CookFamilies {
     pub fn cli_argument(&self) -> Option<(&'static str, String)> {
         match self {
             Self::Default => None,
-            Self::Exact(families) => Some(("--families", families.0.iter().collect::<Vec<_>>().join(","))),
-            Self::Overrides(rows) => Some(("--family-overrides", rows.iter().map(|(token, enabled)| format!("{token}={}", u8::from(*enabled))).collect::<Vec<_>>().join(","))),
+            Self::Exact(families) => Some((
+                "--families",
+                families.0.iter().collect::<Vec<_>>().join(","),
+            )),
+            Self::Overrides(rows) => Some((
+                "--family-overrides",
+                rows.iter()
+                    .map(|(token, enabled)| format!("{token}={}", u8::from(*enabled)))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )),
         }
     }
 
@@ -75,8 +111,15 @@ impl CookFamilies {
         match self.cli_argument() {
             None => String::new(),
             Some((flag, value)) => {
-                let domain = if flag == "--families" { "pack_families_v1" } else { "pack_family_overrides_v1" };
-                format!("-{}", asset_transport::artifact_cache::cooked_key(domain, &[value.as_bytes()]))
+                let domain = if flag == "--families" {
+                    "pack_families_v1"
+                } else {
+                    "pack_family_overrides_v1"
+                };
+                format!(
+                    "-{}",
+                    asset_transport::artifact_cache::cooked_key(domain, &[value.as_bytes()])
+                )
             }
         }
     }
@@ -84,14 +127,21 @@ impl CookFamilies {
     fn resolve(&self, have: &frame::AssetFamilies) -> Result<frame::AssetFamilies, String> {
         match self {
             Self::Exact(families) => {
-                if let Some(error) = families.missing_notice(&have.0) { return Err(error); }
+                if let Some(error) = families.missing_notice(&have.0) {
+                    return Err(error);
+                }
                 Ok(families.clone())
             }
-            Self::Default => frame::AssetFamilies::from_inventory(&have.0, &frame::UiMenuDvars::default()),
+            Self::Default => {
+                frame::AssetFamilies::from_inventory(&have.0, &frame::UiMenuDvars::default())
+            }
             Self::Overrides(rows) => {
                 let mut dvars = frame::UiMenuDvars::default();
                 for (token, enabled) in rows {
-                    dvars.set(&format!("sv_assets_{token}"), if *enabled { "1" } else { "0" });
+                    dvars.set(
+                        &format!("sv_assets_{token}"),
+                        if *enabled { "1" } else { "0" },
+                    );
                 }
                 frame::AssetFamilies::from_inventory(&have.0, &dvars)
             }
@@ -119,12 +169,16 @@ fn verify_pack_identity(
     }
     selection.scope(|| {
         if !iwpack::selected_contains(PACK_IDENTITY_KIND, PACK_IDENTITY_KEY) {
-            return Err("selected pack lacks its map/family-policy identity; recook required".into());
+            return Err(
+                "selected pack lacks its map/family-policy identity; recook required".into(),
+            );
         }
         let bytes = iwpack::selected_product(PACK_IDENTITY_KIND, PACK_IDENTITY_KEY)
             .ok_or("invalid cooked pack identity")?;
         if &bytes[..] != pack_identity(zone, families) {
-            return Err(format!("selected pack identity differs from requested map/family policy: {zone}"));
+            return Err(format!(
+                "selected pack identity differs from requested map/family policy: {zone}"
+            ));
         }
         Ok(())
     })
@@ -135,7 +189,8 @@ fn automatic_candidates(zone: &str, artifacts: &Path, families: &CookFamilies) -
         return Vec::new();
     }
     let zone = zone.to_ascii_lowercase();
-    let directory = std::env::var_os("IW4L_PACK_DIR").map(PathBuf::from)
+    let directory = std::env::var_os("IW4L_PACK_DIR")
+        .map(PathBuf::from)
         .unwrap_or_else(|| artifacts.join("packs"));
     let suffix = families.suffix();
     let mut candidates = vec![directory.join(format!("{}{suffix}.iwpack", zone.replace(':', "-")))];
@@ -145,17 +200,26 @@ fn automatic_candidates(zone: &str, artifacts: &Path, families: &CookFamilies) -
     candidates
 }
 
-pub(crate) fn selection_for_variant(zone: &str, families: &CookFamilies) -> Result<PackSelection, String> {
+pub(crate) fn selection_for_variant(
+    zone: &str,
+    families: &CookFamilies,
+) -> Result<PackSelection, String> {
     let selected = if let Some(path) = std::env::var_os("IW4L_PACK") {
         PackSelection::open(PathBuf::from(path))?
     } else if auto_disabled() || !valid_zone(zone) {
         PackSelection::default()
     } else {
         let artifacts = asset_transport::ensure_artifacts_dir()?;
-        automatic_candidates(zone, &artifacts, families).into_iter().find(|path| path.is_file())
-            .map(PackSelection::open).transpose()?.unwrap_or_default()
+        automatic_candidates(zone, &artifacts, families)
+            .into_iter()
+            .find(|path| path.is_file())
+            .map(PackSelection::open)
+            .transpose()?
+            .unwrap_or_default()
     };
-    selected.validate().map_err(|error| format!("{error} for map {zone}"))?;
+    selected
+        .validate()
+        .map_err(|error| format!("{error} for map {zone}"))?;
     verify_pack_identity(&selected, zone, families)?;
     if !zone.is_empty() && selected.path().is_none() {
         diag::info!(Zone, "iwpack: no selected pack for {zone}; source mode");
@@ -169,7 +233,9 @@ pub type PackBuilder = fn(&str, &Path, &CookFamilies, &LoadProgress) -> Result<(
 static PACK_BUILDER: std::sync::OnceLock<PackBuilder> = std::sync::OnceLock::new();
 
 pub fn install_pack_builder(builder: PackBuilder) -> Result<(), String> {
-    PACK_BUILDER.set(builder).map_err(|_| "pack builder already installed".into())
+    PACK_BUILDER
+        .set(builder)
+        .map_err(|_| "pack builder already installed".into())
 }
 
 fn ensure_automatic_pack(
@@ -182,8 +248,12 @@ fn ensure_automatic_pack(
         && !auto_disabled()
         && !iwpack::strict_requested()
         && valid_zone(zone)
-        && asset_transport::split_zone_key(zone).1.to_ascii_lowercase().starts_with("mp_")
-        && (matches!(families, CookFamilies::Exact(_)) || std::env::var_os("IW4L_MASTER_JOIN").is_none())
+        && asset_transport::split_zone_key(zone)
+            .1
+            .to_ascii_lowercase()
+            .starts_with("mp_")
+        && (matches!(families, CookFamilies::Exact(_))
+            || std::env::var_os("IW4L_MASTER_JOIN").is_none())
         && crate::MergedMap::find(artifacts, zone).is_none()
     {
         let candidates = automatic_candidates(zone, artifacts, families);
@@ -212,7 +282,9 @@ pub(crate) fn ensure_session_pack(
     families: &CookFamilies,
     progress: &LoadProgress,
 ) -> Result<(), String> {
-    let Some(builder) = PACK_BUILDER.get() else { return Ok(()); };
+    let Some(builder) = PACK_BUILDER.get() else {
+        return Ok(());
+    };
     ensure_automatic_pack(zone, artifacts, families, |zone, target| {
         if progress.is_canceled() {
             return Err("pack preparation canceled".into());
@@ -237,7 +309,9 @@ pub fn configure_map_pack(
     build: impl FnOnce(&str, &Path, &CookFamilies) -> Result<(), String>,
 ) -> Result<(), String> {
     let families = CookFamilies::from_environment()?;
-    ensure_automatic_pack(zone, artifacts, &families, |zone, target| build(zone, target, &families))?;
+    ensure_automatic_pack(zone, artifacts, &families, |zone, target| {
+        build(zone, target, &families)
+    })?;
     let selection = selection_for_variant(zone, &families)?;
     if !iwpack::try_activate(&selection) {
         return Err("cannot configure iwpack while asset loads are active".into());
@@ -256,15 +330,23 @@ pub fn try_activate_shell() -> bool {
     iwpack::try_activate(&PackSelection::default())
 }
 
-
 /// Prepare a plain map through the same CPU asset admission path used by
 /// runtime loading, without initializing a window, renderer, mixer or network.
-pub async fn cook_map_products(zone: &str, target: PathBuf, configured_roots: Vec<PathBuf>, requested_families: CookFamilies) -> Result<usize, String> {
+pub async fn cook_map_products(
+    zone: &str,
+    target: PathBuf,
+    configured_roots: Vec<PathBuf>,
+    requested_families: CookFamilies,
+) -> Result<usize, String> {
     if !valid_zone(zone) {
         return Err("invalid map name".into());
     }
     let transaction = iwpack::RecordingTransaction::begin(target)?;
-    asset_transport::cache_put(PACK_IDENTITY_KIND, PACK_IDENTITY_KEY, &pack_identity(zone, &requested_families))?;
+    asset_transport::cache_put(
+        PACK_IDENTITY_KIND,
+        PACK_IDENTITY_KEY,
+        &pack_identity(zone, &requested_families),
+    )?;
     asset_transport::set_game_folders(configured_roots);
     prepare_map_products(zone, requested_families).await?;
     transaction.commit()
@@ -279,7 +361,8 @@ async fn prepare_map_products(zone: &str, requested_families: CookFamilies) -> R
     let found = asset_transport::find_zone_file(&games, zone)?;
     let common = asset_transport::find_runtime_common_mp(&games, &found.path)?.path;
     let trees = asset_transport::NamespaceTrees::discover(&games);
-    let have = frame::AssetFamilies::from_families(trees.present().map(|(family, _)| family.as_str()));
+    let have =
+        frame::AssetFamilies::from_families(trees.present().map(|(family, _)| family.as_str()));
     let families = requested_families.resolve(&have)?;
     families.require_map(zone)?;
     if let Some(family) = asset_transport::zone_game_for_path(&found.path) {
@@ -303,7 +386,8 @@ async fn prepare_map_products(zone: &str, requested_families: CookFamilies) -> R
         None,
         Some(games),
         &name,
-    ).await;
+    )
+    .await;
     let prepared = match outcome {
         crate::MatchLoadOutcome::Ready(prepared) => prepared,
         crate::MatchLoadOutcome::Canceled => return Err("map preparation canceled".into()),

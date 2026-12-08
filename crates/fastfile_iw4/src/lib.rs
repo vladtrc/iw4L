@@ -8,14 +8,14 @@ mod load;
 mod stream;
 pub mod wire;
 pub mod zone;
-mod zone_struct;
 
+pub use asset_core::{map_trigger_layout, raw_file_layout, zone_struct};
 pub use wire::{Iw4WireFormat, WireAssetTable, WirePointer, WireTableError, read_wire_asset_table};
 
 pub use asset_type::AssetType;
 pub use content::{
     AssetSink, AssetTable, ScriptStrings, XASSET_ENTRY_LEN, XASSET_LIST_LEN, load_zone,
-    };
+};
 pub use envelope::{
     FILE_PREAMBLE_LEN, FileHeader, FileHeaderError, MAGIC_AUTH_HEADER, MAGIC_SIGNED,
     MAGIC_UNSIGNED, Signing, ZONE_VERSION_PC, parse_file_header,
@@ -26,8 +26,7 @@ pub use load::{
     load_asset_at_with, load_asset_body,
 };
 pub use stream::{
-    alloc_stream_pos, inc_stream_pos,
-    insert_pointer, pop_stream_pos, push_stream_pos,
+    alloc_stream_pos, inc_stream_pos, insert_pointer, pop_stream_pos, push_stream_pos,
 };
 pub use zone::{
     BLOCK_STACK_CAP, BlockType, ClipMapGeometry, ComWorldGeometry, FxEffectDefGeometry,

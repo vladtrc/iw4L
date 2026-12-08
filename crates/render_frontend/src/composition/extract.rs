@@ -248,24 +248,29 @@ fn seal_render_frame(
             }
             _ => Default::default(),
         };
-        let world_draw_rows = world.as_ref()
+        let world_draw_rows = world
+            .as_ref()
             .filter(|_| world_vertex_refusal.is_none())
             .map(|plan| plan.draw_rows.clone())
             .unwrap_or_default();
-        let smodel_draw_rows = smodel.as_ref()
+        let smodel_draw_rows = smodel
+            .as_ref()
             .filter(|_| smodel_vertex_refusal.is_none())
             .map(|plan| plan.draw_rows.clone())
             .unwrap_or_default();
-        let world_authored_bounds = frontend.world_scene.as_ref()
+        let world_authored_bounds = frontend
+            .world_scene
+            .as_ref()
             .or(frontend.staged_world_scene.as_ref())
             .and_then(|scene| scene.cull.as_ref())
-            .map(|cull| cull.dpvs.surface_bounds.clone())
+            .map(|cull| cull.static_surface_bounds.clone())
             .unwrap_or_default();
-        let smodel_authored_bounds = frontend.world_scene.as_ref()
+        let smodel_authored_bounds = frontend
+            .world_scene
+            .as_ref()
             .or(frontend.staged_world_scene.as_ref())
             .and_then(|scene| scene.cull.as_ref())
-            .filter(|cull| cull.atlas_layers.is_empty())
-            .map(|cull| cull.dpvs.smodel_bounds.clone())
+            .map(|cull| cull.static_model_bounds.clone())
             .unwrap_or_default();
         Arc::new(render_gpu::ExtractedStaticGeometry {
             smodel_authored_bounds,
@@ -439,8 +444,10 @@ fn frame_submission_matches(
     inputs.is_some_and(|inputs| {
         inputs.frame_id == snapshot.frame_id && inputs.catalog_generation == generation
     }) && snapshot.products().iter().all(|product| {
-        matches!(product.status, render_gpu::contracts::FrameProductStatus::Missing(_))
-            || product.generation_id == generation
+        matches!(
+            product.status,
+            render_gpu::contracts::FrameProductStatus::Missing(_)
+        ) || product.generation_id == generation
     })
 }
 

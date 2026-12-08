@@ -24,7 +24,6 @@ use crate::assemble::drawsurf::retained_list::{
 };
 use crate::assemble::drawsurf::spot_shadow_casters::SpotShadowCasterPlan;
 use crate::assemble::drawsurf::sun_effects::{SunEffectsCameraTrack, SunEffectsFrameInput};
-use crate::assemble::drawsurf::sun_shadow::SunShadowStaging;
 use crate::assemble::drawsurf::tess::glass::{GfxGlassMeshPlan, GlassTable};
 use crate::assemble::drawsurf::tess::sky::SkyModelDrawPlan;
 use crate::assemble::drawsurf::tess::smodel::SmodelGpuPlan;
@@ -36,10 +35,8 @@ use crate::assemble::drawsurf::{
     MapT5TreeScatter, RuntimeImageHandles,
 };
 use crate::prepare::scene::cull::{DpvsFrameVisibility, PortalCullScratch};
+use crate::prepare::scene::lod_settings::LodRampDvar;
 use crate::prepare::scene::model_lighting_cache::WorldModelLightingCache;
-use crate::prepare::scene::lod_settings::{
-    LodRampDvar,
-};
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
 use crate::prepare::scene::spawn::{SkinLimitsChecked, WorldSpawnJob};
 use crate::prepare::scene::world::WorldScene;
@@ -122,7 +119,6 @@ pub struct RenderFrontendState {
     pub sun_product: SunProduct,
     pub spot_product: SpotProduct,
     pub(crate) static_sun_casters: StaticSunCasters,
-    pub(crate) sun_shadow_staging: SunShadowStaging,
 
     pub map_frame_fog: Option<MapFrameFog>,
     pub(crate) script_fog_presentation: ScriptFogPresentation,
@@ -245,7 +241,6 @@ impl RenderFrontendState {
         self.bullet_hit_fx.clear();
         self.distortion_settings = DistortionSettings::default();
         self.static_sun_casters = StaticSunCasters::default();
-        self.sun_shadow_staging = SunShadowStaging::default();
         self.map_frame_fog = None;
         self.script_fog_presentation = ScriptFogPresentation::default();
         self.map_dir_primary_light = None;

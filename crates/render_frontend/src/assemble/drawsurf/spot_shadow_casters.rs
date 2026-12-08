@@ -11,8 +11,8 @@ use lighting_iw4::{
     spot_shadow_tess_scene_dobj_indices, spot_shadow_tess_scene_model_indices,
     spot_shadow_walk_casters, spot_shadow_xmodel_is_caster,
 };
-pub use render_gpu::contracts::SpotShadowFrameSlot;
 use render_gpu::contracts::ShadowGeometryStreams;
+pub use render_gpu::contracts::SpotShadowFrameSlot;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -71,7 +71,9 @@ impl SpotShadowCasterPlan {
         self.emitted.iter().map(|slot| slot.light_index).collect()
     }
 
-    pub(crate) fn receivers_by_light_index(&self) -> Vec<Option<render_gpu::contracts::SpotShadowReceiver>> {
+    pub(crate) fn receivers_by_light_index(
+        &self,
+    ) -> Vec<Option<render_gpu::contracts::SpotShadowReceiver>> {
         let mut out = Vec::new();
         for slot in &self.emitted {
             let Some(lookup) = slot.lookup else {
@@ -132,16 +134,18 @@ impl SpotShadowCasterPlan {
                 // The published slot owns the immutable packed geometry. Reuse
                 // it only when the actual remapped streams agree, never on a
                 // sidecar-only hash that can miss topology changes.
-                let packed = previous.get(i)
-                    .filter(|held| held.emitted.slot_index == emitted.slot_index
-                        && held.emitted.light_index == emitted.light_index
-                        && same_shadow_streams(&held.packed, &packed))
+                let packed = previous
+                    .get(i)
+                    .filter(|held| {
+                        held.emitted.slot_index == emitted.slot_index
+                            && held.emitted.light_index == emitted.light_index
+                            && same_shadow_streams(&held.packed, &packed)
+                    })
                     .map_or_else(|| Arc::new(packed), |held| Arc::clone(&held.packed));
                 SpotShadowFrameSlot { emitted, packed }
             })
             .collect()
     }
-
 }
 
 fn same_shadow_streams(a: &ShadowGeometryStreams, b: &ShadowGeometryStreams) -> bool {
@@ -176,10 +180,7 @@ struct RetainedIdentityIndex<'a> {
 }
 
 impl<'a> RetainedIdentityIndex<'a> {
-    fn with_xmodels(
-        retained: &'a StaticDrawLane,
-        xmodel_retained: &'a [RetainedDrawItem],
-    ) -> Self {
+    fn with_xmodels(retained: &'a StaticDrawLane, xmodel_retained: &'a [RetainedDrawItem]) -> Self {
         let mut xmodel = HashMap::default();
         for item in xmodel_retained {
             if let RetainedDrawKind::XModel { surface, .. } = item.kind {
@@ -199,9 +200,7 @@ impl<'a> RetainedIdentityIndex<'a> {
     }
 
     fn xmodel(&self, surface: u32, object_id: u16) -> Option<&'a RetainedDrawItem> {
-        self.xmodel
-            .get(&(surface, object_id))
-            .copied()
+        self.xmodel.get(&(surface, object_id)).copied()
     }
 }
 
@@ -248,8 +247,12 @@ fn retained_smodel_for_lod_in(
             continue;
         }
         if let Some((bounds, planes)) = authored
-            && bounds.get(slot).is_some_and(|&b| dpvs_iw4::bounds_culled(b, planes))
-        { continue; }
+            && bounds
+                .get(slot)
+                .is_some_and(|&b| dpvs_iw4::bounds_culled(b, planes))
+        {
+            continue;
+        }
         let Some(mesh) = plan.meshes.get(placement.mesh) else {
             continue;
         };
@@ -577,10 +580,16 @@ pub fn fill_spot_shadow_caster_plan(
             smodel,
             view.eye,
             &lod_ramp,
-            world.cull.as_ref().map_or(&[][..], |cull| cull.smodel_vis.as_slice()),
+            world
+                .cull
+                .as_ref()
+                .map_or(&[][..], |cull| cull.smodel_vis.as_slice()),
             world.cull.as_ref().and_then(|cull| {
-                cull.gpu_static_candidates.as_ref()?.model_vis.as_ref()?;
-                Some((cull.dpvs.smodel_bounds.as_ref(), view.frustum_planes.as_slice()))
+                cull.gpu_static_candidates.as_ref()?;
+                Some((
+                    cull.static_model_bounds.as_ref(),
+                    view.frustum_planes.as_slice(),
+                ))
             }),
         ));
         for brush in &world.dyn_ent_brushes {

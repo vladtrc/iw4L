@@ -14,8 +14,7 @@ use asset_model::{
 use asset_transport::load_jobs::{self, JobKind};
 use asset_transport::{
     LoadProgress, StageHandle, StageId, find_common_mp_for_envelope, find_runtime_common_mp,
-    find_runtime_zone, find_zone_for_tree, games_root, open_zone_shared,
-    peek_zone_version,
+    find_runtime_zone, find_zone_for_tree, games_root, open_zone_shared, peek_zone_version,
 };
 use asset_world::{ClipCollision, WorldDraw};
 
@@ -40,11 +39,9 @@ use common_walks::*;
 pub use common_cache::{
     CommonKey, CommonSet, ShellCommon, load_shell_common, prewarm_match_common,
 };
-pub use match_walk::{load_prepared_match_with_atlas};
+pub use match_walk::load_prepared_match_with_atlas;
 
-pub use frame::workers::{
-    load_pool, load_workers, publish_process_cpus, use_process_cpus,
-};
+pub use frame::workers::{load_pool, load_workers, publish_process_cpus, use_process_cpus};
 
 pub fn spawn_load<T: Send + 'static>(
     future: impl std::future::Future<Output = T> + Send + 'static,
@@ -90,7 +87,6 @@ pub struct PreparedMatch {
     pub pen_table: weapon_iw4::PenetrationDepthTable,
     pub pen_table_loaded: bool,
     pub lochit_table: Option<[f32; weapon_iw4::HITLOC_COUNT]>,
-
 
     pub sound: Option<Result<crate::PreparedSoundBank, String>>,
     pub script_sound_channels: Option<Vec<String>>,

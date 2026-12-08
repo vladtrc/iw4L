@@ -1,6 +1,9 @@
 use std::{fmt, marker::PhantomData, sync::Mutex};
 
-pub trait IndexSpace: Copy + Clone + fmt::Debug + PartialEq + Eq + std::hash::Hash + 'static {}
+pub trait IndexSpace:
+    Copy + Clone + fmt::Debug + PartialEq + Eq + std::hash::Hash + 'static
+{
+}
 
 macro_rules! index_spaces {
     ($($space:ident => $index:ident),+ $(,)?) => {$(
@@ -26,7 +29,9 @@ index_spaces! {
     WorldWeaponSpace => WorldWeaponIndex,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(bound = "")]
 pub struct CatalogIndex<S: IndexSpace> {
     order: usize,
@@ -44,7 +49,6 @@ impl<S: IndexSpace> CatalogIndex<S> {
     pub fn order(self) -> usize {
         self.order
     }
-
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -58,7 +62,6 @@ impl WalkLocalMaterialIndex {
     pub fn get(self) -> usize {
         self.0
     }
-
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

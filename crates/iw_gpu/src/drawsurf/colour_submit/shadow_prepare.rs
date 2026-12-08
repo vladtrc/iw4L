@@ -1,16 +1,15 @@
 use super::shadow_encode::{
-    ShadowPassInputs, StaticIndirect, clear_empty_shadowmap_sun_partition_zero,
-    record_shadowmap_draws,
+    ShadowPassInputs, SunIndirect, clear_empty_shadowmap_sun_partition_zero, record_shadowmap_draws,
 };
 use super::{
-    Arc, ArenaDirty, ArenaPack, BTreeMap, Buffer, ExactColourGeometry, ExactColourPipeline,
-    ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache,
-    ExactTessBind, ExactTextureTable, ExtractedColourRefs, FrameProduct, FrameProductKind,
-    GPU_SPAN_SPOT, GPU_SPAN_SUN, GpuConstantArena, HashMap, MaterialExecView, MaterialGenerationId,
-    MaterialDrawExecutor, MaterialSlotRows, ModelIndexRingCopyRefuse, ModelIndexStream,
-    NativeDevice, NativeQueue, PackedArenaUpdate, PackedCodeConstantLane, PackedCodeConstants,
-    PassConstantBuffers, PrepareTextureTables, PreparedExactDraw, PublishedRenderFrame,
-    RenderContext, RetainedDrawItem, RetainedDrawKind, ConstantBankIntern, RuntimeCodeSources,
+    Arc, ArenaDirty, ArenaPack, BTreeMap, Buffer, ConstantBankIntern, ExactColourGeometry,
+    ExactColourPipeline, ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget,
+    ExactShadowBindingCache, ExactTessBind, ExactTextureTable, ExtractedColourRefs, FrameProduct,
+    FrameProductKind, GPU_SPAN_SPOT, GPU_SPAN_SUN, GpuConstantArena, HashMap, MaterialDrawExecutor,
+    MaterialExecView, MaterialGenerationId, MaterialSlotRows, ModelIndexRingCopyRefuse,
+    ModelIndexStream, NativeDevice, NativeQueue, PackedArenaUpdate, PackedCodeConstantLane,
+    PackedCodeConstants, PassConstantBuffers, PrepareTextureTables, PreparedExactDraw,
+    PublishedRenderFrame, RenderContext, RetainedDrawItem, RetainedDrawKind, RuntimeCodeSources,
     RuntimeShaderStage, RuntimeUploadedImageRegistry, SHADOWMAP_SPOT_COLOR_FORMAT,
     SHADOWMAP_SPOT_DEPTH_FORMAT, SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT,
     SamplerTable, ShadowTextureTable, ShadowmapSpotGpu, ShadowmapSunGpu, SmodelRigidFlush,
@@ -21,8 +20,8 @@ use super::{
     same_texture_slots, texture_table_layout,
 };
 use crate::drawsurf::ExtractedRenderFrameProducts;
-use glam::prelude::{Mat4, Vec3};
 use crate::resources::timing::RecordDiagnostics;
+use glam::prelude::{Mat4, Vec3};
 use wgpu::TextureView;
 
 pub(super) fn open_shadow_table_epoch(
@@ -107,17 +106,28 @@ fn shadow_cache_key(
     extra: u64,
 ) -> Option<ShadowCacheKey> {
     let product = products.0.product(kind);
-    let draw_count = if kind == FrameProductKind::SunShadow { product.sun_draw_count() } else { product.ordered_draws.len() };
+    let draw_count = if kind == FrameProductKind::SunShadow {
+        product.sun_draw_count()
+    } else {
+        product.ordered_draws.len()
+    };
     if draw_count == 0 {
         return None;
     }
     let mut extra = extra;
     if let Some(lod) = product.sun_lod.as_ref() {
-        for word in [lod.revision, lod.scale_last.map_or(u64::MAX, |v| u64::from(v.to_bits())),
-            lod.eye.is_some() as u64].into_iter().chain(
-                lod.eye.into_iter().flatten().map(|v| u64::from(v.to_bits()))
-            )
-        {
+        for word in [
+            lod.revision,
+            lod.scale_last.map_or(u64::MAX, |v| u64::from(v.to_bits())),
+            lod.eye.is_some() as u64,
+        ]
+        .into_iter()
+        .chain(
+            lod.eye
+                .into_iter()
+                .flatten()
+                .map(|v| u64::from(v.to_bits())),
+        ) {
             extra = (extra ^ word).wrapping_mul(0x100000001b3);
         }
     }
@@ -137,7 +147,10 @@ fn sun_frame_hash(extracted: ExtractedColourRefs<'_>) -> Option<u64> {
     let sun_frame = extracted.frame.sun_shadow.as_ref()?;
     let mut h: u64 = 0xcbf29ce484222325;
     for part in &sun_frame.partitions {
-        for f in part.clip_from_world.to_cols_array().into_iter()
+        for f in part
+            .clip_from_world
+            .to_cols_array()
+            .into_iter()
             .chain(part.clip_planes.as_slice().iter().flatten().copied())
         {
             h ^= u64::from(f.to_bits());
@@ -324,210 +337,42 @@ struct ShadowFlushGpu {
     pass_code: Vec<PackedCodeConstants>,
 }
 
-fn same_static_shadow_owner(
-    a: Option<&RetainedDrawItem>,
-    b: Option<&RetainedDrawItem>,
-    world: bool,
-) -> bool {
-    let (Some(a), Some(b)) = (a, b) else {
-        return a.is_none() && b.is_none();
-    };
-    if a.key != b.key || a.surface_samplers != b.surface_samplers {
-        return false;
-    }
-    match (&a.kind, &b.kind, world) {
-        (
-            RetainedDrawKind::World {
-                surf: s0,
-                run: r0,
-                run_off: ro0,
-                bsp_kind: bk0,
-                bsp_run_first: bf0,
-                setup_key_changed: sk0,
-                world_from_local: w0,
-                brush_model: bm0,
-            },
-            RetainedDrawKind::World {
-                surf: s1,
-                run: r1,
-                run_off: ro1,
-                bsp_kind: bk1,
-                bsp_run_first: bf1,
-                setup_key_changed: sk1,
-                world_from_local: w1,
-                brush_model: bm1,
-            },
-            true,
-        ) => {
-            s0 == s1
-                && r0 == r1
-                && ro0 == ro1
-                && bk0 == bk1
-                && bf0 == bf1
-                && sk0 == sk1
-                && overlay_world_key(*w0) == overlay_world_key(*w1)
-                && bm0 == bm1
-        }
-        (
-            RetainedDrawKind::Smodel {
-                surface: s0,
-                material: m0,
-                world_from_local: w0,
-                lighting_handle: l0,
-                packed_lighting: p0,
-                placement: pl0,
-                lod: lod0,
-                lod_surfaces: None,
-                visibility_slot: v0,
-                owner_world_from_local: ow0,
-                stream: st0,
-            },
-            RetainedDrawKind::Smodel {
-                surface: s1,
-                material: m1,
-                world_from_local: w1,
-                lighting_handle: l1,
-                packed_lighting: p1,
-                placement: pl1,
-                lod: lod1,
-                lod_surfaces: None,
-                visibility_slot: v1,
-                owner_world_from_local: ow1,
-                stream: st1,
-            },
-            false,
-        ) => {
-            s0 == s1
-                && m0 == m1
-                && overlay_world_key(*w0) == overlay_world_key(*w1)
-                && l0 == l1
-                && p0 == p1
-                && pl0 == pl1
-                && lod0 == lod1
-                && v0 == v1
-                && overlay_world_key(*ow0) == overlay_world_key(*ow1)
-                && st0 == st1
-        }
-        _ => false,
-    }
-}
-
-fn filter_static_owner(item: &RetainedDrawItem, world: bool) -> Option<RetainedDrawItem> {
-    let matches = if world {
-        matches!(item.kind, RetainedDrawKind::World { .. })
-    } else {
-        matches!(item.kind, RetainedDrawKind::Smodel { .. })
-    };
-    matches.then_some(*item)
-}
-
-fn static_shadow_owners_answer(
-    retained: &[Option<RetainedDrawItem>],
-    draws: &[RetainedDrawItem],
-    draw_indices: &[u32],
-    world: bool,
-) -> bool {
-    retained.len() == draw_indices.len()
-        && retained.iter().zip(draw_indices).all(|(expected, &index)| {
-            let current = draws
-                .get(index as usize)
-                .and_then(|item| filter_static_owner(item, world));
-            same_static_shadow_owner(current.as_ref(), expected.as_ref(), world)
-        })
-}
-
-fn replace_static_shadow_owners(
-    retained: &mut Vec<Option<RetainedDrawItem>>,
-    draws: &[RetainedDrawItem],
-    draw_indices: &[u32],
-    world: bool,
-) {
-    retained.clear();
-    retained.extend(draw_indices.iter().map(|&index| {
-        draws
-            .get(index as usize)
-            .and_then(|item| filter_static_owner(item, world))
-    }));
-}
-
 #[derive(Default)]
-pub(super) struct ResidentShadowStaticDraws {
+pub(super) struct SunStaticPreparation {
     generation: Option<u64>,
-    root_products: [Option<Arc<FrameProduct>>; 2],
-    world_owners: [Vec<Option<RetainedDrawItem>>; 2],
-    smodel_owners: [Vec<Option<RetainedDrawItem>>; 2],
-    smodel_entries: [Vec<crate::contracts::ShadowModelSpan>; 2],
-    commands: [ResidentSunCommands; 2],
+    root_product: Option<Arc<FrameProduct>>,
+    revision: u64,
+    incomplete: bool,
+    world_flushes: Vec<ShadowFlushGpu>,
+    smodel_flushes: Vec<ShadowFlushGpu>,
+    commands: [SunPartitionCommands; 2],
 }
 
-impl ResidentShadowStaticDraws {
-    fn needs_rebuild(
-        &mut self,
-        generation: u64,
-        partition: usize,
-        world_n: usize,
-        smodel_n: usize,
-        draws: &[RetainedDrawItem],
-        packed: &crate::contracts::ShadowGeometryStreams,
-        root: Option<&Arc<FrameProduct>>,
-    ) -> bool {
-        let i = partition.min(1);
-        let generation_changed = self.generation != Some(generation);
-        if generation_changed {
+impl SunStaticPreparation {
+    fn needs_rebuild(&mut self, generation: u64, root: &Arc<FrameProduct>) -> bool {
+        let changed = self.generation != Some(generation)
+            || self
+                .root_product
+                .as_ref()
+                .is_none_or(|old| !Arc::ptr_eq(old, root))
+            || self.incomplete;
+        if changed {
             self.generation = Some(generation);
-            self.root_products = [None, None];
-            self.world_owners = [Vec::new(), Vec::new()];
-            self.smodel_owners = [Vec::new(), Vec::new()];
-            self.smodel_entries = [Vec::new(), Vec::new()];
+            self.root_product = Some(Arc::clone(root));
+            self.revision = self.revision.wrapping_add(1);
         }
-        if let Some(root) = root {
-            let plan = &self.commands[i];
-            let changed = self.root_products[i].as_ref().is_none_or(|old| !Arc::ptr_eq(old, root))
-                || plan.generation != Some(generation) || plan.incomplete;
-            if changed {
-                self.root_products[i] = Some(Arc::clone(root));
-                self.world_owners[i].clear();
-                self.smodel_owners[i].clear();
-                self.smodel_entries[i].clear();
-            }
-            return changed;
-        }
-        let was_root = self.root_products[i].take().is_some();
-        let world_changed = generation_changed || was_root
-            || !static_shadow_owners_answer(
-                &self.world_owners[i],
-                draws,
-                &packed.world_draw_indices,
-                true,
-            );
-        let smodel_changed = generation_changed || was_root
-            || self.smodel_entries[i] != packed.smodel
-            || !static_shadow_owners_answer(
-                &self.smodel_owners[i],
-                draws,
-                &packed.smodel_draw_indices,
-                false,
-            );
-        if world_changed {
-            replace_static_shadow_owners(
-                &mut self.world_owners[i],
-                draws,
-                &packed.world_draw_indices,
-                true,
-            );
-        }
-        if smodel_changed {
-            self.smodel_entries[i].clone_from(&packed.smodel);
-            replace_static_shadow_owners(
-                &mut self.smodel_owners[i],
-                draws,
-                &packed.smodel_draw_indices,
-                false,
-            );
-        }
-        let plan = &self.commands[i];
-        world_changed || smodel_changed || plan.generation != Some(generation)
-            || plan.world_n != world_n || plan.smodel_n != smodel_n || plan.incomplete
+        changed
+    }
+
+    fn replace(
+        &mut self,
+        world_flushes: Vec<ShadowFlushGpu>,
+        smodel_flushes: Vec<ShadowFlushGpu>,
+        incomplete: bool,
+    ) {
+        self.world_flushes = world_flushes;
+        self.smodel_flushes = smodel_flushes;
+        self.incomplete = incomplete;
     }
 }
 
@@ -545,13 +390,10 @@ struct SunArenaSlot {
 }
 
 #[derive(Default)]
-struct ResidentSunCommands {
+struct SunPartitionCommands {
     material_slots: MaterialSlotRows,
     revision: u64,
-    generation: Option<u64>,
-    world_n: usize,
-    smodel_n: usize,
-    incomplete: bool,
+    static_revision: Option<u64>,
     world_draws: Vec<PreparedExactDraw>,
     smodel_draws: Vec<PreparedExactDraw>,
     slots: Vec<SunArenaSlot>,
@@ -566,14 +408,14 @@ struct ResidentSunCommands {
     refused: u32,
 }
 
-impl ResidentSunCommands {
-    fn rebuild(
+impl SunPartitionCommands {
+    fn rebuild_static(
         &mut self,
-        generation: u64,
+        revision: u64,
         world: &[ShadowFlushGpu],
         smodel: &[ShadowFlushGpu],
     ) {
-        self.generation = Some(generation);
+        self.static_revision = Some(revision);
         self.revision = self.revision.wrapping_add(1);
         self.slots.clear();
         self.placements.clear();
@@ -662,6 +504,7 @@ impl ResidentSunCommands {
     }
 
     fn push_dynamic_flushes(&mut self, flushes: &[ShadowFlushGpu]) -> Vec<PreparedExactDraw> {
+        self.revision = self.revision.wrapping_add(1);
         let mut draws = Vec::with_capacity(flushes.len());
         let mut seen = HashMap::default();
         for flush in flushes {
@@ -953,7 +796,9 @@ impl ShadowPassContext<'_, '_> {
             }
             let owner_start = flush.entry_start as usize;
             let owner_end = owner_start.saturating_add(flush.entry_count as usize);
-            let owners = world_draw_indices.get(owner_start..owner_end).unwrap_or(&[]);
+            let owners = world_draw_indices
+                .get(owner_start..owner_end)
+                .unwrap_or(&[]);
             if let Some(gpu) = self.prepare_flush(ShadowFlush {
                 kind: ShadowFlushKind::World,
                 draw_start: start,
@@ -1211,7 +1056,7 @@ pub(super) struct ShadowLane<'a> {
     pub shadow_table: &'a mut ShadowTextureTable,
     pub shadow_arena: &'a mut ShadowmapSunArena,
     pub spot_arena: &'a mut ShadowmapSpotArena,
-    pub static_draws: &'a mut ResidentShadowStaticDraws,
+    pub static_draws: &'a mut SunStaticPreparation,
     pub shadowmap: &'a mut ShadowmapSunGpu,
     pub spotmap: &'a mut ShadowmapSpotGpu,
     pub scratch: &'a mut ShadowSubmitScratch,
@@ -1538,7 +1383,7 @@ impl<'a> ShadowPrepareInput<'a> {
         shadow_exec: &mut ShadowExecScratch,
         shadow_arena: &mut ShadowmapSunArena,
         shadowmap: &mut ShadowmapSunGpu,
-        static_draws: &mut ResidentShadowStaticDraws,
+        static_draws: &mut SunStaticPreparation,
     ) -> PreparedSunWork {
         let sun = products.0.product(FrameProductKind::SunShadow);
         if sun.sun_draw_count() == 0 {
@@ -1547,8 +1392,13 @@ impl<'a> ShadowPrepareInput<'a> {
         let Some(sun_packed) = sun.sun_packed.as_ref() else {
             return PreparedSunWork::done(SunShadowSubmit::default());
         };
-        let root = sun.sun_static.as_ref();
-        let static_product = root.map_or(sun, |root| root.as_ref());
+        let Some(root) = sun.sun_static.as_ref() else {
+            return PreparedSunWork::done(SunShadowSubmit::refused());
+        };
+        let static_product = root.as_ref();
+        let dynamic_product = sun.sun_dynamic.as_deref();
+        let dynamic_packed = dynamic_product
+            .map(|dynamic| &dynamic.sun_packed.as_ref().expect("dynamic sun geometry")[0]);
         let (color_view, _) = ensure_shadowmap_sun_target(shadowmap, self.device);
         let Some(color_view) = color_view else {
             return PreparedSunWork::done(SunShadowSubmit::refused());
@@ -1556,8 +1406,7 @@ impl<'a> ShadowPrepareInput<'a> {
         let Some(depth_view) = shadowmap.depth_view().cloned() else {
             return PreparedSunWork::done(SunShadowSubmit::refused());
         };
-        if draw_sun_shadow_map_forced(0).is_none()
-            || texture_table_layout(self.pipeline).is_none()
+        if draw_sun_shadow_map_forced(0).is_none() || texture_table_layout(self.pipeline).is_none()
         {
             return PreparedSunWork::done(SunShadowSubmit::refused());
         }
@@ -1612,69 +1461,86 @@ impl<'a> ShadowPrepareInput<'a> {
             } else {
                 &sun.ordered_draws[near_n..]
             };
-            if draws.is_empty() && root.is_none_or(|root| root.ordered_draws.is_empty()) {
+            if draws.is_empty()
+                && root.ordered_draws.is_empty()
+                && dynamic_product.is_none_or(|dynamic| dynamic.ordered_draws.is_empty())
+            {
                 if pi == 0 {
                     clear_partition_zero = true;
                 }
                 continue;
             }
             let packed = &sun_packed[pi];
-            let static_packed = if root.is_some() {
-                &static_product.sun_packed.as_ref().expect("resident static geometry")[0]
-            } else { packed };
-            let static_draw_rows = if root.is_some() { static_product.ordered_draws.as_slice() } else { draws };
+            let static_packed = &static_product
+                .sun_packed
+                .as_ref()
+                .expect("resident static geometry")[0];
             let draw_offset = if pi == 0 { 0 } else { near_n };
-            let static_offset = if root.is_some() { 0 } else { draw_offset };
             let Some(envelope) = draw_sun_shadow_map_forced(partition) else {
                 continue;
             };
-            let rebuild = static_draws.needs_rebuild(
-                generation,
-                pi,
-                static_packed.world.len(),
-                static_packed.smodel.len(),
-                static_draw_rows,
-                static_packed,
-                root,
-            );
-            let plan = &mut static_draws.commands[pi];
-            plan.open_frame();
-            if rebuild {
+            if static_draws.needs_rebuild(generation, root) {
                 ctx.product = static_product;
                 let miss_before = ctx.miss;
                 let mut world = Vec::with_capacity(static_packed.world.len());
-                let mut smodel = Vec::with_capacity(static_packed.smodel.len());
+                let mut smodel = Vec::with_capacity(
+                    static_packed.smodel.len() + static_packed.smodel_skinned.len(),
+                );
                 ctx.prepare_world_flushes(
-                    static_packed.world.iter().enumerate().map(|(i, span)| crate::drawsurf::backend::TrianglesListFlush {
-                        vertex_count: span.vertex_count,
-                        base_index: span.base_index,
-                        tri_count: span.tri_count,
-                        rebind_streams: true,
-                        first_vertex: span.first_vertex,
-                        entry_start: i as u32,
-                        entry_count: 1,
+                    static_packed.world.iter().enumerate().map(|(i, span)| {
+                        crate::drawsurf::backend::TrianglesListFlush {
+                            vertex_count: span.vertex_count,
+                            base_index: span.base_index,
+                            tri_count: span.tri_count,
+                            rebind_streams: true,
+                            first_vertex: span.first_vertex,
+                            entry_start: i as u32,
+                            entry_count: 1,
+                        }
                     }),
                     &static_packed.world_draw_indices,
-                    world_index_count, static_offset, &mut world,
+                    world_index_count,
+                    0,
+                    &mut world,
                 );
                 ctx.prepare_model_flushes(
-                    ShadowFlushKind::Smodel, &static_packed.smodel, &static_packed.smodel_draw_indices,
+                    ShadowFlushKind::Smodel,
+                    &static_packed.smodel,
+                    &static_packed.smodel_draw_indices,
                     extracted.world.static_geometry.smodel_indices.as_slice(),
-                    static_offset, None, &mut smodel,
+                    0,
+                    None,
+                    &mut smodel,
                 );
-                plan.rebuild(generation, &world, &smodel);
-                plan.world_n = static_packed.world.len();
-                plan.smodel_n = static_packed.smodel.len();
-                plan.incomplete = ctx.miss != miss_before;
+                ctx.prepare_skinned_flushes(
+                    &crate::drawsurf::backend::work::group_shadow_skinned(
+                        &static_packed.smodel_skinned,
+                    ),
+                    &static_packed.smodel_skinned_draw_indices,
+                    0,
+                    &mut smodel,
+                );
+                let incomplete = ctx.miss != miss_before;
+                static_draws.replace(world, smodel, incomplete);
+            }
+            let static_revision = static_draws.revision;
+            let plan = &mut static_draws.commands[pi];
+            plan.open_frame();
+            if plan.static_revision != Some(static_revision) {
+                plan.rebuild_static(
+                    static_revision,
+                    &static_draws.world_flushes,
+                    &static_draws.smodel_flushes,
+                );
             }
             ctx.product = sun;
             // A resident root owns all immutable world/smodel rows. Any
             // partition-local world rows are moving brush instances and
             // belong to the same dynamic arena as the other model streams.
             let mut dynamic_gpu = Vec::new();
-            if root.is_some() {
-                ctx.prepare_world_flushes(
-                    packed.world.iter().enumerate().map(|(i, span)| crate::drawsurf::backend::TrianglesListFlush {
+            ctx.prepare_world_flushes(
+                packed.world.iter().enumerate().map(|(i, span)| {
+                    crate::drawsurf::backend::TrianglesListFlush {
                         vertex_count: span.vertex_count,
                         base_index: span.base_index,
                         tri_count: span.tri_count,
@@ -1682,21 +1548,18 @@ impl<'a> ShadowPrepareInput<'a> {
                         first_vertex: span.first_vertex,
                         entry_start: i as u32,
                         entry_count: 1,
-                    }),
-                    &packed.world_draw_indices,
-                    world_index_count, draw_offset, &mut dynamic_gpu,
-                );
-                ctx.prepare_model_flushes(
-                    ShadowFlushKind::Smodel, &packed.smodel, &packed.smodel_draw_indices,
-                    extracted.world.static_geometry.smodel_indices.as_slice(),
-                    draw_offset, None, &mut dynamic_gpu,
-                );
-            }
+                    }
+                }),
+                &packed.world_draw_indices,
+                world_index_count,
+                draw_offset,
+                &mut dynamic_gpu,
+            );
             ctx.prepare_model_flushes(
-                ShadowFlushKind::XModel,
-                &packed.xmodel,
-                &packed.xmodel_draw_indices,
-                &extracted.frame.xmodel_indices,
+                ShadowFlushKind::Smodel,
+                &packed.smodel,
+                &packed.smodel_draw_indices,
+                extracted.world.static_geometry.smodel_indices.as_slice(),
                 draw_offset,
                 None,
                 &mut dynamic_gpu,
@@ -1707,6 +1570,24 @@ impl<'a> ShadowPrepareInput<'a> {
                 draw_offset,
                 &mut dynamic_gpu,
             );
+            if let (Some(dynamic), Some(packed)) = (dynamic_product, dynamic_packed) {
+                ctx.product = dynamic;
+                ctx.prepare_model_flushes(
+                    ShadowFlushKind::XModel,
+                    &packed.xmodel,
+                    &packed.xmodel_draw_indices,
+                    &extracted.frame.xmodel_indices,
+                    0,
+                    None,
+                    &mut dynamic_gpu,
+                );
+                ctx.prepare_skinned_flushes(
+                    &crate::drawsurf::backend::work::group_shadow_skinned(&packed.smodel_skinned),
+                    &packed.smodel_skinned_draw_indices,
+                    0,
+                    &mut dynamic_gpu,
+                );
+            }
 
             ctx.miss = ctx.miss.saturating_add(plan.refused);
             let refused_before = plan.refused;
@@ -1839,7 +1720,12 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
     let products = &extracted.frame.frame_products;
     // Invalidate old views before either task can populate the shared cache.
     let mut sun_resized = false;
-    if products.0.product(FrameProductKind::SunShadow).sun_draw_count() != 0 {
+    if products
+        .0
+        .product(FrameProductKind::SunShadow)
+        .sun_draw_count()
+        != 0
+    {
         let (_, resized) = ensure_shadowmap_sun_target(lane.shadowmap, lane.device);
         if resized {
             sun_resized = true;
@@ -1981,7 +1867,7 @@ struct ShadowPassTarget<'a> {
     viewport: crate::contracts::SunShadowViewport,
     cleared: bool,
     tile_clear: Option<&'a wgpu::RenderPipeline>,
-    static_indirect: Option<StaticIndirect<'a>>,
+    sun_indirect: Option<SunIndirect<'a>>,
     label: &'static str,
 }
 
@@ -2013,7 +1899,7 @@ impl ShadowRecorder<'_> {
                 viewport: target.viewport,
                 cleared: target.cleared,
                 tile_clear: target.tile_clear,
-                static_indirect: target.static_indirect,
+                sun_indirect: target.sun_indirect,
             },
             draws,
             target.label,
@@ -2107,7 +1993,7 @@ impl ShadowRecorder<'_> {
                             .as_ref()
                             .expect("prepared spot slots have a clear pipeline"),
                     ),
-                    static_indirect: None,
+                    sun_indirect: None,
                     label: "iw4_shadowmap_spot_slot",
                 },
                 &draws[..live],
@@ -2134,7 +2020,7 @@ impl ShadowRecorder<'_> {
         &mut self,
         mut work: PreparedSunWork,
         shadow_arena: &ShadowmapSunArena,
-        static_draws: &ResidentShadowStaticDraws,
+        static_draws: &SunStaticPreparation,
         indirect: Option<super::gpu_cull::SunIndirectViews<'_>>,
         skinned: encode::RecordMesh<'_>,
     ) -> SunShadowSubmit {
@@ -2151,10 +2037,14 @@ impl ShadowRecorder<'_> {
                 miss: work.miss,
             };
         }
-        if indirect.is_none() && work.partitions.iter().any(|part| {
-            let plan = &static_draws.commands[part.pi];
-            !plan.world_draws.is_empty() || !plan.smodel_draws.is_empty()
-        }) {
+        if indirect.is_none()
+            && work.partitions.iter().any(|part| {
+                let plan = &static_draws.commands[part.pi];
+                !plan.world_draws.is_empty()
+                    || !part.dynamic_draws.is_empty()
+                    || !plan.smodel_draws.is_empty()
+            })
+        {
             diag::warn_once!(World, "resident sun indirect commands unavailable");
             return SunShadowSubmit::refused();
         }
@@ -2190,13 +2080,11 @@ impl ShadowRecorder<'_> {
                         viewport: part.envelope.viewport,
                         cleared: part.envelope.cleared,
                         tile_clear: None,
-                        static_indirect: indirect.as_ref().map(|indirect| StaticIndirect {
+                        sun_indirect: indirect.as_ref().map(|indirect| SunIndirect {
                             buffer: indirect.buffer,
                             counts: indirect.counts,
                             groups: indirect.groups[part.pi],
                             base: indirect.offsets[part.pi],
-                            world_count: plan.world_draws.len(),
-                            dynamic_count: part.dynamic_draws.len(),
                         }),
                         label: "iw4_shadowmap_sun_partition",
                     },
@@ -2218,15 +2106,20 @@ impl ShadowRecorder<'_> {
 
 impl ShadowSubmitScratch {
     pub(super) fn sun_cull<'a>(
-        &self,
-        static_draws: &'a ResidentShadowStaticDraws,
+        &'a self,
+        static_draws: &'a SunStaticPreparation,
         lod: Option<&'a crate::contracts::ModelLodFrame>,
     ) -> super::gpu_cull::SunCull<'a> {
         let lists = std::array::from_fn(|pi| {
-            let part = self.sun_prepared.partitions.iter().find(|part| part.pi == pi)?;
+            let part = self
+                .sun_prepared
+                .partitions
+                .iter()
+                .find(|part| part.pi == pi)?;
             let plan = &static_draws.commands[pi];
             Some(super::gpu_cull::SunDrawList {
                 world: &plan.world_draws,
+                dynamic: &part.dynamic_draws,
                 smodel: &plan.smodel_draws,
                 revision: plan.revision,
                 clip: part.clip,
@@ -2246,7 +2139,7 @@ impl ShadowSubmitScratch {
         skinned: encode::RecordMesh<'_>,
         sun_arena: &ShadowmapSunArena,
         spot_arena: &ShadowmapSpotArena,
-        static_draws: &ResidentShadowStaticDraws,
+        static_draws: &SunStaticPreparation,
         indirect: Option<super::gpu_cull::SunIndirectViews<'_>>,
     ) -> ShadowSubmitResult {
         let sun_prepared = std::mem::take(&mut self.sun_prepared);

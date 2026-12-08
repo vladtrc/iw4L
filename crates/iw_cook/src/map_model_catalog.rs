@@ -218,7 +218,9 @@ pub fn link_model_placements(
             Some(Err(reason)) => {
                 catalog.scene_assets.insert(
                     current_model.clone(),
-                    MapXModelSceneAsset::Unavailable { reason: (*reason).to_owned() },
+                    MapXModelSceneAsset::Unavailable {
+                        reason: (*reason).to_owned(),
+                    },
                 );
             }
             None if !placement.destructible_def.is_empty() => {

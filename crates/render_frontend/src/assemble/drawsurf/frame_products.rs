@@ -70,7 +70,6 @@ pub struct RenderFrameProducts {
     published: usize,
 
     world_run_revision: u64,
-
 }
 
 impl Default for RenderFrameProducts {
@@ -244,7 +243,9 @@ fn restore_compact_metadata(product: &mut FrameProduct, previous: &FrameProduct)
     product.camera_static.clone_from(&previous.camera_static);
     product.draw_tech.clone_from(&previous.draw_tech);
     product.code_sampler_mask = previous.code_sampler_mask;
-    product.material_refusals.clone_from(&previous.material_refusals);
+    product
+        .material_refusals
+        .clone_from(&previous.material_refusals);
     product.has_codemesh = previous.has_codemesh;
     product.world_geometry_id = previous.world_geometry_id;
     product.sun_near_n = previous.sun_near_n;
@@ -272,7 +273,9 @@ impl ProductCompaction {
         // A refused reuse must leave the uncompacted inputs intact.
         let mut n = 0;
         for &slot in &self.compact_remap {
-            if slot as usize == n { n += 1; }
+            if slot as usize == n {
+                n += 1;
+            }
         }
         if n != previous.draw_tech.len() {
             return false;
@@ -319,7 +322,6 @@ fn world_geometry_id(product: &FrameProduct) -> u64 {
         super::list::mix_content_id(&mut id, u64::from(run_off));
         super::list::mix_content_id(&mut id, draw.key);
         mix_surface_sampler_inputs(&mut id, draw.surface_samplers);
-
     }
     id
 }
@@ -378,19 +380,16 @@ fn logical_input_key(draw: &RetainedDrawItem, tech: TechType) -> LogicalInputKey
         packed: draw.key,
         tech: tech.0,
         kind_tag,
-        lod: match draw.kind { RetainedDrawKind::Smodel { lod, .. } => lod, _ => 0 },
-        lod_surfaces: match draw.kind { RetainedDrawKind::Smodel { lod_surfaces, .. } => lod_surfaces, _ => None },
+        lod: match draw.kind {
+            RetainedDrawKind::Smodel { lod, .. } => lod,
+            _ => 0,
+        },
+        lod_surfaces: match draw.kind {
+            RetainedDrawKind::Smodel { lod_surfaces, .. } => lod_surfaces,
+            _ => None,
+        },
         a,
         b,
-    }
-}
-
-fn fill_vis_in_place(buf: &mut Vec<u8>, n: usize) {
-    if buf.len() != n {
-        buf.clear();
-        buf.resize(n, 0);
-    } else {
-        buf.fill(0);
     }
 }
 
@@ -512,19 +511,20 @@ impl ProductListWriter<'_> {
                 persist.compact_remap.push(compact);
                 continue;
             }
-            let material_key = asset_material::runtime::MaterialDrawKey::new(draw.key, draw.material_rank)
-                .with_material_id(draw.material_id);
+            let material_key =
+                asset_material::runtime::MaterialDrawKey::new(draw.key, draw.material_rank)
+                    .with_material_id(draw.material_id);
             let mask =
                 match super::draw_code_sampler_mask(catalog, prepared, material_key, draw_tech) {
                     Ok(mask) => mask,
                     Err(cause) => {
-                        product
-                            .material_refusals
-                            .push(render_gpu::contracts::FrameMaterialRefusal {
+                        product.material_refusals.push(
+                            render_gpu::contracts::FrameMaterialRefusal {
                                 key: material_key,
                                 tech_type: draw_tech,
                                 cause,
-                            });
+                            },
+                        );
                         persist.compact_seen.insert(key, u32::MAX);
                         persist.compact_remap.push(u32::MAX);
                         continue;
@@ -837,6 +837,7 @@ impl Default for CameraProducts {
 pub struct SunProduct {
     product: FrameProduct,
     persist: ProductCompaction,
+    dynamic_persist: ProductCompaction,
     shared_source: Option<Arc<Vec<RetainedDrawItem>>>,
     shared_product: Option<Arc<FrameProduct>>,
 }
@@ -846,6 +847,7 @@ impl Default for SunProduct {
         Self {
             product: FrameProduct::missing(FrameProductKind::SunShadow),
             persist: ProductCompaction::default(),
+            dynamic_persist: ProductCompaction::default(),
             shared_source: None,
             shared_product: None,
         }
@@ -878,15 +880,17 @@ impl Default for SpotProduct {
 }
 
 struct ResidentSunBsp {
+    world: usize,
     sun_light: Option<u8>,
     rows: SunShadowCasterPlan,
-    smodel_vis: Option<Vec<u8>>,
+    smodel_vis: Vec<u8>,
 }
 
 struct ResidentSunRows {
     world: u64,
     catalog: MaterialGenerationId,
     smodels: super::retained_list::ResidentSunSmodels,
+    bsp_scratch: Vec<u16>,
     bsp: Option<ResidentSunBsp>,
     root_selection: super::retained_list::RootSunSelection,
 }
@@ -901,9 +905,7 @@ pub(crate) struct StaticSunCasters {
 
 pub(crate) fn bake_static_sun_shadow_casters_into(
     frontend: &crate::RenderFrontendState,
-    casters: &mut super::SunShadowCasterPlan,
     staged: &mut StaticSunCasters,
-    sun_staging: &mut super::SunShadowStaging,
 ) {
     let _static = perf::span!("static_sun", "iw4l.render");
     let generation = &frontend.material_generation;
@@ -917,187 +919,124 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
     staged.partitions = None;
     staged.root_items = None;
     staged.sun_lod = None;
-    let super::SunShadowStaging {
-        surface_vis: sun_surface_vis,
-        smodel_vis: sun_smodel_vis,
-        frustum_draw_msb: sun_frustum_draw_msb,
-    } = sun_staging;
-    let (Some(sun_frame), Some(scene), Some(world_plan), Some(smodel_plan)) =
+    let (Some(_), Some(scene), Some(world_plan), Some(smodel_plan)) =
         (frame.sun_shadow, scene, world_plan, smodel_plan)
     else {
         return;
     };
     if let Some(cull) = scene.cull.as_ref() {
         let surf_n = cull.surface_materials.len();
-        let smodel_n = cull.smodel_vis.len().max(cull.dpvs.smodel_bounds.len());
-        let planes0 = sun_frame.partitions[0].clip_planes;
-        let planes1 = sun_frame.partitions[1].clip_planes;
+        let smodel_n = cull.smodel_vis.len().max(cull.static_model_bounds.len());
         let lod_origin_eye = camera_view.map(|view| view.inverse().transform_point3(Vec3::ZERO));
-        let (dpvs, surface_base, surface_count, smodel_base) = if cull.cell_vis_world == 0 {
-            (&cull.dpvs, 0, surf_n, 0)
-        } else {
-            let Some(layer) = cull
-                .atlas_layers
-                .iter()
-                .find(|layer| layer.world == cull.cell_vis_world)
-            else {
-                return;
+        let (dpvs, surface_base, surface_count, smodel_base, smodel_count) =
+            if cull.cell_vis_world == 0 {
+                (&cull.dpvs, 0, surf_n, 0, smodel_n)
+            } else {
+                let Some(layer) = cull
+                    .atlas_layers
+                    .iter()
+                    .find(|layer| layer.world == cull.cell_vis_world)
+                else {
+                    return;
+                };
+                (
+                    &layer.dpvs,
+                    layer.surface_base,
+                    layer.surface_count,
+                    layer.smodel_base,
+                    layer.dpvs.smodel_bounds.len(),
+                )
             };
-            (
-                &layer.dpvs,
-                layer.surface_base,
-                layer.surface_count,
-                layer.smodel_base,
-            )
-        };
-        let cell_vis = cull.cell_vis.as_slice();
-        let cell_vis_all = cull.cell_vis_all;
         let catalog = &generation.catalog;
         let catalog_id = catalog.generation_id();
-        if staged.resident.as_ref().is_none_or(|rows| {
-            rows.world != scene.products_id || rows.catalog != catalog_id
-        }) {
+        if staged
+            .resident
+            .as_ref()
+            .is_none_or(|rows| rows.world != scene.products_id || rows.catalog != catalog_id)
+        {
             staged.resident = Some(ResidentSunRows {
                 world: scene.products_id,
                 catalog: catalog_id,
                 smodels: super::retained_list::ResidentSunSmodels::new(
-                    smodel_plan, catalog, smodel_lighting,
+                    smodel_plan,
+                    catalog,
+                    smodel_lighting,
                 ),
+                bsp_scratch: Vec::new(),
                 bsp: None,
                 root_selection: Default::default(),
             });
         }
         let resident = staged.resident.as_mut().expect("resident sun rows");
-        // Atlas/portal instances use their original world-specific visibility
-        // and placement rules. The root world has one ordinary authored surface
-        // table, which the GPU can cull independently for both cascades.
-        let root_resident = cull.cell_vis_world == 0 && cull.atlas_layers.is_empty()
-            && scene.portal_view.is_none() && cull.gpu_static_candidates.is_some();
-        if root_resident
-            && resident.bsp.as_ref().is_none_or(|bsp| {
-                bsp.sun_light != scene.active_sun_light
-            })
-        {
+        // The sun product belongs to the camera world. Atlas transitions replace
+        // that domain instead of mixing foreign casters into the same shadow map.
+        if resident.bsp.as_ref().is_none_or(|bsp| {
+            bsp.world != cull.cell_vis_world || bsp.sun_light != scene.active_sun_light
+        }) {
             // Conservative union of caster cells for the entire admitted map.
             // Retain one immutable static domain for both cascades, independent
             // of camera cell changes; the unified GPU pass clips each cascade.
             let mut broad = vec![0; surf_n];
             let mut broad_smodels = vec![0; smodel_n];
-            crate::prepare::scene::cull::admit_all_static_surfaces(dpvs, &mut broad);
-            let complete_bounds = if let Some(held) = cull
+            crate::prepare::scene::cull::admit_all_static_surfaces(
+                dpvs,
+                &mut broad[surface_base..surface_base + surface_count],
+            );
+            let model_range = smodel_base..smodel_base + smodel_count;
+            if let Some(held) = cull
                 .gpu_static_candidates
                 .as_ref()
-                .and_then(|held| held.model_vis.as_ref())
+                .map(|held| held.model_vis.as_ref())
                 .filter(|held| held.len() == smodel_n)
             {
-                broad_smodels.clone_from(held.as_ref());
-                true
+                broad_smodels[model_range.clone()].copy_from_slice(&held[model_range]);
             } else {
                 crate::prepare::scene::cull::admit_retained_static_smodels(
-                    &dpvs.smodel_bounds,
-                    &cull.static_model_present,
-                    &mut broad_smodels,
-                )
-            };
+                    &cull.static_model_present[model_range.clone()],
+                    &mut broad_smodels[model_range],
+                );
+            }
             let rows = super::retained_list::bake_resident_sun_bsp(
-                &broad, cull, world_plan, catalog, &mut casters.bsp_ids,
+                &broad,
+                cull,
+                world_plan,
+                catalog,
+                &mut resident.bsp_scratch,
             );
             resident.root_selection.invalidate();
             resident.bsp = Some(ResidentSunBsp {
+                world: cull.cell_vis_world,
                 sun_light: scene.active_sun_light,
                 rows,
-                smodel_vis: complete_bounds.then_some(broad_smodels),
+                smodel_vis: broad_smodels,
             });
         }
-        let resident_bsp = if root_resident { resident.bsp.as_ref() } else { None };
-        let broad_smodels = resident_bsp.and_then(|bsp| bsp.smodel_vis.as_deref());
-        if broad_smodels.is_none() {
-            fill_vis_in_place(&mut sun_smodel_vis[0], smodel_n);
-            fill_vis_in_place(&mut sun_smodel_vis[1], smodel_n);
-        } else {
-            sun_smodel_vis.iter_mut().for_each(Vec::clear);
-        }
-        // Moving brushes are enumerated from the pose list, not by walking
-        // the world AABB tree. Only portal/atlas/incomplete-bounds lanes
-        // still need a CPU frustum vis buffer for static surfaces.
-        let exact_surface_vis = resident_bsp.is_none();
-        if exact_surface_vis {
-            fill_vis_in_place(&mut sun_surface_vis[0], surf_n);
-            fill_vis_in_place(&mut sun_surface_vis[1], surf_n);
-        } else {
-            sun_surface_vis.iter_mut().for_each(Vec::clear);
-        }
-        let (surf_near, surf_far) = sun_surface_vis.split_at_mut(1);
-        let (smodel_near, smodel_far) = sun_smodel_vis.split_at_mut(1);
-        let (msb_near, msb_far) = sun_frustum_draw_msb.split_at_mut(1);
-
-        let mut bsp_ids = std::mem::take(&mut casters.bsp_ids);
-        let mut bsp_ids_far = std::mem::take(&mut casters.bsp_ids_far);
+        let resident_bsp = resident
+            .bsp
+            .as_ref()
+            .expect("camera-world resident sun rows");
+        let broad_smodels = resident_bsp.smodel_vis.as_slice();
         let ramp = lod_ramp.args();
-        if broad_smodels.is_some() {
-            staged.sun_lod = frontend.model_lod_publication.frame(
-                lod_origin_eye.map(|v| v.to_array()), ramp.scale_last,
-            );
-        }
+        staged.sun_lod = frontend
+            .model_lod_publication
+            .frame(lod_origin_eye.map(|v| v.to_array()), ramp.scale_last);
         let bake = super::retained_list::SunShadowBake {
-            cull, world_plan, smodel_plan, catalog, smodel_rows: &resident.smodels,
+            cull,
+            world_plan,
+            smodel_plan,
+            catalog,
+            smodel_rows: &resident.smodels,
         };
 
-        // Each partition computes its authored visibility independently;
-        // both share the camera-distance and LOD selection below.
-        let bake_partition = |planes: &[[f32; 4]],
-                              surface_vis: &mut Vec<u8>,
-                              smodel_vis: &mut Vec<u8>,
-                              frustum_msb: &mut Vec<u32>,
-                              bsp_ids: &mut Vec<u16>| {
-            if exact_surface_vis || broad_smodels.is_none() {
-                crate::prepare::scene::cull::add_world_surfaces_frustum_only(
-                    dpvs,
-                    planes,
-                    cell_vis,
-                    cell_vis_all,
-                    if exact_surface_vis {
-                        &mut surface_vis[surface_base..surface_base + surface_count]
-                    } else {
-                        &mut []
-                    },
-                    if broad_smodels.is_none() { &mut smodel_vis[smodel_base..] } else { &mut [] },
-                    frustum_msb,
-                );
-            }
-            bake.bake_bsp(surface_vis, resident_bsp.map(|bsp| &bsp.rows), bsp_ids)
-        };
-        // Already executing on the frame compute pool; join the two fixed
-        // partitions directly instead of allocating job and result vectors.
-        let (near, far) = rayon::join(
-            || {
-                bake_partition(
-                    planes0.as_slice(),
-                    &mut surf_near[0],
-                    &mut smodel_near[0],
-                    &mut msb_near[0],
-                    &mut bsp_ids,
-                )
-            },
-            || {
-                bake_partition(
-                    planes1.as_slice(),
-                    &mut surf_far[0],
-                    &mut smodel_far[0],
-                    &mut msb_far[0],
-                    &mut bsp_ids_far,
-                )
-            },
-        );
-        casters.bsp_ids = bsp_ids;
-        casters.bsp_ids_far = bsp_ids_far;
+        // The immutable camera-world domain is shared by both cascades; the
+        // unified GPU pass owns their visibility. Moving brushes stay dynamic.
+        let (near, far) = rayon::join(|| bake.bake_bsp(&[]), || bake.bake_bsp(&[]));
         let mut plans = [near, far];
         staged.root_items = bake.finish(
             &mut plans,
-            broad_smodels.map_or([smodel_near[0].as_slice(), smodel_far[0].as_slice()], |vis| [vis, vis]),
-            broad_smodels.map(|_| [planes0.as_slice(), planes1.as_slice()]),
-            broad_smodels.map(|_| &mut resident.root_selection),
-            resident_bsp.map(|bsp| &bsp.rows), lod_origin_eye, &ramp,
+            broad_smodels,
+            &mut resident.root_selection,
+            &resident_bsp.rows,
         );
         staged.partitions = Some(plans);
     }
@@ -1116,7 +1055,6 @@ fn bake_sun_shadow_casters(
     let inputs = frame_assembly_inputs;
     let generation = material_generation;
 
-    let xmodel_plan = Some(xmodel_draw_plan);
     let staged = static_sun_casters;
     let casters = sun_shadow_caster_plan;
     let present = sun_shadow_map_present;
@@ -1124,22 +1062,17 @@ fn bake_sun_shadow_casters(
     let Some([mut near, mut far]) = staged.partitions.take() else {
         return;
     };
-    let Some(sun_frame) = *sun_shadow else {
+    if sun_shadow.is_none() {
         return;
-    };
-    let planes0 = sun_frame.partitions[0].clip_planes;
-    let planes1 = sun_frame.partitions[1].clip_planes;
+    }
     let gen_changed = casters.generation_id != inputs.catalog_generation;
-    near.bsp_ids = std::mem::take(&mut casters.bsp_ids);
-    near.bsp_ids_far = std::mem::take(&mut casters.bsp_ids_far);
-    let (mut ordered0, mut ordered1) = super::retained_list::merge_sun_shadow_caster_partitions(
-        &mut near,
-        &mut far,
-        xmodel_plan,
+    let dynamic_items = super::retained_list::collect_xmodel_sun_shadow_casters(
+        xmodel_draw_plan,
         &generation.catalog,
-        [planes0.as_slice(), planes1.as_slice()],
         portal.as_ref(),
     );
+    let mut ordered0 = std::mem::take(&mut near.items);
+    let mut ordered1 = std::mem::take(&mut far.items);
     if let Some(portal) = portal.as_ref() {
         ordered0.retain(|item| portal.camera_sun_caster(&item.kind));
         ordered1.retain(|item| portal.camera_sun_caster(&item.kind));
@@ -1147,16 +1080,23 @@ fn bake_sun_shadow_casters(
     let sun_near_n = ordered0.len();
     ordered0.extend(ordered1);
     *casters = near;
+    casters.dynamic_items = dynamic_items;
     casters.sun_near_n = sun_near_n;
     casters.items = ordered0;
     casters.root_items = staged.root_items.take();
     casters.sun_lod = staged.sun_lod.take();
     let root_n = casters.root_items.as_ref().map_or(0, |rows| rows.len());
     if gen_changed {
-        diag::info!(World, "sun-shadow casters: drawn_items={} near_n={} resident_shared={}", casters.items.len() + 2 * root_n, casters.sun_near_n + root_n, root_n);
+        diag::info!(
+            World,
+            "sun-shadow casters: drawn_items={} near_n={} resident_shared={}",
+            casters.items.len() + casters.dynamic_items.len() + 2 * root_n,
+            casters.sun_near_n + casters.dynamic_items.len() + root_n,
+            root_n
+        );
     }
 
-    present.0 = !casters.items.is_empty() || root_n != 0;
+    present.0 = !casters.items.is_empty() || !casters.dynamic_items.is_empty() || root_n != 0;
 }
 
 fn execute_sun_product(
@@ -1183,7 +1123,13 @@ fn execute_sun_product(
     let smodel_plan = smodel_gpu_plan.as_ref();
     let present = sun_shadow_map_present;
     let casters = sun_shadow_caster_plan;
-    let SunProduct { product, persist, shared_source, shared_product } = sun_product;
+    let SunProduct {
+        product,
+        persist,
+        dynamic_persist,
+        shared_source,
+        shared_product,
+    } = sun_product;
     product.begin_fill(SUN_MISSING);
     if !present.0 {
         return;
@@ -1195,7 +1141,8 @@ fn execute_sun_product(
     else {
         return;
     };
-    if casters.items.is_empty() && casters.root_items.is_none() {
+    if casters.items.is_empty() && casters.dynamic_items.is_empty() && casters.root_items.is_none()
+    {
         return;
     }
     let xmodel_ranges = xmodel_plan.range_rows();
@@ -1213,31 +1160,92 @@ fn execute_sun_product(
         spot_shadowed: &[],
     };
     if let Some(source) = casters.root_items.take() {
-        if shared_source.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &source))
-            || shared_product.as_ref().is_none_or(|old| old.generation_id != retained.generation_id)
+        if shared_source
+            .as_ref()
+            .is_none_or(|old| !Arc::ptr_eq(old, &source))
+            || shared_product
+                .as_ref()
+                .is_none_or(|old| old.generation_id != retained.generation_id)
         {
             let mut root = FrameProduct::missing(FrameProductKind::SunShadow);
             root.ordered_draws.extend_from_slice(&source);
             root.sun_near_n = root.ordered_draws.len();
             let digest = content_digest([
                 caster_membership(&root.ordered_draws, root.sun_near_n),
-                inputs.catalog_generation.get(), u64::from(world_verts),
+                inputs.catalog_generation.get(),
+                u64::from(world_verts),
             ]);
             ProductListWriter {
                 product: &mut root,
                 persist: &mut ProductCompaction::default(),
                 catalog: &generation.catalog,
                 prepared: &generation.prepared,
-            }.fill(retained.generation_id, policy, ProductTarget::SunShadowFallbackAtlas, digest);
+            }
+            .fill(
+                retained.generation_id,
+                policy,
+                ProductTarget::SunShadowFallbackAtlas,
+                digest,
+            );
             let packed = crate::build_shadow_geometry(
-                &root.ordered_draws, world_run_surfs, world_ranges, world_verts,
-                smodel_ranges, xmodel_ranges,
+                &root.ordered_draws,
+                world_run_surfs,
+                world_ranges,
+                world_verts,
+                smodel_ranges,
+                xmodel_ranges,
             );
             root.sun_packed = Some(Arc::new([packed, Default::default()]));
             *shared_source = Some(source);
             *shared_product = Some(Arc::new(root));
         }
         product.sun_static = shared_product.clone();
+    }
+    if !casters.dynamic_items.is_empty() {
+        let mut dynamic = FrameProduct::missing(FrameProductKind::SunShadow);
+        dynamic.ordered_draws = std::mem::take(&mut casters.dynamic_items);
+        let digest = content_digest([
+            caster_membership(&dynamic.ordered_draws, 0),
+            inputs.catalog_generation.get(),
+            xmodel_topology,
+            xmodel_ranges.len() as u64,
+        ]);
+        if let Some(previous) = previous.sun_dynamic.as_deref()
+            && dynamic_persist.reuse_payload(
+                &mut dynamic,
+                previous,
+                retained.generation_id,
+                digest,
+                TechType(super::SUN_SHADOW_CASTER_TECH),
+                ProductTarget::SunShadowFallbackAtlas,
+            )
+        {
+            dynamic.sun_packed.clone_from(&previous.sun_packed);
+        }
+        if dynamic.sun_packed.is_none() {
+            ProductListWriter {
+                product: &mut dynamic,
+                persist: dynamic_persist,
+                catalog: &generation.catalog,
+                prepared: &generation.prepared,
+            }
+            .fill(
+                retained.generation_id,
+                policy,
+                ProductTarget::SunShadowFallbackAtlas,
+                digest,
+            );
+            let packed = crate::build_shadow_geometry(
+                &dynamic.ordered_draws,
+                world_run_surfs,
+                world_ranges,
+                world_verts,
+                smodel_ranges,
+                xmodel_ranges,
+            );
+            dynamic.sun_packed = Some(Arc::new([packed, Default::default()]));
+        }
+        product.sun_dynamic = Some(Arc::new(dynamic));
     }
     product.sun_lod = casters.sun_lod.take();
     product.ordered_draws = std::mem::take(&mut casters.items);
@@ -1248,14 +1256,19 @@ fn execute_sun_product(
         u64::from(world_verts),
         world_ranges.len() as u64,
         smodel_ranges.len() as u64,
-        xmodel_topology,
-        xmodel_ranges.len() as u64,
-        product.sun_static.as_ref().map_or(0, |root| root.list_digest),
+        product
+            .sun_static
+            .as_ref()
+            .map_or(0, |root| root.list_digest),
     ]);
     if let Some(packed) = previous.sun_packed.as_ref()
         && persist.reuse_payload(
-            product, previous, retained.generation_id, digest,
-            TechType(super::SUN_SHADOW_CASTER_TECH), ProductTarget::SunShadowFallbackAtlas,
+            product,
+            previous,
+            retained.generation_id,
+            digest,
+            TechType(super::SUN_SHADOW_CASTER_TECH),
+            ProductTarget::SunShadowFallbackAtlas,
         )
     {
         product.sun_packed = Some(Arc::clone(packed));
@@ -1385,8 +1398,12 @@ fn execute_spot_product(
         spot_casters.packed.len() as u64,
     ]);
     if !persist.reuse_payload(
-        product, previous, retained.generation_id, digest,
-        TechType(super::SUN_SHADOW_CASTER_TECH), ProductTarget::SpotShadowMaps,
+        product,
+        previous,
+        retained.generation_id,
+        digest,
+        TechType(super::SUN_SHADOW_CASTER_TECH),
+        ProductTarget::SpotShadowMaps,
     ) {
         ProductListWriter {
             product,
@@ -1454,23 +1471,39 @@ fn execute_camera_products(
         unmatched: *sun_unmatched,
     };
     let light_types = map_types;
-    let static_digest = content_digest([
-        retained.membership_revision,
-        inputs.catalog_generation.get(),
-        u64::from(draw_method.tech_type().0),
-        u64::from(draw_method.emissive_tech_type().0),
-        u64::from(inputs.dfog),
-        u64::from(sun_receivers.present),
-    ].into_iter().chain(sun_receivers.unmatched.0).chain([
-        u64::from(distortion_settings.enabled),
-        sort_key_distortion.map_or(0, |key| u64::from(key) + 1),
-        light_types_id(light_types),
-        light_types_id(&spot_lights.0),
-    ]));
-    let composition_digest = content_digest([static_digest, xmodel_lane.membership_revision, fx_lane.membership_revision]);
+    let static_digest = content_digest(
+        [
+            retained.membership_revision,
+            inputs.catalog_generation.get(),
+            u64::from(draw_method.tech_type().0),
+            u64::from(draw_method.emissive_tech_type().0),
+            u64::from(inputs.dfog),
+            u64::from(sun_receivers.present),
+        ]
+        .into_iter()
+        .chain(sun_receivers.unmatched.0)
+        .chain([
+            u64::from(distortion_settings.enabled),
+            sort_key_distortion.map_or(0, |key| u64::from(key) + 1),
+            light_types_id(light_types),
+            light_types_id(&spot_lights.0),
+        ]),
+    );
+    let composition_digest = content_digest([
+        static_digest,
+        xmodel_lane.membership_revision,
+        fx_lane.membership_revision,
+    ]);
     let CameraProducts {
-        colour, emissive, distortion, light, colour_persist, emissive_persist, light_persist,
-        resident_colour, resident_emissive,
+        colour,
+        emissive,
+        distortion,
+        light,
+        colour_persist,
+        emissive_persist,
+        light_persist,
+        resident_colour,
+        resident_emissive,
     } = camera_products;
     let previous = &published.banks[published.published];
     let payload = [xmodel_lane.payload_revision, fx_lane.payload_revision];
@@ -1492,51 +1525,102 @@ fn execute_camera_products(
     };
     let target = ProductTarget::Core3dViewColour;
     for (resident, kind, policy) in [
-        (&mut *resident_colour, FrameProductKind::Colour, colour_policy),
-        (&mut *resident_emissive, FrameProductKind::Emissive, emissive_policy),
+        (
+            &mut *resident_colour,
+            FrameProductKind::Colour,
+            colour_policy,
+        ),
+        (
+            &mut *resident_emissive,
+            FrameProductKind::Emissive,
+            emissive_policy,
+        ),
     ] {
-        if resident.as_ref().is_some_and(|root| compact_product_matches(
-            root, retained.generation_id, static_digest, policy.base, target,
-        )) { continue; }
+        if resident.as_ref().is_some_and(|root| {
+            compact_product_matches(
+                root,
+                retained.generation_id,
+                static_digest,
+                policy.base,
+                target,
+            )
+        }) {
+            continue;
+        }
         let mut root = FrameProduct::missing(kind);
-        root.ordered_draws.extend(retained.camera_rows(kind).copied());
+        root.ordered_draws
+            .extend(retained.camera_rows(kind).copied());
         if !distortion_settings.enabled {
-            root.ordered_draws.retain(|draw| policy.keep_colour(draw, &generation.catalog));
+            root.ordered_draws
+                .retain(|draw| policy.keep_colour(draw, &generation.catalog));
         }
         ProductListWriter {
-            product: &mut root, persist: &mut ProductCompaction::default(),
-            catalog: &generation.catalog, prepared: &generation.prepared,
-        }.fill(retained.generation_id, policy, target, static_digest);
-        root.camera_material_rows = root.ordered_draws.iter().zip(&root.draw_tech).map(|(item, &tech)| {
-            asset_material::runtime::prepared_material_rows(
-                &generation.catalog, &generation.prepared,
-                asset_material::runtime::MaterialDrawKey::new(item.key, item.material_rank).with_material_id(item.material_id),
-                tech, item.kind.material_vertex_type(),
-            )
-        }).collect();
+            product: &mut root,
+            persist: &mut ProductCompaction::default(),
+            catalog: &generation.catalog,
+            prepared: &generation.prepared,
+        }
+        .fill(retained.generation_id, policy, target, static_digest);
+        root.camera_material_rows = root
+            .ordered_draws
+            .iter()
+            .zip(&root.draw_tech)
+            .map(|(item, &tech)| {
+                asset_material::runtime::prepared_material_rows(
+                    &generation.catalog,
+                    &generation.prepared,
+                    asset_material::runtime::MaterialDrawKey::new(item.key, item.material_rank)
+                        .with_material_id(item.material_id),
+                    tech,
+                    item.kind.material_vertex_type(),
+                )
+            })
+            .collect();
         let mut owners = HashMap::default();
-        for (row, (item, material)) in root.ordered_draws.iter().zip(&root.camera_material_rows).enumerate() {
-            let id = item.camera_code_owner().zip(material.as_ref().ok()).map(|(key, material)| {
-                let id = *owners.entry(key).or_insert_with(|| {
-                    let id = u32::try_from(root.camera_code_owners.len()).expect("camera code owner count");
-                    root.camera_code_owners.push(render_gpu::contracts::products::CameraCodeOwner {
-                        representative: u32::try_from(row).expect("camera row count"),
-                        constant_mask: 0,
+        for (row, (item, material)) in root
+            .ordered_draws
+            .iter()
+            .zip(&root.camera_material_rows)
+            .enumerate()
+        {
+            let id = item
+                .camera_code_owner()
+                .zip(material.as_ref().ok())
+                .map(|(key, material)| {
+                    let id = *owners.entry(key).or_insert_with(|| {
+                        let id = u32::try_from(root.camera_code_owners.len())
+                            .expect("camera code owner count");
+                        root.camera_code_owners.push(
+                            render_gpu::contracts::products::CameraCodeOwner {
+                                representative: u32::try_from(row).expect("camera row count"),
+                                constant_mask: 0,
+                            },
+                        );
+                        id
                     });
+                    root.camera_code_owners[id as usize].constant_mask |=
+                        material.code_constant_mask;
                     id
                 });
-                root.camera_code_owners[id as usize].constant_mask |= material.code_constant_mask;
-                id
-            });
             root.camera_code_owner_ids.push(id);
         }
         *resident = Some(Arc::new(root));
     }
     if previous.camera_payload_revision == payload
-        && compact_product_matches(previous.product(FrameProductKind::Colour),
-            retained.generation_id, composition_digest, colour_policy.base, target)
-        && compact_product_matches(previous.product(FrameProductKind::Emissive),
-            retained.generation_id, composition_digest, emissive_policy.base, target)
+        && compact_product_matches(
+            previous.product(FrameProductKind::Colour),
+            retained.generation_id,
+            composition_digest,
+            colour_policy.base,
+            target,
+        )
+        && compact_product_matches(
+            previous.product(FrameProductKind::Emissive),
+            retained.generation_id,
+            composition_digest,
+            emissive_policy.base,
+            target,
+        )
     {
         for product in [&mut *colour, &mut *emissive] {
             let held = previous.product(product.kind());
@@ -1575,9 +1659,14 @@ fn execute_camera_products(
             (&mut *colour, colour_persist, colour_policy),
             (&mut *emissive, emissive_persist, emissive_policy),
         ] {
-            if persist.reuse_payload(product, previous.product(product.kind()),
-                retained.generation_id, composition_digest, policy.base, target)
-            {
+            if persist.reuse_payload(
+                product,
+                previous.product(product.kind()),
+                retained.generation_id,
+                composition_digest,
+                policy.base,
+                target,
+            ) {
                 continue;
             }
             ProductListWriter {
@@ -1593,11 +1682,15 @@ fn execute_camera_products(
             (&mut *colour, resident_colour.as_ref()),
             (&mut *emissive, resident_emissive.as_ref()),
         ] {
-            if product.camera_static.is_none() && let Some(root) = root {
+            if product.camera_static.is_none()
+                && let Some(root) = root
+            {
                 product.code_sampler_mask |= root.code_sampler_mask;
                 product.has_codemesh |= root.has_codemesh;
                 product.world_geometry_id = root.world_geometry_id;
-                product.material_refusals.extend_from_slice(&root.material_refusals);
+                product
+                    .material_refusals
+                    .extend_from_slice(&root.material_refusals);
                 product.camera_static = Some(Arc::clone(root));
             }
         }
@@ -1689,14 +1782,26 @@ pub fn publish_frame_products(
     frame.begin_fill();
     frame.set_world_run_surfs(world_run_surfs);
     let bank = Arc::get_mut(&mut frame.banks[frame.write]).expect("unique write bank");
-    bank.camera_payload_revision =
-        [frontend.xmodel_draw_lane.payload_revision, frontend.fx_draw_lane.payload_revision];
+    bank.camera_payload_revision = [
+        frontend.xmodel_draw_lane.payload_revision,
+        frontend.fx_draw_lane.payload_revision,
+    ];
     bank.camera_lod = None;
     bank.camera_model_planes.clear();
-    if frontend.dpvs_frame_visibility.gpu_smodel_candidates.is_some() {
-        let eye = scene_state.prepared_scene_view.ready.then_some(scene_state.prepared_scene_view.eye.to_array());
-        bank.camera_lod = frontend.model_lod_publication.frame(eye, frontend.lod_ramp_dvar.args().scale_last);
-        bank.camera_model_planes.extend_from_slice(&frontend.dpvs_frame_visibility.frustum_planes);
+    if frontend
+        .dpvs_frame_visibility
+        .gpu_smodel_candidates
+        .is_some()
+    {
+        let eye = scene_state
+            .prepared_scene_view
+            .ready
+            .then_some(scene_state.prepared_scene_view.eye.to_array());
+        bank.camera_lod = frontend
+            .model_lod_publication
+            .frame(eye, frontend.lod_ramp_dvar.args().scale_last);
+        bank.camera_model_planes
+            .extend_from_slice(&frontend.dpvs_frame_visibility.frustum_planes);
     }
     frame.adopt(&mut camera.colour);
     frame.adopt(&mut camera.light);
@@ -1715,11 +1820,7 @@ pub fn publish_frame_products(
                 .product(FrameProductKind::Emissive)
                 .camera_draw_count(),
         )
-        .saturating_add(
-            frame
-                .product(FrameProductKind::SunShadow)
-                .sun_draw_count(),
-        )
+        .saturating_add(frame.product(FrameProductKind::SunShadow).sun_draw_count())
         .saturating_add(
             frame
                 .product(FrameProductKind::SpotShadow)
@@ -1750,7 +1851,9 @@ pub fn execute_frame_products(
         let world_draw_gpu_plan = &frontend.world_draw_gpu_plan;
         let smodel_gpu_plan = &frontend.smodel_gpu_plan;
         let sun_product = &mut frontend.sun_product;
-        let previous_sun = frontend.render_frame_products.product(FrameProductKind::SunShadow);
+        let previous_sun = frontend
+            .render_frame_products
+            .product(FrameProductKind::SunShadow);
         let sun_ready = sun_ready;
         scope.spawn(move |_| {
             let _s = perf::span!("assemble_sun_shadow", "iw4l.render");
@@ -1810,7 +1913,9 @@ pub fn execute_frame_products(
                 &frontend.static_draw_lane,
                 &frontend.map_primary_light_types,
                 &mut frontend.spot_shadow_caster_plan,
-                frontend.render_frame_products.product(FrameProductKind::SpotShadow),
+                frontend
+                    .render_frame_products
+                    .product(FrameProductKind::SpotShadow),
                 &mut frontend.spot_product,
             );
         });

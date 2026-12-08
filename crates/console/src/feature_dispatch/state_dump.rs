@@ -5,9 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use frame::{FrameState, LaunchIdentity};
 use net::{AuthorityClock, AuthorityWorld, NetState, PresentedSnapshot};
+use render_frontend::RenderFrontendState;
 use render_frontend::composition::RenderState;
 use render_frontend::presentation_anim::RenderAnimState;
-use render_frontend::RenderFrontendState;
 use render_frontend::scene::RenderSceneState;
 
 use crate::ConsoleCommand;
@@ -53,7 +53,9 @@ fn append_scene_lifetimes(
         .filter(|body| body.state.has_tree())
         .count();
     let tree_storage = body_count
-        * std::mem::size_of::<Option<render_frontend::presentation_anim::anim::remote_body::PersistentRemoteTree>>();
+        * std::mem::size_of::<
+            Option<render_frontend::presentation_anim::anim::remote_body::PersistentRemoteTree>,
+        >();
     out.push_str(&format!(
         "remote_tree_bindings = {tree_bindings}\nremote_tree_storage_bytes = {tree_storage}\n"
     ));
@@ -75,13 +77,12 @@ fn append_scene_lifetimes(
     ));
     for draw in dyn_plan.draws() {
         out.push_str(&format!(
-            "dyn_ent_draw owner={} world={} origin={:?} surface={} material={} refusal={:?}\n",
+            "dyn_ent_draw owner={} world={} origin={:?} surface={} material={}\n",
             draw.object_id,
             sim::world_graph::world_at(draw.world_from_local.w_axis.truncate().to_array()),
             draw.world_from_local.w_axis,
             draw.surface,
-            draw.material,
-            draw.colour_refusal
+            draw.material
         ));
     }
     out.push_str("\n[viewmodel]\n");
@@ -224,12 +225,15 @@ pub(crate) fn route_state_dump_commands(
             frontend.world_scene.as_ref(),
             render.colour_working_set.smodel_index,
         ) {
-            extra.push_str(&format!("smodel_index_upload {}\n", serde_json::json!({
-                "scene_owner": world.products_id,
-                "uploaded_owner": index.owner,
-                "revision": index.revision,
-                "words": index.words,
-            })));
+            extra.push_str(&format!(
+                "smodel_index_upload {}\n",
+                serde_json::json!({
+                    "scene_owner": world.products_id,
+                    "uploaded_owner": index.owner,
+                    "revision": index.revision,
+                    "words": index.words,
+                })
+            ));
         }
         append_scene_lifetimes(
             &mut extra, frame, net, audio, scene, anim, frontend, session,

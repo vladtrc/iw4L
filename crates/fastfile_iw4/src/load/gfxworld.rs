@@ -43,12 +43,17 @@ macro_rules! impl_fastfile_gfxworld_loaders {
         ) -> Result<()> {
             $crate::fastfile_walk_stage!($family, s, "gfx_world");
             let width = s.pointer_bytes();
-            let world_size = $crate::fastfile_gfx_family!(
+            let world_size =
+                $crate::fastfile_gfx_family!($family, { s.layout(sz::GFX_WORLD, 944) }, {
+                    s.layout(sz::GFX_WORLD, 968)
+                });
+            $crate::fastfile_gfx_family!(
                 $family,
-                { s.layout(sz::GFX_WORLD, 944) },
-                { s.layout(sz::GFX_WORLD, 968) }
+                {
+                    s.tag_alloc(0xffff, 4, world_size);
+                },
+                {}
             );
-            $crate::fastfile_gfx_family!($family, { s.tag_alloc(0xffff, 4, world_size); }, {});
             let p = s.alloc_load(4, world_size)?;
 
             let plane_count = s.i32_at(p, s.layout(8, 16))?.max(0) as usize;
@@ -59,7 +64,9 @@ macro_rules! impl_fastfile_gfxworld_loaders {
             let primary_light_count = s.u32_at(p, s.layout(32, 44))? as usize;
             $crate::fastfile_gfx_family!(
                 $family,
-                { let sort_key_distortion = s.u32_at(p, s.layout(48, 60))?; },
+                {
+                    let sort_key_distortion = s.u32_at(p, s.layout(48, 60))?;
+                },
                 {}
             );
 
@@ -117,11 +124,9 @@ macro_rules! impl_fastfile_gfxworld_loaders {
 
             $crate::fastfile_walk_stage!($family, s, "gfx_world.cells");
             let mut portal_count = 0usize;
-            let cell = $crate::fastfile_gfx_family!(
-                $family,
-                { s.layout(sz::GFX_CELL, 56) },
-                { s.layout(sz::GFX_CELL, 72) }
-            );
+            let cell = $crate::fastfile_gfx_family!($family, { s.layout(sz::GFX_CELL, 56) }, {
+                s.layout(sz::GFX_CELL, 72)
+            });
             let cells = s.plain_array(p, s.layout(76, 112), 4, cell, cell_count)?;
             if let Some(cells_ptr) = cells {
                 let portal = s.layout(sz::GFX_PORTAL, 80);
@@ -129,7 +134,9 @@ macro_rules! impl_fastfile_gfxworld_loaders {
                     let row = cells_ptr.at(i * cell);
                     let cell_portals = s.i32_at(row, 24)?.max(0) as usize;
                     portal_count += cell_portals;
-                    if let Some(portals) = s.plain_array(row, s.layout(28, 32), 4, portal, cell_portals)? {
+                    if let Some(portals) =
+                        s.plain_array(row, s.layout(28, 32), 4, portal, cell_portals)?
+                    {
                         for j in 0..cell_portals {
                             let pr = portals.at(j * portal);
                             let vertex_count = s.u8_at(pr, s.layout(34, 50))? as usize;
@@ -138,14 +145,10 @@ macro_rules! impl_fastfile_gfxworld_loaders {
                     }
                     let reflection_probe_count = s.u8_at(row, s.layout(32, 40))? as usize;
                     s.plain_array(row, s.layout(36, 48), 1, 1, reflection_probe_count)?;
-                    $crate::fastfile_gfx_family!(
-                        $family,
-                        {},
-                        {
-                            let reflection_probe_ref_count = s.u8_at(row, s.layout(0x28, 56))? as usize;
-                            s.plain_array(row, s.layout(0x2c, 64), 1, 1, reflection_probe_ref_count)?;
-                        }
-                    );
+                    $crate::fastfile_gfx_family!($family, {}, {
+                        let reflection_probe_ref_count = s.u8_at(row, s.layout(0x28, 56))? as usize;
+                        s.plain_array(row, s.layout(0x2c, 64), 1, 1, reflection_probe_ref_count)?;
+                    });
                 }
             }
 
@@ -164,7 +167,13 @@ macro_rules! impl_fastfile_gfxworld_loaders {
 
             $crate::fastfile_walk_stage!($family, s, "gfx_world.brush_models");
             let brush_model_count = s.i32_at(p, s.layout(208, 352) + shift)?.max(0) as usize;
-            let brush_models = s.plain_array(p, s.layout(212, 360) + shift, 4, sz::GFX_BRUSH_MODEL, brush_model_count)?;
+            let brush_models = s.plain_array(
+                p,
+                s.layout(212, 360) + shift,
+                4,
+                sz::GFX_BRUSH_MODEL,
+                brush_model_count,
+            )?;
 
             let mut bounds = [0u32; 6];
             for (i, word) in bounds.iter_mut().enumerate() {
@@ -173,9 +182,20 @@ macro_rules! impl_fastfile_gfxworld_loaders {
 
             let material_memory = s.layout(sz::MATERIAL_MEMORY, 16);
             let material_memory_count = s.i32_at(p, s.layout(244, 396) + shift)?.max(0) as usize;
-            if let Some(memories) = s.plain_array(p, s.layout(248, 400) + shift, 4, material_memory, material_memory_count)? {
+            if let Some(memories) = s.plain_array(
+                p,
+                s.layout(248, 400) + shift,
+                4,
+                material_memory,
+                material_memory_count,
+            )? {
                 for i in 0..material_memory_count {
-                    asset_ptr_at(s, links, AssetType::Material, memories.at(i * material_memory))?;
+                    asset_ptr_at(
+                        s,
+                        links,
+                        AssetType::Material,
+                        memories.at(i * material_memory),
+                    )?;
                 }
             }
 
@@ -184,7 +204,13 @@ macro_rules! impl_fastfile_gfxworld_loaders {
             let sprite = sun.at(s.layout(4, 8));
             let flare = sun.at(s.layout(8, 16));
             asset_ptr_at(s, links, AssetType::Material, sprite)?;
-            $crate::fastfile_gfx_family!($family, { let (sprite_header, sprite_name, sprite_name_len) = sun_material_ref(s); }, {});
+            $crate::fastfile_gfx_family!(
+                $family,
+                {
+                    let (sprite_header, sprite_name, sprite_name_len) = sun_material_ref(s);
+                },
+                {}
+            );
             asset_ptr_at(s, links, AssetType::Material, flare)?;
             $crate::fastfile_gfx_family!(
                 $family,
@@ -195,8 +221,15 @@ macro_rules! impl_fastfile_gfxworld_loaders {
                         raw[..bytes.len()].copy_from_slice(bytes);
                     }
                     let sun_effects = Some(GfxSunEffectsGeometry {
-                        sprite, flare, sprite_header, flare_header,
-                        sprite_name, sprite_name_len, flare_name, flare_name_len, raw,
+                        sprite,
+                        flare,
+                        sprite_header,
+                        flare_header,
+                        sprite_name,
+                        sprite_name_len,
+                        flare_name,
+                        flare_name_len,
+                        raw,
                     });
                 },
                 {}
@@ -218,9 +251,15 @@ macro_rules! impl_fastfile_gfxworld_loaders {
             let dyn_dpvs = p.at(s.layout(564, 840) + shift);
             let dyn_model_count = s.u32_at(dyn_dpvs, 8)? as usize;
             let dyn_brush_count = s.u32_at(dyn_dpvs, 12)? as usize;
-            let non_sun_lights = primary_light_count.saturating_sub(sun_primary_light_count.saturating_add(1));
+            let non_sun_lights =
+                primary_light_count.saturating_sub(sun_primary_light_count.saturating_add(1));
             for (off, align, elem, count) in [
-                (s.layout(416, 592), 4, 4, cell_count * cell_count.div_ceil(32)),
+                (
+                    s.layout(416, 592),
+                    4,
+                    4,
+                    cell_count * cell_count.div_ceil(32),
+                ),
                 (s.layout(420, 600), 4, 4, cell_count.div_ceil(32)),
                 (s.layout(424, 608), 4, 6, dyn_model_count),
                 (s.layout(428, 616), 4, 4, dyn_brush_count),
@@ -232,9 +271,11 @@ macro_rules! impl_fastfile_gfxworld_loaders {
                 runtime_array(s, p, off + shift, align, elem, count)?;
             }
 
-            let shadow_geometry = load_shadow_geometry(s, p, s.layout(448, 656) + shift, primary_light_count)?;
+            let shadow_geometry =
+                load_shadow_geometry(s, p, s.layout(448, 656) + shift, primary_light_count)?;
             $crate::fastfile_walk_stage!($family, s, "gfx_world.light_regions");
-            let light_regions = load_light_regions(s, p, s.layout(452, 664) + shift, primary_light_count)?;
+            let light_regions =
+                load_light_regions(s, p, s.layout(452, 664) + shift, primary_light_count)?;
 
             $crate::fastfile_walk_stage!($family, s, "gfx_world.dpvs_static");
             let dpvs_static_off = s.layout(456, 672) + shift;
@@ -242,7 +283,13 @@ macro_rules! impl_fastfile_gfxworld_loaders {
             load_gfx_dpvs_dynamic(s, dyn_dpvs, cell_count)?;
 
             let hero_count = s.u32_at(p, s.layout(616, 924) + shift)? as usize;
-            let hero_lights = s.plain_array(p, s.layout(620, 928) + shift, 4, sz::GFX_HERO_ONLY_LIGHT, hero_count)?;
+            let hero_lights = s.plain_array(
+                p,
+                s.layout(620, 928) + shift,
+                4,
+                sz::GFX_HERO_ONLY_LIGHT,
+                hero_count,
+            )?;
             s.pop()?;
 
             $crate::fastfile_gfx_family!(
@@ -251,46 +298,110 @@ macro_rules! impl_fastfile_gfxworld_loaders {
                     light_grid.hero_light_count = hero_count;
                     light_grid.hero_lights = hero_lights;
                     s.record_gfx_world(GfxWorldGeometry {
-                        sun_effects, sort_key_distortion: Some(sort_key_distortion),
-                        surfaces: dpvs.surfaces, surface_count, cell_count, plane_count, node_count,
-                        portal_count, aabb_node_count, first_sky_image, skies, sky_count,
-                        outdoor_image, outdoor_lookup, light_grid, sun_primary_light_count,
-                        primary_light_count, planes, nodes, cells, aabb_tree_counts: aabb_counts,
-                        aabb_trees, dpvs_static: Some(p.at(dpvs_static_off)),
-                        smodel_count: dpvs.smodel_count, static_surface_count: dpvs.static_surface_count,
+                        sun_effects,
+                        sort_key_distortion: Some(sort_key_distortion),
+                        surfaces: dpvs.surfaces,
+                        surface_count,
+                        cell_count,
+                        plane_count,
+                        node_count,
+                        portal_count,
+                        aabb_node_count,
+                        first_sky_image,
+                        skies,
+                        sky_count,
+                        outdoor_image,
+                        outdoor_lookup,
+                        light_grid,
+                        sun_primary_light_count,
+                        primary_light_count,
+                        planes,
+                        nodes,
+                        cells,
+                        aabb_tree_counts: aabb_counts,
+                        aabb_trees,
+                        dpvs_static: Some(p.at(dpvs_static_off)),
+                        smodel_count: dpvs.smodel_count,
+                        static_surface_count: dpvs.static_surface_count,
                         static_surface_count_no_decal: dpvs.static_surface_count_no_decal,
-                        lit_opaque_surfs_begin: dpvs.lit_opaque_surfs_begin, lit_opaque_surfs_end: dpvs.lit_opaque_surfs_end,
-                        lit_trans_surfs_begin: dpvs.lit_trans_surfs_begin, lit_trans_surfs_end: dpvs.lit_trans_surfs_end,
-                        shadow_caster_surfs_begin: dpvs.shadow_caster_surfs_begin, shadow_caster_surfs_end: dpvs.shadow_caster_surfs_end,
-                        emissive_surfs_begin: dpvs.emissive_surfs_begin, emissive_surfs_end: dpvs.emissive_surfs_end,
-                        sorted_surf_index: dpvs.sorted_surf_index, smodel_insts: dpvs.smodel_insts,
-                        surfaces_bounds: dpvs.surfaces_bounds, smodel_draw_insts: dpvs.smodel_draw_insts,
-                        dyn_model_count, dyn_brush_count, light_regions, shadow_geometry,
-                        model_count: brush_model_count, models: brush_models, bounds: Some(bounds),
+                        lit_opaque_surfs_begin: dpvs.lit_opaque_surfs_begin,
+                        lit_opaque_surfs_end: dpvs.lit_opaque_surfs_end,
+                        lit_trans_surfs_begin: dpvs.lit_trans_surfs_begin,
+                        lit_trans_surfs_end: dpvs.lit_trans_surfs_end,
+                        shadow_caster_surfs_begin: dpvs.shadow_caster_surfs_begin,
+                        shadow_caster_surfs_end: dpvs.shadow_caster_surfs_end,
+                        emissive_surfs_begin: dpvs.emissive_surfs_begin,
+                        emissive_surfs_end: dpvs.emissive_surfs_end,
+                        sorted_surf_index: dpvs.sorted_surf_index,
+                        smodel_insts: dpvs.smodel_insts,
+                        surfaces_bounds: dpvs.surfaces_bounds,
+                        smodel_draw_insts: dpvs.smodel_draw_insts,
+                        dyn_model_count,
+                        dyn_brush_count,
+                        light_regions,
+                        shadow_geometry,
+                        model_count: brush_model_count,
+                        models: brush_models,
+                        bounds: Some(bounds),
                         ..draw
                     });
                 },
                 {
-                    let _ = (aabb_node_count, portal_count, brush_models, shadow_geometry, hero_lights);
+                    let _ = (
+                        aabb_node_count,
+                        portal_count,
+                        brush_models,
+                        shadow_geometry,
+                        hero_lights,
+                    );
                     let _ = &mut light_grid;
                     s.record_gfx_world(GfxWorldGeometry {
-                        bounds: Some(bounds), vertices: draw.vertices, vertex_count: draw.vertex_count,
-                        vertex_layer: draw.vertex_layer, vertex_layer_size: draw.vertex_layer_size,
-                        indices: draw.indices, index_count: draw.index_count, surfaces: dpvs.surfaces,
-                        surface_count, lightmap_count: draw.lightmap_count, lightmaps: draw.lightmaps,
-                        first_lightmap_primary: draw.lightmaps[0].primary, first_lightmap_secondary: draw.lightmaps[0].secondary,
-                        first_sky_image, skies, sky_count, outdoor_image, outdoor_lookup,
-                        reflection_probes: draw.reflection_probes, reflection_probe_origins: draw.reflection_probe_origins,
-                        reflection_probe_count: draw.reflection_probe_count, light_grid,
-                        sun_primary_light_count, primary_light_count, light_regions, cell_count,
-                        plane_count, node_count, planes, nodes, cells, aabb_tree_counts: aabb_counts,
-                        aabb_trees, smodel_count: dpvs.smodel_count, static_surface_count: dpvs.static_surface_count,
+                        bounds: Some(bounds),
+                        vertices: draw.vertices,
+                        vertex_count: draw.vertex_count,
+                        vertex_layer: draw.vertex_layer,
+                        vertex_layer_size: draw.vertex_layer_size,
+                        indices: draw.indices,
+                        index_count: draw.index_count,
+                        surfaces: dpvs.surfaces,
+                        surface_count,
+                        lightmap_count: draw.lightmap_count,
+                        lightmaps: draw.lightmaps,
+                        first_lightmap_primary: draw.lightmaps[0].primary,
+                        first_lightmap_secondary: draw.lightmaps[0].secondary,
+                        first_sky_image,
+                        skies,
+                        sky_count,
+                        outdoor_image,
+                        outdoor_lookup,
+                        reflection_probes: draw.reflection_probes,
+                        reflection_probe_origins: draw.reflection_probe_origins,
+                        reflection_probe_count: draw.reflection_probe_count,
+                        light_grid,
+                        sun_primary_light_count,
+                        primary_light_count,
+                        light_regions,
+                        cell_count,
+                        plane_count,
+                        node_count,
+                        planes,
+                        nodes,
+                        cells,
+                        aabb_tree_counts: aabb_counts,
+                        aabb_trees,
+                        smodel_count: dpvs.smodel_count,
+                        static_surface_count: dpvs.static_surface_count,
                         static_surface_count_no_decal: dpvs.static_surface_count_no_decal,
-                        lit_surfs_begin: dpvs.lit_opaque_surfs_begin, lit_surfs_end: dpvs.lit_opaque_surfs_end,
-                        lit_trans_surfs_begin: dpvs.lit_trans_surfs_begin, lit_trans_surfs_end: dpvs.lit_trans_surfs_end,
-                        emissive_surfs_begin: dpvs.emissive_surfs_begin, emissive_surfs_end: dpvs.emissive_surfs_end,
-                        sorted_surf_index: dpvs.sorted_surf_index, smodel_insts: dpvs.smodel_insts,
-                        surfaces_bounds: dpvs.surfaces_bounds, smodel_draw_insts: dpvs.smodel_draw_insts,
+                        lit_surfs_begin: dpvs.lit_opaque_surfs_begin,
+                        lit_surfs_end: dpvs.lit_opaque_surfs_end,
+                        lit_trans_surfs_begin: dpvs.lit_trans_surfs_begin,
+                        lit_trans_surfs_end: dpvs.lit_trans_surfs_end,
+                        emissive_surfs_begin: dpvs.emissive_surfs_begin,
+                        emissive_surfs_end: dpvs.emissive_surfs_end,
+                        sorted_surf_index: dpvs.sorted_surf_index,
+                        smodel_insts: dpvs.smodel_insts,
+                        surfaces_bounds: dpvs.surfaces_bounds,
+                        smodel_draw_insts: dpvs.smodel_draw_insts,
                         dpvs_static: Some(p.at(dpvs_static_off)),
                     });
                 }

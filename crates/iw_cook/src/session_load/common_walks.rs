@@ -590,15 +590,24 @@ pub(super) async fn walk_startup_material_zones(
         );
     };
     let games = games_root().ok();
-    let revision = games.as_ref().map_or(0, |games| asset_transport::installation_revision(&games.0));
-    let key = asset_transport::artifact_cache::cooked_key("startup_material_v5", &[
-        map_path.to_string_lossy().as_bytes(),
-        format!("{profile:?}").as_bytes(),
-        &revision.to_le_bytes(),
-    ]);
+    let revision = games
+        .as_ref()
+        .map_or(0, |games| asset_transport::installation_revision(&games.0));
+    let key = asset_transport::artifact_cache::cooked_key(
+        "startup_material_v5",
+        &[
+            map_path.to_string_lossy().as_bytes(),
+            format!("{profile:?}").as_bytes(),
+            &revision.to_le_bytes(),
+        ],
+    );
     type StartupProducts = (
-        MaterialCatalog, Vec<String>, CommonTables,
-        Vec<asset_world::CapturedLightDef>, crate::ScriptSources, XAnimBuild,
+        MaterialCatalog,
+        Vec<String>,
+        CommonTables,
+        Vec<asset_world::CapturedLightDef>,
+        crate::ScriptSources,
+        XAnimBuild,
     );
     if let Some(mapped) = asset_transport::iwpack::selected_product("startup_material", &key)
         && let Ok((materials, report, tables, light_defs, scripts, mut xanims)) =
@@ -689,12 +698,17 @@ pub(super) async fn walk_startup_material_zones(
         seed.images.len(),
     ));
     if asset_transport::iwpack::recording()
-        && seed.images.iter().all(|image| image.decoded.is_none() && image.pending_decode.is_none())
+        && seed
+            .images
+            .iter()
+            .all(|image| image.decoded.is_none() && image.pending_decode.is_none())
     {
         match bincode::serialize(&(&seed, &report, &stats, &light_defs, &scripts, &xanims)) {
-            Ok(bytes) => if let Err(error) = asset_transport::cache_put("startup_material", &key, &bytes) {
-                diag::warn!(Zone, "cooked startup material: {error}");
-            },
+            Ok(bytes) => {
+                if let Err(error) = asset_transport::cache_put("startup_material", &key, &bytes) {
+                    diag::warn!(Zone, "cooked startup material: {error}");
+                }
+            }
             Err(error) => diag::warn!(Zone, "cooked startup material: {error}"),
         }
     }

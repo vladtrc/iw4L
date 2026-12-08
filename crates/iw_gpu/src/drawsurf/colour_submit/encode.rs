@@ -87,22 +87,33 @@ struct RetainedPassRun {
 
 impl RetainedPassRuns {
     pub(super) fn rebuild(&mut self, draws: &[PreparedExactDraw]) {
-        self.rebuild_rows(draws.iter().map(|draw| (draw.after_scene_resolve, draw.state.srgb_write_enable())));
+        self.rebuild_rows(
+            draws
+                .iter()
+                .map(|draw| (draw.after_scene_resolve, draw.state.srgb_write_enable())),
+        );
     }
 
     fn rebuild_rows(&mut self, rows: impl IntoIterator<Item = (bool, bool)>) {
         self.phases.iter_mut().for_each(Vec::clear);
         for (row, (late, srgb)) in rows.into_iter().enumerate() {
             let runs = &mut self.phases[usize::from(late)];
-            if let Some(last) = runs.last_mut() && last.srgb == srgb {
+            if let Some(last) = runs.last_mut()
+                && last.srgb == srgb
+            {
                 last.rows.push(row);
             } else {
-                runs.push(RetainedPassRun { srgb, rows: vec![row] });
+                runs.push(RetainedPassRun {
+                    srgb,
+                    rows: vec![row],
+                });
             }
         }
     }
 
-    pub(super) fn has_late(&self) -> bool { !self.phases[1].is_empty() }
+    pub(super) fn has_late(&self) -> bool {
+        !self.phases[1].is_empty()
+    }
 
     pub(super) fn record(
         &self,
@@ -115,21 +126,53 @@ impl RetainedPassRuns {
         draws: &[PreparedExactDraw],
         label: &'static str,
     ) -> ColourRecordResult {
-        self.record_range(late, revision, input, encoder, target, binds, draws, label, 0..usize::MAX)
+        self.record_range(
+            late,
+            revision,
+            input,
+            encoder,
+            target,
+            binds,
+            draws,
+            label,
+            0..usize::MAX,
+        )
     }
 
     pub(super) fn record_range(
-        &self, late: bool, revision: Option<u64>, input: &ColourPassInputs<'_>,
-        encoder: &mut CommandEncoder, target: &ColourSurface<'_>, binds: [&BindGroup; 2],
-        draws: &[PreparedExactDraw], label: &'static str, range: std::ops::Range<usize>,
+        &self,
+        late: bool,
+        revision: Option<u64>,
+        input: &ColourPassInputs<'_>,
+        encoder: &mut CommandEncoder,
+        target: &ColourSurface<'_>,
+        binds: [&BindGroup; 2],
+        draws: &[PreparedExactDraw],
+        label: &'static str,
+        range: std::ops::Range<usize>,
     ) -> ColourRecordResult {
         let mut result = ColourRecordResult::default();
         for (group, run) in self.phases[usize::from(late)].iter().enumerate() {
-            let mut rows = run.rows.iter().copied().filter(|row| range.contains(row)).peekable();
-            if rows.peek().is_none() { continue; }
+            let mut rows = run
+                .rows
+                .iter()
+                .copied()
+                .filter(|row| range.contains(row))
+                .peekable();
+            if rows.peek().is_none() {
+                continue;
+            }
             let identity = revision.map(|revision| (revision, late, group));
-            result.add(record_colour_group(input, encoder, target, binds, run.srgb,
-                rows.map(|row| &draws[row]), label, identity));
+            result.add(record_colour_group(
+                input,
+                encoder,
+                target,
+                binds,
+                run.srgb,
+                rows.map(|row| &draws[row]),
+                label,
+                identity,
+            ));
         }
         result
     }
@@ -151,9 +194,16 @@ pub(super) fn record_colour_pass<'a>(
     while let Some(first) = draws.peek() {
         let srgb_write = first.state.srgb_write_enable();
         result.add(record_colour_group(
-            input, encoder, target, textures_bind, srgb_write,
-            std::iter::from_fn(|| draws.next_if(|draw| draw.state.srgb_write_enable() == srgb_write)),
-            label, None,
+            input,
+            encoder,
+            target,
+            textures_bind,
+            srgb_write,
+            std::iter::from_fn(|| {
+                draws.next_if(|draw| draw.state.srgb_write_enable() == srgb_write)
+            }),
+            label,
+            None,
         ));
     }
     result
@@ -197,7 +247,14 @@ fn record_colour_group<'a>(
         depth_slice: None,
     };
     let _ = retained;
-    record_colour_run(input, encoder, attachment, textures_bind[usize::from(srgb_write)], draws, label)
+    record_colour_run(
+        input,
+        encoder,
+        attachment,
+        textures_bind[usize::from(srgb_write)],
+        draws,
+        label,
+    )
 }
 
 fn record_colour_run<'a>(
@@ -317,10 +374,7 @@ fn record_colour_run<'a>(
             {
                 pass.set_vertex_buffer(1, layer.slice(..));
             }
-            let index_format = if matches!(
-                draw.tess,
-                ExactTessBind::MarkMesh
-            ) {
+            let index_format = if matches!(draw.tess, ExactTessBind::MarkMesh) {
                 IndexFormat::Uint16
             } else {
                 IndexFormat::Uint32
@@ -371,7 +425,9 @@ fn issue_indirect<'a>(
     compacted: Option<super::indirect_compact::CompactedIndirect<'a>>,
     batch: indirect::IndirectBatch,
 ) {
-    if compacted.is_some_and(|view| view.issue(pass, batch)) { return; }
+    if compacted.is_some_and(|view| view.issue(pass, batch)) {
+        return;
+    }
     let Some(args) = args else {
         return;
     };

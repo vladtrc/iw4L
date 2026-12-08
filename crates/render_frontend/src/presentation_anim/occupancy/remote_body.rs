@@ -1,11 +1,10 @@
 use crate::presentation_anim::anim::remote_body::{
     AdvancedRemoteTree, AssembledRemoteBody, CpuBodyGeom, CpuSurfMeta, PendingGunSkin,
     PreparedRemoteKits, RemoteAnimTracks, RemoteBodySkinnedItem, RemoteBodySkinnedQueue,
-    RemoteBodyState, RemoteGeometryRevision, SkinAfterPose, WorldGunGap, advance_remote_tree,
-    bind_remote_skin_models, ensure_remote_dobj, hash_skin_matrices, occupy_lod_byte,
-    occupy_remote_kit_dobj, pose_remote_dobj, push_cached_surfaces, radii,
-    remote_player_controller, select_remote_lods, select_remote_models, skin_after_pose,
-    skin_slot_need, skip_frozen_corpse_dobj, take_unique_geom, validate_remote_tracks,
+    RemoteBodyState, RemoteGeometryRevision, WorldGunGap, advance_remote_tree,
+    bind_remote_skin_models, ensure_remote_dobj, occupy_lod_byte, occupy_remote_kit_dobj,
+    pose_remote_dobj, radii, remote_player_controller, select_remote_lods, select_remote_models,
+    skin_slot_need, take_previous_geometry, validate_remote_tracks,
 };
 use crate::presentation_anim::anim::scene_submission::AnimDObjSceneSubmission;
 use crate::presentation_anim::anim::world_weapon::PreparedItemCompositions;
@@ -13,9 +12,10 @@ use crate::presentation_anim::anim::xmodel_pose::{build_skin_layout, stream_lod_
 use crate::presentation_anim::lighting_box_half;
 use crate::presentation_anim::{
     RemoteBodyDrawPlan, append_remote_body_topology, finish_remote_body_draw_plan,
-    push_remote_body_cpu_draw,
-    topology_fingerprint,
+    push_remote_body_cpu_draw, topology_fingerprint,
 };
+use crate::scene::{LodRampArgs, smodel_camera_lod};
+use crate::scene::{ModelLightingOwner, ModelLightingRequest, ResolvedModelLighting};
 use anim_iw4::{PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
 use asset_model::ModelSkel;
 use assets::{PreparedBodies, PreparedWeapons, PreparedWorldWeapons};
@@ -24,8 +24,6 @@ use frame::ViewSubject;
 use frame::pose::LocalPose;
 use glam::prelude::*;
 use net::{CEntity, CEntityRuntime, PlayerDrawGate, remote_body_submits, remote_pose_sample};
-use crate::scene::{LodRampArgs, smodel_camera_lod};
-use crate::scene::{ModelLightingOwner, ModelLightingRequest, ResolvedModelLighting};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -100,8 +98,9 @@ struct BodySkinShapeKey {
 pub(crate) struct BodySkinShapes {
     bodies: Option<Arc<asset_model::BodyMeshCatalog>>,
     weapons: Option<Arc<asset_model::WorldWeaponCatalog>>,
-    shapes:
-        std::sync::Mutex<HashMap<BodySkinShapeKey, Arc<render_gpu::contracts::skinning::PackedSkinShape>>>,
+    shapes: std::sync::Mutex<
+        HashMap<BodySkinShapeKey, Arc<render_gpu::contracts::skinning::PackedSkinShape>>,
+    >,
 }
 
 impl BodySkinShapes {
@@ -153,7 +152,12 @@ impl BodySkinShapes {
             .lock()
             .expect("body skin cache is never poisoned");
         Arc::clone(shapes.entry(key).or_insert_with(|| {
-            crate::presentation_anim::anim::xmodel_pose::packed_skin_shape(skel, lod, layout, |_| false)
+            crate::presentation_anim::anim::xmodel_pose::packed_skin_shape(
+                skel,
+                lod,
+                layout,
+                |_| false,
+            )
         }))
     }
 }
@@ -214,7 +218,10 @@ pub fn run_submit_and_finish_bodies(
     finish_body_draw_plan(&mut anim.remote_body_draw_plan);
 }
 
-fn reset_remote_kits(anim: &mut crate::presentation_anim::RenderAnimState, assets: crate::presentation_anim::RenderAnimAssets<'_>) {
+fn reset_remote_kits(
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    assets: crate::presentation_anim::RenderAnimAssets<'_>,
+) {
     let kits = &mut anim.prepared_remote_kits;
     let (Some(bodies), Some(weapons), Some(world)) = (
         assets.models.map(|state| &state.bodies),
@@ -305,12 +312,13 @@ fn remote_body_draw_gate(
             .player(local.0)
             .map(|ps| ps.other_flags)
             .unwrap_or(0),
-        rendering_third_person: crate::presentation_anim::occupancy::third_person::presented_is_third_person(
-            presented,
-            local.0,
-            in_killcam,
-            settings.third_person,
-        ),
+        rendering_third_person:
+            crate::presentation_anim::occupancy::third_person::presented_is_third_person(
+                presented,
+                local.0,
+                in_killcam,
+                settings.third_person,
+            ),
     }
 }
 
@@ -901,7 +909,7 @@ fn pose_remote_bodies(
         {
             assembled.commit(
                 pose_frame.submit,
-                &mut root.state.skin,
+                &mut root.state.geometry,
                 pose_frame.geometry_revision,
             );
         }
@@ -929,8 +937,6 @@ impl<'a> RemotePoseFrame<'a> {
                 .pose_time_ms
                 .wrapping_sub(root.runtime.next_state.time2),
         );
-        let last_cache_hit = std::mem::take(&mut state.skin.last_cache_hit);
-
         if root.runtime.previous_pose.is_none()
             && let Some(slot) = state.tree.as_mut()
         {
@@ -973,8 +979,7 @@ impl<'a> RemotePoseFrame<'a> {
         let dt = self.dt;
         let trees = &mut state.tree;
         let pending = &mut self.pending;
-        let pose_hashes = &mut state.skin;
-        let submit = &mut *self.submit;
+        let geometry = &mut state.geometry;
         let slot = remote_body_scene_slot(self.scene, number);
         let scene_ent_surface_count = slot.surface_count;
         let skin_entries = slot.skin_entries;
@@ -1041,7 +1046,6 @@ impl<'a> RemotePoseFrame<'a> {
             let AdvancedRemoteTree {
                 runtime: anim_runtime,
                 clips,
-                reused: reuse,
             } = advanced;
             if let Some(gap) = model_set.world_gun_gap.clone() {
                 *world_gun_gap = Some(gap);
@@ -1052,15 +1056,6 @@ impl<'a> RemotePoseFrame<'a> {
             }) else {
                 return Ok(PoseOneOutcome::NoBodyLod);
             };
-            if skip_frozen_corpse_dobj(
-                e_type == ET_PLAYER_CORPSE,
-                reuse,
-                last_cache_hit,
-                pose_hashes.has_lods(lods.tuple()),
-            ) {
-                push_cached_surfaces(number, root.transform, pose_hashes, submit);
-                return Ok(PoseOneOutcome::Posed);
-            }
             let kit = kits
                 .and_then(|kits| kits.get(soldier, weapon, sample.weapon_model))
                 .ok_or_else(|| format!("remote kit not prepared: axis={axis} weapon={weapon}"))?;
@@ -1102,53 +1097,40 @@ impl<'a> RemotePoseFrame<'a> {
                     posed_players,
                 )?;
             }
-            let hash = hash_skin_matrices(&skin) ^ u64::from(sample.weapon_model);
-            let pose_same = pose_hashes.remember_pose_hash(hash);
-
-            let skin_models = bind_remote_skin_models(dobj, &model_set)?;
-            let lods_reusable = pose_hashes.has_lods(lods.tuple());
-            match skin_after_pose(scene_ent_surface_count == Some(0), pose_same, lods_reusable) {
-                SkinAfterPose::Culled => {
-                    drop((skin_models, lods, skin));
-                }
-                SkinAfterPose::ReuseCache => {
-                    drop((skin_models, lods, skin));
-                    push_cached_surfaces(number, root.transform, pose_hashes, submit);
-                }
-                SkinAfterPose::Blend => {
-                    let mut job = PendingBodySkin {
-                        entity: root.entity,
-                        number,
-                        transform: *root.transform,
-                        matrices: skin,
-                        body: skin_models.body,
-                        head: skin_models.head,
-                        gun: skin_models.gun,
-                        body_lod: lods.body,
-                        head_lod: lods.head,
-                        gun_lod: lods.gun,
-                        skin_entries,
-                        head_model: skin_models.head_model,
-                        gun_model: skin_models.gun_model,
-                        attachments: skin_models
-                            .attachments
-                            .into_iter()
-                            .zip(lods.attachments)
-                            .map(|((skin, model), lod)| (skin, model, lod))
-                            .collect(),
-                        camouflage: None,
-                        dest: CpuBodyGeom::default(),
-                    };
-                    job.camouflage = weapons.and_then(|registry| {
-                        registry
-                            .registry()
-                            .select_appearance(weapon, sample.weapon_model)
-                            .and_then(|appearance| appearance.material_camouflage())
-                    });
-                    job.dest = take_unique_geom(pose_hashes);
-                    pending.push(job);
-                }
+            if scene_ent_surface_count == Some(0) {
+                return Ok(PoseOneOutcome::Posed);
             }
+            let skin_models = bind_remote_skin_models(dobj, &model_set)?;
+            let mut job = PendingBodySkin {
+                entity: root.entity,
+                number,
+                transform: *root.transform,
+                matrices: skin,
+                body: skin_models.body,
+                head: skin_models.head,
+                gun: skin_models.gun,
+                body_lod: lods.body,
+                head_lod: lods.head,
+                gun_lod: lods.gun,
+                skin_entries,
+                head_model: skin_models.head_model,
+                gun_model: skin_models.gun_model,
+                attachments: skin_models
+                    .attachments
+                    .into_iter()
+                    .zip(lods.attachments)
+                    .map(|((skin, model), lod)| (skin, model, lod))
+                    .collect(),
+                camouflage: None,
+                dest: take_previous_geometry(geometry),
+            };
+            job.camouflage = weapons.and_then(|registry| {
+                registry
+                    .registry()
+                    .select_appearance(weapon, sample.weapon_model)
+                    .and_then(|appearance| appearance.material_camouflage())
+            });
+            pending.push(job);
             Ok(PoseOneOutcome::Posed)
         })()
     }
@@ -1304,7 +1286,8 @@ fn skin_slot_into(
     let layout = build_skin_layout(skel, stream.lod, |lod_local| stream.draws(lod_local))
         .ok_or_else(|| "skin_model refused the posed skeleton".to_string())?;
     let dest_first = geom.decoded_n;
-    geom.decoded_n = dest_first.checked_add(layout.dest_vertex_n)
+    geom.decoded_n = dest_first
+        .checked_add(layout.dest_vertex_n)
         .ok_or("body skin vertex domain overflow")?;
     let rigid = |surface| stream.rigid(skel, surface);
     if layout.dest_vertex_n != 0 {
@@ -1321,36 +1304,37 @@ fn skin_slot_into(
         let matrices = skin
             .get(base..bone_end)
             .ok_or("body bone range exceeds pose")?;
-        geom.skin_jobs.push(render_gpu::contracts::skinning::PackedSkinJob {
-            ranges: if layout.surfaces.is_empty() {
-                vec![render_gpu::contracts::skinning::SkinVertexRange {
-                    start: 0,
-                    count: layout.dest_vertex_n as u32,
-                    rigid: false,
-                }]
-                .into()
-            } else {
-                layout
-                    .surfaces
-                    .iter()
-                    .filter(|surface| surface.visible && surface.index_count != 0)
-                    .map(|surface| render_gpu::contracts::skinning::SkinVertexRange {
-                        start: surface.dest_first_vertex as u32,
-                        count: surface.vertex_count as u32,
-                        rigid: rigid(surface.surface_index),
-                    })
-                    .collect()
-            },
-            shape,
-            bones: if matrices.is_empty() {
-                Arc::new([Mat4::IDENTITY.to_cols_array_2d()])
-            } else {
-                matrices.iter().map(Mat4::to_cols_array_2d).collect()
-            },
-            destination: u32::try_from(dest_first)
-                .map_err(|_| "body skin destination exceeds u32")?,
-            offset: [0.0; 3],
-        });
+        geom.skin_jobs
+            .push(render_gpu::contracts::skinning::PackedSkinJob {
+                ranges: if layout.surfaces.is_empty() {
+                    vec![render_gpu::contracts::skinning::SkinVertexRange {
+                        start: 0,
+                        count: layout.dest_vertex_n as u32,
+                        rigid: false,
+                    }]
+                    .into()
+                } else {
+                    layout
+                        .surfaces
+                        .iter()
+                        .filter(|surface| surface.visible && surface.index_count != 0)
+                        .map(|surface| render_gpu::contracts::skinning::SkinVertexRange {
+                            start: surface.dest_first_vertex as u32,
+                            count: surface.vertex_count as u32,
+                            rigid: rigid(surface.surface_index),
+                        })
+                        .collect()
+                },
+                shape,
+                bones: if matrices.is_empty() {
+                    Arc::new([Mat4::IDENTITY.to_cols_array_2d()])
+                } else {
+                    matrices.iter().map(Mat4::to_cols_array_2d).collect()
+                },
+                destination: u32::try_from(dest_first)
+                    .map_err(|_| "body skin destination exceeds u32")?,
+                offset: [0.0; 3],
+            });
     }
     let vert_rebase = dest_first as u32;
     for surf in &layout.surfaces {
@@ -1437,7 +1421,6 @@ fn assemble_meshes(
     let entity = job.entity;
     let number = job.number;
     let transform = job.transform;
-    let lods = (Some(job.body_lod), job.head_lod, job.gun_lod);
     let mut geom = job.dest;
     geom.skin_jobs.clear();
     skin_slot_into(
@@ -1531,7 +1514,6 @@ fn assemble_meshes(
         geom,
         radii,
         radius_parents,
-        lods,
     })
 }
 
@@ -1564,7 +1546,10 @@ fn enqueue_remote_body_lighting(
     }
 }
 
-fn submit_remote_bodies(scene: &crate::scene::RenderSceneState, anim: &mut crate::presentation_anim::RenderAnimState) {
+fn submit_remote_bodies(
+    scene: &crate::scene::RenderSceneState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+) {
     let plan = &mut anim.remote_body_draw_plan;
     let last_catalog = &mut anim.remote_body_last_catalog;
     let submit = &mut anim.remote_body_skinned_queue;
@@ -1662,11 +1647,7 @@ fn submit_remote_bodies(scene: &crate::scene::RenderSceneState, anim: &mut crate
     let mut any_missing_material = false;
     for (item, handle, scene_light, probe) in seated {
         let before = plan.decoded_n;
-        let appended = append_remote_body_topology(
-            plan,
-            &item.geom.indices,
-            item.geom.decoded_n,
-        );
+        let appended = append_remote_body_topology(plan, &item.geom.indices, item.geom.decoded_n);
         if let Some((vertex_base, _)) = appended {
             for job in &item.geom.skin_jobs {
                 let mut job = job.clone();
@@ -1878,7 +1859,10 @@ fn remote_written_leaves_bound<'a>(
     any
 }
 
-pub fn on_centity_retired(anim: &mut crate::presentation_anim::RenderAnimState, event: &net::CEntityRetired) {
+pub fn on_centity_retired(
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    event: &net::CEntityRetired,
+) {
     let number = u32::from(event.number);
     anim.remote_body_lighting_binds.by_client.remove(&number);
     anim.remote_bodies.by_entity.remove(&event.id);

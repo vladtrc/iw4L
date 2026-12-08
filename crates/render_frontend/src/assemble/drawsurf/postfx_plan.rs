@@ -1,9 +1,8 @@
 use glam::prelude::*;
 
 use super::{
-    MaterialGenerationId, PreparedMaterialTable,
-    RuntimeCodeSources, RuntimeMaterialCatalog, RuntimeProgramPort,
-    RuntimeProgramRegistry, MaterialPassRows, TechType,
+    MaterialGenerationId, MaterialPassRows, PreparedMaterialTable, RuntimeCodeSources,
+    RuntimeMaterialCatalog, RuntimeProgramPort, RuntimeProgramRegistry, TechType,
 };
 use super::{SamplerSource, SamplerTextureDimension};
 

@@ -28,7 +28,8 @@ impl ExactIndirectDraws {
         device: &NativeDevice,
         queue: &NativeQueue,
     ) {
-        if self.revision == Some(revision) && self.live != 0
+        if self.revision == Some(revision)
+            && self.live != 0
             && (!reset_visibility || self.visibility_reset)
         {
             self.visibility_reset = reset_visibility;

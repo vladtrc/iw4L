@@ -1,6 +1,6 @@
 use super::PreparedExactDraw;
-use glam::Mat4;
 use crate::contracts::NativeDevice;
+use glam::Mat4;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
@@ -193,8 +193,7 @@ fn sun_visible(row: SunRow) -> bool {
     if row.draw.y == 0u || !lod_visible(row.lod, params.sun_eye, params.sun_lod_scale, true) { return false; }
     var keep = authored_visible(row.authored_model, first_plane + 6u, plane_count - 6u);
     if (row.bounds.aabb_max.w > 0.0) {
-        // Static BSP candidates replace the old CPU authored DPVS plane
-        // test. Smodel rows are already selected by their CPU LOD lane.
+        // Static BSP candidates replace the old CPU authored DPVS plane test.
         if (row.bounds.aabb_min.w > 0.0) {
             for (var i = 6u; i < plane_count; i++) {
                 let p = params.planes[first_plane + i];
@@ -284,9 +283,19 @@ impl From<crate::contracts::ModelLodOwner> for GpuLodOwner {
             cull_origin: vec3(owner.cull_origin),
             thresholds: owner.program.thresholds,
             metric: [factor, 0.0, 0.0, 0.0],
-            control: [mode, owner.program.fallback.map_or(u32::MAX, u32::from), u32::from(owner.cull_distance), 0],
+            control: [
+                mode,
+                owner.program.fallback.map_or(u32::MAX, u32::from),
+                u32::from(owner.cull_distance),
+                0,
+            ],
             scans: owner.program.scans.map(|scan| {
-                let Some(scan) = scan else { return GpuLodScan { control: [0; 4], transform: [0.0; 4] }; };
+                let Some(scan) = scan else {
+                    return GpuLodScan {
+                        control: [0; 4],
+                        transform: [0.0; 4],
+                    };
+                };
                 let (mode, scale, bias, post) = match scan.transform {
                     LodTransform::Identity => (0, 1.0, 0.0, 1.0),
                     LodTransform::Multiply(s) => (1, s, 0.0, 1.0),
@@ -310,7 +319,9 @@ pub(super) struct SunGroup {
 }
 
 fn same_sun_group(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
-    a.pipeline == b.pipeline && a.tess == b.tess && a.ring_epoch == b.ring_epoch
+    a.pipeline == b.pipeline
+        && a.tess == b.tess
+        && a.ring_epoch == b.ring_epoch
         && (a.depth_min, a.depth_max) == (b.depth_min, b.depth_max)
         && a.slice_clip.as_deref() == b.slice_clip.as_deref()
 }
@@ -373,6 +384,7 @@ pub(super) struct CameraCull<'a> {
 
 pub(super) struct SunDrawList<'a> {
     pub(super) world: &'a [PreparedExactDraw],
+    pub(super) dynamic: &'a [PreparedExactDraw],
     pub(super) smodel: &'a [PreparedExactDraw],
     pub(super) revision: u64,
     pub(super) clip: Mat4,
@@ -426,7 +438,13 @@ pub(super) struct GpuFrustumCuller {
     camera_cap: usize,
     camera_bounds_scratch: Vec<CameraRow>,
     camera_bounds_revision: Option<u64>,
-    last_camera: Option<(u64, [u32; 16], Buffer, Option<(u64, Option<[u32; 3]>, Option<u32>)>, Vec<[f32; 4]>)>,
+    last_camera: Option<(
+        u64,
+        [u32; 16],
+        Buffer,
+        Option<(u64, Option<[u32; 3]>, Option<u32>)>,
+        Vec<[f32; 4]>,
+    )>,
     sun_cap: usize,
     sun_groups: Vec<SunGroup>,
     sun_group_offsets: [usize; 2],
@@ -451,12 +469,7 @@ fn storage(device: &NativeDevice, label: &'static str, bytes: u64, extra: Buffer
 /// Encode the upload in the same command buffer as its consumer. In the
 /// exceptional shadow-refusal path the camera may be republished after the
 /// first dispatch; queue writes would otherwise overwrite the first uniform.
-fn upload(
-    device: &NativeDevice,
-    encoder: &mut CommandEncoder,
-    target: &Buffer,
-    bytes: &[u8],
-) {
+fn upload(device: &NativeDevice, encoder: &mut CommandEncoder, target: &Buffer, bytes: &[u8]) {
     upload_at(device, encoder, target, 0, bytes);
 }
 
@@ -467,7 +480,9 @@ fn upload_at(
     offset: u64,
     bytes: &[u8],
 ) {
-    if bytes.is_empty() { return; }
+    if bytes.is_empty() {
+        return;
+    }
     let input = device.create_buffer_init(&BufferInitDescriptor {
         label: Some("frustum_cull_upload"),
         contents: bytes,
@@ -478,7 +493,11 @@ fn upload_at(
 
 impl GpuFrustumCuller {
     fn ensure_pipeline(&mut self, device: &NativeDevice) {
-        if self.device.as_ref().is_some_and(|old| old.wgpu_device() == device.wgpu_device()) {
+        if self
+            .device
+            .as_ref()
+            .is_some_and(|old| old.wgpu_device() == device.wgpu_device())
+        {
             return;
         }
         *self = Self::default();
@@ -529,18 +548,48 @@ impl GpuFrustumCuller {
             mapped_at_creation: false,
         });
         // Bind valid, non-aliasing residents even when a lane has zero work.
-        let dummy_camera_args = storage(device, "camera_cull_empty_args", 20, BufferUsages::empty());
-        let camera_bounds = storage(device, "camera_cull_bounds", std::mem::size_of::<CameraRow>() as u64, BufferUsages::empty());
-        let sun_rows = storage(device, "sun_cull_rows", std::mem::size_of::<SunRow>() as u64, BufferUsages::empty());
+        let dummy_camera_args =
+            storage(device, "camera_cull_empty_args", 20, BufferUsages::empty());
+        let camera_bounds = storage(
+            device,
+            "camera_cull_bounds",
+            std::mem::size_of::<CameraRow>() as u64,
+            BufferUsages::empty(),
+        );
+        let sun_rows = storage(
+            device,
+            "sun_cull_rows",
+            std::mem::size_of::<SunRow>() as u64,
+            BufferUsages::empty(),
+        );
         let sun_args = storage(device, "sun_indirect_commands", 20, BufferUsages::INDIRECT);
-        let sun_groups = storage(device, "sun_cull_groups", std::mem::size_of::<SunGroup>() as u64, BufferUsages::empty());
+        let sun_groups = storage(
+            device,
+            "sun_cull_groups",
+            std::mem::size_of::<SunGroup>() as u64,
+            BufferUsages::empty(),
+        );
         let sun_counts = storage(device, "sun_indirect_counts", 4, BufferUsages::INDIRECT);
-        let lod_owners = storage(device, "model_lod_owners", std::mem::size_of::<GpuLodOwner>() as u64, BufferUsages::empty());
+        let lod_owners = storage(
+            device,
+            "model_lod_owners",
+            std::mem::size_of::<GpuLodOwner>() as u64,
+            BufferUsages::empty(),
+        );
         self.lod_cap = 1;
         self.camera_cap = 1;
         self.sun_cap = 1;
         self.pipeline = Some(CullPipeline {
-            layout, pipeline, uniform, dummy_camera_args, camera_bounds, sun_rows, sun_args, sun_groups, sun_counts, lod_owners,
+            layout,
+            pipeline,
+            uniform,
+            dummy_camera_args,
+            camera_bounds,
+            sun_rows,
+            sun_args,
+            sun_groups,
+            sun_counts,
+            lod_owners,
         });
         self.device = Some(device.clone());
     }
@@ -560,28 +609,52 @@ impl GpuFrustumCuller {
         }
         let mut dirty: Option<(usize, usize)> = None;
         for (index, draw) in camera.draws.iter().enumerate() {
-            let b = draw.cull_bounds.map_or(DrawCullBounds::UNBOUNDED, |(min, max)| {
-                DrawCullBounds::from_aabb(min, max)
-            });
+            let b = draw
+                .cull_bounds
+                .map_or(DrawCullBounds::UNBOUNDED, |(min, max)| {
+                    DrawCullBounds::from_aabb(min, max)
+                });
             let row = CameraRow {
                 bounds: b,
-                authored_model: draw.model_authored_bounds.map_or(DrawCullBounds::UNBOUNDED,
-                    |b| DrawCullBounds::from_aabb(b.mid(), b.half())),
-                lod: draw.model_lod.map_or([u32::MAX, 0, 0, 0],
-                    |(slot, lod)| [slot, u32::from(lod), u32::from(draw.camera_lod_variants.is_some()), 0]),
+                authored_model: draw
+                    .model_authored_bounds
+                    .map_or(DrawCullBounds::UNBOUNDED, |b| {
+                        DrawCullBounds::from_aabb(b.mid(), b.half())
+                    }),
+                lod: draw.model_lod.map_or([u32::MAX, 0, 0, 0], |(slot, lod)| {
+                    [
+                        slot,
+                        u32::from(lod),
+                        u32::from(draw.camera_lod_variants.is_some()),
+                        0,
+                    ]
+                }),
                 variants: std::array::from_fn(|i| {
-                    let variant = draw.camera_lod_variants.as_ref().map(|v| v[i]).unwrap_or_default();
+                    let variant = draw
+                        .camera_lod_variants
+                        .as_ref()
+                        .map(|v| v[i])
+                        .unwrap_or_default();
                     CameraVariant {
-                        bounds: variant.bounds.map_or(DrawCullBounds::UNBOUNDED,
-                            |(lo, hi)| DrawCullBounds::from_aabb(lo, hi)),
+                        bounds: variant
+                            .bounds
+                            .map_or(DrawCullBounds::UNBOUNDED, |(lo, hi)| {
+                                DrawCullBounds::from_aabb(lo, hi)
+                            }),
                         span: [variant.start, variant.count, 0, 0],
                     }
                 }),
             };
             let changed = match self.camera_bounds_scratch.get_mut(index) {
                 Some(previous) if bytemuck::bytes_of(previous) == bytemuck::bytes_of(&row) => false,
-                Some(previous) => { *previous = row; true }
-                None => { self.camera_bounds_scratch.push(row); true }
+                Some(previous) => {
+                    *previous = row;
+                    true
+                }
+                None => {
+                    self.camera_bounds_scratch.push(row);
+                    true
+                }
             };
             if changed {
                 dirty = Some(dirty.map_or((index, index + 1), |(first, _)| (first, index + 1)));
@@ -593,28 +666,47 @@ impl GpuFrustumCuller {
         let reallocated = needed > self.camera_cap;
         if reallocated {
             self.camera_cap = needed.max(256).next_power_of_two();
-            pipe.camera_bounds = storage(device, "camera_cull_bounds",
-                (self.camera_cap * std::mem::size_of::<CameraRow>()) as u64, BufferUsages::empty());
+            pipe.camera_bounds = storage(
+                device,
+                "camera_cull_bounds",
+                (self.camera_cap * std::mem::size_of::<CameraRow>()) as u64,
+                BufferUsages::empty(),
+            );
             self.cached_bg = None;
         }
         if reallocated {
             dirty = Some((0, needed));
         }
         if let Some((first, end)) = dirty {
-            upload_at(device, encoder, &pipe.camera_bounds,
+            upload_at(
+                device,
+                encoder,
+                &pipe.camera_bounds,
                 (first * std::mem::size_of::<CameraRow>()) as u64,
-                bytemuck::cast_slice(&self.camera_bounds_scratch[first..end]));
+                bytemuck::cast_slice(&self.camera_bounds_scratch[first..end]),
+            );
         }
         self.camera_bounds_revision = Some(camera.revision);
     }
 
-    fn prepare_lod(&mut self, lod: &crate::contracts::ModelLodFrame, device: &NativeDevice, encoder: &mut CommandEncoder) -> Option<()> {
-        if self.lod_source.as_ref().is_some_and(|old| std::sync::Arc::ptr_eq(old, &lod.owners)) {
+    fn prepare_lod(
+        &mut self,
+        lod: &crate::contracts::ModelLodFrame,
+        device: &NativeDevice,
+        encoder: &mut CommandEncoder,
+    ) -> Option<()> {
+        if self
+            .lod_source
+            .as_ref()
+            .is_some_and(|old| std::sync::Arc::ptr_eq(old, &lod.owners))
+        {
             return Some(());
         }
         let cap = lod.owners.len().max(1).next_power_of_two();
         let bytes = cap as u64 * std::mem::size_of::<GpuLodOwner>() as u64;
-        if bytes > u64::from(device.limits().max_storage_buffer_binding_size) { return None; }
+        if bytes > u64::from(device.limits().max_storage_buffer_binding_size) {
+            return None;
+        }
         let pipe = self.pipeline.as_mut().expect("cull pipeline");
         if cap > self.lod_cap {
             self.lod_cap = cap;
@@ -622,7 +714,12 @@ impl GpuFrustumCuller {
             self.cached_bg = None;
         }
         let owners: Vec<GpuLodOwner> = lod.owners.iter().copied().map(Into::into).collect();
-        upload(device, encoder, &pipe.lod_owners, bytemuck::cast_slice(&owners));
+        upload(
+            device,
+            encoder,
+            &pipe.lod_owners,
+            bytemuck::cast_slice(&owners),
+        );
         self.lod_source = Some(std::sync::Arc::clone(&lod.owners));
         self.lod_revision = self.lod_revision.wrapping_add(1);
         Some(())
@@ -639,7 +736,10 @@ impl GpuFrustumCuller {
         }
         let key = SunRowsKey {
             generation: sun.generation,
-            revisions: sun.lists.each_ref().map(|list| list.as_ref().map(|list| list.revision)),
+            revisions: sun
+                .lists
+                .each_ref()
+                .map(|list| list.as_ref().map(|list| list.revision)),
         };
         if self.sun_key != Some(key) {
             let mut rows = Vec::new();
@@ -650,9 +750,8 @@ impl GpuFrustumCuller {
                 offsets[partition] = u32::try_from(rows.len()).ok()?;
                 group_offsets[partition] = groups.len();
                 if let Some(list) = list {
-                    // The dynamic draw lane separates world and model draws.
                     // Each GPU group must share every bound render state.
-                    for lane in [list.world, list.smodel] {
+                    for lane in [list.world, list.dynamic, list.smodel] {
                         let mut previous = None;
                         for draw in lane {
                             let first = u32::try_from(rows.len()).ok()?;
@@ -664,20 +763,35 @@ impl GpuFrustumCuller {
                                 groups.push(SunGroup { first, count: 1 });
                             }
                             previous = Some(draw);
-                            let bounds = draw.cull_bounds.map_or(DrawCullBounds::UNBOUNDED, |(lo, hi)| {
-                                let mut bounds = DrawCullBounds::from_aabb(lo, hi);
-                                bounds.aabb_min[3] = if draw.tess == super::ExactTessBind::World { 1.0 } else { 0.0 };
-                                bounds
-                            });
-                            let authored_model = draw.model_authored_bounds.map_or(
-                                DrawCullBounds::UNBOUNDED,
-                                |b| DrawCullBounds::from_aabb(b.mid(), b.half()),
-                            );
+                            let bounds =
+                                draw.cull_bounds
+                                    .map_or(DrawCullBounds::UNBOUNDED, |(lo, hi)| {
+                                        let mut bounds = DrawCullBounds::from_aabb(lo, hi);
+                                        bounds.aabb_min[3] =
+                                            if draw.tess == super::ExactTessBind::World {
+                                                1.0
+                                            } else {
+                                                0.0
+                                            };
+                                        bounds
+                                    });
+                            let authored_model = draw
+                                .model_authored_bounds
+                                .map_or(DrawCullBounds::UNBOUNDED, |b| {
+                                    DrawCullBounds::from_aabb(b.mid(), b.half())
+                                });
                             rows.push(SunRow {
                                 bounds,
                                 authored_model,
-                                draw: [draw.start, draw.count, draw.constant_base?, partition as u32],
-                                lod: draw.model_lod.map_or([u32::MAX, 0, 0, 0], |(slot, lod)| [slot, u32::from(lod), 0, 0]),
+                                draw: [
+                                    draw.start,
+                                    draw.count,
+                                    draw.constant_base?,
+                                    partition as u32,
+                                ],
+                                lod: draw.model_lod.map_or([u32::MAX, 0, 0, 0], |(slot, lod)| {
+                                    [slot, u32::from(lod), 0, 0]
+                                }),
                             });
                         }
                     }
@@ -694,16 +808,39 @@ impl GpuFrustumCuller {
             let pipe = self.pipeline.as_mut().expect("cull pipeline");
             if self.sun_cap < cap {
                 self.sun_cap = cap;
-                pipe.sun_rows = storage(device, "sun_cull_rows",
-                    cap as u64 * std::mem::size_of::<SunRow>() as u64, BufferUsages::empty());
-                pipe.sun_args = storage(device, "sun_indirect_commands", cap as u64 * 20, BufferUsages::INDIRECT);
-                pipe.sun_groups = storage(device, "sun_cull_groups",
-                    cap as u64 * std::mem::size_of::<SunGroup>() as u64, BufferUsages::empty());
-                pipe.sun_counts = storage(device, "sun_indirect_counts", cap as u64 * 4, BufferUsages::INDIRECT);
+                pipe.sun_rows = storage(
+                    device,
+                    "sun_cull_rows",
+                    cap as u64 * std::mem::size_of::<SunRow>() as u64,
+                    BufferUsages::empty(),
+                );
+                pipe.sun_args = storage(
+                    device,
+                    "sun_indirect_commands",
+                    cap as u64 * 20,
+                    BufferUsages::INDIRECT,
+                );
+                pipe.sun_groups = storage(
+                    device,
+                    "sun_cull_groups",
+                    cap as u64 * std::mem::size_of::<SunGroup>() as u64,
+                    BufferUsages::empty(),
+                );
+                pipe.sun_counts = storage(
+                    device,
+                    "sun_indirect_counts",
+                    cap as u64 * 4,
+                    BufferUsages::INDIRECT,
+                );
                 self.cached_bg = None;
             }
             upload(device, encoder, &pipe.sun_rows, bytemuck::cast_slice(&rows));
-            upload(device, encoder, &pipe.sun_groups, bytemuck::cast_slice(&groups));
+            upload(
+                device,
+                encoder,
+                &pipe.sun_groups,
+                bytemuck::cast_slice(&groups),
+            );
             self.sun_offsets = offsets;
             self.sun_group_offsets = group_offsets;
             self.sun_groups = groups;
@@ -712,12 +849,24 @@ impl GpuFrustumCuller {
         }
         let lod = if let Some(lod) = sun.lod {
             self.prepare_lod(lod, device, encoder)?;
-            Some((self.lod_revision, lod.eye.map(|v| v.map(f32::to_bits)), lod.scale_last.map(f32::to_bits)))
-        } else { None };
+            Some((
+                self.lod_revision,
+                lod.eye.map(|v| v.map(f32::to_bits)),
+                lod.scale_last.map(f32::to_bits),
+            ))
+        } else {
+            None
+        };
         Some(SunStamp {
             rows: key,
-            clips: sun.lists.each_ref().map(|list| list.as_ref().map(|list| list.clip.to_cols_array().map(f32::to_bits))),
-            authored: sun.lists.each_ref().map(|list| list.as_ref().map(|list| list.authored_planes)),
+            clips: sun.lists.each_ref().map(|list| {
+                list.as_ref()
+                    .map(|list| list.clip.to_cols_array().map(f32::to_bits))
+            }),
+            authored: sun
+                .lists
+                .each_ref()
+                .map(|list| list.as_ref().map(|list| list.authored_planes)),
             lod,
         })
     }
@@ -733,7 +882,11 @@ impl GpuFrustumCuller {
         if camera.is_none() {
             self.invalidate_visibility();
         }
-        if camera.is_none() && sun.as_ref().is_none_or(|sun| sun.lists.iter().all(Option::is_none)) {
+        if camera.is_none()
+            && sun
+                .as_ref()
+                .is_none_or(|sun| sun.lists.iter().all(Option::is_none))
+        {
             return None;
         }
         self.ensure_pipeline(device);
@@ -751,13 +904,25 @@ impl GpuFrustumCuller {
         if let Some(camera) = camera.as_ref() {
             let matrix = camera.clip.to_cols_array().map(f32::to_bits);
             let lod_stamp = camera.lod.map(|lod| {
-                self.prepare_lod(lod, device, encoder).expect("camera model LOD table exceeds storage limit");
-                (self.lod_revision, lod.eye.map(|v| v.map(f32::to_bits)), lod.scale_last.map(f32::to_bits))
+                self.prepare_lod(lod, device, encoder)
+                    .expect("camera model LOD table exceeds storage limit");
+                (
+                    self.lod_revision,
+                    lod.eye.map(|v| v.map(f32::to_bits)),
+                    lod.scale_last.map(f32::to_bits),
+                )
             });
-            if self.last_camera.as_ref().is_none_or(|(rev, clip, args, lod, planes)| {
-                *rev != camera.revision || *clip != matrix || args != camera.args
-                    || *lod != lod_stamp || planes.as_slice() != camera.authored_planes
-            }) {
+            if self
+                .last_camera
+                .as_ref()
+                .is_none_or(|(rev, clip, args, lod, planes)| {
+                    *rev != camera.revision
+                        || *clip != matrix
+                        || args != camera.args
+                        || *lod != lod_stamp
+                        || planes.as_slice() != camera.authored_planes
+                })
+            {
                 self.prepare_camera(camera, device, encoder);
                 uniform.camera_count = camera.draws.len() as u32;
                 uniform.planes[..6].copy_from_slice(&extract_frustum_planes(camera.clip));
@@ -765,16 +930,32 @@ impl GpuFrustumCuller {
                     if let Some(eye) = lod.eye {
                         uniform.camera_eye = [eye[0], eye[1], eye[2], 1.0];
                     }
-                    uniform.camera_lod_scale = [lod.scale_last.unwrap_or(1.0), lod.scale_last.is_some() as u8 as f32, 1.0, lod.owners.len() as f32];
+                    uniform.camera_lod_scale = [
+                        lod.scale_last.unwrap_or(1.0),
+                        lod.scale_last.is_some() as u8 as f32,
+                        1.0,
+                        lod.owners.len() as f32,
+                    ];
                     let count = camera.authored_planes.len();
-                    assert!(count <= 10, "camera authored plane count exceeds GPU capacity");
+                    assert!(
+                        count <= 10,
+                        "camera authored plane count exceeds GPU capacity"
+                    );
                     uniform.planes[38..38 + count].copy_from_slice(camera.authored_planes);
                     uniform.camera_model_plane_count[0] = count as u32;
                 }
-                self.last_camera = Some((camera.revision, matrix, camera.args.clone(), lod_stamp, camera.authored_planes.to_vec()));
+                self.last_camera = Some((
+                    camera.revision,
+                    matrix,
+                    camera.args.clone(),
+                    lod_stamp,
+                    camera.authored_planes.to_vec(),
+                ));
             }
         }
-        let sun_stamp = sun.as_ref().and_then(|sun| self.prepare_sun(sun, device, encoder));
+        let sun_stamp = sun
+            .as_ref()
+            .and_then(|sun| self.prepare_sun(sun, device, encoder));
         if let Some(stamp) = sun_stamp {
             if self.last_sun != Some(stamp) {
                 uniform.sun_count = self.sun_groups.len() as u32;
@@ -782,14 +963,21 @@ impl GpuFrustumCuller {
                     if let Some(eye) = lod.eye {
                         uniform.sun_eye = [eye[0], eye[1], eye[2], 1.0];
                     }
-                    uniform.sun_lod_scale = [lod.scale_last.unwrap_or(1.0), lod.scale_last.is_some() as u8 as f32, 1.0, lod.owners.len() as f32];
+                    uniform.sun_lod_scale = [
+                        lod.scale_last.unwrap_or(1.0),
+                        lod.scale_last.is_some() as u8 as f32,
+                        1.0,
+                        lod.owners.len() as f32,
+                    ];
                 }
                 for (partition, list) in sun.as_ref().expect("sun stamp").lists.iter().enumerate() {
                     if let Some(list) = list {
                         let start = 6 + partition * 16;
-                        uniform.planes[start..start + 6].copy_from_slice(&extract_frustum_planes(list.clip));
+                        uniform.planes[start..start + 6]
+                            .copy_from_slice(&extract_frustum_planes(list.clip));
                         let authored = list.authored_planes.as_slice();
-                        uniform.planes[start + 6..start + 6 + authored.len()].copy_from_slice(authored);
+                        uniform.planes[start + 6..start + 6 + authored.len()]
+                            .copy_from_slice(authored);
                         uniform.sun_plane_counts[partition] = (6 + authored.len()) as u32;
                     }
                 }
@@ -801,20 +989,50 @@ impl GpuFrustumCuller {
         let total = uniform.camera_count + uniform.sun_count;
         if total != 0 {
             upload(device, encoder, &pipe.uniform, bytemuck::bytes_of(&uniform));
-            let camera_args = camera.as_ref().map_or(&pipe.dummy_camera_args, |camera| camera.args);
-            if self.cached_bg.as_ref().is_none_or(|(buf, _)| buf != camera_args) {
+            let camera_args = camera
+                .as_ref()
+                .map_or(&pipe.dummy_camera_args, |camera| camera.args);
+            if self
+                .cached_bg
+                .as_ref()
+                .is_none_or(|(buf, _)| buf != camera_args)
+            {
                 let bind_group = device.create_bind_group(&BindGroupDescriptor {
                     label: Some("iw4_camera_sun_cull_bind"),
                     layout: &pipe.layout,
                     entries: &[
-                        BindGroupEntry { binding: 0, resource: pipe.uniform.as_entire_binding() },
-                        BindGroupEntry { binding: 1, resource: pipe.camera_bounds.as_entire_binding() },
-                        BindGroupEntry { binding: 2, resource: camera_args.as_entire_binding() },
-                        BindGroupEntry { binding: 3, resource: pipe.sun_rows.as_entire_binding() },
-                        BindGroupEntry { binding: 4, resource: pipe.sun_args.as_entire_binding() },
-                        BindGroupEntry { binding: 5, resource: pipe.sun_groups.as_entire_binding() },
-                        BindGroupEntry { binding: 6, resource: pipe.sun_counts.as_entire_binding() },
-                        BindGroupEntry { binding: 7, resource: pipe.lod_owners.as_entire_binding() },
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: pipe.uniform.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: pipe.camera_bounds.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 2,
+                            resource: camera_args.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 3,
+                            resource: pipe.sun_rows.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 4,
+                            resource: pipe.sun_args.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 5,
+                            resource: pipe.sun_groups.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 6,
+                            resource: pipe.sun_counts.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 7,
+                            resource: pipe.lod_owners.as_entire_binding(),
+                        },
                     ],
                 });
                 self.cached_bg = Some((camera_args.clone(), bind_group));
@@ -831,7 +1049,10 @@ impl GpuFrustumCuller {
             buffer: &pipe.sun_args,
             offsets: self.sun_offsets,
             counts: &pipe.sun_counts,
-            groups: [&self.sun_groups[..self.sun_group_offsets[1]], &self.sun_groups[self.sun_group_offsets[1]..]],
+            groups: [
+                &self.sun_groups[..self.sun_group_offsets[1]],
+                &self.sun_groups[self.sun_group_offsets[1]..],
+            ],
         })
     }
 }

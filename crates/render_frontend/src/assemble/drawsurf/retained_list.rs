@@ -8,15 +8,14 @@ pub(crate) use common::{mix_draw_membership, retained_draw_order_tie};
 pub use fx_lane::FxDrawLane;
 pub(crate) use fx_lane::rebuild_fx_draw_lane_into;
 use smodel::{
-    SmodelBucketEmitSource, SmodelDestinationPass,
-    SmodelDestinationWriter, smodel_lod_path,
+    SmodelBucketEmitSource, SmodelDestinationPass, SmodelDestinationWriter, smodel_lod_path,
 };
-pub(crate) use static_lane::rebuild_static_draw_lane_into;
 pub use static_lane::StaticDrawLane;
+pub(crate) use static_lane::rebuild_static_draw_lane_into;
 pub use xmodel_lane::XModelDrawLane;
 pub(crate) use xmodel_lane::rebuild_xmodel_draw_lane_into;
 
-use super::tess::smodel::{LodRampArgs, SmodelGpuPlan, smodel_camera_lod};
+use super::tess::smodel::SmodelGpuPlan;
 use super::tess::xmodel::{XMODEL_OBJECT_ID_VIEWMODEL, XModelDrawPlan};
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
 use common::world_surface_rank;
@@ -29,15 +28,12 @@ pub use render_gpu::contracts::{BspCameraLane, RetainedDrawItem, RetainedDrawKin
 pub struct SunShadowCasterPlan {
     pub generation_id: super::MaterialGenerationId,
     pub items: Vec<RetainedDrawItem>,
-
-    pub bsp_ids: Vec<u16>,
-    pub bsp_ids_far: Vec<u16>,
+    pub dynamic_items: Vec<RetainedDrawItem>,
 
     pub root_items: Option<std::sync::Arc<Vec<RetainedDrawItem>>>,
     pub sun_lod: Option<render_gpu::contracts::ModelLodFrame>,
 
     pub sun_near_n: usize,
-
 }
 
 #[must_use]
@@ -244,7 +240,10 @@ pub(crate) fn bake_resident_sun_bsp(
     catalog: &super::RuntimeMaterialCatalog,
     bsp_ids: &mut Vec<u16>,
 ) -> SunShadowCasterPlan {
-    let mut plan = SunShadowCasterPlan { generation_id: catalog.generation_id(), ..Default::default() };
+    let mut plan = SunShadowCasterPlan {
+        generation_id: catalog.generation_id(),
+        ..Default::default()
+    };
     emit_bsp_sun_shadow_from_vis(vis, cull, world_plan, catalog, &mut plan, bsp_ids);
     sort_sun_rows(&mut plan.items);
     plan
@@ -268,88 +267,92 @@ impl ResidentSunSmodels {
         lighting: Option<&WorldSmodelLighting>,
     ) -> Self {
         let mut destinations = Vec::new();
-        let lods = plan.placements.iter().enumerate().map(|(i, placement)| {
-            std::array::from_fn(|lod| {
-                let Some(mesh) = plan.meshes.get(placement.mesh) else { return Vec::new() };
-                if mesh.surfaces_by_lod[lod].is_empty() {
-                    return Vec::new();
-                }
-                if !super::smodel_casts_sun_shadow(placement.flags)
-                    || u16::try_from(placement.lighting_slot.unwrap_or(i)).is_err()
-                {
-                    return Vec::new();
-                }
-                let packed_lighting = placement.packed_lighting.or_else(|| {
-                    placement.lighting_slot.and_then(|slot| lighting.and_then(|l| l.packed_lighting_for_slot(slot)))
-                });
-                let source = SmodelBucketEmitSource {
-                    placement: i as u32,
-                    lod: lod as u8,
-                    world_from_local: placement.world_from_local,
-                    lighting_handle: 0,
-                    packed_lighting,
-                    pass: SmodelDestinationPass::SunShadow,
-                };
-                destinations.clear();
-                SmodelDestinationWriter {
-                    smodel_plan: plan, catalog, out: &mut destinations,
-                }.expand(source, smodel_lod_path(mesh, lod));
-                destinations.iter().copied().map(|r| r.into_item(catalog)).collect()
+        let lods = plan
+            .placements
+            .iter()
+            .enumerate()
+            .map(|(i, placement)| {
+                std::array::from_fn(|lod| {
+                    let Some(mesh) = plan.meshes.get(placement.mesh) else {
+                        return Vec::new();
+                    };
+                    if mesh.surfaces_by_lod[lod].is_empty() {
+                        return Vec::new();
+                    }
+                    if !super::smodel_casts_sun_shadow(placement.flags)
+                        || u16::try_from(placement.lighting_slot.unwrap_or(i)).is_err()
+                    {
+                        return Vec::new();
+                    }
+                    let packed_lighting = placement.packed_lighting.or_else(|| {
+                        placement.lighting_slot.and_then(|slot| {
+                            lighting.and_then(|l| l.packed_lighting_for_slot(slot))
+                        })
+                    });
+                    let source = SmodelBucketEmitSource {
+                        placement: i as u32,
+                        lod: lod as u8,
+                        world_from_local: placement.world_from_local,
+                        lighting_handle: 0,
+                        packed_lighting,
+                        pass: SmodelDestinationPass::SunShadow,
+                    };
+                    destinations.clear();
+                    SmodelDestinationWriter {
+                        smodel_plan: plan,
+                        catalog,
+                        out: &mut destinations,
+                    }
+                    .expand(source, smodel_lod_path(mesh, lod));
+                    destinations
+                        .iter()
+                        .copied()
+                        .map(|r| r.into_item(catalog))
+                        .collect()
+                })
             })
-        }).collect();
+            .collect();
         Self { lods }
-    }
-
-    fn selected(
-        &self,
-        smodel_plan: &SmodelGpuPlan,
-        authored_slot: usize,
-        eye: Option<Vec3>,
-        ramp: &LodRampArgs,
-    ) -> Option<&[RetainedDrawItem]> {
-        let i = smodel_plan.authored_placement_indices.get(authored_slot).copied().flatten()?;
-        let placement = smodel_plan.placements.get(i)?;
-        let mesh = smodel_plan.meshes.get(placement.mesh)?;
-        let lod = smodel_camera_lod(mesh.lod, placement.origin, placement.scale, eye, ramp)?;
-        Some(self.lods.get(i)?.get(usize::from(lod))?.as_slice())
     }
 }
 
-/// All rigid LOD rows in the authored caster-cell domain. The GPU chooses
-/// the current LOD and distance visibility; only unique-skinned owners need
-/// CPU selection because their geometry still uses a direct stream.
+/// Every rigid and unique-skinned LOD row in the authored caster-cell domain.
+/// The GPU chooses current LOD, distance and cascade visibility for both streams.
 #[derive(Default)]
 pub(crate) struct RootSunSelection {
     valid: bool,
-    skinned_slots: Vec<usize>,
     items: std::sync::Arc<Vec<RetainedDrawItem>>,
 }
 
-fn skinned_sun_rows(rows: &[RetainedDrawItem]) -> bool {
-    rows.first().is_some_and(|row| matches!(row.kind, RetainedDrawKind::Smodel {
-        stream: Some(lighting_iw4::SmodelSurfPath::Skinned), ..
-    }))
-}
-
 impl RootSunSelection {
-    pub(crate) fn invalidate(&mut self) { self.valid = false; }
+    pub(crate) fn invalidate(&mut self) {
+        self.valid = false;
+    }
 
-    fn refresh(&mut self, models: &ResidentSunSmodels, plan: &SmodelGpuPlan, vis: &[u8], bsp: &[RetainedDrawItem]) {
-        if self.valid { return; }
-        self.skinned_slots.clear();
+    fn refresh(
+        &mut self,
+        models: &ResidentSunSmodels,
+        plan: &SmodelGpuPlan,
+        vis: &[u8],
+        bsp: &[RetainedDrawItem],
+    ) {
+        if self.valid {
+            return;
+        }
         let mut items = Vec::new();
-        for (slot, _) in dpvs_iw4::sun_shadow_smodel_slots([vis, vis], &plan.shadow_draw_insts, None, None) {
-            let Some(placement) = plan.authored_placement_indices.get(slot).copied().flatten() else { continue; };
-            let Some(lods) = models.lods.get(placement) else { continue; };
-            let mut has_skinned = false;
+        for (slot, _) in
+            dpvs_iw4::sun_shadow_smodel_slots([vis, vis], &plan.shadow_draw_insts, None, None)
+        {
+            let Some(placement) = plan.authored_placement_indices.get(slot).copied().flatten()
+            else {
+                continue;
+            };
+            let Some(lods) = models.lods.get(placement) else {
+                continue;
+            };
             for rows in lods {
-                if skinned_sun_rows(rows) {
-                    has_skinned = true;
-                } else {
-                    items.extend_from_slice(rows);
-                }
+                items.extend_from_slice(rows);
             }
-            if has_skinned { self.skinned_slots.push(slot); }
         }
         sort_sun_rows(&mut items);
         self.items = std::sync::Arc::new(merge_presorted_retained(bsp, &items));
@@ -366,19 +369,18 @@ pub(crate) struct SunShadowBake<'a> {
 }
 
 impl SunShadowBake<'_> {
-    pub(crate) fn bake_bsp(
-        &self,
-        world_vis: &[u8],
-        resident_bsp: Option<&SunShadowCasterPlan>,
-        bsp_ids: &mut Vec<u16>,
-    ) -> SunShadowCasterPlan {
+    pub(crate) fn bake_bsp(&self, world_vis: &[u8]) -> SunShadowCasterPlan {
         let mut plan = SunShadowCasterPlan {
-            generation_id: self.catalog.generation_id(), ..Default::default()
+            generation_id: self.catalog.generation_id(),
+            ..Default::default()
         };
-        if resident_bsp.is_none() {
-            emit_bsp_sun_shadow_from_vis(world_vis, self.cull, self.world_plan, self.catalog, &mut plan, bsp_ids);
-        }
-        emit_extra_bmodel_sun_shadow_from_vis(world_vis, self.cull, self.world_plan, self.catalog, &mut plan);
+        emit_extra_bmodel_sun_shadow_from_vis(
+            world_vis,
+            self.cull,
+            self.world_plan,
+            self.catalog,
+            &mut plan,
+        );
 
         plan
     }
@@ -386,54 +388,15 @@ impl SunShadowBake<'_> {
     pub(crate) fn finish(
         &self,
         plans: &mut [SunShadowCasterPlan; 2],
-        vis: [&[u8]; 2],
-        direct_model_planes: Option<[&[[f32; 4]]; 2]>,
-        root: Option<&mut RootSunSelection>,
-        resident_bsp: Option<&SunShadowCasterPlan>,
-        eye: Option<Vec3>,
-        ramp: &LodRampArgs,
+        vis: &[u8],
+        root: &mut RootSunSelection,
+        resident_bsp: &SunShadowCasterPlan,
     ) -> Option<std::sync::Arc<Vec<RetainedDrawItem>>> {
-        let resident_items = resident_bsp.map(|bsp| bsp.items.as_slice());
-        let mut shared = None;
-        let resident_items = if let Some(root) = root {
-            root.refresh(self.smodel_rows, self.smodel_plan, vis[0], resident_items.unwrap_or_default());
-            let planes = direct_model_planes.expect("root model planes");
-            for &slot in &root.skinned_slots {
-                let Some(inst) = self.smodel_plan.shadow_draw_insts.get(slot) else { continue; };
-                if !dpvs_iw4::sun_shadow_smodel_admits(inst, eye.map(|v| v.to_array()), ramp.scale_last) { continue; }
-                let Some(rows) = self.smodel_rows.selected(self.smodel_plan, slot, eye, ramp) else { continue; };
-                if !skinned_sun_rows(rows) { continue; }
-                let Some(&bounds) = self.cull.dpvs.smodel_bounds.get(slot) else { continue; };
-                for (plan, planes) in plans.iter_mut().zip(planes) {
-                    if !dpvs_iw4::bounds_culled(bounds, planes) {
-                        plan.items.extend_from_slice(rows);
-                    }
-                }
-            }
-            // Moving brush rows remain in the partition's dynamic lane.
-            // Their presence must not expand the immutable root back into
-            // a freshly assembled static list for each cascade.
-            shared = Some(std::sync::Arc::clone(&root.items));
-            None
-        } else {
-            for (slot, visible) in dpvs_iw4::sun_shadow_smodel_slots(
-                vis, &self.smodel_plan.shadow_draw_insts,
-                eye.map(|eye| eye.to_array()), ramp.scale_last,
-            ) {
-                if let Some(rows) = self.smodel_rows.selected(self.smodel_plan, slot, eye, ramp) {
-                    for (plan, visible) in plans.iter_mut().zip(visible) {
-                        if visible { plan.items.extend_from_slice(rows); }
-                    }
-                }
-            }
-            resident_items
-        };
-        let finish = |plan: &mut SunShadowCasterPlan| {
-            sort_sun_rows(&mut plan.items);
-            if let Some(resident) = resident_items {
-                plan.items = merge_presorted_retained(resident, &plan.items);
-            }
-        };
+        root.refresh(self.smodel_rows, self.smodel_plan, vis, &resident_bsp.items);
+        // Moving brush rows remain in the partition's dynamic lane. Their
+        // presence must not expand the immutable root into per-cascade lists.
+        let shared = Some(std::sync::Arc::clone(&root.items));
+        let finish = |plan: &mut SunShadowCasterPlan| sort_sun_rows(&mut plan.items);
         let [near, far] = plans;
         rayon::join(|| finish(near), || finish(far));
         shared
@@ -474,79 +437,11 @@ pub(crate) fn fill_smodel_draw_inst_shadow(
     }
 }
 
-/// One dynamic caster and the sphere the partition test reads. A caster with no
-/// sphere is admitted to both partitions, which is what the collector did for
-/// every caster before the bound existed.
-struct DynamicSunCaster {
-    item: RetainedDrawItem,
-    bound: Option<crate::scene::XModelCasterBound>,
-}
-
-/// The dynamic casters a partition keeps, in the order `merge_presorted_retained`
-/// needs. Filtering a sorted slice preserves the order, so the sort happens once
-/// for both partitions.
-fn partition_dynamic_casters(
-    dynamic: &[DynamicSunCaster],
-    planes: &[[f32; 4]],
-) -> Vec<RetainedDrawItem> {
-    dynamic
-        .iter()
-        .filter(|caster| dynamic_caster_kept(caster.bound, planes))
-        .map(|caster| caster.item)
-        .collect()
-}
-
-/// A caster is kept unless its own sphere is wholly outside the partition.
-/// No planes and no bound both mean "kept": the partition that states nothing
-/// and the producer that states nothing each widen the volume rather than
-/// dropping a shadow.
-fn dynamic_caster_kept(
-    bound: Option<crate::scene::XModelCasterBound>,
-    planes: &[[f32; 4]],
-) -> bool {
-    if planes.is_empty() {
-        return true;
-    }
-    bound.is_none_or(|bound| !bound.outside(planes))
-}
-
-pub(crate) fn merge_sun_shadow_caster_partitions(
-    near: &mut SunShadowCasterPlan,
-    far: &mut SunShadowCasterPlan,
-    xmodel: Option<&XModelDrawPlan>,
-    catalog: &super::RuntimeMaterialCatalog,
-    partition_planes: [&[[f32; 4]]; 2],
-    portal: Option<&render_gpu::contracts::PortalView>,
-) -> (Vec<RetainedDrawItem>, Vec<RetainedDrawItem>) {
-    let mut dynamic = match xmodel {
-        Some(xmodel) => collect_xmodel_sun_shadow_casters(xmodel, catalog, portal),
-        None => Vec::new(),
-    };
-    if dynamic.is_empty() {
-        return (
-            std::mem::take(&mut near.items),
-            std::mem::take(&mut far.items),
-        );
-    }
-    dynamic.sort_unstable_by_key(|caster| {
-        (
-            caster.item.host_sort_key(),
-            retained_draw_order_tie(&caster.item.kind),
-        )
-    });
-    let near_dynamic = partition_dynamic_casters(&dynamic, partition_planes[0]);
-    let far_dynamic = partition_dynamic_casters(&dynamic, partition_planes[1]);
-    (
-        merge_presorted_retained(&near.items, &near_dynamic),
-        merge_presorted_retained(&far.items, &far_dynamic),
-    )
-}
-
-fn collect_xmodel_sun_shadow_casters(
+pub(crate) fn collect_xmodel_sun_shadow_casters(
     xmodel: &XModelDrawPlan,
     catalog: &super::RuntimeMaterialCatalog,
     portal: Option<&render_gpu::contracts::PortalView>,
-) -> Vec<DynamicSunCaster> {
+) -> Vec<RetainedDrawItem> {
     let mut items = Vec::new();
     for draw in &xmodel.draws {
         if draw.object_id == XMODEL_OBJECT_ID_VIEWMODEL || draw.is_scope {
@@ -575,16 +470,29 @@ fn collect_xmodel_sun_shadow_casters(
                     draw.world_from_local,
                     placement.world_from_local,
                 );
-                items.push(DynamicSunCaster { item: copy, bound });
+                set_xmodel_caster_bound(&mut copy, bound);
+                items.push(copy);
             }
         } else {
-            items.push(DynamicSunCaster {
-                item,
-                bound: draw.caster_bound,
-            });
+            items.push(item);
         }
     }
+    items.sort_unstable_by_key(|item| (item.host_sort_key(), retained_draw_order_tie(&item.kind)));
     items
+}
+
+fn set_xmodel_caster_bound(
+    item: &mut RetainedDrawItem,
+    bound: Option<crate::scene::XModelCasterBound>,
+) {
+    let RetainedDrawKind::XModel { cull_bounds, .. } = &mut item.kind else {
+        return;
+    };
+    *cull_bounds = bound.map(|bound| {
+        let radius = Vec3::splat(bound.radius);
+        let origin = Vec3::from_array(bound.origin);
+        ((origin - radius).to_array(), (origin + radius).to_array())
+    });
 }
 
 pub(super) fn xmodel_shadow_materials(
@@ -611,7 +519,7 @@ fn xmodel_shadow_draw(
         .baked_draw_surf?;
     let key =
         pack_xmodel_rigid_skinned_draw_surf(GfxDrawSurf::from_packed(baked), draw.object_id).packed;
-    Some(with_catalog(
+    let mut item = with_catalog(
         key,
         ordinal,
         RetainedDrawKind::XModel {
@@ -621,6 +529,7 @@ fn xmodel_shadow_draw(
             material: draw.material,
             object_id: draw.object_id,
             world_from_local: draw.world_from_local,
+            cull_bounds: None,
             lighting_handle: draw.lighting_handle,
             packed_lighting: draw.packed_lighting,
             is_scope: draw.is_scope,
@@ -631,7 +540,9 @@ fn xmodel_shadow_draw(
             ..Default::default()
         },
         catalog,
-    ))
+    );
+    set_xmodel_caster_bound(&mut item, draw.caster_bound);
+    Some(item)
 }
 
 // The partition planes are in atlas space. Test the carried sphere, never the

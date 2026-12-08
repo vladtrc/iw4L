@@ -33,8 +33,12 @@ pub struct PendingMapResolution {
 impl PendingMapResolution {
     pub fn resolve(self) -> Result<MatchLoadRequest, MapLoadFailed> {
         resolve_map_load(
-            &self.approved, &self.identity, self.role, &self.dvars,
-            self.server_families.as_ref(), self.progress,
+            &self.approved,
+            &self.identity,
+            self.role,
+            &self.dvars,
+            self.server_families.as_ref(),
+            self.progress,
         )
     }
 }
@@ -72,12 +76,18 @@ impl LoadRuntime {
         zone: &str,
         progress: &LoadProgress,
     ) {
-        if self.process.as_ref().is_some_and(|process| {
-            process.progress.same_request(progress)
-        }) {
+        if self
+            .process
+            .as_ref()
+            .is_some_and(|process| process.progress.same_request(progress))
+        {
             return;
         }
-        self.process = Some(crate::MapLoadProcess::new(match_key, zone, progress.clone()));
+        self.process = Some(crate::MapLoadProcess::new(
+            match_key,
+            zone,
+            progress.clone(),
+        ));
     }
 
     pub fn busy(&self) -> bool {
@@ -186,8 +196,13 @@ fn resolve_map_load(
         && (server_selection.is_some() || role.runs_authority())
         && request.profile != Some(asset_core::RuntimeProfile::Campaign)
     {
-        crate::pack::ensure_session_pack(&request.zone, &identity.artifacts, &cook_families, &progress)
-            .map_err(fail)?;
+        crate::pack::ensure_session_pack(
+            &request.zone,
+            &identity.artifacts,
+            &cook_families,
+            &progress,
+        )
+        .map_err(fail)?;
     }
     if progress.is_canceled() {
         return Err(fail("map admission canceled".into()));
@@ -196,7 +211,8 @@ fn resolve_map_load(
     pack.scope(|| {
         let games = asset_transport::GamesRoot(identity.games_root.clone());
         let trees = asset_transport::NamespaceTrees::discover(&games);
-        let have = frame::AssetFamilies::from_families(trees.present().map(|(ns, _)| ns.as_str())).0;
+        let have =
+            frame::AssetFamilies::from_families(trees.present().map(|(ns, _)| ns.as_str())).0;
         let selection = match server_selection {
             Some(families) => Ok(families),
             None => frame::AssetFamilies::from_inventory(&have, dvars),

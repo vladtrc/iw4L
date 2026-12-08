@@ -22,9 +22,8 @@ use crate::presentation_fx::combat::{
 };
 use crate::presentation_fx::{
     FireFxOccurrence, FireFxOutcome, FireFxRequest, FxFrameOutcome, FxGeneratedFrame,
-    FxUnavailableCause, FxWorldColorImages, HostFxDlights, HostFxPostLights,
-    LaserDvars, PreparedFxModels, clear_fx_owned_plans, publish_empty_fx_owned_plans,
-    tick_tracer_beams,
+    FxUnavailableCause, FxWorldColorImages, HostFxDlights, HostFxPostLights, LaserDvars,
+    PreparedFxModels, clear_fx_owned_plans, publish_empty_fx_owned_plans, tick_tracer_beams,
 };
 use crate::scene::TextureHandle;
 use crate::{
@@ -39,8 +38,7 @@ use crate::{
         world_mark::FrontendFxScene,
     },
     assemble::drawsurf::{
-        FxModelDrawPlan, GfxMarkMeshPlan, GfxMarkSubKey, MaterialGeneration,
-        tan_half_fov_from_clip,
+        FxModelDrawPlan, GfxMarkMeshPlan, GfxMarkSubKey, MaterialGeneration, tan_half_fov_from_clip,
     },
     prepare::scene::{
         WorldModelLightingAtlas,
@@ -251,9 +249,10 @@ fn present_tracker_light(
     if owner.is_none() || light.bolt.is_some() {
         return;
     }
-    let (Some(target), Some(catalog)) =
-        (anim.fpv_bolt_targets.tracker_light, fx.prepared_catalog.as_ref())
-    else {
+    let (Some(target), Some(catalog)) = (
+        anim.fpv_bolt_targets.tracker_light,
+        fx.prepared_catalog.as_ref(),
+    ) else {
         return;
     };
     let view = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
@@ -404,14 +403,16 @@ fn tick_fx_non_dependent_update(
                 _ => ("glass_pane_shatter", "glass_pane_blowout"),
             }
         };
-        audio.alias_commands.push(audio::AliasCommand::Play(audio::PlayAlias {
-            event: None,
-            namespace: asset_core::FamilyId::IW4,
-            alias: alias.to_owned(),
-            fallback: Some(fallback.to_owned()),
-            origin_inches: Some(ev.origin),
-            snd_ent: Some(fx_iw4::FX_ENTITYNUM_WORLD),
-        }));
+        audio
+            .alias_commands
+            .push(audio::AliasCommand::Play(audio::PlayAlias {
+                event: None,
+                namespace: asset_core::FamilyId::IW4,
+                alias: alias.to_owned(),
+                fallback: Some(fallback.to_owned()),
+                origin_inches: Some(ev.origin),
+                snd_ent: Some(fx_iw4::FX_ENTITYNUM_WORLD),
+            }));
         pending_fx.push(ev);
     }
     let Some(catalog) = fx.prepared_catalog.as_ref() else {
@@ -596,8 +597,12 @@ fn push_scene_dlight(
     build: impl FnOnce() -> lighting_iw4::GfxLightPack,
 ) {
     if lighting_iw4::add_omni_light_to_scene_allows(
-        world_present, radius, dlights.scene.len() as u32,
-    ).is_ok() {
+        world_present,
+        radius,
+        dlights.scene.len() as u32,
+    )
+    .is_ok()
+    {
         dlights.scene.push(build());
     }
 }
@@ -673,7 +678,12 @@ fn commit_fx_transaction(
         FxFrameOutcome::Generated(generated) => generated,
         FxFrameOutcome::Unavailable(FxUnavailableCause::CatalogAbsent) => {
             fx.host_fx_system.0.last_mark_mesh = None;
-            fill_mark_mesh_plan(&mut fx.host_fx_system.0, None, &mut fx.mark_mesh_plan, runtime);
+            fill_mark_mesh_plan(
+                &mut fx.host_fx_system.0,
+                None,
+                &mut fx.mark_mesh_plan,
+                runtime,
+            );
             publish_empty_fx_owned_plans(&mut fx.code_mesh_plan, &mut fx.particle_cloud_plan);
             return;
         }
@@ -693,7 +703,12 @@ fn commit_fx_transaction(
     let Some(catalog) = fx.prepared_catalog.as_ref() else {
         fx.tracer_world = tracers;
         fx.verts_scratch = out;
-        fill_mark_mesh_plan(&mut fx.host_fx_system.0, None, &mut fx.mark_mesh_plan, runtime);
+        fill_mark_mesh_plan(
+            &mut fx.host_fx_system.0,
+            None,
+            &mut fx.mark_mesh_plan,
+            runtime,
+        );
         publish_empty_fx_owned_plans(&mut fx.code_mesh_plan, &mut fx.particle_cloud_plan);
         return;
     };
@@ -774,13 +789,7 @@ fn commit_fx_transaction(
     }
 
     for (&(asset_id, viewmodel), sprites) in batches.iter() {
-        let Some(slot) = bind_code_mesh_for_draw(
-            asset_id,
-            color_images,
-            runtime,
-
-            plan,
-        ) else {
+        let Some(slot) = bind_code_mesh_for_draw(asset_id, color_images, runtime, plan) else {
             continue;
         };
         plan.draws[slot as usize].viewmodel = viewmodel
@@ -790,7 +799,11 @@ fn commit_fx_transaction(
                 .is_some_and(|m| m.camera_region == asset_iw4::CAMERA_REGION_DEPTH_HACK);
         for &sprite_index in sprites {
             let sprite = &out.sprites[sprite_index];
-            plan.push_quad(sprite_transform(sprite, &cam_tf), sprite.color_rgba, sprite.atlas);
+            plan.push_quad(
+                sprite_transform(sprite, &cam_tf),
+                sprite.color_rgba,
+                sprite.atlas,
+            );
         }
         plan.end_material_draw(slot);
     }
@@ -804,13 +817,7 @@ fn commit_fx_transaction(
             );
             continue;
         };
-        let Some(slot) = bind_code_mesh_for_draw(
-            asset_id,
-            color_images,
-            runtime,
-
-            plan,
-        ) else {
+        let Some(slot) = bind_code_mesh_for_draw(asset_id, color_images, runtime, plan) else {
             continue;
         };
         let vert_used = plan.mesh.vert_used;
@@ -876,9 +883,13 @@ fn commit_fx_transaction(
         |asset_id| code_mesh_bind_asset(asset_id, color_images, runtime),
     );
     fx.tracer_world = tracers;
-    frontend
-        .flame_streams
-        .present(&cam_tf, color_images, runtime, fx.host_fx_system.0.msec_now, plan);
+    frontend.flame_streams.present(
+        &cam_tf,
+        color_images,
+        runtime,
+        fx.host_fx_system.0.msec_now,
+        plan,
+    );
 
     for spark in &out.spark_clouds {
         if let Some((color, sort_key, ordinal)) = bind_spark_elem(
@@ -887,7 +898,6 @@ fn commit_fx_transaction(
             spark.def_index,
             color_images,
             runtime,
-
             spark_plan,
         ) {
             spark_plan.begin_material_draw(color, sort_key, Some(ordinal), spark.clouds);
@@ -900,7 +910,6 @@ fn commit_fx_transaction(
             cloud.def_index,
             color_images,
             runtime,
-
             spark_plan,
         ) {
             spark_plan.begin_material_draw(
@@ -918,7 +927,6 @@ fn commit_fx_transaction(
             fountain.def_index,
             color_images,
             runtime,
-
             spark_plan,
         ) && spark_plan
             .begin_custom_draw(
@@ -1040,7 +1048,6 @@ fn fill_model_plan(
                 world_from_local,
                 lighting_handle: 0,
                 pending_lighting: Some(lighting),
-                colour_refusal: None,
                 object_id: instance.elem_handle,
                 scene_light_index: 0,
                 reflection_probe_index: 0,
@@ -1363,8 +1370,9 @@ fn present_brass_occurrence(
     let msec = fx.host_fx_system.0.msec_now;
     let fx_world = FrontendFxScene::wrap(world_scene, &fx.entity_marks);
     let catalog = fx.prepared_catalog.as_ref();
-    fx.presented_fire_fx
-        .execute(FireFxRequest::event(event, FireFxOccurrence::Brass, msec), || {
+    fx.presented_fire_fx.execute(
+        FireFxRequest::event(event, FireFxOccurrence::Brass, msec),
+        || {
             if let Some(catalog) = catalog {
                 fx.prepared_elem_infos.0.sync(&catalog.0);
                 eject.present(
@@ -1376,7 +1384,8 @@ fn present_brass_occurrence(
             } else {
                 FireFxOutcome::DependencyRefused("fx_catalog")
             }
-        });
+        },
+    );
 }
 
 fn drain_weapon_fire_fx(
@@ -1456,8 +1465,8 @@ fn drain_weapon_fire_fx(
                 },
             );
 
-            let delayed_brass = weapon_event_facts(weapons.as_ref(), weapon)
-                .is_some_and(|facts| facts.bolt_action);
+            let delayed_brass =
+                weapon_event_facts(weapons.as_ref(), weapon).is_some_and(|facts| facts.bolt_action);
             if !delayed_brass {
                 present_brass_occurrence(
                     &fire.event,
@@ -1594,17 +1603,15 @@ pub(crate) fn run_tick_missile_present_state(
             ))
         };
         if row.ignited && !state.trail_played {
-            state.trail_played = play(weapons.proj_trail_of(assets::projectile_visual_donor(
-                row.weapon,
-            )))
-            .unwrap_or(false);
+            state.trail_played =
+                play(weapons.proj_trail_of(assets::projectile_visual_donor(row.weapon)))
+                    .unwrap_or(false);
         }
         if !state.beacon_played {
             state.beacon_played = play(weapons.proj_beacon_of(row.weapon)).unwrap_or(false);
         }
         if row.ignited && !state.ignition_fx_played {
-            state.ignition_fx_played =
-                play(weapons.proj_ignition_of(row.weapon)).unwrap_or(false);
+            state.ignition_fx_played = play(weapons.proj_ignition_of(row.weapon)).unwrap_or(false);
         }
         if row.ignited
             && !state.ignition_played
@@ -1684,18 +1691,17 @@ pub fn on_explosion(
 
     let sound_bank = audio.sound_bank.as_ref();
     if explosion.event.event != entity_iw4::EntityEventKind::FLASHBANG_EXPLODE
-        && let Some((namespace, alias)) =
-            weapons.as_ref().zip(sound_bank).and_then(|(w, bank)| {
-                let ns = w
-                    .registry()
-                    .component_namespace_of(payload.weapon, asset_game::WeaponComponent::Sound)?;
-                let resolve = asset_audio::audio_family(ns)?.explosion_surfaces?;
-                let (alias, fallback) = resolve(impact_type?, payload.surf_type)?;
-                let alias = [alias, fallback]
-                    .into_iter()
-                    .find(|a| bank.0.sound_in(ns, a).is_some())?;
-                Some((ns, alias))
-            })
+        && let Some((namespace, alias)) = weapons.as_ref().zip(sound_bank).and_then(|(w, bank)| {
+            let ns = w
+                .registry()
+                .component_namespace_of(payload.weapon, asset_game::WeaponComponent::Sound)?;
+            let resolve = asset_audio::audio_family(ns)?.explosion_surfaces?;
+            let (alias, fallback) = resolve(impact_type?, payload.surf_type)?;
+            let alias = [alias, fallback]
+                .into_iter()
+                .find(|a| bank.0.sound_in(ns, a).is_some())?;
+            Some((ns, alias))
+        })
     {
         audio.weapon_sounds.push(audio::WeaponSound {
             event: Some(audio::AudioEvent::from_entity(
@@ -1793,7 +1799,9 @@ fn sync_script_fx(
         .filter(|e| e.plays_for(local.0))
         .collect();
     rows.retain(|id, row| {
-        let keep = effects.iter().any(|e| e.id == *id && e.effect == row.effect);
+        let keep = effects
+            .iter()
+            .any(|e| e.id == *id && e.effect == row.effect);
         if !keep && let Some(handle) = row.held {
             fx.host_fx_system.0.stop_owned(handle);
         }

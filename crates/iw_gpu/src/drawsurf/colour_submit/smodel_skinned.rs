@@ -1,9 +1,9 @@
 //! Resident static-model placement baking. The source mesh remains in its
 //! original GPU buffers; only the placement matrix and ranges cross the CPU.
 use crate::contracts::NativeDevice;
-use std::sync::Arc;
 use frame::collections::HashMap;
 use glam::Mat4;
+use std::sync::Arc;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
 
@@ -102,7 +102,11 @@ impl SmodelSkinnedTess {
         world_from_local: Mat4,
     ) -> Result<(u32, u32), GpuSubmitRefusal> {
         let geometry = &extracted.world.static_geometry;
-        if !self.geometry.as_ref().is_some_and(|kept| Arc::ptr_eq(kept, geometry)) {
+        if !self
+            .geometry
+            .as_ref()
+            .is_some_and(|kept| Arc::ptr_eq(kept, geometry))
+        {
             self.spans.clear();
             self.pending.clear();
             self.verts = 0;
@@ -120,9 +124,13 @@ impl SmodelSkinnedTess {
             return Ok(span);
         }
         let missing = || GpuSubmitRefusal::SmodelSkinnedDestMissing { placement };
-        let &(packed_off, packed_n) = geometry.smodel_surface_verts.get(surface as usize)
+        let &(packed_off, packed_n) = geometry
+            .smodel_surface_verts
+            .get(surface as usize)
             .ok_or(GpuSubmitRefusal::MissingSmodelRange { surface })?;
-        let &(index_start, index_count) = geometry.smodel_surface_ranges.get(surface as usize)
+        let &(index_start, index_count) = geometry
+            .smodel_surface_ranges
+            .get(surface as usize)
             .ok_or(GpuSubmitRefusal::MissingSmodelRange { surface })?;
         if packed_n == 0 || index_count == 0 {
             return Err(GpuSubmitRefusal::EmptySmodelIndexRange { surface });
@@ -130,17 +138,29 @@ impl SmodelSkinnedTess {
         let packed_end = packed_off.checked_add(packed_n).ok_or_else(missing)?;
         let index_end = index_start.checked_add(index_count).ok_or_else(missing)?;
         if packed_end as usize > geometry.smodel_vertices.len()
-            || geometry.smodel_indices.get(index_start as usize..index_end as usize)
-                .is_none_or(|indices| indices.iter().any(|&index| index < packed_off || index >= packed_end))
+            || geometry
+                .smodel_indices
+                .get(index_start as usize..index_end as usize)
+                .is_none_or(|indices| {
+                    indices
+                        .iter()
+                        .any(|&index| index < packed_off || index >= packed_end)
+                })
         {
             return Err(missing());
         }
         let new_verts = self.verts.checked_add(packed_n).ok_or_else(missing)?;
         let new_indices = self.indices.checked_add(index_count).ok_or_else(missing)?;
         let matrix = world_from_local.to_cols_array_2d();
-        let fixed = std::array::from_fn(|column| std::array::from_fn(|row| {
-            if row == 3 { 0 } else { (matrix[column][row] * 32768.0).round() as i32 }
-        }));
+        let fixed = std::array::from_fn(|column| {
+            std::array::from_fn(|row| {
+                if row == 3 {
+                    0
+                } else {
+                    (matrix[column][row] * 32768.0).round() as i32
+                }
+            })
+        });
         self.pending.push(Job {
             matrix,
             fixed,
@@ -150,67 +170,151 @@ impl SmodelSkinnedTess {
         let span = (self.indices, index_count);
         self.verts = new_verts;
         self.indices = new_indices;
-        self.spans.insert((placement, surface), (world_from_local, span));
+        self.spans
+            .insert((placement, surface), (world_from_local, span));
         Ok(span)
     }
 
     pub(super) fn upload(
-        &mut self, device: &NativeDevice, encoder: &mut CommandEncoder,
-        source_vertex: Option<&Buffer>, source_index: Option<&Buffer>, source_lighting: Option<&Buffer>,
+        &mut self,
+        device: &NativeDevice,
+        encoder: &mut CommandEncoder,
+        source_vertex: Option<&Buffer>,
+        source_index: Option<&Buffer>,
+        source_lighting: Option<&Buffer>,
     ) {
-        if self.pending.is_empty() { return; }
-        let (Some(source_vertex), Some(source_index)) = (source_vertex, source_index) else { return; };
+        if self.pending.is_empty() {
+            return;
+        }
+        let (Some(source_vertex), Some(source_index)) = (source_vertex, source_index) else {
+            return;
+        };
         let dev = device.wgpu_device();
-        let grow = |slot: &mut Option<Buffer>, total: u32, baked: u32, stride: u64,
-                    usage: BufferUsages, label: &'static str, encoder: &mut CommandEncoder| {
+        let grow = |slot: &mut Option<Buffer>,
+                    total: u32,
+                    baked: u32,
+                    stride: u64,
+                    usage: BufferUsages,
+                    label: &'static str,
+                    encoder: &mut CommandEncoder| {
             let needed = u64::from(total) * stride;
-            if slot.as_ref().is_some_and(|buffer| buffer.size() >= needed) { return; }
+            if slot.as_ref().is_some_and(|buffer| buffer.size() >= needed) {
+                return;
+            }
             let buffer = dev.create_buffer(&BufferDescriptor {
-                label: Some(label), size: needed.next_power_of_two().max(256),
-                usage: usage | BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+                label: Some(label),
+                size: needed.next_power_of_two().max(256),
+                usage: usage
+                    | BufferUsages::STORAGE
+                    | BufferUsages::COPY_SRC
+                    | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            if let Some(old) = slot.as_ref() && baked != 0 {
+            if let Some(old) = slot.as_ref()
+                && baked != 0
+            {
                 encoder.copy_buffer_to_buffer(old, 0, &buffer, 0, u64::from(baked) * stride);
             }
             *slot = Some(buffer);
         };
-        grow(&mut self.vertex, self.verts, self.baked_verts, 32, BufferUsages::VERTEX, "static model baked vertices", encoder);
-        grow(&mut self.vertex_lighting_buffer, self.verts, self.baked_verts, 4, BufferUsages::VERTEX, "static model baked lighting", encoder);
-        grow(&mut self.index, self.indices, self.baked_indices, 4, BufferUsages::INDEX, "static model baked indices", encoder);
+        grow(
+            &mut self.vertex,
+            self.verts,
+            self.baked_verts,
+            32,
+            BufferUsages::VERTEX,
+            "static model baked vertices",
+            encoder,
+        );
+        grow(
+            &mut self.vertex_lighting_buffer,
+            self.verts,
+            self.baked_verts,
+            4,
+            BufferUsages::VERTEX,
+            "static model baked lighting",
+            encoder,
+        );
+        grow(
+            &mut self.index,
+            self.indices,
+            self.baked_indices,
+            4,
+            BufferUsages::INDEX,
+            "static model baked indices",
+            encoder,
+        );
         if self.pipeline.is_none() {
-            diag::info!(World, "resident static placement compute: {} jobs, {} vertices, {} indices",
-                self.pending.len(), self.verts, self.indices);
+            diag::info!(
+                World,
+                "resident static placement compute: {} jobs, {} vertices, {} indices",
+                self.pending.len(),
+                self.verts,
+                self.indices
+            );
         }
         let pipeline = self.pipeline.get_or_insert_with(|| {
             let shader = dev.create_shader_module(ShaderModuleDescriptor {
-                label: Some("static model placement WGSL"), source: ShaderSource::Wgsl(WGSL.into()),
+                label: Some("static model placement WGSL"),
+                source: ShaderSource::Wgsl(WGSL.into()),
             });
             dev.create_compute_pipeline(&ComputePipelineDescriptor {
-                label: Some("static model placement"), layout: None, module: &shader,
-                entry_point: Some("main"), compilation_options: Default::default(), cache: None,
+                label: Some("static model placement"),
+                layout: None,
+                module: &shader,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
             })
         });
-        let neutral = self.neutral.get_or_insert_with(|| dev.create_buffer_init(&BufferInitDescriptor {
-            label: Some("static model neutral lighting"), contents: &[45,45,45,255], usage: BufferUsages::STORAGE,
-        }));
-        for job in &mut self.pending { job.dst[2] = u32::from(source_lighting.is_some()); }
+        let neutral = self.neutral.get_or_insert_with(|| {
+            dev.create_buffer_init(&BufferInitDescriptor {
+                label: Some("static model neutral lighting"),
+                contents: &[45, 45, 45, 255],
+                usage: BufferUsages::STORAGE,
+            })
+        });
+        for job in &mut self.pending {
+            job.dst[2] = u32::from(source_lighting.is_some());
+        }
         let max_jobs = device.limits().max_compute_workgroups_per_dimension as usize;
         for jobs in self.pending.chunks(max_jobs.max(1)) {
             let job_buffer = dev.create_buffer_init(&BufferInitDescriptor {
-                label: Some("static model placement jobs"), contents: bytemuck::cast_slice(jobs),
+                label: Some("static model placement jobs"),
+                contents: bytemuck::cast_slice(jobs),
                 usage: BufferUsages::STORAGE,
             });
-            let buffers = [&job_buffer, source_vertex, source_index, source_lighting.unwrap_or(neutral),
-                self.vertex.as_ref().unwrap(), self.index.as_ref().unwrap(), self.vertex_lighting_buffer.as_ref().unwrap()];
-            let entries: Vec<_> = buffers.iter().enumerate().map(|(binding, buffer)| BindGroupEntry {
-                binding: binding as u32, resource: buffer.as_entire_binding(),
-            }).collect();
+            let buffers = [
+                &job_buffer,
+                source_vertex,
+                source_index,
+                source_lighting.unwrap_or(neutral),
+                self.vertex.as_ref().unwrap(),
+                self.index.as_ref().unwrap(),
+                self.vertex_lighting_buffer.as_ref().unwrap(),
+            ];
+            let entries: Vec<_> = buffers
+                .iter()
+                .enumerate()
+                .map(|(binding, buffer)| BindGroupEntry {
+                    binding: binding as u32,
+                    resource: buffer.as_entire_binding(),
+                })
+                .collect();
             let group = dev.create_bind_group(&BindGroupDescriptor {
-                label: Some("static model placement resources"), layout: &pipeline.get_bind_group_layout(0), entries: &entries,
+                label: Some("static model placement resources"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &entries,
             });
-            let max_count = jobs.iter().map(|job| job.src[1].max(job.src[3])).max().unwrap();
-            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("static model placement bake"), timestamp_writes: None });
+            let max_count = jobs
+                .iter()
+                .map(|job| job.src[1].max(job.src[3]))
+                .max()
+                .unwrap();
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("static model placement bake"),
+                timestamp_writes: None,
+            });
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(max_count.div_ceil(64), jobs.len() as u32, 1);
@@ -220,7 +324,13 @@ impl SmodelSkinnedTess {
         self.baked_indices = self.indices;
     }
 
-    pub(super) fn vertex_buffer(&self) -> Option<&Buffer> { self.vertex.as_ref() }
-    pub(super) fn vertex_lighting_buffer(&self) -> Option<&Buffer> { self.vertex_lighting_buffer.as_ref() }
-    pub(super) fn index_buffer(&self) -> Option<&Buffer> { self.index.as_ref() }
+    pub(super) fn vertex_buffer(&self) -> Option<&Buffer> {
+        self.vertex.as_ref()
+    }
+    pub(super) fn vertex_lighting_buffer(&self) -> Option<&Buffer> {
+        self.vertex_lighting_buffer.as_ref()
+    }
+    pub(super) fn index_buffer(&self) -> Option<&Buffer> {
+        self.index.as_ref()
+    }
 }

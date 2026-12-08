@@ -11,8 +11,6 @@ pub struct XModelSurfaceDraw {
 
     pub pending_lighting: Option<ModelLightingRequest>,
 
-    pub colour_refusal: Option<XModelColourRefusal>,
-
     pub object_id: u16,
 
     pub scene_light_index: u8,
@@ -69,9 +67,4 @@ impl PreparedSunShadowFrame {
                 .any(|partition| !bound.outside(partition.clip_planes.as_slice()))
         })
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum XModelColourRefusal {
-    CameraFrustum,
 }

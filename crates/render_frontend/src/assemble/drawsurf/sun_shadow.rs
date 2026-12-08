@@ -5,14 +5,9 @@ pub use render_gpu::contracts::{
     SUN_SHADOW_FORCED_PROFILE, SunShadowClipPlanes, SunShadowForcedFrame, SunShadowPartition,
     SunShadowReceiverConstants,
 };
-pub use render_gpu::contracts::{SUN_SHADOW_PARTITION_COUNT, SunShadowAtlasProfile, SunShadowViewport};
-
-#[derive(Default)]
-pub(crate) struct SunShadowStaging {
-    pub surface_vis: [Vec<u8>; 2],
-    pub smodel_vis: [Vec<u8>; 2],
-    pub frustum_draw_msb: [Vec<u32>; 2],
-}
+pub use render_gpu::contracts::{
+    SUN_SHADOW_PARTITION_COUNT, SunShadowAtlasProfile, SunShadowViewport,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SunShadowMapMetrics {

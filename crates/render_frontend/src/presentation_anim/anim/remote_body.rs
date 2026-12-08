@@ -244,7 +244,7 @@ pub fn radii(
 #[derive(Default)]
 pub struct RemoteBodyState {
     pub(crate) tree: Option<PersistentRemoteTree>,
-    pub(crate) skin: RemoteSkinCache,
+    pub(crate) geometry: RemoteBodyGeometryState,
 }
 
 impl RemoteBodyState {
@@ -257,11 +257,9 @@ impl RemoteBodyState {
 pub struct RemoteGeometryRevision(pub u64);
 
 #[derive(Default)]
-pub struct RemoteSkinCache {
-    last: Option<u64>,
-    skinned: Option<CachedSkinnedBody>,
+pub struct RemoteBodyGeometryState {
+    previous: Option<PreviousRemoteBody>,
     reskinning: Option<(u64, u64)>,
-    pub(crate) last_cache_hit: bool,
 }
 
 #[derive(Clone, Default)]
@@ -280,14 +278,10 @@ pub struct CpuSurfMeta {
 }
 
 #[derive(Clone)]
-pub struct CachedSkinnedBody {
+pub struct PreviousRemoteBody {
     pub geometry_revision: u64,
     pub layout: u64,
     pub geom: Arc<CpuBodyGeom>,
-    pub radii: Vec<f32>,
-    pub radius_parents: Vec<u8>,
-
-    pub lods: (Option<u8>, Option<u8>, Option<u8>),
 }
 
 pub struct RemoteBodySkinnedItem {
@@ -323,22 +317,11 @@ impl RemoteBodySkinnedQueue {
     }
 }
 
-impl RemoteSkinCache {
-    pub fn has_lods(&self, lods: (Option<u8>, Option<u8>, Option<u8>)) -> bool {
-        self.skinned
-            .as_ref()
-            .is_some_and(|cached| cached.lods == lods)
-    }
-    pub fn remember_pose_hash(&mut self, hash: u64) -> bool {
-        self.last.replace(hash) == Some(hash)
-    }
-}
-
-pub fn take_unique_geom(pose_hashes: &mut RemoteSkinCache) -> CpuBodyGeom {
-    let Some(cached) = pose_hashes.skinned.take() else {
+pub fn take_previous_geometry(state: &mut RemoteBodyGeometryState) -> CpuBodyGeom {
+    let Some(cached) = state.previous.take() else {
         return CpuBodyGeom::default();
     };
-    pose_hashes.reskinning = Some((cached.geometry_revision, cached.layout));
+    state.reskinning = Some((cached.geometry_revision, cached.layout));
     match Arc::try_unwrap(cached.geom) {
         Ok(mut geom) => {
             geom.indices.clear();
@@ -368,39 +351,6 @@ pub fn geom_layout(geom: &CpuBodyGeom) -> u64 {
     hasher.finish()
 }
 
-pub fn hash_skin_matrices(skin: &[Mat4]) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    skin.len().hash(&mut hasher);
-    for matrix in skin {
-        for lane in matrix.to_cols_array() {
-            lane.to_bits().hash(&mut hasher);
-        }
-    }
-    hasher.finish()
-}
-
-pub fn push_cached_surfaces(
-    number: u32,
-    transform: &LocalPose,
-    pose_hashes: &mut RemoteSkinCache,
-    submit: &mut RemoteBodySkinnedQueue,
-) {
-    pose_hashes.last_cache_hit = true;
-    let cached = pose_hashes
-        .skinned
-        .as_ref()
-        .expect("caller checked contains_key");
-    submit.items.push(RemoteBodySkinnedItem {
-        geometry_revision: cached.geometry_revision,
-        client: number,
-        origin: transform.translation.to_array(),
-        world_from_local: transform.to_matrix(),
-        geom: Arc::clone(&cached.geom),
-        radii: cached.radii.clone(),
-        radius_parents: cached.radius_parents.clone(),
-    });
-}
-
 pub(crate) struct AssembledRemoteBody {
     pub(crate) entity: net::CEntityId,
     pub(crate) number: u32,
@@ -408,14 +358,13 @@ pub(crate) struct AssembledRemoteBody {
     pub(crate) geom: CpuBodyGeom,
     pub(crate) radii: Vec<f32>,
     pub(crate) radius_parents: Vec<u8>,
-    pub(crate) lods: (Option<u8>, Option<u8>, Option<u8>),
 }
 
 impl AssembledRemoteBody {
     pub(crate) fn commit(
         self,
         submit: &mut RemoteBodySkinnedQueue,
-        pose_hashes: &mut RemoteSkinCache,
+        state: &mut RemoteBodyGeometryState,
         revision: &mut RemoteGeometryRevision,
     ) {
         let Self {
@@ -425,10 +374,9 @@ impl AssembledRemoteBody {
             geom,
             radii,
             radius_parents,
-            lods,
         } = self;
         let layout = geom_layout(&geom);
-        let geometry_revision = match pose_hashes.reskinning.take() {
+        let geometry_revision = match state.reskinning.take() {
             Some((revision, prior)) if prior == layout => revision,
             _ => {
                 revision.0 = revision
@@ -439,13 +387,10 @@ impl AssembledRemoteBody {
             }
         };
         let geom = Arc::new(geom);
-        pose_hashes.skinned = Some(CachedSkinnedBody {
+        state.previous = Some(PreviousRemoteBody {
             geometry_revision,
             layout,
             geom: Arc::clone(&geom),
-            radii: radii.clone(),
-            radius_parents: radius_parents.clone(),
-            lods,
         });
         submit.items.push(RemoteBodySkinnedItem {
             geometry_revision,

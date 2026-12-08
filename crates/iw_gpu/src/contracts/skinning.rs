@@ -82,80 +82,20 @@ pub struct PackedSkinJob {
     pub offset: [f32; 3],
 }
 
-/// Sparse CPU contribution to a combined vertex stream. GPU-owned ranges
-/// have no host payload. Every span addresses an absolute vertex destination.
 #[derive(Clone, Debug, Default)]
-pub struct PackedVertexUpload {
+pub struct PackedVertexLayout {
     pub vertex_count: usize,
-    pub rows: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
-    pub spans: Vec<(usize, std::ops::Range<usize>)>,
 }
 
-impl PackedVertexUpload {
-    pub fn clear(&mut self) {
-        self.vertex_count = 0;
-        self.rows.clear();
-        self.spans.clear();
-    }
-
-    /// Validate the sparse host contribution before any buffer write.
-    /// Holes belong to the GPU producer, not to implicit host allocations.
-    pub fn validate_layout(&self) -> bool {
-        let mut source_end = 0;
-        let mut destination_end = 0;
-        for (destination, source) in &self.spans {
-            if source.start != source_end || source.end <= source.start
-                || source.end > self.rows.len() || *destination < destination_end
-            {
-                return false;
-            }
-            let Some(end) = destination.checked_add(source.len()) else { return false; };
-            if end > self.vertex_count { return false; }
-            source_end = source.end;
-            destination_end = end;
-        }
-        source_end == self.rows.len()
-    }
-
-    /// Every referenced vertex must have an explicit producer: either a
-    /// captured host span or a validated GPU output range.
+impl PackedVertexLayout {
     pub fn covers_indexed_vertices(&self, indices: &[u32], jobs: &[PackedSkinJob]) -> bool {
-        if !self.validate_layout() { return false; }
         let mut ranges = Vec::new();
         skin_output_ranges(jobs, self.vertex_count, &mut ranges);
-        for (destination, source) in &self.spans {
-            ranges.push(*destination..*destination + source.len());
-        }
-        ranges.sort_unstable_by_key(|range| range.start);
-        let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(ranges.len());
-        for range in ranges {
-            if let Some(last) = merged.last_mut()
-                && range.start <= last.end
-            {
-                last.end = last.end.max(range.end);
-            } else {
-                merged.push(range);
-            }
-        }
         indices.iter().all(|&index| {
             let index = index as usize;
-            let slot = merged.partition_point(|range| range.end <= index);
-            index < self.vertex_count && merged.get(slot).is_some_and(|range| range.start <= index)
+            let slot = ranges.partition_point(|range| range.end <= index);
+            index < self.vertex_count && ranges.get(slot).is_some_and(|range| range.start <= index)
         })
-    }
-
-    pub fn append(&mut self, destination: usize, rows: &[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]) {
-        if rows.is_empty() { return; }
-        let start = self.rows.len();
-        self.rows.extend_from_slice(rows);
-        let end = self.rows.len();
-        if let Some((previous, range)) = self.spans.last_mut()
-            && *previous + range.len() == destination && range.end == start
-        {
-            range.end = end;
-        } else {
-            self.spans.push((destination, start..end));
-        }
     }
 }
 
@@ -223,9 +163,16 @@ pub fn plan_skin_batches(
     let mut order: Vec<usize> = (0..jobs.len())
         .filter(|index| jobs[*index].ranges.iter().any(|range| range.count != 0))
         .collect();
-    order.sort_unstable_by_key(|index| jobs[*index].destination);
+    order.sort_unstable_by_key(|index| {
+        jobs[*index]
+            .ranges
+            .iter()
+            .filter(|range| range.count != 0)
+            .map(|range| jobs[*index].destination + range.start)
+            .min()
+    });
     let mut batches: Vec<SkinBatch> = Vec::new();
-    let mut covered = 0_u64;
+    let mut occupied = Vec::new();
     for index in order {
         let job = &jobs[index];
         let vertices = job.shape.vertices().len() as u64;
@@ -246,14 +193,15 @@ pub fn plan_skin_batches(
         }) {
             return Err("invalid skin range");
         }
-        let start = u64::from(job.destination) * 32;
-        let end = start
-            .checked_add(vertices.checked_mul(32).ok_or("unsupported skin product")?)
-            .ok_or("unsupported skin product")?;
-        if start < covered {
-            return Err("overlapping skin output");
+        let mut start = u64::MAX;
+        let mut end = 0_u64;
+        for range in job.ranges.iter().filter(|range| range.count != 0) {
+            let first = u64::from(job.destination) + u64::from(range.start);
+            let last = first + u64::from(range.count);
+            occupied.push((first, last));
+            start = start.min(first * 32);
+            end = end.max(last * 32);
         }
-        covered = end;
         if end > output_bytes {
             return Err("invalid skin range");
         }
@@ -287,7 +235,7 @@ pub fn plan_skin_batches(
         if append {
             let batch = batches.last_mut().expect("batch present");
             batch.jobs.push(index);
-            batch.output_bytes = end - batch.output_offset;
+            batch.output_bytes = batch.output_bytes.max(end - batch.output_offset);
             batch.palette_bytes += palette;
             batch.parameter_bytes += parameters;
         } else {
@@ -300,6 +248,10 @@ pub fn plan_skin_batches(
                 parameter_bytes: parameters,
             });
         }
+    }
+    occupied.sort_unstable_by_key(|&(start, _)| start);
+    if occupied.windows(2).any(|ranges| ranges[0].1 > ranges[1].0) {
+        return Err("overlapping skin output");
     }
     Ok(batches)
 }

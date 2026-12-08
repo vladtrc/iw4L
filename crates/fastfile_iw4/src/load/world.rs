@@ -383,11 +383,15 @@ pub(super) fn load_mapents(s: &mut ZoneStream<'_>) -> Result<()> {
     if s.begin_body(p.at(s.layout(36, 72)))? {
         let stage = s.layout(sz::STAGE, 24);
         let arr = s.alloc_load(4, stage * stage_count)?;
-        for i in 0..stage_count { follow_name(s, arr.at(i * stage), 0)?; }
+        for i in 0..stage_count {
+            follow_name(s, arr.at(i * stage), 0)?;
+        }
         stages = Some(arr);
     }
     s.record_map_ents(MapEntsGeometry {
-        entity_string, entity_chars, stages,
+        entity_string,
+        entity_chars,
+        stages,
         stage_count: if stages.is_some() { stage_count } else { 0 },
         ..triggers
     });

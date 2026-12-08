@@ -11,14 +11,16 @@ pub fn prepare_static_sun_and_fx(
 ) {
     let _prepare = perf::span!("static_sun_fx", "iw4l.render");
     frontend.model_lod_publication.prepare(
-        frontend.world_scene.as_ref().map_or(0, |scene| scene.products_id),
+        frontend
+            .world_scene
+            .as_ref()
+            .map_or(0, |scene| scene.products_id),
         frontend.material_generation.catalog.generation_id().get(),
         frontend.smodel_gpu_plan.as_ref(),
         &frontend.lod_ramp_dvar.args(),
     );
-    let mut casters = std::mem::take(&mut frontend.sun_shadow_caster_plan);
+    let casters = std::mem::take(&mut frontend.sun_shadow_caster_plan);
     let mut staged = std::mem::take(&mut frontend.static_sun_casters);
-    let mut sun_staging = std::mem::take(&mut frontend.sun_shadow_staging);
     // `rebuild_static_draw_lane_into` only reads world/smodel/DPVS/camera state,
     // which is already finalized before FX runs. Overlapping it with `static_sun`
     // and `fx_present` hides `post_rebuild` behind FX generation on multi-core CPUs.
@@ -29,12 +31,7 @@ pub fn prepare_static_sun_and_fx(
         let mut tx = None;
         frame::workers::compute_pool().in_place_scope(|scope| {
             scope.spawn(|_| {
-                drawsurf::bake_static_sun_shadow_casters_into(
-                    frontend_ro,
-                    &mut casters,
-                    &mut staged,
-                    &mut sun_staging,
-                );
+                drawsurf::bake_static_sun_shadow_casters_into(frontend_ro, &mut staged);
             });
             scope.spawn(|_| {
                 drawsurf::rebuild_static_draw_lane_into(frontend_ro, &mut static_lane, scene_ro);
@@ -51,7 +48,6 @@ pub fn prepare_static_sun_and_fx(
     };
     frontend.sun_shadow_caster_plan = casters;
     frontend.static_sun_casters = staged;
-    frontend.sun_shadow_staging = sun_staging;
     frontend.static_draw_lane = static_lane;
     crate::adapters::fx::system::finish_fx_transaction(tx, scene, net, audio, anim, fx, frontend);
 }
@@ -90,6 +86,4 @@ pub fn rebuild_draw_lanes(
     frontend.fx_draw_lane = fx_lane;
 }
 
-pub use render_gpu::contracts::shadow_geometry::{
-    build_shadow_geometry,
-};
+pub use render_gpu::contracts::shadow_geometry::build_shadow_geometry;

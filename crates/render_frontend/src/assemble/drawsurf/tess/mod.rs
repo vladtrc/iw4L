@@ -5,10 +5,10 @@ pub mod xmodel;
 
 pub use crate::presentation_fx::drawsurf::tess::{fx, mark, particle_cloud};
 
-pub use glass::{GfxGlassMeshPlan, GlassTable};
 pub use crate::presentation_fx::drawsurf::tess::mark::GfxMarkSubKey;
 pub use crate::presentation_fx::drawsurf::tess::mark::mark_mesh_surface_samplers;
 pub use crate::presentation_fx::{FxCodeMeshPlan, FxParticleCloudPlan, GfxMarkMeshPlan};
+pub use glass::{GfxGlassMeshPlan, GlassTable};
 pub use smodel::{PackedVertexRefusal, SmodelGpuPlan, SmodelPassMaterial, SmodelVertex};
 pub use world::{WorldDrawGpuPlan, WorldVertex, WorldVertexRefusal};
 pub use xmodel::{

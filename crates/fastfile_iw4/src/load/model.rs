@@ -384,7 +384,11 @@ macro_rules! impl_fastfile_model_loaders {
     };
 }
 
-fn load_lod_info(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, lp: Ptr) -> Result<(Option<Ptr>, Option<Ptr>)> {
+fn load_lod_info(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    lp: Ptr,
+) -> Result<(Option<Ptr>, Option<Ptr>)> {
     let num_surfs = s.u16_at(lp, 4)? as usize;
     s.push(crate::zone::XFILE_BLOCK_TEMP)?;
     let (load, insert_slot) = s.begin_body_with_insert(lp.at(8))?;
@@ -395,7 +399,10 @@ fn load_lod_info(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, lp: Ptr)
         if let (Some(slot), Some(array)) = (insert_slot, surfaces) {
             links.remember_xmodel_surfaces(slot, array);
         }
-        let name = match s.ptr_at(body, 0)? { ZonePtr::Offset(name) => Some(name), _ => None };
+        let name = match s.ptr_at(body, 0)? {
+            ZonePtr::Offset(name) => Some(name),
+            _ => None,
+        };
         if let (Some(slot), Some(name)) = (insert_slot, name) {
             links.remember_xmodel_surface_name(slot, name);
         }

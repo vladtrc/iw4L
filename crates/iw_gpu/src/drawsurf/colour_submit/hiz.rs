@@ -1,9 +1,15 @@
-use super::{ExactColourPipeline, ExactTessBind, PreparedExactDraw, d3d_zfunc_to_reverse_z, gpu_cull::DrawCullBounds};
-use glam::Mat4;
-use crate::contracts::{NativeDevice, scene_depth::{SceneDepthTexture, SCENE_DEPTH_FORMAT}};
+use super::{
+    ExactColourPipeline, ExactTessBind, PreparedExactDraw, d3d_zfunc_to_reverse_z,
+    gpu_cull::DrawCullBounds,
+};
+use crate::contracts::{
+    NativeDevice,
+    scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture},
+};
 use crate::resources::texture::{ColourSurface, DepthTarget};
-use std::{collections::HashMap, ops::Range};
 use asset_material::runtime::{MaterialGenerationId, PortId};
+use glam::Mat4;
+use std::{collections::HashMap, ops::Range};
 mod certificate;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
@@ -115,12 +121,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 fn copy_depth_source(multisampled: bool) -> String {
     let (ty, load) = if multisampled {
-        ("texture_depth_multisampled_2d",
-         "var d = 1.0; for (var sample = 0u; sample < textureNumSamples(source); sample += 1u) { d = min(d, textureLoad(source, at, i32(sample))); }")
+        (
+            "texture_depth_multisampled_2d",
+            "var d = 1.0; for (var sample = 0u; sample < textureNumSamples(source); sample += 1u) { d = min(d, textureLoad(source, at, i32(sample))); }",
+        )
     } else {
         ("texture_depth_2d", "let d = textureLoad(source, at, 0);")
     };
-    format!(r#"
+    format!(
+        r#"
 @group(0) @binding(0) var source: {ty};
 @group(0) @binding(1) var output: texture_storage_2d<r32float, write>;
 @compute @workgroup_size(8, 8)
@@ -140,7 +149,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     }}
     textureStore(output, vec2<i32>(gid.xy), vec4<f32>(depth, 0.0, 0.0, 0.0));
 }}
-"#)
+"#
+    )
 }
 
 #[repr(C)]
@@ -160,33 +170,72 @@ struct Compute {
     pipeline: ComputePipeline,
 }
 impl Compute {
-    fn new(dev: &Device, label: &'static str, entries: &[BindGroupLayoutEntry], source: &str) -> Self {
-        let layout = dev.create_bind_group_layout(&BindGroupLayoutDescriptor { label: Some(label), entries });
-        let module = dev.create_shader_module(ShaderModuleDescriptor { label: Some(label), source: ShaderSource::Wgsl(source.into()) });
+    fn new(
+        dev: &Device,
+        label: &'static str,
+        entries: &[BindGroupLayoutEntry],
+        source: &str,
+    ) -> Self {
+        let layout = dev.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some(label),
+            entries,
+        });
+        let module = dev.create_shader_module(ShaderModuleDescriptor {
+            label: Some(label),
+            source: ShaderSource::Wgsl(source.into()),
+        });
         let pipeline_layout = dev.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some(label), bind_group_layouts: &[Some(&layout)], immediate_size: 0,
+            label: Some(label),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
         });
         let pipeline = dev.create_compute_pipeline(&ComputePipelineDescriptor {
-            label: Some(label), layout: Some(&pipeline_layout), module: &module,
-            entry_point: Some("main"), compilation_options: Default::default(), cache: None,
+            label: Some(label),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
         });
         Self { layout, pipeline }
     }
 }
 fn binding(index: u32, ty: BindingType) -> BindGroupLayoutEntry {
-    BindGroupLayoutEntry { binding: index, visibility: ShaderStages::COMPUTE, ty, count: None }
+    BindGroupLayoutEntry {
+        binding: index,
+        visibility: ShaderStages::COMPUTE,
+        ty,
+        count: None,
+    }
 }
 fn sample(ty: TextureSampleType, multisampled: bool) -> BindingType {
-    BindingType::Texture { sample_type: ty, view_dimension: TextureViewDimension::D2, multisampled }
+    BindingType::Texture {
+        sample_type: ty,
+        view_dimension: TextureViewDimension::D2,
+        multisampled,
+    }
 }
 fn store() -> BindingType {
-    BindingType::StorageTexture { access: StorageTextureAccess::WriteOnly, format: TextureFormat::R32Float, view_dimension: TextureViewDimension::D2 }
+    BindingType::StorageTexture {
+        access: StorageTextureAccess::WriteOnly,
+        format: TextureFormat::R32Float,
+        view_dimension: TextureViewDimension::D2,
+    }
 }
 fn buffer(ty: BufferBindingType) -> BindingType {
-    BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None }
+    BindingType::Buffer {
+        ty,
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    }
 }
 fn byte_buffer(dev: &Device, label: &'static str, size: u64, usage: BufferUsages) -> Buffer {
-    dev.create_buffer(&BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
+    dev.create_buffer(&BufferDescriptor {
+        label: Some(label),
+        size,
+        usage,
+        mapped_at_creation: false,
+    })
 }
 
 struct Pyramid {
@@ -224,30 +273,60 @@ struct ScratchTargets {
 
 impl ScratchTargets {
     fn new(device: &Device, key: TargetKey) -> Self {
-        let size = Extent3d { width: key.width, height: key.height, depth_or_array_layers: 1 };
-        let depth = DepthTarget::new(device, "hiz_occluder_depth", key.width, key.height,
-            key.samples, SCENE_DEPTH_FORMAT);
+        let size = Extent3d {
+            width: key.width,
+            height: key.height,
+            depth_or_array_layers: 1,
+        };
+        let depth = DepthTarget::new(
+            device,
+            "hiz_occluder_depth",
+            key.width,
+            key.height,
+            key.samples,
+            SCENE_DEPTH_FORMAT,
+        );
         let srgb_format = key.format.add_srgb_suffix();
         let formats = [srgb_format];
         let colour = device.create_texture(&TextureDescriptor {
             label: Some("hiz_occluder_colour"),
-            size, mip_level_count: 1, sample_count: key.samples,
-            dimension: TextureDimension::D2, format: key.format,
+            size,
+            mip_level_count: 1,
+            sample_count: key.samples,
+            dimension: TextureDimension::D2,
+            format: key.format,
             usage: TextureUsages::RENDER_ATTACHMENT,
-            view_formats: if srgb_format != key.format { &formats } else { &[] },
+            view_formats: if srgb_format != key.format {
+                &formats
+            } else {
+                &[]
+            },
         });
         let raw = colour.create_view(&TextureViewDescriptor::default());
         let srgb = colour.create_view(&TextureViewDescriptor {
-            format: Some(srgb_format), ..Default::default()
+            format: Some(srgb_format),
+            ..Default::default()
         });
         let effect_texture = device.create_texture(&TextureDescriptor {
             label: Some("hiz_occluder_effect_depth"),
-            size, mip_level_count: 1, sample_count: key.samples,
-            dimension: TextureDimension::D2, format: super::super::floatz::EFFECT_DEPTH_FORMAT,
-            usage: TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
+            size,
+            mip_level_count: 1,
+            sample_count: key.samples,
+            dimension: TextureDimension::D2,
+            format: super::super::floatz::EFFECT_DEPTH_FORMAT,
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
         });
         let effect = effect_texture.create_view(&TextureViewDescriptor::default());
-        Self { key, depth, colour, raw, srgb, _effect: effect_texture, effect }
+        Self {
+            key,
+            depth,
+            colour,
+            raw,
+            srgb,
+            _effect: effect_texture,
+            effect,
+        }
     }
 }
 
@@ -285,27 +364,44 @@ fn opaque_static(draw: &PreparedExactDraw) -> bool {
     let range = crate::contracts::reverse_z_viewport_depth(crate::contracts::GFX_DEPTH_RANGE_SCENE);
     !draw.after_scene_resolve
         && matches!(draw.tess, ExactTessBind::World | ExactTessBind::Smodel)
-        && draw.slice_clip.is_none() && draw.portal_tag == 0
+        && draw.slice_clip.is_none()
+        && draw.portal_tag == 0
         && (draw.depth_min, draw.depth_max) == range
-        && state.depth_write && state.depth_test_enable && state.stencil & 0x40 == 0
+        && state.depth_write
+        && state.depth_test_enable
+        && state.stencil & 0x40 == 0
         && state.polyoffset_level == 0
-        && matches!(d3d_zfunc_to_reverse_z(state.depth_func), CompareFunction::Greater | CompareFunction::GreaterEqual)
-        && colour.blend.blend_state().is_none() && colour.colour_writes() == ColorWrites::ALL
+        && matches!(
+            d3d_zfunc_to_reverse_z(state.depth_func),
+            CompareFunction::Greater | CompareFunction::GreaterEqual
+        )
+        && colour.blend.blend_state().is_none()
+        && colour.colour_writes() == ColorWrites::ALL
 }
 
-fn bounds(draw: &PreparedExactDraw, pipeline: &ExactColourPipeline, ports: &mut HashMap<PortId, bool>) -> DrawCullBounds {
+fn bounds(
+    draw: &PreparedExactDraw,
+    pipeline: &ExactColourPipeline,
+    ports: &mut HashMap<PortId, bool>,
+) -> DrawCullBounds {
     // The generated matrix-only vertex contract is known not to deform its
     // positions. Exact/custom vertex ports may still serve as rasterized
     // occluders, but must not be removed by a source-geometry AABB.
-    let Some(port) = pipeline.get(draw.port) else { return DrawCullBounds::UNBOUNDED };
-    if draw.cull_bounds.is_none() || !*ports.entry(draw.port).or_insert_with(|| certificate::matrix_only(&port.port)) {
+    let Some(port) = pipeline.get(draw.port) else {
+        return DrawCullBounds::UNBOUNDED;
+    };
+    if draw.cull_bounds.is_none()
+        || !*ports
+            .entry(draw.port)
+            .or_insert_with(|| certificate::matrix_only(&port.port))
+    {
         return DrawCullBounds::UNBOUNDED;
     }
-    draw.cull_bounds.filter(|(lo, hi)| {
-        (0..3).all(|i| lo[i].is_finite() && hi[i].is_finite() && lo[i] <= hi[i])
-    }).map_or(DrawCullBounds::UNBOUNDED, |(lo, hi)| {
-        DrawCullBounds::from_aabb(lo.map(|v| v - 0.5), hi.map(|v| v + 0.5))
-    })
+    draw.cull_bounds
+        .filter(|(lo, hi)| (0..3).all(|i| lo[i].is_finite() && hi[i].is_finite() && lo[i] <= hi[i]))
+        .map_or(DrawCullBounds::UNBOUNDED, |(lo, hi)| {
+            DrawCullBounds::from_aabb(lo.map(|v| v - 0.5), hi.map(|v| v + 0.5))
+        })
 }
 
 /// Pick a contiguous block in the early phase where removing strictly-hidden
@@ -322,7 +418,9 @@ fn find_opaque_block(
     let mut eligible = 0usize;
     let mut end = 0;
     for (i, draw) in draws.iter().enumerate() {
-        if draw.after_scene_resolve { continue; }
+        if draw.after_scene_resolve {
+            continue;
+        }
         if opaque_static(draw) {
             start.get_or_insert(i);
             end = i + 1;
@@ -332,13 +430,17 @@ fn find_opaque_block(
             counts[2] += certified;
             eligible += certified;
         } else {
-            if let Some(begin) = start.take() && eligible > best.0 {
+            if let Some(begin) = start.take()
+                && eligible > best.0
+            {
                 best = (eligible, begin..end);
             }
             eligible = 0;
         }
     }
-    if let Some(begin) = start && eligible > best.0 {
+    if let Some(begin) = start
+        && eligible > best.0
+    {
         best = (eligible, begin..end);
     }
     (best.0, best.1, counts)
@@ -346,7 +448,9 @@ fn find_opaque_block(
 
 fn upload(device: &Device, encoder: &mut CommandEncoder, target: &Buffer, bytes: &[u8]) {
     let source = device.create_buffer_init(&BufferInitDescriptor {
-        label: Some("hiz_upload"), contents: bytes, usage: BufferUsages::COPY_SRC,
+        label: Some("hiz_upload"),
+        contents: bytes,
+        usage: BufferUsages::COPY_SRC,
     });
     encoder.copy_buffer_to_buffer(&source, 0, target, 0, bytes.len() as u64);
 }
@@ -358,7 +462,9 @@ impl HiZCuller {
         revision: u64,
         pipeline: &ExactColourPipeline,
     ) -> Option<Range<usize>> {
-        if let Some((held, range)) = &self.candidate_block && *held == revision {
+        if let Some((held, range)) = &self.candidate_block
+            && *held == revision
+        {
             return range.clone();
         }
         if self.certified_generation != Some(pipeline.generation) {
@@ -369,8 +475,12 @@ impl HiZCuller {
             find_opaque_block(draws, pipeline, &mut self.certified_ports);
         let enabled = eligible >= 32;
         if self.reported_candidates != Some(enabled) {
-            diag::info!(World, "Hi-Z temporal: {eligible} bounded matrix-only candidates in opaque block of {} / {} camera rows ({opaque} opaque, {bounded} bounded, {certified} certified total), enabled={enabled}",
-                range.len(), draws.len());
+            diag::info!(
+                World,
+                "Hi-Z temporal: {eligible} bounded matrix-only candidates in opaque block of {} / {} camera rows ({opaque} opaque, {bounded} bounded, {certified} certified total), enabled={enabled}",
+                range.len(),
+                draws.len()
+            );
             self.reported_candidates = Some(enabled);
         }
         // The threshold avoids building two pyramids for a handful of rows;
@@ -385,61 +495,140 @@ impl HiZCuller {
     }
 
     fn ensure(&mut self, device: &NativeDevice) {
-        if self.device.as_ref().is_some_and(|old| old.wgpu_device() == device.wgpu_device()) { return; }
+        if self
+            .device
+            .as_ref()
+            .is_some_and(|old| old.wgpu_device() == device.wgpu_device())
+        {
+            return;
+        }
         let certified_generation = self.certified_generation;
         let certified_ports = std::mem::take(&mut self.certified_ports);
         *self = Self::default();
         self.certified_generation = certified_generation;
         self.certified_ports = certified_ports;
         let dev = device.wgpu_device();
-        let depth = std::array::from_fn(|i| Compute::new(dev, "hiz_depth", &[
-            binding(0, sample(TextureSampleType::Depth, i != 0)), binding(1, store()),
-        ], &copy_depth_source(i != 0)));
-        let reduce = Compute::new(dev, "hiz_reduce", &[
-            binding(0, sample(TextureSampleType::Float { filterable: false }, false)), binding(1, store()),
-        ], REDUCE);
-        let occlude = Compute::new(dev, "hiz_temporal_occlusion", &[
-            binding(0, buffer(BufferBindingType::Uniform)),
-            binding(1, buffer(BufferBindingType::Storage { read_only: true })),
-            binding(2, buffer(BufferBindingType::Storage { read_only: false })),
-            binding(3, sample(TextureSampleType::Float { filterable: false }, false)),
-            binding(4, buffer(BufferBindingType::Storage { read_only: false })),
-        ], OCCLUDE);
-        let params = byte_buffer(dev, "hiz_params", std::mem::size_of::<Params>() as u64, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
-        self.resources = Some(Resources { depth, reduce, occlude, params });
+        let depth = std::array::from_fn(|i| {
+            Compute::new(
+                dev,
+                "hiz_depth",
+                &[
+                    binding(0, sample(TextureSampleType::Depth, i != 0)),
+                    binding(1, store()),
+                ],
+                &copy_depth_source(i != 0),
+            )
+        });
+        let reduce = Compute::new(
+            dev,
+            "hiz_reduce",
+            &[
+                binding(
+                    0,
+                    sample(TextureSampleType::Float { filterable: false }, false),
+                ),
+                binding(1, store()),
+            ],
+            REDUCE,
+        );
+        let occlude = Compute::new(
+            dev,
+            "hiz_temporal_occlusion",
+            &[
+                binding(0, buffer(BufferBindingType::Uniform)),
+                binding(1, buffer(BufferBindingType::Storage { read_only: true })),
+                binding(2, buffer(BufferBindingType::Storage { read_only: false })),
+                binding(
+                    3,
+                    sample(TextureSampleType::Float { filterable: false }, false),
+                ),
+                binding(4, buffer(BufferBindingType::Storage { read_only: false })),
+            ],
+            OCCLUDE,
+        );
+        let params = byte_buffer(
+            dev,
+            "hiz_params",
+            std::mem::size_of::<Params>() as u64,
+            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        );
+        self.resources = Some(Resources {
+            depth,
+            reduce,
+            occlude,
+            params,
+        });
         self.device = Some(device.clone());
     }
 
     fn ensure_pyramid(&mut self, device: &Device, size: [u32; 2]) {
-        if self.pyramid.as_ref().is_some_and(|p| p.size == size) { return; }
+        if self.pyramid.as_ref().is_some_and(|p| p.size == size) {
+            return;
+        }
         let resources = self.resources.as_ref().expect("Hi-Z resources");
         let n = size[0].max(size[1]).ilog2() + 1;
         let texture = device.create_texture(&TextureDescriptor {
-            label: Some("hiz_reverse_z"), size: Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-            mip_level_count: n, sample_count: 1, dimension: TextureDimension::D2,
-            format: TextureFormat::R32Float, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
+            label: Some("hiz_reverse_z"),
+            size: Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: n,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::R32Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
             view_formats: &[],
         });
         let full = texture.create_view(&TextureViewDescriptor::default());
-        let levels: Vec<_> = (0..n).map(|level| texture.create_view(&TextureViewDescriptor {
-            base_mip_level: level, mip_level_count: Some(1), ..Default::default()
-        })).collect();
-        let reductions = levels.windows(2).map(|pair| device.create_bind_group(&BindGroupDescriptor {
-            label: Some("hiz_reduce"), layout: &resources.reduce.layout,
-            entries: &[
-                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&pair[0]) },
-                BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&pair[1]) },
-            ],
-        })).collect();
-        self.pyramid = Some(Pyramid { size, _texture: texture, full, levels, reductions });
+        let levels: Vec<_> = (0..n)
+            .map(|level| {
+                texture.create_view(&TextureViewDescriptor {
+                    base_mip_level: level,
+                    mip_level_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let reductions = levels
+            .windows(2)
+            .map(|pair| {
+                device.create_bind_group(&BindGroupDescriptor {
+                    label: Some("hiz_reduce"),
+                    layout: &resources.reduce.layout,
+                    entries: &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: BindingResource::TextureView(&pair[0]),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: BindingResource::TextureView(&pair[1]),
+                        },
+                    ],
+                })
+            })
+            .collect();
+        self.pyramid = Some(Pyramid {
+            size,
+            _texture: texture,
+            full,
+            levels,
+            reductions,
+        });
         self.depth_binds = [None, None];
         self.occlude_bind = None;
         self.history = None;
     }
 
     fn key(depth: &SceneDepthTexture, format: TextureFormat) -> TargetKey {
-        TargetKey { width: depth.texture.width(), height: depth.texture.height(),
-            samples: depth.texture.sample_count(), format }
+        TargetKey {
+            width: depth.texture.width(),
+            height: depth.texture.height(),
+            samples: depth.texture.sample_count(),
+            format,
+        }
     }
 
     /// Set up a previous-depth prediction without touching the real colour/depth
@@ -459,7 +648,10 @@ impl HiZCuller {
     ) -> bool {
         self.ensure(device);
         let key = Self::key(depth, format);
-        let Some(history) = self.history.filter(|history| history.key == key && history.generation == generation) else {
+        let Some(history) = self
+            .history
+            .filter(|history| history.key == key && history.generation == generation)
+        else {
             return false;
         };
         let dev = device.wgpu_device();
@@ -469,35 +661,79 @@ impl HiZCuller {
         {
             return false;
         }
-        if self.scratch.as_ref().is_none_or(|scratch| scratch.key != key) {
+        if self
+            .scratch
+            .as_ref()
+            .is_none_or(|scratch| scratch.key != key)
+        {
             self.scratch = Some(ScratchTargets::new(dev, key));
             self.depth_binds[0] = None;
         }
         if draws.len() > self.capacity {
             self.capacity = capacity;
-            self.bounds = Some(byte_buffer(dev, "hiz_bounds", (self.capacity * std::mem::size_of::<DrawCullBounds>()) as u64,
-                BufferUsages::STORAGE | BufferUsages::COPY_DST));
-            self.misses = Some(byte_buffer(dev, "hiz_previous_misses", (self.capacity * 4) as u64, BufferUsages::STORAGE));
+            self.bounds = Some(byte_buffer(
+                dev,
+                "hiz_bounds",
+                (self.capacity * std::mem::size_of::<DrawCullBounds>()) as u64,
+                BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            ));
+            self.misses = Some(byte_buffer(
+                dev,
+                "hiz_previous_misses",
+                (self.capacity * 4) as u64,
+                BufferUsages::STORAGE,
+            ));
             self.bounds_revision = None;
             self.occlude_bind = None;
         }
         if self.bounds_revision.as_ref() != Some(&(revision, range.clone())) {
-            let rows: Vec<_> = draws.iter().enumerate().map(|(i, draw)| {
-                if range.contains(&i) && !draw.after_scene_resolve { bounds(draw, pipeline, &mut self.certified_ports) }
-                else { DrawCullBounds::UNBOUNDED }
-            }).collect();
-            upload(dev, encoder, self.bounds.as_ref().expect("hiz bounds"), bytemuck::cast_slice(&rows));
+            let rows: Vec<_> = draws
+                .iter()
+                .enumerate()
+                .map(|(i, draw)| {
+                    if range.contains(&i) && !draw.after_scene_resolve {
+                        bounds(draw, pipeline, &mut self.certified_ports)
+                    } else {
+                        DrawCullBounds::UNBOUNDED
+                    }
+                })
+                .collect();
+            upload(
+                dev,
+                encoder,
+                self.bounds.as_ref().expect("hiz bounds"),
+                bytemuck::cast_slice(&rows),
+            );
             self.bounds_revision = Some((revision, range.clone()));
         }
-        self.test(range, history.clip, history.viewport, 0, indirect, dev, encoder);
+        self.test(
+            range,
+            history.clip,
+            history.viewport,
+            0,
+            indirect,
+            dev,
+            encoder,
+        );
         true
     }
 
     pub(super) fn prepass_targets(&self) -> (SceneDepthTexture, ColourSurface<'_>, &TextureView) {
-        let scratch = self.scratch.as_ref().expect("Hi-Z predict prepared scratch");
+        let scratch = self
+            .scratch
+            .as_ref()
+            .expect("Hi-Z predict prepared scratch");
         let depth = SceneDepthTexture::from_target(&scratch.depth, Some(0.0), Some(0));
-        let colour = ColourSurface::from_cached_views(&scratch.colour, &scratch.raw, &scratch.srgb,
-            None, Operations { load: LoadOp::Clear(Color::TRANSPARENT), store: StoreOp::Discard });
+        let colour = ColourSurface::from_cached_views(
+            &scratch.colour,
+            &scratch.raw,
+            &scratch.srgb,
+            None,
+            Operations {
+                load: LoadOp::Clear(Color::TRANSPARENT),
+                store: StoreOp::Discard,
+            },
+        );
         (depth, colour, &scratch.effect)
     }
 
@@ -532,74 +768,172 @@ impl HiZCuller {
         self.ensure(device);
         let dev = device.wgpu_device();
         let key = Self::key(depth, format);
-        let size = [key.width.div_ceil(2).next_power_of_two(), key.height.div_ceil(2).next_power_of_two()];
-        if size.iter().any(|&dim| dim > dev.limits().max_texture_dimension_2d)
-            || viewport[2] <= 0.0 || viewport[3] <= 0.0
+        let size = [
+            key.width.div_ceil(2).next_power_of_two(),
+            key.height.div_ceil(2).next_power_of_two(),
+        ];
+        if size
+            .iter()
+            .any(|&dim| dim > dev.limits().max_texture_dimension_2d)
+            || viewport[2] <= 0.0
+            || viewport[3] <= 0.0
         {
             self.history = None;
             return;
         }
         self.ensure_pyramid(dev, size);
         self.build_pyramid(depth, 1, dev, encoder);
-        self.history = Some(History { clip, viewport, key, generation });
+        self.history = Some(History {
+            clip,
+            viewport,
+            key,
+            generation,
+        });
     }
 
-    fn build_pyramid(&mut self, depth: &SceneDepthTexture, bind_slot: usize, dev: &Device, encoder: &mut CommandEncoder) {
+    fn build_pyramid(
+        &mut self,
+        depth: &SceneDepthTexture,
+        bind_slot: usize,
+        dev: &Device,
+        encoder: &mut CommandEncoder,
+    ) {
         let resources = self.resources.as_ref().expect("Hi-Z resources");
         let pyramid = self.pyramid.as_ref().expect("Hi-Z pyramid");
         let copy = &resources.depth[usize::from(depth.texture.sample_count() > 1)];
         let slot = &mut self.depth_binds[bind_slot];
         if slot.as_ref().is_none_or(|(view, _)| view != depth.view()) {
-            *slot = Some((depth.view().clone(), dev.create_bind_group(&BindGroupDescriptor {
-                label: Some("hiz_depth"), layout: &copy.layout,
-                entries: &[
-                    BindGroupEntry { binding: 0, resource: BindingResource::TextureView(depth.view()) },
-                    BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&pyramid.levels[0]) },
-                ],
-            })));
+            *slot = Some((
+                depth.view().clone(),
+                dev.create_bind_group(&BindGroupDescriptor {
+                    label: Some("hiz_depth"),
+                    layout: &copy.layout,
+                    entries: &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: BindingResource::TextureView(depth.view()),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: BindingResource::TextureView(&pyramid.levels[0]),
+                        },
+                    ],
+                }),
+            ));
         }
         let size = pyramid.size;
         {
-            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("hiz_depth"), timestamp_writes: None });
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("hiz_depth"),
+                timestamp_writes: None,
+            });
             pass.set_pipeline(&copy.pipeline);
             pass.set_bind_group(0, &slot.as_ref().expect("depth binding").1, &[]);
             pass.dispatch_workgroups(size[0].div_ceil(8), size[1].div_ceil(8), 1);
         }
         for (index, bind) in pyramid.reductions.iter().enumerate() {
             let level = index as u32 + 1;
-            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("hiz_reduce"), timestamp_writes: None });
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("hiz_reduce"),
+                timestamp_writes: None,
+            });
             pass.set_pipeline(&resources.reduce.pipeline);
             pass.set_bind_group(0, bind, &[]);
-            pass.dispatch_workgroups((size[0] >> level).max(1).div_ceil(8), (size[1] >> level).max(1).div_ceil(8), 1);
+            pass.dispatch_workgroups(
+                (size[0] >> level).max(1).div_ceil(8),
+                (size[1] >> level).max(1).div_ceil(8),
+                1,
+            );
         }
     }
 
-    fn test(&mut self, range: &Range<usize>, clip: Mat4, viewport: [f32; 4], mode: u32,
-        indirect: &Buffer, dev: &Device, encoder: &mut CommandEncoder) {
+    fn test(
+        &mut self,
+        range: &Range<usize>,
+        clip: Mat4,
+        viewport: [f32; 4],
+        mode: u32,
+        indirect: &Buffer,
+        dev: &Device,
+        encoder: &mut CommandEncoder,
+    ) {
         let resources = self.resources.as_ref().expect("Hi-Z resources");
         let pyramid = self.pyramid.as_ref().expect("Hi-Z pyramid");
-        let depth_range = crate::contracts::reverse_z_viewport_depth(crate::contracts::GFX_DEPTH_RANGE_SCENE);
-        let params = Params { clip: clip.to_cols_array_2d(), viewport,
-            depth_range: [depth_range.0, depth_range.1], end: range.end as u32,
-            first: range.start as u32, mode, pad: [0; 3] };
+        let depth_range =
+            crate::contracts::reverse_z_viewport_depth(crate::contracts::GFX_DEPTH_RANGE_SCENE);
+        let params = Params {
+            clip: clip.to_cols_array_2d(),
+            viewport,
+            depth_range: [depth_range.0, depth_range.1],
+            end: range.end as u32,
+            first: range.start as u32,
+            mode,
+            pad: [0; 3],
+        };
         // Previous and current tests use different view matrices in the same encoder.
         upload(dev, encoder, &resources.params, bytemuck::bytes_of(&params));
-        if self.occlude_bind.as_ref().is_none_or(|(old, _)| old != indirect) {
-            self.occlude_bind = Some((indirect.clone(), dev.create_bind_group(&BindGroupDescriptor {
-                label: Some("hiz_temporal_occlusion"), layout: &resources.occlude.layout,
-                entries: &[
-                    BindGroupEntry { binding: 0, resource: resources.params.as_entire_binding() },
-                    BindGroupEntry { binding: 1, resource: self.bounds.as_ref().expect("Hi-Z bounds").as_entire_binding() },
-                    BindGroupEntry { binding: 2, resource: indirect.as_entire_binding() },
-                    BindGroupEntry { binding: 3, resource: BindingResource::TextureView(&pyramid.full) },
-                    BindGroupEntry { binding: 4, resource: self.misses.as_ref().expect("Hi-Z misses").as_entire_binding() },
-                ],
-            })));
+        if self
+            .occlude_bind
+            .as_ref()
+            .is_none_or(|(old, _)| old != indirect)
+        {
+            self.occlude_bind = Some((
+                indirect.clone(),
+                dev.create_bind_group(&BindGroupDescriptor {
+                    label: Some("hiz_temporal_occlusion"),
+                    layout: &resources.occlude.layout,
+                    entries: &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: resources.params.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: self
+                                .bounds
+                                .as_ref()
+                                .expect("Hi-Z bounds")
+                                .as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 2,
+                            resource: indirect.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 3,
+                            resource: BindingResource::TextureView(&pyramid.full),
+                        },
+                        BindGroupEntry {
+                            binding: 4,
+                            resource: self
+                                .misses
+                                .as_ref()
+                                .expect("Hi-Z misses")
+                                .as_entire_binding(),
+                        },
+                    ],
+                }),
+            ));
         }
-        let label = if mode == 0 { "hiz_predict_previous" } else { "hiz_retest_current" };
-        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some(label), timestamp_writes: None });
+        let label = if mode == 0 {
+            "hiz_predict_previous"
+        } else {
+            "hiz_retest_current"
+        };
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some(label),
+            timestamp_writes: None,
+        });
         pass.set_pipeline(&resources.occlude.pipeline);
-        pass.set_bind_group(0, &self.occlude_bind.as_ref().expect("Hi-Z occlusion binding").1, &[]);
+        pass.set_bind_group(
+            0,
+            &self
+                .occlude_bind
+                .as_ref()
+                .expect("Hi-Z occlusion binding")
+                .1,
+            &[],
+        );
         pass.dispatch_workgroups((range.len() as u32).div_ceil(64), 1, 1);
     }
 }

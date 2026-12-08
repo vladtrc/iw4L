@@ -14,10 +14,6 @@ pub struct XModelDrawLane {
     pub(crate) emissive: Vec<RetainedDrawItem>,
     pub(crate) distortion: Vec<RetainedDrawItem>,
 
-    colour_source: Vec<u32>,
-    emissive_source: Vec<u32>,
-    distortion_source: Vec<u32>,
-    sort_order: Vec<u32>,
     resolved_materials: Vec<Option<(u32, bool)>>,
 
     pub(crate) membership_revision: u64,
@@ -30,7 +26,6 @@ pub struct XModelDrawLane {
     pub(crate) fx_object_id_exhausted: u32,
     pub(crate) skipped_no_ordinal: u32,
     pub(crate) skipped_no_baked_key: u32,
-    pub(crate) skipped_camera_frustum: u32,
     pub(crate) skipped_no_lighting: u32,
 }
 
@@ -74,16 +69,7 @@ fn xmodel_lane_layout_hash(
             &mut id,
             u64::from(draw.reflection_probe_index),
         );
-        let refusal = match draw.colour_refusal {
-            Some(crate::assemble::drawsurf::tess::xmodel::XModelColourRefusal::CameraFrustum) => 1,
-            None => 0,
-        };
-        crate::assemble::drawsurf::list::mix_content_id(&mut id, refusal);
-        let material = if refusal == 1 {
-            None
-        } else {
-            xmodel_camera_material(xmodel, draw, catalog, thermal)
-        };
+        let material = xmodel_camera_material(xmodel, draw, catalog, thermal);
         resolved.push(material);
         let lighting_skip =
             material.is_some_and(|(_, required)| required && draw.lighting_handle == 0);
@@ -96,75 +82,8 @@ fn xmodel_lane_layout_hash(
     id
 }
 
-fn overlay_xmodel_lane_payload(xmodel: &XModelDrawPlan, lane: &mut XModelDrawLane) -> bool {
-    let XModelDrawLane {
-        colour,
-        emissive,
-        distortion,
-        colour_source,
-        emissive_source,
-        distortion_source,
-        ..
-    } = lane;
-    if colour.len() != colour_source.len()
-        || emissive.len() != emissive_source.len()
-        || distortion.len() != distortion_source.len()
-    {
-        return false;
-    }
-    let items = colour
-        .iter_mut()
-        .chain(emissive.iter_mut())
-        .chain(distortion.iter_mut());
-    let sources = colour_source
-        .iter()
-        .chain(emissive_source.iter())
-        .chain(distortion_source.iter());
-    for (item, &source) in items.zip(sources) {
-        let RetainedDrawKind::XModel {
-            world_from_local,
-            lighting_handle,
-            packed_lighting,
-            is_scope,
-            scene_entnum,
-            ..
-        } = &mut item.kind
-        else {
-            continue;
-        };
-        let Some(draw) = xmodel.draws.get(source as usize) else {
-            return false;
-        };
-        *world_from_local = draw.world_from_local;
-        *lighting_handle = draw.lighting_handle;
-        *packed_lighting = draw.packed_lighting;
-        *is_scope = draw.is_scope;
-        *scene_entnum = draw.scene_entnum;
-    }
-    true
-}
-
-fn sort_xmodel_lane(items: &mut [RetainedDrawItem], sources: &mut [u32], order: &mut Vec<u32>) {
-    debug_assert_eq!(items.len(), sources.len());
-    order.clear();
-    order.extend(0..u32::try_from(items.len()).unwrap_or(u32::MAX));
-    order.sort_unstable_by_key(|&i| {
-        let item = &items[i as usize];
-        (item.host_sort_key(), retained_draw_order_tie(&item.kind))
-    });
-    for start in 0..order.len() {
-        let mut at = start;
-        loop {
-            let from = order[at] as usize;
-            order[at] = u32::try_from(at).unwrap_or(u32::MAX);
-            if from == start {
-                break;
-            }
-            items.swap(at, from);
-            sources.swap(at, from);
-            at = from;
-        }
-    }
+fn sort_xmodel_lane(items: &mut [RetainedDrawItem]) {
+    items.sort_unstable_by_key(|item| (item.host_sort_key(), retained_draw_order_tie(&item.kind)));
 }
 
 #[expect(
@@ -230,42 +149,18 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
     );
     lane.merge_packed_n = xmodel.packed_vertex_count().map(|n| n as u32);
     lane.fx_object_id_exhausted = xmodel.fx_object_id_exhausted;
-    if layout == lane.membership_hash && overlay_xmodel_lane_payload(xmodel, lane) {
-        lane.payload_revision = xmodel.revision;
-        perf::counter!("xmodel_layout_overlay", "iw4l.render", 1.0);
-        return;
-    }
-    perf::counter!("xmodel_layout_overlay", "iw4l.render", 0.0);
-
     lane.colour.clear();
     lane.emissive.clear();
     lane.distortion.clear();
-    lane.colour_source.clear();
-    lane.emissive_source.clear();
-    lane.distortion_source.clear();
     lane.merge_packed_n = xmodel.packed_vertex_count().map(|n| n as u32);
     lane.sorted = 0;
     lane.object_id_standin = 0;
     lane.fx_object_id_exhausted = xmodel.fx_object_id_exhausted;
     lane.skipped_no_ordinal = 0;
     lane.skipped_no_baked_key = 0;
-    lane.skipped_camera_frustum = 0;
     lane.skipped_no_lighting = 0;
 
-    for (source, (draw, &resolved)) in xmodel
-        .draws
-        .iter()
-        .zip(lane.resolved_materials.iter())
-        .enumerate()
-    {
-        let source = u32::try_from(source).unwrap_or(u32::MAX);
-        if matches!(
-            draw.colour_refusal,
-            Some(crate::assemble::drawsurf::tess::xmodel::XModelColourRefusal::CameraFrustum)
-        ) {
-            lane.skipped_camera_frustum = lane.skipped_camera_frustum.saturating_add(1);
-            continue;
-        }
+    for (draw, &resolved) in xmodel.draws.iter().zip(lane.resolved_materials.iter()) {
         let Some((material_sorted_index, model_lighting_required)) = resolved else {
             lane.skipped_no_ordinal = lane.skipped_no_ordinal.saturating_add(1);
             continue;
@@ -300,6 +195,7 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
                 material: draw.material,
                 object_id: draw.object_id,
                 world_from_local: draw.world_from_local,
+                cull_bounds: None,
                 lighting_handle: draw.lighting_handle,
                 packed_lighting: draw.packed_lighting,
                 is_scope: draw.is_scope,
@@ -314,15 +210,12 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
             &runtime.catalog,
         );
         lane.distortion.push(item);
-        lane.distortion_source.push(source);
         match crate::assemble::drawsurf::frame_product_kind_for_camera_region(item.camera_region) {
             Some(crate::assemble::drawsurf::FrameProductKind::Emissive) => {
                 lane.emissive.push(item);
-                lane.emissive_source.push(source);
             }
             Some(crate::assemble::drawsurf::FrameProductKind::Colour) => {
                 lane.colour.push(item);
-                lane.colour_source.push(source);
             }
             Some(_) | None => {}
         }
@@ -331,29 +224,14 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
             lane.object_id_standin = lane.object_id_standin.saturating_add(1);
         }
     }
-    {
-        let XModelDrawLane {
-            colour,
-            emissive,
-            distortion,
-            colour_source,
-            emissive_source,
-            distortion_source,
-            sort_order,
-            ..
-        } = &mut *lane;
-        sort_xmodel_lane(colour, colour_source, sort_order);
-        sort_xmodel_lane(emissive, emissive_source, sort_order);
-        sort_xmodel_lane(distortion, distortion_source, sort_order);
+    sort_xmodel_lane(&mut lane.colour);
+    sort_xmodel_lane(&mut lane.emissive);
+    sort_xmodel_lane(&mut lane.distortion);
+    if lane.membership_hash != layout {
+        lane.membership_hash = layout;
+        lane.membership_revision = lane.membership_revision.wrapping_add(1);
     }
-    lane.membership_hash = layout;
-    lane.membership_revision = lane.membership_revision.wrapping_add(1);
     lane.payload_revision = xmodel.revision;
-    perf::counter!(
-        "xmodel_colour_camera_frustum",
-        "iw4l.render",
-        f64::from(lane.skipped_camera_frustum)
-    );
     perf::counter!(
         "xmodel_colour_no_lighting",
         "iw4l.render",

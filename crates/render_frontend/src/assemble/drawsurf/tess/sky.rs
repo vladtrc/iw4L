@@ -82,7 +82,6 @@ pub fn build_sky_model_draw_plan(frontend: &mut crate::RenderFrontendState) {
             world_from_local: Mat4::IDENTITY,
             lighting_handle: 0,
             pending_lighting: None,
-            colour_refusal: None,
             object_id: u16::MAX,
             scene_light_index: 0,
             reflection_probe_index: 0,

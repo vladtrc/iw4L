@@ -1,7 +1,9 @@
+use crate::contracts::{MaterialExecFrame, SunShadowForcedFrame};
 use crate::drawsurf::ExtractedRenderFrameProducts;
 use crate::drawsurf::gpu_resources::SamplerTable;
-use crate::contracts::{MaterialExecFrame, SunShadowForcedFrame};
-use asset_material::runtime::{MaterialGenerationId, PreparedMaterialTable, RuntimeMaterialCatalog};
+use asset_material::runtime::{
+    MaterialGenerationId, PreparedMaterialTable, RuntimeMaterialCatalog,
+};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
@@ -10,12 +12,14 @@ pub struct ExtractedStaticGeometry {
     pub world_authored_bounds: asset_transport::cooked_bundle::CookedRows<dpvs_iw4::Bounds>,
     pub world_draw_rows: asset_transport::cooked_bundle::CookedRows<asset_world::StaticDrawRow>,
     pub smodel_draw_rows: asset_transport::cooked_bundle::CookedRows<asset_world::StaticDrawRow>,
-    pub world_vertices: asset_transport::cooked_bundle::CookedRows<[u8; asset_iw4::size::GFX_WORLD_VERTEX]>,
+    pub world_vertices:
+        asset_transport::cooked_bundle::CookedRows<[u8; asset_iw4::size::GFX_WORLD_VERTEX]>,
     pub world_layer: Arc<Vec<u8>>,
     pub world_indices: asset_transport::cooked_bundle::CookedRows<u32>,
     pub world_surface_ranges: Arc<Vec<(u32, u32)>>,
     pub world_vertex_refusal: Option<crate::contracts::WorldVertexRefusal>,
-    pub smodel_vertices: asset_transport::cooked_bundle::CookedRows<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
+    pub smodel_vertices:
+        asset_transport::cooked_bundle::CookedRows<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
     pub smodel_indices: asset_transport::cooked_bundle::CookedRows<u32>,
     pub smodel_surface_ranges: Arc<Vec<(u32, u32)>>,
     pub smodel_vertex_refusal: Option<crate::contracts::PackedVertexRefusal>,
@@ -125,7 +129,7 @@ pub struct RenderFrameData {
     pub pipeline_smodel_materials: Arc<std::collections::HashSet<u16>>,
     pub pipeline_mark_materials: Arc<std::collections::HashSet<u16>>,
     pub pipeline_demand_revision: u64,
-    pub xmodel_vertices: Arc<crate::contracts::skinning::PackedVertexUpload>,
+    pub xmodel_vertices: Arc<crate::contracts::skinning::PackedVertexLayout>,
     pub xmodel_indices: Arc<Vec<u32>>,
     pub xmodel_surface_ranges: Arc<Vec<(u32, u32)>>,
     pub xmodel_vertex_refusal: Option<crate::contracts::PackedVertexRefusal>,

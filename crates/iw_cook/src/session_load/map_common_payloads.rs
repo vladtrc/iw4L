@@ -13,8 +13,12 @@ pub(crate) struct MapCommonPayloads {
 
 impl MapCommonPayloads {
     pub(crate) fn restore_cooked(&mut self) {
-        for sources in self.animations.values_mut() { sources.compile(); }
-        for surfaces in self.surfaces.values_mut() { surfaces.rebuild_shared_geometry_index(); }
+        for sources in self.animations.values_mut() {
+            sources.compile();
+        }
+        for surfaces in self.surfaces.values_mut() {
+            surfaces.rebuild_shared_geometry_index();
+        }
     }
 
     pub(crate) fn insert_surfaces(&mut self, family: FamilyId, surfaces: SharedXModelSurfaces) {

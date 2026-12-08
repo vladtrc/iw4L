@@ -1,6 +1,5 @@
 use frame::collections::HashMap;
 
-
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ModelLightingOwner {
     Eye,

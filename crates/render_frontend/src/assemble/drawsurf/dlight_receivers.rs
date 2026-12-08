@@ -1,6 +1,6 @@
+use crate::scene::{GfxScene, SCENE_VIEWMODEL_ENTNUM};
 use lighting_iw4::dlight_hits_aabb;
 use render_gpu::contracts::{RetainedDrawItem, RetainedDrawKind};
-use crate::scene::{GfxScene, SCENE_VIEWMODEL_ENTNUM};
 
 use super::FrameAssemblyInputs;
 use crate::prepare::scene::world::WorldScene;
@@ -46,7 +46,7 @@ pub(crate) fn dlight_receiver_keep(
                         .copied()
                 };
                 member
-                    .and_then(|member| cull.dpvs.surface_bounds.get(usize::from(member)))
+                    .and_then(|member| cull.static_surface_bounds.get(usize::from(member)))
                     .is_some_and(|bounds| {
                         dlight_hits_aabb(origin, radius, bounds.mid(), bounds.half())
                     })

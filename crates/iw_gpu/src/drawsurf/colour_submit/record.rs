@@ -22,7 +22,7 @@ pub(super) struct ColourShadowRecorder<'w> {
     shadow_binding: &'w ExactShadowBindingCache,
     shadow_arena: &'w ShadowmapSunArena,
     spot_arena: &'w ShadowmapSpotArena,
-    static_draws: &'w ResidentShadowStaticDraws,
+    static_draws: &'w SunStaticPreparation,
     shadow_scratch: &'w mut ShadowSubmitScratch,
     shadow_table: &'w mut ShadowTextureTable,
 }
@@ -115,7 +115,8 @@ impl ColourPassRecorder<'_> {
             self.scratch.recorded_dependencies = deps;
             self.scratch.recorded_revision = Some(revision);
         }
-        let hiz_range = clip.and_then(|_| self.hiz.opaque_block(prepared, revision, bindings.pipeline));
+        let hiz_range =
+            clip.and_then(|_| self.hiz.opaque_block(prepared, revision, bindings.pipeline));
         if hiz_range.is_some() {
             // Hi-Z mutates the indirect visibility after the frustum pass.
             self.gpu_cull.invalidate_visibility();
@@ -202,9 +203,9 @@ impl ColourPassRecorder<'_> {
         let cull_clip = exec_frame.clip_from_world.filter(|_| !portal);
         let first_record = self.scratch.recorded_revision != Some(self.scratch.prepared_revision);
         let mut prepared = camera_ready.then(|| std::mem::take(&mut self.scratch.prepared));
-        let hiz_range = prepared.as_mut().and_then(|rows| {
-            self.publish_camera(rows, portal, cull_clip, &bindings)
-        });
+        let hiz_range = prepared
+            .as_mut()
+            .and_then(|rows| self.publish_camera(rows, portal, cull_clip, &bindings));
         if prepared.as_ref().is_some_and(|rows| !rows.is_empty()) {
             for arena in &bindings.constant_arena.gpu {
                 arena.encode_constant_patches(context.command_encoder());
@@ -223,7 +224,14 @@ impl ColourPassRecorder<'_> {
         });
         // Both sun cascades and the ordinary camera consume the same compute pass.
         // Cached shadow maps have no sun rows; portal cameras have no camera rows.
-        let sun_cull = shadow.shadow_scratch.sun_cull(shadow.static_draws, products.0.product(FrameProductKind::SunShadow).sun_lod.as_ref());
+        let sun_cull = shadow.shadow_scratch.sun_cull(
+            shadow.static_draws,
+            products
+                .0
+                .product(FrameProductKind::SunShadow)
+                .sun_lod
+                .as_ref(),
+        );
         let sun_indirect = self.gpu_cull.dispatch(
             camera_cull,
             Some(sun_cull),
@@ -269,7 +277,10 @@ impl ColourPassRecorder<'_> {
         if (deps.sun && !sun_shadow_produced) || (deps.spot && !spot_shadow_produced) {
             // Required frame products are an admission contract. Never
             // rewrite the admitted draw domain after its indirect dispatch.
-            diag::warn_once!(World, "camera frame refused: required shadow content unavailable");
+            diag::warn_once!(
+                World,
+                "camera frame refused: required shadow content unavailable"
+            );
             self.hiz.invalidate_history();
             self.gpu_cull.invalidate_visibility();
             self.compact.invalidate();
@@ -352,20 +363,37 @@ impl ColourPassRecorder<'_> {
                 (hiz_range.as_ref(), cull_clip, self.indirect.buffer())
             {
                 if self.hiz.predict(
-                    &prepared, revision, range, bindings.pipeline,
-                    history_generation, depth, history_format, args,
-                    &bindings.device, encoder,
+                    &prepared,
+                    revision,
+                    range,
+                    bindings.pipeline,
+                    history_generation,
+                    depth,
+                    history_format,
+                    args,
+                    &bindings.device,
+                    encoder,
                 ) {
                     // Prediction has already written the first-pass visibility.
                     // Compact that exact set before recording the depth source;
                     // fixed-count scratch submission would validate every
                     // candidate, including those the GPU rejected.
-                    let scratch_compacted = self.compact.dispatch(
-                        &prepared, revision, args, clip,
-                        &bindings.device, &bindings.queue, encoder,
-                    ).then(|| self.compact.view()).flatten();
+                    let scratch_compacted = self
+                        .compact
+                        .dispatch(
+                            &prepared,
+                            revision,
+                            args,
+                            clip,
+                            &bindings.device,
+                            &bindings.queue,
+                            encoder,
+                        )
+                        .then(|| self.compact.view())
+                        .flatten();
                     let scratch_depth = {
-                        let (scratch_depth, scratch_target, scratch_effect) = self.hiz.prepass_targets();
+                        let (scratch_depth, scratch_target, scratch_effect) =
+                            self.hiz.prepass_targets();
                         let input = ColourPassInputs {
                             depth: &scratch_depth,
                             effect_depth: scratch_effect,
@@ -373,24 +401,52 @@ impl ColourPassRecorder<'_> {
                             ..colour_input
                         };
                         let _ = self.scratch.retained_pass_runs.record_range(
-                            false, None, &input, encoder, &scratch_target,
-                            [table_binds[0], table_binds[1]], &prepared,
-                            "hiz predicted visible", range.clone(),
+                            false,
+                            None,
+                            &input,
+                            encoder,
+                            &scratch_target,
+                            [table_binds[0], table_binds[1]],
+                            &prepared,
+                            "hiz predicted visible",
+                            range.clone(),
                         );
                         scratch_depth
                     };
-                    self.hiz.retest(range, clip, colour_input.viewport, &scratch_depth,
-                        args, &bindings.device, encoder);
+                    self.hiz.retest(
+                        range,
+                        clip,
+                        colour_input.viewport,
+                        &scratch_depth,
+                        args,
+                        &bindings.device,
+                        encoder,
+                    );
                     // The second pass restored disoccluded candidates in
                     // the source buffer. Recompact after that dispatch.
                     self.compact.invalidate();
                 }
             }
             let compacted = if let (Some(args), Some(clip)) = (self.indirect.buffer(), cull_clip) {
-                self.compact.dispatch(&prepared, revision, args, clip,
-                    &bindings.device, &bindings.queue, encoder).then(|| self.compact.view()).flatten()
-            } else { None };
-            let colour_input = ColourPassInputs { compacted, ..colour_input };
+                self.compact
+                    .dispatch(
+                        &prepared,
+                        revision,
+                        args,
+                        clip,
+                        &bindings.device,
+                        &bindings.queue,
+                        encoder,
+                    )
+                    .then(|| self.compact.view())
+                    .flatten()
+            } else {
+                None
+            };
+            let colour_input = ColourPassInputs {
+                compacted,
+                ..colour_input
+            };
             let output = super::portal_scene::PortalScene {
                 input: &colour_input,
                 target,
@@ -400,7 +456,8 @@ impl ColourPassRecorder<'_> {
                 retained_revision: (!first_record).then_some(revision),
                 samples: view.msaa.samples(),
                 diagnostics,
-            }.record(encoder, exec_frame, &mut resolve);
+            }
+            .record(encoder, exec_frame, &mut resolve);
             if needs_floatz {
                 let span =
                     diagnostics.time_span(encoder, crate::diag::render_frame_diag::GPU_SPAN_FLOATZ);
@@ -412,8 +469,15 @@ impl ColourPassRecorder<'_> {
                 span.end(encoder);
             }
             if let (Some(_), Some(clip)) = (hiz_range.as_ref(), cull_clip) {
-                self.hiz.capture_history(clip, colour_input.viewport, history_generation, depth,
-                    history_format, &bindings.device, encoder);
+                self.hiz.capture_history(
+                    clip,
+                    colour_input.viewport,
+                    history_generation,
+                    depth,
+                    history_format,
+                    &bindings.device,
+                    encoder,
+                );
             } else {
                 self.hiz.invalidate_history();
             }
@@ -431,13 +495,19 @@ impl ColourPassRecorder<'_> {
         *accounting.working_set = crate::ColourWorkingSet {
             hits: ready_draws.saturating_add(refused_draws),
             pipeline_not_ready,
-            smodel_index: source.geometry.static_identity.world_products.0
+            smodel_index: source
+                .geometry
+                .static_identity
+                .world_products
+                .0
                 .zip(source.geometry.smodel_index.as_ref())
-                .map(|(owner, buffer)| super::super::gpu_resources::SmodelIndexResidency {
-                    owner,
-                    revision: source.geometry.static_epoch,
-                    words: buffer.size() / std::mem::size_of::<u32>() as u64,
-                }),
+                .map(
+                    |(owner, buffer)| super::super::gpu_resources::SmodelIndexResidency {
+                        owner,
+                        revision: source.geometry.static_epoch,
+                        words: buffer.size() / std::mem::size_of::<u32>() as u64,
+                    },
+                ),
         };
 
         self.scratch.prepared = prepared;

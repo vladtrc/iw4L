@@ -2,8 +2,8 @@ use super::StaticGeometryIdentity;
 use super::publication::PublishedRenderFrame;
 use super::residency;
 use super::{ExactTessBind, NEUTRAL_VERTEX_LIGHTING};
-use crate::contracts::{NativeDevice, NativeQueue};
 use crate::contracts::{CODE_MESH_INDEX_CAP, CODE_MESH_VERT_CAP, CODE_MESH_VERT_STRIDE};
+use crate::contracts::{NativeDevice, NativeQueue};
 use asset_material::runtime::MaterialGenerationId;
 use wgpu::Buffer;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
@@ -87,7 +87,13 @@ impl ExactColourGeometry {
             .smodel_skinned
             .lock()
             .expect("skinned static model cache is never poisoned");
-        tess.upload(device, encoder, self.smodel_vertex.as_ref(), self.smodel_index.as_ref(), self.smodel_vertex_lighting.as_ref());
+        tess.upload(
+            device,
+            encoder,
+            self.smodel_vertex.as_ref(),
+            self.smodel_index.as_ref(),
+            self.smodel_vertex_lighting.as_ref(),
+        );
         SkinnedBuffers {
             vertex: tess.vertex_buffer().cloned(),
             index: tess.index_buffer().cloned(),
@@ -149,7 +155,10 @@ pub(super) fn upload_exact_geometry(
         geometry.smodel_surface_ranges.clear();
         // A map without unique-skinned placements must not keep the previous
         // map's baked GPU buffers or mapped source geometry alive.
-        *geometry.smodel_skinned.get_mut().expect("static model placement cache") = Default::default();
+        *geometry
+            .smodel_skinned
+            .get_mut()
+            .expect("static model placement cache") = Default::default();
         geometry.static_identity.smodel_vertex_count =
             source.world().static_geometry.smodel_vertices.len();
         geometry.static_identity.smodel_index_count =
@@ -552,43 +561,51 @@ fn upload_xmodel_streams(
     if verts == 0 || indices == 0 {
         geometry.xmodel.vertex.set_len(0);
         geometry.xmodel.index.set_len(0);
-        geometry.xmodel.uploaded_vertices = source.xmodel_revision;
         geometry.xmodel.uploaded_topology = source.xmodel_topology_revision;
         geometry.xmodel_surface_ranges.clear();
         return;
     }
     let policy = colour_xmodel_upload(XModelUploadQuery {
-        uploaded_vertices: geometry.xmodel.uploaded_vertices,
         uploaded_topology: geometry.xmodel.uploaded_topology,
         resident_verts: geometry.xmodel.vertex.len(),
         resident_indices: geometry.xmodel.index.len(),
         vertex_fits: geometry.xmodel.vertex.holds(verts),
         index_fits: geometry.xmodel.index.holds(indices),
-        cpu_vertices_revision: source.xmodel_revision,
         cpu_topology_revision: source.xmodel_topology_revision,
         cpu_verts: verts,
         cpu_indices: indices,
     });
-    let validate_vertices = !matches!(policy, XModelUpload::Resident | XModelUpload::Rewrite { vertices: false, .. });
-    let validate_indices = !matches!(policy, XModelUpload::Resident | XModelUpload::Rewrite { indices: false, .. });
-    let vertex_valid = !(validate_vertices || validate_indices)
-        || source.xmodel_vertices.covers_indexed_vertices(&source.xmodel_indices, &source.skin_jobs);
-    let index_valid = !validate_indices || (
-        source.xmodel_indices.iter().all(|&index| (index as usize) < verts)
-            && source.xmodel_surface_ranges.iter().all(|&(start, count)| {
-                (start as usize).checked_add(count as usize).is_some_and(|end| end <= indices)
-            })
+    let validate_indices = !matches!(
+        policy,
+        XModelUpload::Resident | XModelUpload::Rewrite { indices: false }
     );
+    let vertex_valid = matches!(policy, XModelUpload::Resident)
+        || source
+            .xmodel_vertices
+            .covers_indexed_vertices(&source.xmodel_indices, &source.skin_jobs);
+    let index_valid = !validate_indices
+        || (source
+            .xmodel_indices
+            .iter()
+            .all(|&index| (index as usize) < verts)
+            && source.xmodel_surface_ranges.iter().all(|&(start, count)| {
+                (start as usize)
+                    .checked_add(count as usize)
+                    .is_some_and(|end| end <= indices)
+            }));
     if !vertex_valid || !index_valid {
-        diag::error!(World, "drawsurf geometry: refused invalid sparse vertex or index topology");
+        diag::error!(
+            World,
+            "drawsurf geometry: refused incomplete GPU vertex coverage or invalid index topology"
+        );
         geometry.xmodel.vertex.set_len(0);
         geometry.xmodel.index.set_len(0);
         geometry.xmodel_surface_ranges.clear();
         return;
     }
-    let (write_vertices, write_indices) = match policy {
+    let write_indices = match policy {
         XModelUpload::Resident => return,
-        XModelUpload::Rewrite { vertices, indices } => (vertices, indices),
+        XModelUpload::Rewrite { indices } => indices,
         XModelUpload::Grow => {
             geometry.xmodel.vertex.reserve(
                 device.wgpu_device(),
@@ -604,31 +621,11 @@ fn upload_xmodel_streams(
                 indices,
                 4,
             );
-            (true, true)
+            true
         }
     };
     geometry.xmodel.vertex.set_len(verts);
     geometry.xmodel.index.set_len(indices);
-    if write_vertices {
-        let stride = asset_iw4::size::GFX_PACKED_VERTEX;
-        let mut written = true;
-        for (destination, rows) in &source.xmodel_vertices.spans {
-            written &= geometry.xmodel.vertex.write_at(
-                queue,
-                (*destination * stride) as u64,
-                bytemuck::cast_slice(&source.xmodel_vertices.rows[rows.clone()]),
-            );
-        }
-        if written {
-            geometry.xmodel.uploaded_vertices = source.xmodel_revision;
-        } else {
-            diag::error!(
-                World,
-                "drawsurf geometry: xmodel vertex upload skipped — revision {} is not resident",
-                source.xmodel_revision,
-            );
-        }
-    }
     if write_indices {
         if geometry.xmodel.index.write_at(
             queue,
@@ -656,7 +653,10 @@ pub(super) fn record_geometry<'a>(
     use super::encode::{RecordGeometry, RecordMesh};
     let mesh = |kind| {
         let (vertex, index) = match kind {
-            ExactTessBind::World => (geometry.world_vertex.as_ref(), geometry.world_index.as_ref()),
+            ExactTessBind::World => (
+                geometry.world_vertex.as_ref(),
+                geometry.world_index.as_ref(),
+            ),
             ExactTessBind::Smodel => (
                 geometry.smodel_vertex.as_ref(),
                 geometry.smodel_index.as_ref(),
@@ -697,7 +697,8 @@ pub(super) fn record_geometry<'a>(
         glass: mesh(ExactTessBind::Glass),
         world_layer: geometry.world_layer.as_ref(),
         world_effect: geometry.world_effect.as_ref(),
-        world_index_count: u32::try_from(geometry.static_identity.world_index_count).unwrap_or(u32::MAX),
+        world_index_count: u32::try_from(geometry.static_identity.world_index_count)
+            .unwrap_or(u32::MAX),
     }
 }
 
@@ -753,20 +754,18 @@ pub(super) fn shadow_record_geometry<'a>(
 enum XModelUpload {
     Resident,
 
-    Rewrite { vertices: bool, indices: bool },
+    Rewrite { indices: bool },
 
     Grow,
 }
 
 struct XModelUploadQuery {
-    uploaded_vertices: u64,
     uploaded_topology: u64,
     resident_verts: usize,
     resident_indices: usize,
 
     vertex_fits: bool,
     index_fits: bool,
-    cpu_vertices_revision: u64,
     cpu_topology_revision: u64,
     cpu_verts: usize,
     cpu_indices: usize,
@@ -776,14 +775,12 @@ fn colour_xmodel_upload(q: XModelUploadQuery) -> XModelUpload {
     if !q.vertex_fits || !q.index_fits {
         return XModelUpload::Grow;
     }
-    let vertices =
-        q.uploaded_vertices != q.cpu_vertices_revision || q.resident_verts != q.cpu_verts;
     let indices =
         q.uploaded_topology != q.cpu_topology_revision || q.resident_indices != q.cpu_indices;
-    if !vertices && !indices {
+    if q.resident_verts == q.cpu_verts && !indices {
         return XModelUpload::Resident;
     }
-    XModelUpload::Rewrite { vertices, indices }
+    XModelUpload::Rewrite { indices }
 }
 
 fn colour_code_mesh_upload_kind(

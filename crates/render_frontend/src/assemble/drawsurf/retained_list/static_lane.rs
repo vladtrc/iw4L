@@ -671,7 +671,7 @@ pub(crate) fn rebuild_static_draw_lane_into(
             root.and_then(|_| {
                 scene.and_then(|s| s.cull.as_ref()).map(|c| {
                     (
-                        c.dpvs.smodel_bounds.as_ref(),
+                        c.static_model_bounds.as_ref(),
                         dpvs.frustum_planes.as_slice(),
                     )
                 })

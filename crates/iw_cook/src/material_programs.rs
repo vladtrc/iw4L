@@ -1,7 +1,9 @@
 //! CPU material program jobs and their cooked products. No renderer or device.
+use asset_material::runtime::{
+    PortId, RuntimeMaterialCatalog, RuntimeProgramPort, RuntimeProgramRegistry, TechType,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
-use asset_material::runtime::{PortId, RuntimeMaterialCatalog, RuntimeProgramPort, RuntimeProgramRegistry, TechType};
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct CompileJob {
@@ -51,11 +53,19 @@ enum CookedPortOutcome {
     Refused(String),
 }
 
-fn cooked_ports_key(catalog: &RuntimeMaterialCatalog, unique: &[(CompileJob, u32)]) -> Option<String> {
+fn cooked_ports_key(
+    catalog: &RuntimeMaterialCatalog,
+    unique: &[(CompileJob, u32)],
+) -> Option<String> {
     let source = catalog.parts().source_key.as_ref()?;
     let jobs = bincode::serialize(unique).ok()?;
-    let uber = [u8::from(asset_material::runtime::uber::uber_shaders_enabled())];
-    Some(asset_transport::artifact_cache::cooked_key("compiled_ports_v2", &[source.as_bytes(), &uber, &jobs]))
+    let uber = [u8::from(
+        asset_material::runtime::uber::uber_shaders_enabled(),
+    )];
+    Some(asset_transport::artifact_cache::cooked_key(
+        "compiled_ports_v2",
+        &[source.as_bytes(), &uber, &jobs],
+    ))
 }
 
 fn restore_cooked_ports(
@@ -68,27 +78,46 @@ fn restore_cooked_ports(
     if rows.len() != unique.len() {
         return None;
     }
-    rows.into_iter().zip(unique).map(|(row, &(job, _))| {
-        Some(match row {
-            CookedPortOutcome::Missing => PassOutcome::Missing,
-            CookedPortOutcome::Refused(key) => PassOutcome::Refused {
-                tech: job.tech, vertex_type: job.vertex_type, key,
-            },
-            CookedPortOutcome::Port(row) => {
-                let pass = RuntimeProgramRegistry::catalog_pass(catalog, TechType(job.tech), job.set_i, job.pass_i)?;
-                PassOutcome::Port { tech: job.tech, port: Arc::new(row.restore(catalog, pass, job.vertex_type)?) }
-            }
+    rows.into_iter()
+        .zip(unique)
+        .map(|(row, &(job, _))| {
+            Some(match row {
+                CookedPortOutcome::Missing => PassOutcome::Missing,
+                CookedPortOutcome::Refused(key) => PassOutcome::Refused {
+                    tech: job.tech,
+                    vertex_type: job.vertex_type,
+                    key,
+                },
+                CookedPortOutcome::Port(row) => {
+                    let pass = RuntimeProgramRegistry::catalog_pass(
+                        catalog,
+                        TechType(job.tech),
+                        job.set_i,
+                        job.pass_i,
+                    )?;
+                    PassOutcome::Port {
+                        tech: job.tech,
+                        port: Arc::new(row.restore(catalog, pass, job.vertex_type)?),
+                    }
+                }
+            })
         })
-    }).collect()
+        .collect()
 }
 
 fn record_cooked_ports(key: &str, outcomes: &[PassOutcome]) -> Result<(), String> {
-    let rows: Vec<_> = outcomes.iter().map(|outcome| match outcome {
-        PassOutcome::Missing => CookedPortOutcome::Missing,
-        PassOutcome::Port { port, .. } => CookedPortOutcome::Port(asset_material::runtime::CookedProgramPort::capture(port)),
-        PassOutcome::Refused { key, .. } => CookedPortOutcome::Refused(key.clone()),
-    }).collect();
-    let bytes = bincode::serialize(&rows).map_err(|error| format!("compiled port cache encode: {error}"))?;
+    let rows: Vec<_> = outcomes
+        .iter()
+        .map(|outcome| match outcome {
+            PassOutcome::Missing => CookedPortOutcome::Missing,
+            PassOutcome::Port { port, .. } => {
+                CookedPortOutcome::Port(asset_material::runtime::CookedProgramPort::capture(port))
+            }
+            PassOutcome::Refused { key, .. } => CookedPortOutcome::Refused(key.clone()),
+        })
+        .collect();
+    let bytes = bincode::serialize(&rows)
+        .map_err(|error| format!("compiled port cache encode: {error}"))?;
     asset_transport::cache_put("compiled_ports", key, &bytes)
         .map_err(|error| format!("compiled port cache store: {error}"))
 }
@@ -141,10 +170,17 @@ pub(crate) fn compile_jobs_parallel(
     let chunk_len = unique.len().div_ceil(nthreads * 16);
 
     let cache_key = cooked_ports_key(&catalog, &unique);
-    let outcomes = if let Some(outcomes) = cache_key.as_deref().and_then(|key| restore_cooked_ports(key, &catalog, &unique)) {
+    let outcomes = if let Some(outcomes) = cache_key
+        .as_deref()
+        .and_then(|key| restore_cooked_ports(key, &catalog, &unique))
+    {
         let count = jobs.len() as u32;
         stage.advance(u64::from(count));
-        diag::info!(World, "compiled ports: restored {} resident ABI/source rows", outcomes.len());
+        diag::info!(
+            World,
+            "compiled ports: restored {} resident ABI/source rows",
+            outcomes.len()
+        );
         outcomes
     } else if asset_transport::iwpack::selected_pack_active() {
         return Err("selected iwpack has no valid compiled_ports product; recook required".into());
@@ -169,7 +205,9 @@ pub(crate) fn compile_jobs_parallel(
             .collect();
         if let Some(key) = cache_key.as_deref() {
             if let Err(error) = record_cooked_ports(key, &outcomes) {
-                if asset_transport::iwpack::recording() { return Err(error); }
+                if asset_transport::iwpack::recording() {
+                    return Err(error);
+                }
                 diag::warn!(World, "{error}");
             }
         } else if asset_transport::iwpack::recording() {
@@ -177,7 +215,8 @@ pub(crate) fn compile_jobs_parallel(
         }
         outcomes
     };
-    Ok(jobs.iter()
+    Ok(jobs
+        .iter()
         .zip(indices)
         .map(|(job, index)| match outcomes[index].clone() {
             PassOutcome::Port { port, .. } => PassOutcome::Port {

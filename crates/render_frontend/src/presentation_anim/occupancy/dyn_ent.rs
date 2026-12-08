@@ -1,3 +1,4 @@
+use crate::scene::camera_state::{Projection, SceneVisibility};
 use dpvs_iw4::{
     Bounds, DpvsPlanes, dyn_ent_cell_bits_len, dyn_ent_client_word_count, dyn_ent_in_cell,
     dyn_ent_primary_light_vis_word_count, filter_dyn_ent_into_cells,
@@ -6,7 +7,6 @@ use dpvs_iw4::{
 };
 use frame::pose::LocalPose;
 use glam::prelude::*;
-use crate::scene::camera_state::{Projection, SceneVisibility};
 
 use crate::presentation_anim::anim::body_frustum::AdmittedCellVis;
 use crate::presentation_anim::anim::xmodel_pose::PosedModelSurface;
@@ -17,7 +17,7 @@ use crate::presentation_anim::{
 };
 use crate::scene::{
     ActiveSceneCamera, DynAtPointLookup, FrustumSpec, ModelLightingOwner, PublishedCellVis,
-    SmodelPassMaterial, WorldDpvsCells, WorldDynEntId, XModelColourRefusal, XModelSurfaceDraw,
+    SmodelPassMaterial, WorldDpvsCells, WorldDynEntId, XModelSurfaceDraw,
     perspective_frustum_planes, smodel_camera_lod,
 };
 
@@ -44,12 +44,17 @@ impl DynEntCellBits {
     pub fn ensure(&mut self, client_count: u32, cell_count: usize) -> bool {
         let word_count = dyn_ent_client_word_count(client_count);
         let len = dyn_ent_cell_bits_len(word_count, cell_count);
-        if (self.word_count, self.cell_count, self.client_count, self.bits.len())
-            == (word_count, cell_count, client_count, len)
+        if (
+            self.word_count,
+            self.cell_count,
+            self.client_count,
+            self.bits.len(),
+        ) == (word_count, cell_count, client_count, len)
         {
             return false;
         }
-        (self.word_count, self.cell_count, self.client_count) = (word_count, cell_count, client_count);
+        (self.word_count, self.cell_count, self.client_count) =
+            (word_count, cell_count, client_count);
         self.bits = vec![0; len];
         true
     }
@@ -70,7 +75,12 @@ pub struct DynEntBrushPrimaryLightVis {
     pub primary_count: u32,
 }
 
-pub fn ensure_primary_light_words(words: &mut Vec<u32>, client_count: u32, sun: u32, primary_count: u32) {
+pub fn ensure_primary_light_words(
+    words: &mut Vec<u32>,
+    client_count: u32,
+    sun: u32,
+    primary_count: u32,
+) {
     let n = dyn_ent_primary_light_vis_word_count(client_count, sun, primary_count);
     if words.len() != n {
         *words = vec![0; n];
@@ -148,17 +158,28 @@ pub fn sphere_behind_frustum(origin: [f32; 3], radius: f32, planes: &[[f32; 4]])
 }
 
 pub fn fpv_frustum_planes(camera: &ActiveSceneCamera) -> Vec<[f32; 4]> {
-    let env_flag = |name| matches!(std::env::var(name).as_deref(), Ok("1") | Ok("true") | Ok("yes"));
+    let env_flag = |name| {
+        matches!(
+            std::env::var(name).as_deref(),
+            Ok("1") | Ok("true") | Ok("yes")
+        )
+    };
     if env_flag("IW4L_NO_FRUSTUM") {
         return Vec::new();
     }
-    let Some((cam_xf, Projection(crate::scene::camera_state::ProjectionState::Perspective(p)), camera)) =
-        camera.fpv_view()
+    let Some((
+        cam_xf,
+        Projection(crate::scene::camera_state::ProjectionState::Perspective(p)),
+        camera,
+    )) = camera.fpv_view()
     else {
         return Vec::new();
     };
     let mut aspect = p.aspect_ratio;
-    if aspect < 1e-3 && let Some(vw) = camera.logical_viewport_size() && vw.y > 0.0 {
+    if aspect < 1e-3
+        && let Some(vw) = camera.logical_viewport_size()
+        && vw.y > 0.0
+    {
         aspect = vw.x / vw.y;
     }
     if aspect < 1e-3 {
@@ -192,8 +213,13 @@ fn xmodel_skel<'a>(
     }
 }
 
-pub fn xmodel_radius(catalog: Option<&asset_world::MapXModelSceneCatalog>, key: &asset_world::MapXModelAssetKey) -> f32 {
-    xmodel_skel(catalog, key).and_then(|s| s.radius).unwrap_or(0.0)
+pub fn xmodel_radius(
+    catalog: Option<&asset_world::MapXModelSceneCatalog>,
+    key: &asset_world::MapXModelAssetKey,
+) -> f32 {
+    xmodel_skel(catalog, key)
+        .and_then(|s| s.radius)
+        .unwrap_or(0.0)
 }
 
 pub fn xmodel_phys_hull(
@@ -206,7 +232,9 @@ pub fn xmodel_phys_hull(
         .unwrap_or(([-radius; 3], [radius; 3]))
 }
 
-pub(crate) fn hull_from_bounds(bounds: Option<([f32; 3], [f32; 3])>) -> Option<([f32; 3], [f32; 3])> {
+pub(crate) fn hull_from_bounds(
+    bounds: Option<([f32; 3], [f32; 3])>,
+) -> Option<([f32; 3], [f32; 3])> {
     let (mid, half) = bounds?;
     if !half.iter().all(|h| h.is_finite() && *h > 0.0) {
         return None;
@@ -217,22 +245,36 @@ pub(crate) fn hull_from_bounds(bounds: Option<([f32; 3], [f32; 3])>) -> Option<(
     ))
 }
 
-pub(crate) fn dyn_ent_world_bounds(transform: &LocalPose, local: Option<([f32; 3], [f32; 3])>, radius: f32) -> Bounds {
-    if let Some((mid, half)) = local && half.iter().all(|h| h.is_finite() && *h > 0.0) {
+pub(crate) fn dyn_ent_world_bounds(
+    transform: &LocalPose,
+    local: Option<([f32; 3], [f32; 3])>,
+    radius: f32,
+) -> Bounds {
+    if let Some((mid, half)) = local
+        && half.iter().all(|h| h.is_finite() && *h > 0.0)
+    {
         let world_mid = transform.transform_point(Vec3::from_array(mid));
         let rot = Mat3::from_quat(transform.rotation);
-        let world_half = rot.x_axis.abs() * half[0] + rot.y_axis.abs() * half[1] + rot.z_axis.abs() * half[2];
+        let world_half =
+            rot.x_axis.abs() * half[0] + rot.y_axis.abs() * half[1] + rot.z_axis.abs() * half[2];
         return Bounds::from_mid_half(world_mid.to_array(), world_half.to_array());
     }
     Bounds::from_mid_half(transform.translation.to_array(), [radius.max(1.0); 3])
 }
 
-pub(crate) fn cell_admission_hides(dyn_ent_id: u32, membership: &DynEntCellBits, vis: AdmittedCellVis<'_>) -> bool {
+pub(crate) fn cell_admission_hides(
+    dyn_ent_id: u32,
+    membership: &DynEntCellBits,
+    vis: AdmittedCellVis<'_>,
+) -> bool {
     if !membership.is_ready() || vis.vis_all || vis.words.is_empty() || vis.cell_count == 0 {
         return false;
     }
     let last = vis.cell_count.min(membership.cell_count);
-    !(0..last).any(|cell| vis.contains(cell) && dyn_ent_in_cell(&membership.bits, membership.word_count, cell, dyn_ent_id))
+    !(0..last).any(|cell| {
+        vis.contains(cell)
+            && dyn_ent_in_cell(&membership.bits, membership.word_count, cell, dyn_ent_id)
+    })
 }
 
 fn link_dyn_ent_cells(
@@ -249,12 +291,26 @@ fn link_dyn_ent_cells(
         *vis = DynEntPrimaryLightVis::default();
         return;
     }
-    let dpvs = DpvsPlanes { planes: &cells.planes, nodes: &cells.nodes, cell_count: cells.cell_count as u32 };
+    let dpvs = DpvsPlanes {
+        planes: &cells.planes,
+        nodes: &cells.nodes,
+        cell_count: cells.cell_count as u32,
+    };
     let catalog = assets.scene_models.map(|p| p.0.as_ref());
-    let client_count = scene.dyn_ents.iter().map(|e| e.instance.index).max().map_or(0, |i| u32::from(i) + 1);
+    let client_count = scene
+        .dyn_ents
+        .iter()
+        .map(|e| e.instance.index)
+        .max()
+        .map_or(0, |i| u32::from(i) + 1);
     let wiped = membership.ensure(client_count, cells.cell_count);
     (vis.sun_primary, vis.primary_count) = (atpoint.sun_primary(), atpoint.primary_count());
-    ensure_primary_light_words(&mut vis.words, client_count, vis.sun_primary, vis.primary_count);
+    ensure_primary_light_words(
+        &mut vis.words,
+        client_count,
+        vis.sun_primary,
+        vis.primary_count,
+    );
     if vis.closest.len() != client_count as usize {
         vis.closest = vec![0; client_count as usize];
     }
@@ -265,7 +321,12 @@ fn link_dyn_ent_cells(
         }
         let id = u32::from(entry.instance.index);
         let bounds = if entry.instance.dead {
-            unfilter_dyn_ent_from_cells(&mut membership.bits, membership.word_count, membership.cell_count, id);
+            unfilter_dyn_ent_from_cells(
+                &mut membership.bits,
+                membership.word_count,
+                membership.cell_count,
+                id,
+            );
             Bounds::from_mid_half([0.0; 3], [0.0; 3])
         } else {
             let skel = xmodel_skel(catalog, &entry.instance.current_model);
@@ -274,7 +335,13 @@ fn link_dyn_ent_cells(
                 skel.and_then(|s| s.bounds),
                 skel.and_then(|s| s.radius).unwrap_or(0.0),
             );
-            filter_dyn_ent_into_cells(&dpvs, bounds, &mut membership.bits, membership.word_count, id);
+            filter_dyn_ent_into_cells(
+                &dpvs,
+                bounds,
+                &mut membership.bits,
+                membership.word_count,
+                id,
+            );
             bounds
         };
         relink_dyn_ent_primary_lights(
@@ -305,7 +372,11 @@ fn portal_dyn_ent_visible(
         if !view.shared && view.world != world {
             return false;
         }
-        let local = AdmittedCellVis { words: &view.words, cell_count: view.cell_count, vis_all: view.vis_all };
+        let local = AdmittedCellVis {
+            words: &view.words,
+            cell_count: view.cell_count,
+            vis_all: view.vis_all,
+        };
         !(world == 0 && cell_admission_hides(id, membership, local))
             && !sphere_behind_frustum(origin, radius, &view.planes)
             && (world == 0
@@ -338,7 +409,11 @@ fn cull_dyn_ent_cell_models(
     let cell_vis = &scene.published_cell_vis;
     let membership = &anim.dyn_ent_cell_bits;
     let planes = fpv_frustum_planes(&scene.active_camera);
-    let vis = AdmittedCellVis { words: &cell_vis.words, cell_count: cell_vis.cell_count, vis_all: cell_vis.vis_all };
+    let vis = AdmittedCellVis {
+        words: &cell_vis.words,
+        cell_count: cell_vis.cell_count,
+        vis_all: cell_vis.vis_all,
+    };
     let catalog = assets.scene_models.map(|p| p.0.as_ref());
     for entry in scene.dyn_ents.iter_mut() {
         let inst = &entry.instance;
@@ -361,7 +436,11 @@ fn cull_dyn_ent_cell_models(
             !(cell_vis.world == 0 && cell_admission_hides(u32::from(inst.index), membership, vis))
                 && !sphere_behind_frustum(origin, radius, &planes)
         });
-        entry.visibility = if visible { SceneVisibility::Visible } else { SceneVisibility::Hidden };
+        entry.visibility = if visible {
+            SceneVisibility::Visible
+        } else {
+            SceneVisibility::Hidden
+        };
     }
 }
 
@@ -383,7 +462,10 @@ fn pose_dyn_ents(
         product.assets.clear();
         return;
     };
-    let camera_eye = scene.active_camera.fpv_view().map(|(xf, _, _)| xf.translation().to_array());
+    let camera_eye = scene
+        .active_camera
+        .fpv_view()
+        .map(|(xf, _, _)| xf.translation().to_array());
     let skinned_ramp = scene.lod_ramp_skinned_dvar.args();
     for entry in scene.dyn_ents.iter() {
         let inst = &entry.instance;
@@ -391,13 +473,26 @@ fn pose_dyn_ents(
             continue;
         }
         let world = inst.world.index();
-        let eye = portal_lod_eye(cell_vis, world, entry.pose.translation.to_array(), camera_eye);
+        let eye = portal_lod_eye(
+            cell_vis,
+            world,
+            entry.pose.translation.to_array(),
+            camera_eye,
+        );
         let camera_hidden = entry.visibility == SceneVisibility::Hidden;
         if camera_hidden && world != cell_vis.world {
             continue;
         }
-        let Some(skel) = xmodel_skel(Some(catalog), &inst.current_model) else { continue };
-        let camera_lod = smodel_camera_lod(skel.lod, inst.lighting_origin, 1.0, eye.map(Vec3::from_array), &skinned_ramp);
+        let Some(skel) = xmodel_skel(Some(catalog), &inst.current_model) else {
+            continue;
+        };
+        let camera_lod = smodel_camera_lod(
+            skel.lod,
+            inst.lighting_origin,
+            1.0,
+            eye.map(Vec3::from_array),
+            &skinned_ramp,
+        );
         if eye.is_some() && camera_lod.is_none() {
             continue;
         }
@@ -408,20 +503,31 @@ fn pose_dyn_ents(
         {
             index
         } else {
-            let Some(dobj) = prepared.scene_dobj(&inst.current_model.0) else { continue };
+            let Some(dobj) = prepared.scene_dobj(&inst.current_model.0) else {
+                continue;
+            };
             let Some((surfaces, authored)) = pose_rigid_bind_dobj(
                 Some(catalog),
                 &[skel],
                 &[inst.current_model.0.as_str()],
                 dobj,
                 inst.current_model.0.clone(),
-                Some(DObjLodView { origin: inst.lighting_origin, eye: eye.map(Vec3::from_array), ramp: &skinned_ramp }),
+                Some(DObjLodView {
+                    origin: inst.lighting_origin,
+                    eye: eye.map(Vec3::from_array),
+                    ramp: &skinned_ramp,
+                }),
                 &[],
             ) else {
                 continue;
             };
             let index = product.assets.len();
-            product.assets.push(DynEntPosedAsset { key: inst.current_model.clone(), camera_lod, surfaces, authored });
+            product.assets.push(DynEntPosedAsset {
+                key: inst.current_model.clone(),
+                camera_lod,
+                surfaces,
+                authored,
+            });
             index
         };
         product.owners.push(DynEntPosedOwner {
@@ -445,7 +551,10 @@ fn append_dynent_draws(
     let locals = &mut anim.dyn_ent_draw_locals;
     let product = &anim.dyn_ent_pose_product;
     let model_materials = &anim.prepared_model_materials;
-    if assets.scene_models.is_none() || scene.model_lighting_atlas.is_none() || !scene.world_present_facts.spawned {
+    if assets.scene_models.is_none()
+        || scene.model_lighting_atlas.is_none()
+        || !scene.world_present_facts.spawned
+    {
         plan.publish_no_rows();
         return;
     }
@@ -479,7 +588,13 @@ fn append_dynent_draws(
             if materials.iter().all(Option::is_none) {
                 continue;
             }
-            let surfaces = append_dynent_asset(plan, posed.key.clone(), posed.camera_lod, &posed.surfaces, &materials);
+            let surfaces = append_dynent_asset(
+                plan,
+                posed.key.clone(),
+                posed.camera_lod,
+                &posed.surfaces,
+                &materials,
+            );
             packed_assets[row.asset_index] = Some(surfaces.clone());
             surfaces
         };
@@ -487,18 +602,28 @@ fn append_dynent_draws(
             continue;
         }
         let pending_lighting = (!row.camera_hidden).then(|| {
-            request_rigid_lighting(scene, ModelLightingOwner::DynEnt(row.entity), row.lighting_origin, row.radius)
+            request_rigid_lighting(
+                scene,
+                ModelLightingOwner::DynEnt(row.entity),
+                row.lighting_origin,
+                row.radius,
+            )
         });
         let object_id = XMODEL_OBJECT_ID_DYNENT_BASE.saturating_add(drawn);
         drawn = drawn.saturating_add(1);
-        locals.owners.push(DynEntOwnerDraw { object_id, model: row.model.clone() });
+        locals.owners.push(DynEntOwnerDraw {
+            object_id,
+            model: row.model.clone(),
+        });
         RigidDrawMeta {
             world_from_local: row.world_from_local,
             pending_lighting,
-            colour_refusal: row.camera_hidden.then_some(XModelColourRefusal::CameraFrustum),
             object_id,
             scene_entnum: None,
-            caster_bound: rigid_caster_bound(row.world_from_local.w_axis.truncate().to_array(), row.radius),
+            caster_bound: rigid_caster_bound(
+                row.world_from_local.w_axis.truncate().to_array(),
+                row.radius,
+            ),
         }
         .push_surfaces(&mut locals.draws, surfaces_idx);
     }

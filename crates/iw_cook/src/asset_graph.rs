@@ -1,11 +1,11 @@
 use asset_anim::XAnimCatalog;
 use asset_audio::SoundCatalog;
 pub use asset_core::{
-    AssetEdge, AssetEdgeReason, FpvMeshIndex, FpvMeshSpace, FxIndex, FxModelIndex,
-    FxModelSpace, FxSpace, LoadedSoundIndex, LoadedSoundSpace, MapXModelIndex, MapXModelSpace,
-    MaterialIndex, MaterialSpace, ProjectileModelIndex, ProjectileModelSpace, SoundAliasIndex,
-    SoundAliasSpace, TechniqueSetIndex, TechniqueSetSpace, TracerIndex, TracerSpace,
-    WorldWeaponIndex, WorldWeaponSpace, XAnimIndex, XAnimSpace,
+    AssetEdge, AssetEdgeReason, FpvMeshIndex, FpvMeshSpace, FxIndex, FxModelIndex, FxModelSpace,
+    FxSpace, LoadedSoundIndex, LoadedSoundSpace, MapXModelIndex, MapXModelSpace, MaterialIndex,
+    MaterialSpace, ProjectileModelIndex, ProjectileModelSpace, SoundAliasIndex, SoundAliasSpace,
+    TechniqueSetIndex, TechniqueSetSpace, TracerIndex, TracerSpace, WorldWeaponIndex,
+    WorldWeaponSpace, XAnimIndex, XAnimSpace,
 };
 use asset_core::{CatalogIndex, IndexSpace, ZoneOwner};
 use asset_game::{FxCatalog, TracerCatalog, WeaponCatalog};

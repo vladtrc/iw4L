@@ -1,5 +1,5 @@
-use asset_material::runtime::MaterialGenerationId;
 use crate::contracts::TextureBindIdentity;
+use asset_material::runtime::MaterialGenerationId;
 use frame::collections::HashMap;
 use std::sync::Arc;
 

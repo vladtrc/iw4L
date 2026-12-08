@@ -1,7 +1,5 @@
 use crate::scene::NativeTextureViews;
-use crate::scene::camera_state::{
-    Camera, NormalizedRenderTarget, Projection, RenderTargetInfo,
-};
+use crate::scene::camera_state::{Camera, NormalizedRenderTarget, Projection, RenderTargetInfo};
 use glam::UVec2;
 
 use frame::window::WindowRuntime;
@@ -18,12 +16,14 @@ fn update_camera_projection(
         return;
     };
     let info = match target {
-        NormalizedRenderTarget::Window(id) => windows
-            .filter(|runtime| runtime.id == id)
-            .map(|runtime| RenderTargetInfo {
-                physical_size: runtime.window.physical_size(),
-                scale_factor: runtime.window.resolution.scale_factor(),
-            }),
+        NormalizedRenderTarget::Window(id) => {
+            windows
+                .filter(|runtime| runtime.id == id)
+                .map(|runtime| RenderTargetInfo {
+                    physical_size: runtime.window.physical_size(),
+                    scale_factor: runtime.window.resolution.scale_factor(),
+                })
+        }
         NormalizedRenderTarget::TextureView(handle) => {
             manual.get(&handle).map(|view| RenderTargetInfo {
                 physical_size: view.size,
@@ -42,7 +42,11 @@ fn update_camera_projection(
 pub struct ProjectionRuntime;
 
 impl ProjectionRuntime {
-    pub fn publish(&mut self, frame: &mut frame::FrameState, scene: &mut crate::scene::RenderSceneState) {
+    pub fn publish(
+        &mut self,
+        frame: &mut frame::FrameState,
+        scene: &mut crate::scene::RenderSceneState,
+    ) {
         let windows = frame.window.as_ref();
         let primary = windows.map(|runtime| runtime.id);
         let manual = &scene.texture_views;

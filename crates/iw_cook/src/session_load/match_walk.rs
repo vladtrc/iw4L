@@ -4,49 +4,85 @@ static NEXT_PRODUCTS_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 
 enum OpenedMap {
     Native(PathBuf, Arc<asset_transport::ZoneImage>),
-    Cooked(PathBuf, asset_core::FamilyId, asset_core::RuntimeProfile, Box<LoadedWorld>),
+    Cooked(
+        PathBuf,
+        asset_core::FamilyId,
+        asset_core::RuntimeProfile,
+        Box<LoadedWorld>,
+    ),
 }
 
 impl OpenedMap {
     fn path(&self) -> &Path {
-        match self { Self::Native(path, _) | Self::Cooked(path, ..) => path }
+        match self {
+            Self::Native(path, _) | Self::Cooked(path, ..) => path,
+        }
     }
     fn family(&self) -> asset_core::FamilyId {
-        match self { Self::Native(_, image) => image.game, Self::Cooked(_, family, ..) => *family }
+        match self {
+            Self::Native(_, image) => image.game,
+            Self::Cooked(_, family, ..) => *family,
+        }
     }
     fn profile(&self) -> Result<asset_core::RuntimeProfile, String> {
-        match self { Self::Native(_, image) => image.runtime_profile(), Self::Cooked(_, _, profile, _) => Ok(*profile) }
+        match self {
+            Self::Native(_, image) => image.runtime_profile(),
+            Self::Cooked(_, _, profile, _) => Ok(*profile),
+        }
     }
 }
 
 fn loaded_world_key(path: &Path, common: &Path, families: &frame::AssetFamilies) -> String {
     let revision = games_root().map_or(0, |root| asset_transport::installation_revision(&root.0));
-    asset_transport::artifact_cache::cooked_key("loaded_world_v3", &[
-        path.to_string_lossy().as_bytes(), common.to_string_lossy().as_bytes(),
-        &revision.to_le_bytes(), format!("{families:?}").as_bytes(),
-    ])
+    asset_transport::artifact_cache::cooked_key(
+        "loaded_world_v3",
+        &[
+            path.to_string_lossy().as_bytes(),
+            common.to_string_lossy().as_bytes(),
+            &revision.to_le_bytes(),
+            format!("{families:?}").as_bytes(),
+        ],
+    )
 }
 
 fn read_loaded_world(key: &str, path: &Path) -> Result<OpenedMap, String> {
     let mapped = asset_transport::iwpack::selected_product("loaded_world", key)
         .ok_or_else(|| format!("selected iwpack is missing loaded world {}", path.display()))?;
-    let (profile, family, mut loaded) = bincode::deserialize::<(asset_core::RuntimeProfile, asset_core::FamilyId, LoadedWorld)>(&mapped)
-        .map_err(|error| format!("invalid cooked loaded world {}: {error}", path.display()))?;
+    let (profile, family, mut loaded) = bincode::deserialize::<(
+        asset_core::RuntimeProfile,
+        asset_core::FamilyId,
+        LoadedWorld,
+    )>(&mapped)
+    .map_err(|error| format!("invalid cooked loaded world {}: {error}", path.display()))?;
     if loaded.world.policy.family != family {
         return Err(format!("cooked world family mismatch: {}", path.display()));
     }
     loaded.xanims.restore_cooked_decode_slots();
-    Ok(OpenedMap::Cooked(path.to_owned(), family, profile, Box::new(loaded)))
+    Ok(OpenedMap::Cooked(
+        path.to_owned(),
+        family,
+        profile,
+        Box::new(loaded),
+    ))
 }
 
-fn record_loaded_world(key: &str, profile: asset_core::RuntimeProfile, family: asset_core::FamilyId, loaded: &LoadedWorld) -> Result<(), String> {
-    if !asset_transport::iwpack::recording() { return Ok(()); }
+fn record_loaded_world(
+    key: &str,
+    profile: asset_core::RuntimeProfile,
+    family: asset_core::FamilyId,
+    loaded: &LoadedWorld,
+) -> Result<(), String> {
+    if !asset_transport::iwpack::recording() {
+        return Ok(());
+    }
     asset_transport::cache_put_with("loaded_world", key, |file| {
         use std::io::Write;
         let mut writer = std::io::BufWriter::with_capacity(1 << 20, file);
-        bincode::serialize_into(&mut writer, &(profile, family, loaded)).map_err(std::io::Error::other)?;
+        bincode::serialize_into(&mut writer, &(profile, family, loaded))
+            .map_err(std::io::Error::other)?;
         writer.flush()
-    }).map_err(|error| format!("cooked map products: {error}"))
+    })
+    .map_err(|error| format!("cooked map products: {error}"))
 }
 
 /// The match load, with the other worlds of a merged map (`atlas_worlds`)
@@ -74,7 +110,10 @@ pub async fn load_prepared_match_with_atlas(
             let (games, path, families) = (games.clone(), path.clone(), families.clone());
             Some(crate::spawn_load(async move {
                 asset_audio::gather_sound_sources_for_profile(
-                    &games, &path, expected_sound_profile, |ns| families.enabled(ns.as_str()),
+                    &games,
+                    &path,
+                    expected_sound_profile,
+                    |ns| families.enabled(ns.as_str()),
                 )
             }))
         }
@@ -116,11 +155,22 @@ pub async fn load_prepared_match_with_atlas(
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or(String::new());
 
-    let pack_key = if multiplayer.is_none() && atlas_zones.is_empty() && atlas_regions.is_empty()
-        && characters.is_empty() && atlas_doors.is_empty() && atlas_trims.is_empty() && atlas_replacements.is_empty()
+    let pack_key = if multiplayer.is_none()
+        && atlas_zones.is_empty()
+        && atlas_regions.is_empty()
+        && characters.is_empty()
+        && atlas_doors.is_empty()
+        && atlas_trims.is_empty()
+        && atlas_replacements.is_empty()
     {
-        zone_ff.as_ref().ok().zip(common_mp.as_ref().ok()).map(|(map, common)| loaded_world_key(map, common, &families))
-    } else { None };
+        zone_ff
+            .as_ref()
+            .ok()
+            .zip(common_mp.as_ref().ok())
+            .map(|(map, common)| loaded_world_key(map, common, &families))
+    } else {
+        None
+    };
     let map_open = {
         let zone_ff = zone_ff.clone();
         let progress = progress.clone();
@@ -135,7 +185,8 @@ pub async fn load_prepared_match_with_atlas(
             };
             if asset_transport::iwpack::selected_pack_active() {
                 progress.record_skipped_scoped(StageId::MapAssets, "open");
-                let key = pack_key.as_deref()
+                let key = pack_key
+                    .as_deref()
                     .ok_or_else(|| "selected iwpack does not admit this composed map".to_owned())?;
                 return read_loaded_world(key, &path);
             }
@@ -168,7 +219,10 @@ pub async fn load_prepared_match_with_atlas(
     if let Ok(map) = &opened_map
         && !families.enabled(map.family().as_str())
     {
-        return MatchLoadOutcome::Refused(format!("Map family is disabled or unavailable: {}", map.path().display()));
+        return MatchLoadOutcome::Refused(format!(
+            "Map family is disabled or unavailable: {}",
+            map.path().display()
+        ));
     }
     if let Some(expected) = expected_profile
         && profile != expected
@@ -287,11 +341,15 @@ pub async fn load_prepared_match_with_atlas(
     let (mut loaded, map_namespace) = match opened_map {
         Ok(OpenedMap::Cooked(_, game, _, mut loaded)) => {
             let Some(remap) = packed_plan_remap.as_ref() else {
-                return MatchLoadOutcome::Refused("Cooked map requires its matching cooked common products".into());
+                return MatchLoadOutcome::Refused(
+                    "Cooked map requires its matching cooked common products".into(),
+                );
             };
             atlas_walks = Vec::new();
             for image in &mut loaded.materials.images {
-                image.pending_decode = image.pending_decode.and_then(|old| remap.get(&old).copied());
+                image.pending_decode = image
+                    .pending_decode
+                    .and_then(|old| remap.get(&old).copied());
                 if let Some(new) = image.decoded_by.and_then(|old| remap.get(&old).copied()) {
                     image.decoded_by = Some(new);
                 }
@@ -322,7 +380,12 @@ pub async fn load_prepared_match_with_atlas(
                 return MatchLoadOutcome::Canceled;
             }
             let loaded = selected.load_world(
-                &path, &image, &progress, shared_surfaces, material_seed, &common_film_visions,
+                &path,
+                &image,
+                &progress,
+                shared_surfaces,
+                material_seed,
+                &common_film_visions,
             );
             if let Some(key) = pack_key.as_deref()
                 && let Err(error) = record_loaded_world(key, profile, game, &loaded)
@@ -447,16 +510,15 @@ pub async fn load_prepared_match_with_atlas(
     xanims.absorb(seed_xanims);
     xanims.absorb_local(map_xanims);
     weapons.resolve_sz_xanim_edges(&xanims);
-    let eager_weapon_xanims = std::env::var_os("IW4L_EAGER_WEAPON_XANIMS")
-        .is_some_and(|v| v != "0" && v != "false");
+    let eager_weapon_xanims =
+        std::env::var_os("IW4L_EAGER_WEAPON_XANIMS").is_some_and(|v| v != "0" && v != "false");
     if eager_weapon_xanims {
         let weapon_clip_indices = weapons.bound_weapon_xanim_indices();
         load_pool().install(|| {
             use rayon::prelude::*;
-            weapon_clip_indices
-                .par_iter()
-                .copied()
-                .for_each(|index| { let _ = xanims.clip_at(index); });
+            weapon_clip_indices.par_iter().copied().for_each(|index| {
+                let _ = xanims.clip_at(index);
+            });
         });
     }
     weapons.complete_alternate_raise_times(&xanims);
@@ -698,13 +760,16 @@ pub async fn load_prepared_match_with_atlas(
                 sound_task.expect("sound gather task").await
             } else {
                 drop(sound_task);
-                asset_audio::gather_sound_sources_for_profile(
-                    &games, &path, profile, |ns| families.enabled(ns.as_str()),
-                )
+                asset_audio::gather_sound_sources_for_profile(&games, &path, profile, |ns| {
+                    families.enabled(ns.as_str())
+                })
             };
             let map = sound.unwrap_or_else(|| Err("the map zone never opened".into()));
             let bank = match asset_audio::compose_sound_bank(
-                sources, requested_zone, map_namespace.expect("prepared map family"), map,
+                sources,
+                requested_zone,
+                map_namespace.expect("prepared map family"),
+                map,
             ) {
                 Ok(bank) => bank,
                 Err(error) => return MatchLoadOutcome::Refused(error),
@@ -730,11 +795,32 @@ pub async fn load_prepared_match_with_atlas(
             }
             let gaps = bank.gaps.len();
             let aliases = Some(bank.catalog.script_alias_looping());
-            let channels = bank.catalog.channels_in(asset_core::FamilyId::IW4)
-                .map(|channels| channels.iter().map(|channel| channel.name.clone()).collect());
-            (Some(Ok(crate::PreparedSoundBank { catalog: Arc::new(bank.catalog), iwd: Arc::new(iwd), gaps })), aliases, channels)
+            let channels = bank
+                .catalog
+                .channels_in(asset_core::FamilyId::IW4)
+                .map(|channels| {
+                    channels
+                        .iter()
+                        .map(|channel| channel.name.clone())
+                        .collect()
+                });
+            (
+                Some(Ok(crate::PreparedSoundBank {
+                    catalog: Arc::new(bank.catalog),
+                    iwd: Arc::new(iwd),
+                    gaps,
+                })),
+                aliases,
+                channels,
+            )
         }
-        _ => (Some(Err("no launch identity or map path to compose the sound bank".into())), None, None),
+        _ => (
+            Some(Err(
+                "no launch identity or map path to compose the sound bank".into(),
+            )),
+            None,
+            None,
+        ),
     };
     if progress.is_canceled() {
         return MatchLoadOutcome::Canceled;
