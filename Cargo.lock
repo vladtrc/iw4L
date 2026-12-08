@@ -1552,6 +1552,7 @@ dependencies = [
 name = "ext_t6_fastfile"
 version = "0.1.0"
 dependencies = [
+ "asset_core",
  "libm",
  "sha1",
 ]

@@ -183,11 +183,31 @@ pub fn load_asset_at_observed(
     )
 }
 
-fn load_impact_fx(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let p = s.alloc_load(4, sz::FX_IMPACT_TABLE)?;
-    s.push(crate::zone::XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct ImpactFxFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        header(s, p, 4, sz::FX_IMPACT_TABLE);
+        #[block(crate::zone::XFILE_BLOCK_VIRTUAL)]
+        {
+            #[string(0)] _name: Option<Ptr>;
+            #[custom(load_impact_fx_entries(s, links, p)?)] _entries: ();
+        }
+    }
+}
 
+fn load_impact_fx(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
+    ImpactFxFields::read(s, links).map(|_| ())
+}
+
+fn load_impact_fx_entries(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+) -> Result<()> {
     if s.begin_body(p.at(4))? {
         let arr = s.alloc_load(4, sz::FX_IMPACT_ENTRY * sz::FX_IMPACT_ENTRY_COUNT)?;
         for i in 0..sz::FX_IMPACT_ENTRY_COUNT {
@@ -203,7 +223,7 @@ fn load_impact_fx(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Resu
             links.capture_impact_fx(s, s.resolve_alias(name), arr)?;
         }
     }
-    s.pop()
+    Ok(())
 }
 
 macro_rules! offset_allocation {

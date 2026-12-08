@@ -3,18 +3,149 @@ use crate::asset_type::AssetType;
 use crate::size as sz;
 use crate::zone::{Ptr, Result, XFILE_BLOCK_TEMP, XFILE_BLOCK_VIRTUAL, ZoneStream};
 
-pub(super) fn load_menu_list(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let p = s.alloc_load(4, sz::MENU_LIST)?;
-    let count = s.i32_at(p, 4)?.max(0) as usize;
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct MenuListFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        header(s, p, 4, sz::MENU_LIST);
+        menu_count: usize = s.i32_at(p, 4)?.max(0) as usize;
+        #[block(XFILE_BLOCK_VIRTUAL)]
+        {
+            #[string(0)] _name: Option<Ptr>;
+            #[custom(load_menu_defs(s, links, p, menu_count)?)] _menus: Option<Ptr>;
+        }
+    }
+}
 
-    if let Some(menus) = always_array(s, p.at(8), 4, 4 * count)? {
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct MenuDefFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        embedded(s, p);
+        #[block(XFILE_BLOCK_VIRTUAL)]
+        {
+            #[custom(load_window(s, links, p)?)] _window: ();
+            #[string(0xa4)] _name: Option<Ptr>;
+            #[custom(load_optional(s, p.at(0x10c), sz::GENERIC_EVENT_HANDLER, load_generic_event_handler)?)] _event_handler: ();
+            #[custom(load_optional(s, p.at(0x110), sz::ITEM_KEY_HANDLER, load_item_key_handler)?)] _key_handler: ();
+            #[custom(load_expression_statement(s, p.at(0x114))?)] _visible_exp: ();
+            #[string(0x138)] _on_open: Option<Ptr>;
+            #[string(0x13c)] _on_close: Option<Ptr>;
+            #[custom(load_expression_statement(s, p.at(0x168))?)] _on_esc: ();
+            #[custom(load_expression_statement(s, p.at(0x178))?)] _on_focus: ();
+            #[custom(load_item_defs(s, links, p)?)] _items: Option<Ptr>;
+        }
+    }
+}
+
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct WindowFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        embedded(s, p);
+        {
+            #[string(0)] _name: Option<Ptr>;
+            #[string(0x34)] _group: Option<Ptr>;
+            #[custom(asset_ptr_at(s, links, AssetType::Material, p.at(0xa0))?)] _background: ();
+        }
+    }
+}
+
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct ItemDefFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        embedded(s, p);
+        {
+            #[custom(load_window(s, links, p)?)] _window: ();
+            #[custom(s.i32_at(p, 0xa4)?)] item_type: i32;
+            #[string(0xb0)] _text: Option<Ptr>;
+            #[string(0xb4)] _dvar: Option<Ptr>;
+            #[string(0xb8)] _dvar_test: Option<Ptr>;
+            #[custom(load_item_def_data(s, links, p.at(0xc0), item_type)?)] _data: ();
+            #[custom(load_optional(s, p.at(0xc8), sz::RECT_DATA, load_rect_data)?)] _rect: ();
+            #[custom(load_expression_statement(s, p.at(0xcc))?)] _visible_exp: ();
+            #[custom(load_expression_statement(s, p.at(0xf0))?)] _disabled_exp: ();
+            #[custom(load_optional(s, p.at(0x104), sz::GENERIC_EVENT_HANDLER, load_generic_event_handler)?)] _event_handler: ();
+            #[custom(load_optional(s, p.at(0x108), sz::UI_ANIM_INFO, load_ui_anim_info)?)] _anim_info: ();
+        }
+    }
+}
+
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct ListBoxDefFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        embedded(s, p);
+        {
+            #[custom(load_list_box_materials(s, links, p)?)] _materials: ();
+            #[custom(s.i32_at(p, 0x294)?.max(0) as usize)] max_rows: usize;
+            #[custom(load_list_box_rows(s, p, max_rows)?)] _rows: Option<Ptr>;
+        }
+    }
+}
+
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct UiAnimInfoFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        embedded(s, p);
+        state_count: usize = s.i32_at(p, 0)?.max(0) as usize;
+        {
+            #[custom(load_anim_params(s, p, state_count)?)] _states: Option<Ptr>;
+        }
+    }
+}
+
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct ExpressionStatementFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        embedded(s, p);
+        {
+            #[string(0)] _expression: Option<Ptr>;
+            #[custom(s.i32_at(p, 8)?.max(0) as usize)] rpn_count: usize;
+            #[custom(load_expression_rpn_array(s, p, rpn_count)?)] _rpn: ();
+        }
+    }
+}
+
+pub(super) fn load_menu_list(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
+    MenuListFields::read(s, links).map(|_| ())
+}
+
+fn load_menu_defs(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+    count: usize,
+) -> Result<Option<Ptr>> {
+    let menus = always_array(s, p.at(8), 4, 4 * count)?;
+    if let Some(menus) = menus {
         for i in 0..count {
             load_menu_def_ptr(s, links, menus.at(i * 4))?;
         }
     }
-    s.pop()
+    Ok(menus)
 }
 
 fn load_menu_def_ptr(
@@ -35,33 +166,37 @@ fn load_menu_def_ptr(
 }
 
 fn load_menu_def(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<()> {
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    load_window(s, links, p)?;
-    follow_name(s, p, 0xa4)?;
-    if let Some(ev) = always_array(s, p.at(0x10c), 4, sz::GENERIC_EVENT_HANDLER)? {
-        load_generic_event_handler(s, ev)?;
-    }
-    if let Some(key) = always_array(s, p.at(0x110), 4, sz::ITEM_KEY_HANDLER)? {
-        load_item_key_handler(s, key)?;
-    }
-    load_expression_statement(s, p.at(0x114))?;
-    follow_name(s, p, 0x138)?;
-    follow_name(s, p, 0x13c)?;
-    load_expression_statement(s, p.at(0x168))?;
-    load_expression_statement(s, p.at(0x178))?;
-    let item_count = s.i32_at(p, 0xb0)?.max(0) as usize;
-    if let Some(items) = always_array(s, p.at(0x188), 4, 4 * item_count)? {
-        for i in 0..item_count {
+    MenuDefFields::read(s, p, links).map(|_| ())
+}
+
+fn load_item_defs(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+) -> Result<Option<Ptr>> {
+    let count = s.i32_at(p, 0xb0)?.max(0) as usize;
+    let items = always_array(s, p.at(0x188), 4, 4 * count)?;
+    if let Some(items) = items {
+        for i in 0..count {
             load_item_def_ptr(s, links, items.at(i * 4))?;
         }
     }
-    s.pop()
+    Ok(items)
 }
 
 fn load_window(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<()> {
-    follow_name(s, p, 0)?;
-    follow_name(s, p, 0x34)?;
-    asset_ptr_at(s, links, AssetType::Material, p.at(0xa0))?;
+    WindowFields::read(s, p, links).map(|_| ())
+}
+
+fn load_optional(
+    s: &mut ZoneStream<'_>,
+    slot: Ptr,
+    size: usize,
+    load: fn(&mut ZoneStream<'_>, Ptr) -> Result<()>,
+) -> Result<()> {
+    if let Some(body) = always_array(s, slot, 4, size)? {
+        load(s, body)?;
+    }
     Ok(())
 }
 
@@ -79,24 +214,7 @@ fn load_item_def_ptr(
 }
 
 fn load_item_def(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<()> {
-    load_window(s, links, p)?;
-    let ty = s.i32_at(p, 0xa4)?;
-    follow_name(s, p, 0xb0)?;
-    follow_name(s, p, 0xb4)?;
-    follow_name(s, p, 0xb8)?;
-    load_item_def_data(s, links, p.at(0xc0), ty)?;
-    if let Some(rect) = always_array(s, p.at(0xc8), 4, sz::RECT_DATA)? {
-        load_rect_data(s, rect)?;
-    }
-    load_expression_statement(s, p.at(0xcc))?;
-    load_expression_statement(s, p.at(0xf0))?;
-    if let Some(ev) = always_array(s, p.at(0x104), 4, sz::GENERIC_EVENT_HANDLER)? {
-        load_generic_event_handler(s, ev)?;
-    }
-    if let Some(anim) = always_array(s, p.at(0x108), 4, sz::UI_ANIM_INFO)? {
-        load_ui_anim_info(s, anim)?;
-    }
-    Ok(())
+    ItemDefFields::read(s, p, links).map(|_| ())
 }
 
 fn load_item_def_data(
@@ -218,17 +336,29 @@ fn load_list_box_def_ptr(
     }
     let p = s.alloc_load(4, sz::LIST_BOX_DEF)?;
     s.fixup_slot(slot, p)?;
-    asset_ptr_at(s, links, AssetType::Material, p.at(0x280))?;
-    asset_ptr_at(s, links, AssetType::Material, p.at(0x284))?;
-    asset_ptr_at(s, links, AssetType::Material, p.at(0x288))?;
-    let max_rows = s.i32_at(p, 0x294)?.max(0) as usize;
-    if let Some(rows) = always_array(s, p.at(0x290), 4, sz::MENU_ROW * max_rows)? {
-        let num_cols = s.i32_at(p, 0x1c)?.max(0) as usize;
-        for i in 0..max_rows {
-            load_menu_row(s, rows.at(i * sz::MENU_ROW), num_cols)?;
-        }
+    ListBoxDefFields::read(s, p, links).map(|_| ())
+}
+
+fn load_list_box_materials(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+) -> Result<()> {
+    for offset in [0x280, 0x284, 0x288] {
+        asset_ptr_at(s, links, AssetType::Material, p.at(offset))?;
     }
     Ok(())
+}
+
+fn load_list_box_rows(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let rows = always_array(s, p.at(0x290), 4, sz::MENU_ROW * count)?;
+    if let Some(rows) = rows {
+        let columns = s.i32_at(p, 0x1c)?.max(0) as usize;
+        for i in 0..count {
+            load_menu_row(s, rows.at(i * sz::MENU_ROW), columns)?;
+        }
+    }
+    Ok(rows)
 }
 
 fn load_menu_row(s: &mut ZoneStream<'_>, p: Ptr, num_cols: usize) -> Result<()> {
@@ -285,13 +415,17 @@ fn load_rect_data(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
 }
 
 fn load_ui_anim_info(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
-    let count = s.i32_at(p, 0)?.max(0) as usize;
-    if let Some(states) = always_array(s, p.at(4), 4, 4 * count)? {
+    UiAnimInfoFields::read(s, p).map(|_| ())
+}
+
+fn load_anim_params(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let states = always_array(s, p.at(4), 4, 4 * count)?;
+    if let Some(states) = states {
         for i in 0..count {
             load_anim_params_ptr(s, states.at(i * 4))?;
         }
     }
-    Ok(())
+    Ok(states)
 }
 
 fn load_anim_params_ptr(s: &mut ZoneStream<'_>, slot: Ptr) -> Result<()> {
@@ -348,12 +482,14 @@ fn load_script_condition(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
 }
 
 fn load_expression_statement(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
-    follow_name(s, p, 0)?;
-    let num = s.i32_at(p, 8)?.max(0) as usize;
+    ExpressionStatementFields::read(s, p).map(|_| ())
+}
+
+fn load_expression_rpn_array(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<()> {
     if s.begin_body(p.at(12))? {
-        let arr = s.alloc_load(4, sz::EXPRESSION_RPN * num)?;
-        for i in 0..num {
-            load_expression_rpn(s, arr.at(i * sz::EXPRESSION_RPN))?;
+        let array = s.alloc_load(4, sz::EXPRESSION_RPN * count)?;
+        for i in 0..count {
+            load_expression_rpn(s, array.at(i * sz::EXPRESSION_RPN))?;
         }
     }
     Ok(())
