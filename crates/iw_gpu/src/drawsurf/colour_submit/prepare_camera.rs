@@ -175,6 +175,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         resident_ranges: Default::default(),
         dynamic_rows: Vec::new(),
         order: Vec::new(),
+        lane_ends: [0; COLOUR_PREPARE_LANES],
     });
     let tables = [colour, light, emissive];
     let static_geometry = &extracted.world.static_geometry.smodel_draw_rows;
@@ -238,6 +239,13 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     }
     if rebuilt {
         colour_plan.key = plan_key;
+        let anchors = colour_plan.lane_ends.map(|end| {
+            colour_plan
+                .order
+                .get(end)
+                .copied()
+                .filter(|row| row.resident)
+        });
         colour_plan.dynamic_rows.clear();
         colour_plan.order.clear();
         for (product, table) in tables.iter().enumerate() {
@@ -285,6 +293,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         // Same stable primary-key order as the original whole-row sort,
         // but only compact references move, never static geometry descriptors.
         colour_plan.order.sort_by_key(|row| row.primary);
+        colour_plan.lane_ends = camera_lane_ends(&colour_plan.order, anchors);
         if plan_key.gpu_model_lod {
             attach_variant_geometry(
                 &mut colour_plan.dynamic_rows,
@@ -368,20 +377,23 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         sun_shadow_view_ready,
     };
     let rows = colour_plan.order.as_slice();
-    let share = rows.len().div_ceil(COLOUR_PREPARE_LANES).max(1);
+    let lane_rows = |index: usize| {
+        let start = index.checked_sub(1).map_or(0, |i| colour_plan.lane_ends[i]);
+        &rows[start..colour_plan.lane_ends[index]]
+    };
     let mut tallies: [Option<CameraRowTally>; COLOUR_PREPARE_LANES] = Default::default();
     frame::workers::compute_pool().in_place_scope(|scope| {
         let mut work = scratch.lanes.iter_mut().zip(tallies.iter_mut()).enumerate();
         let first = work.next();
         for (index, (lane, tally)) in work {
             let input = &input;
-            let rows = lane_rows(rows, share, index);
+            let rows = lane_rows(index);
             scope.spawn(move |_| {
                 *tally = Some(prepare_camera_rows(input, rows, lane, index as u8));
             });
         }
         if let Some((index, (lane, tally))) = first {
-            let rows = lane_rows(rows, share, index);
+            let rows = lane_rows(index);
             *tally = Some(prepare_camera_rows(&input, rows, lane, index as u8));
         }
     });
@@ -909,10 +921,28 @@ struct CameraRowsInput<'a> {
     sun_shadow_view_ready: bool,
 }
 
-fn lane_rows(rows: &[ColourPlanRowRef], share: usize, index: usize) -> &[ColourPlanRowRef] {
-    let start = index.saturating_mul(share).min(rows.len());
-    let end = start.saturating_add(share).min(rows.len());
-    &rows[start..end]
+/// Keep the previous boundary at the same static draw when small dynamic
+/// insertions shift its index. Rebalance when that would skew the lanes.
+fn camera_lane_ends(
+    rows: &[ColourPlanRowRef],
+    anchors: [Option<ColourPlanRowRef>; COLOUR_PREPARE_LANES],
+) -> [usize; COLOUR_PREPARE_LANES] {
+    let share = rows.len().div_ceil(COLOUR_PREPARE_LANES);
+    let radius = share / 8;
+    std::array::from_fn(|i| {
+        let target = ((i + 1) * share).min(rows.len());
+        let Some(anchor) = anchors[i].filter(|_| target < rows.len()) else {
+            return target;
+        };
+        let lo = target - radius;
+        let hi = (target + radius + 1).min(rows.len());
+        rows[lo..hi]
+            .iter()
+            .position(|row| {
+                row.resident && row.product == anchor.product && row.index == anchor.index
+            })
+            .map_or(target, |offset| lo + offset)
+    })
 }
 
 #[derive(Default)]

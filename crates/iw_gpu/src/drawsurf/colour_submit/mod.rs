@@ -557,6 +557,7 @@ struct ColourPlan {
     resident_ranges: [Vec<std::ops::Range<usize>>; 3],
     dynamic_rows: Vec<ColourRowPlan>,
     order: Vec<ColourPlanRowRef>,
+    lane_ends: [usize; COLOUR_PREPARE_LANES],
 }
 
 impl ColourPlan {
