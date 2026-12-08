@@ -177,6 +177,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         order: Vec::new(),
         lane_ends: [0; COLOUR_PREPARE_LANES],
         resident_ends: None,
+        static_lanes: [false; COLOUR_PREPARE_LANES],
     });
     let tables = [colour, light, emissive];
     let static_geometry = &extracted.world.static_geometry.smodel_draw_rows;
@@ -288,8 +289,19 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         // Same stable primary-key order as the original whole-row sort,
         // but only compact references move, never static geometry descriptors.
         colour_plan.order.sort_by_key(|row| row.primary);
+        if colour_plan.resident_ends.is_none() {
+            for lane in &mut scratch.lanes {
+                lane.held_shape = None;
+            }
+        }
         colour_plan.lane_ends =
             camera_lane_ends(&colour_plan.order, &mut colour_plan.resident_ends);
+        let mut start = 0;
+        colour_plan.static_lanes = colour_plan.lane_ends.map(|end| {
+            let group = &colour_plan.order[start..end];
+            start = end;
+            !group.is_empty() && group.iter().all(|row| row.resident)
+        });
         if plan_key.gpu_model_lod {
             attach_variant_geometry(
                 &mut colour_plan.dynamic_rows,
@@ -337,6 +349,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         .is_none_or(|held| !held.same(&resident_epoch))
     {
         for lane in &mut scratch.lanes {
+            lane.held_shape = None;
             for (rows, root) in lane.resident_rows.iter_mut().zip(&resident_epoch.roots) {
                 rows.clear();
                 rows.resize_with(root.as_ref().map_or(0, |p| p.ordered_draws.len()), || None);
@@ -437,7 +450,11 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     prepared.clear();
     viewmodel_prepared.clear();
     for lane in &mut scratch.lanes {
-        prepared.append(&mut lane.prepared);
+        if lane.held_shape.is_some() {
+            prepared.extend_from_slice(&lane.prepared);
+        } else {
+            prepared.append(&mut lane.prepared);
+        }
         viewmodel_prepared.append(&mut lane.viewmodel_prepared);
     }
     let CameraRowTally {
@@ -1072,6 +1089,31 @@ fn prepare_camera_rows(
         glass_cull,
         sun_shadow_view_ready,
     } = *input;
+    let static_lane = plan.static_lanes[usize::from(lane_index)] && owner_sources.active;
+    if static_lane
+        && lane.held_shape == Some(owner_sources.shape_revision)
+        && lane
+            .texture_guards
+            .iter()
+            .all(|&(owner, index, state, image)| {
+                owner_sources.owner_by_id(owner).and_then(|sources| {
+                    sources.texture_word(&extracted.frame.exec_frame.code_sources, index)
+                }) == Some((state, image))
+            })
+    {
+        // This lane owns its entire arena. With identical resident membership,
+        // addresses and patch destinations remain live until normal admission resumes.
+        lane.arena_pack.update_patch_values(|key| {
+            owner_sources.constant_word(key, &extracted.frame.exec_frame.code_sources)
+        });
+        return CameraRowTally {
+            ready_draws: as_u32(rows.len()),
+            refused_draws: 0,
+        };
+    }
+    lane.held_shape = None;
+    lane.texture_guards.clear();
+    let mut static_hits = 0;
     let exit_discard = extracted.frame.exec_frame.portal.is_some()
         && super::portal_scene::exit_clip_mode(device.wgpu_device())
             == d3d9_sm3::ExitClipMode::FragmentDiscard;
@@ -1190,6 +1232,23 @@ fn prepare_camera_rows(
                 prepared.push(draw);
             }
             if valid {
+                if static_lane
+                    && matches!(
+                        live.kind,
+                        RetainedDrawKind::World { .. } | RetainedDrawKind::Smodel { .. }
+                    )
+                {
+                    let owner_id = exact_prepare
+                        .resident_constant_owner
+                        .expect("resident row has an owner");
+                    lane.texture_guards.extend(
+                        template
+                            .textures
+                            .iter()
+                            .map(|&(i, state, image)| (owner_id, i, state, image)),
+                    );
+                    static_hits += 1;
+                }
                 ready_draws = ready_draws.saturating_add(1);
                 continue;
             }
@@ -1445,6 +1504,14 @@ fn prepare_camera_rows(
     for draw in prepared.iter_mut().chain(&mut viewmodel_prepared) {
         draw.arena_lane = lane_index;
     }
+    if static_lane && static_hits == rows.len() {
+        lane.texture_guards
+            .sort_unstable_by_key(|&(owner, i, state, image)| {
+                (owner, i, state, image.map(|id| id.0))
+            });
+        lane.texture_guards.dedup();
+        lane.held_shape = Some(owner_sources.shape_revision);
+    }
     lane.prepared = prepared;
     lane.viewmodel_prepared = viewmodel_prepared;
     CameraRowTally {
@@ -1515,6 +1582,13 @@ impl ResidentCameraEpoch {
 
 #[derive(Default)]
 struct ColourPrepareLane {
+    held_shape: Option<u64>,
+    texture_guards: Vec<(
+        u64,
+        u32,
+        u8,
+        Option<asset_material::runtime::RuntimeImageId>,
+    )>,
     resident_rows: [Vec<Option<Box<ResidentCameraRow>>>; 2],
     texture_hits: super::ColourBindingLanes,
     bank_intern: ConstantBankIntern,

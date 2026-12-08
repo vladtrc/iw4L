@@ -559,6 +559,7 @@ struct ColourPlan {
     order: Vec<ColourPlanRowRef>,
     lane_ends: [usize; COLOUR_PREPARE_LANES],
     resident_ends: Option<[usize; COLOUR_PREPARE_LANES]>,
+    static_lanes: [bool; COLOUR_PREPARE_LANES],
 }
 
 impl ColourPlan {
@@ -840,11 +841,16 @@ struct PreparedDrawSource {
     bsp_surf_count: u16,
 }
 
+#[derive(PartialEq)]
+struct PortalDrawSlice {
+    plane: Option<[f64; 4]>,
+    aperture: Option<crate::contracts::PortalEntityAperture>,
+}
+
 #[derive(Clone)]
 struct PreparedExactDraw {
     slice_clip: Option<Arc<BindGroup>>,
-    slice_world: Option<[f64; 4]>,
-    aperture_world: Option<crate::contracts::PortalEntityAperture>,
+    portal_slice: Option<Arc<PortalDrawSlice>>,
     pipeline: ExactPipelineSlot,
     port: PortId,
 
@@ -924,8 +930,7 @@ impl PreparedExactDraw {
             && self.arena_lane == other.arena_lane
             && self.portal_tag == other.portal_tag
             && self.slice_clip.as_deref() == other.slice_clip.as_deref()
-            && self.slice_world == other.slice_world
-            && self.aperture_world == other.aperture_world
+            && self.portal_slice == other.portal_slice
     }
 
     /// The first instance is the unmodified constant-arena row.
@@ -2092,15 +2097,17 @@ impl ExactPrepare<'_> {
                 } else {
                     reverse_z_viewport_depth(depth_range_type_for_draw(&kind, key))
                 };
+                let aperture = match kind {
+                    RetainedDrawKind::XModel {
+                        portal_aperture, ..
+                    } => portal_aperture,
+                    _ => None,
+                };
+                let plane = self.slice_plane;
                 out.push(PreparedExactDraw {
                     slice_clip: slice_clip.clone(),
-                    slice_world: self.slice_plane,
-                    aperture_world: match kind {
-                        RetainedDrawKind::XModel {
-                            portal_aperture, ..
-                        } => portal_aperture,
-                        _ => None,
-                    },
+                    portal_slice: (plane.is_some() || aperture.is_some())
+                        .then(|| Arc::new(PortalDrawSlice { plane, aperture })),
                     after_scene_resolve,
                     pipeline,
                     port: executable.port,

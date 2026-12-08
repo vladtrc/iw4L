@@ -203,8 +203,7 @@ impl ShadowFlushKind {
 }
 
 fn shadow_draw_run_continues(prev: &PreparedExactDraw, next: &PreparedExactDraw) -> bool {
-    prev.slice_world == next.slice_world
-        && prev.aperture_world == next.aperture_world
+    prev.portal_slice == next.portal_slice
         && prev.pipeline == next.pipeline
         && prev.port == next.port
         && prev.tess == next.tess
@@ -964,8 +963,7 @@ fn same_spot_draw(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
         && a.depth_max.to_bits() == b.depth_max.to_bits()
         && a.ring_epoch == b.ring_epoch
         && a.state == b.state
-        && a.slice_world == b.slice_world
-        && a.aperture_world == b.aperture_world
+        && a.portal_slice == b.portal_slice
 }
 
 impl SpotShadowContent {
@@ -1630,7 +1628,7 @@ impl<'a> ShadowPrepareInput<'a> {
                     .dynamic_draws
                     .iter()
                     .zip(&dynamic_draws)
-                    .all(|(a, b)| a.same_submission(b))
+                    .all(|(a, b)| a.first_instance() == b.first_instance() && a.same_submission(b))
             {
                 plan.revision = plan.revision.wrapping_add(1);
             }
@@ -2198,12 +2196,14 @@ fn prepare_shadow_slice(
     device: &NativeDevice,
     groups: &mut HashMap<[u32; 28], Arc<wgpu::BindGroup>>,
 ) {
-    if let Some(plane) = draw.slice_world {
+    if let Some(slice) = draw.portal_slice.as_deref()
+        && let Some(plane) = slice.plane
+    {
         let planes = super::portal_scene::entity_clip_uniform(
             clip_from_world,
             None,
             plane,
-            draw.aperture_world,
+            slice.aperture,
             false,
         );
         let key = std::array::from_fn(|i| planes[i / 4][i % 4].to_bits());

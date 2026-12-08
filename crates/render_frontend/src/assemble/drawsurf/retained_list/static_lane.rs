@@ -700,7 +700,12 @@ pub(crate) fn rebuild_static_draw_lane_into(
             }
             if !smodel_hold && let Some(plan) = smodel_plan {
                 list.last_smodel_picks.extend_from_slice(&smodel_picks);
-                list.smodel_items.extend_from_slice(&list.root_rigid_items);
+                if root.is_some() && list.root_skinned.is_empty() {
+                    // With no view-dependent picks this list lasts until the root changes.
+                    std::mem::swap(&mut list.smodel_items, &mut list.root_rigid_items);
+                } else {
+                    list.smodel_items.extend_from_slice(&list.root_rigid_items);
+                }
                 emit_smodel_items(
                     &mut list.smodel_items,
                     plan,

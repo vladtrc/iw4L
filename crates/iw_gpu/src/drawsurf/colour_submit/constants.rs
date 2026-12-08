@@ -536,6 +536,13 @@ impl ArenaPack {
                 }
             }
         }
+        self.update_patch_values(lookup);
+    }
+
+    pub(super) fn update_patch_values(
+        &mut self,
+        lookup: impl FnMut(ConstantSourceKey) -> Option<[u32; 4]>,
+    ) {
         self.constant_patches.update_values(lookup);
     }
 

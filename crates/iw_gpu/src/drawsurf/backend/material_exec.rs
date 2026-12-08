@@ -310,13 +310,14 @@ impl StaticOwnerSources {
     }
 
     pub(crate) fn fill(&mut self, view: MaterialExecView<'_>, draw: &RetainedDrawItem, mask: u128) -> bool {
+        let was_refused = self.refusal.is_some();
         self.refusal = validate_draw_light(view, draw)
             .and_then(|_| overlay_draw_execution(view, draw, &mut self.sources, OverlayCodeNeed::from_mask(mask)))
             .err();
         let shape = self.sources.overlay_constant_indices().iter().filter_map(|&index| {
             Some((index, self.sources.constant_len(index)?))
         });
-        if self.shape.iter().copied().eq(shape.clone()) { return false; }
+        if self.shape.iter().copied().eq(shape.clone()) { return was_refused != self.refusal.is_some(); }
         self.shape.clear();
         self.shape.extend(shape);
         self.shape_revision = self.shape_revision.wrapping_add(1);
