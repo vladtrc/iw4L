@@ -45,6 +45,7 @@ enum ConstantValueSource {
 #[derive(Default)]
 pub(super) struct ConstantPatchBatch {
     commands: Vec<[u32; 2]>,
+    max_destination: u32,
     sources: Vec<ConstantValueSource>,
     values: Vec<[u32; 4]>,
     indices: HashMap<ConstantValueSource, u32>,
@@ -54,6 +55,7 @@ pub(super) struct ConstantPatchBatch {
 impl ConstantPatchBatch {
     pub(super) fn begin_program(&mut self) {
         self.commands.clear();
+        self.max_destination = 0;
         self.sources.clear();
         self.indices.clear();
         self.revision = self.revision.wrapping_add(1);
@@ -77,6 +79,7 @@ impl ConstantPatchBatch {
             self.sources.push(key);
             id
         });
+        self.max_destination = self.max_destination.max(destination);
         self.commands.push([destination, source]);
     }
 
@@ -206,13 +209,8 @@ impl GpuConstantPatches {
             return;
         }
         assert!(
-            batch
-                .commands
-                .iter()
-                .all(
-                    |&[destination, source]| u64::from(destination) < arena.size() / 16
-                        && (source as usize) < batch.values.len()
-                ),
+            u64::from(batch.max_destination) < arena.size() / 16
+                && batch.sources.len() == batch.values.len(),
             "constant patch range"
         );
         let p = self.pipeline.get_or_insert_with(|| {
@@ -243,8 +241,8 @@ impl GpuConstantPatches {
             );
             p.binding = None;
         }
-        queue.write_buffer(&p.uniform, 0, bytemuck::cast_slice(&[self.count, 0, 0, 0]));
         if p.uploaded_revision != Some(batch.revision) {
+            queue.write_buffer(&p.uniform, 0, bytemuck::cast_slice(&[self.count, 0, 0, 0]));
             queue.write_buffer(&p.commands, 0, bytemuck::cast_slice(&batch.commands));
             p.uploaded_revision = Some(batch.revision);
         }

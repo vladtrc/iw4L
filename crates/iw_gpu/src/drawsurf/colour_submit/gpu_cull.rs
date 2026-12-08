@@ -241,6 +241,47 @@ struct CameraRow {
     variants: [CameraVariant; 4],
 }
 
+impl CameraRow {
+    fn from_draw(draw: &PreparedExactDraw) -> Self {
+        let b = draw
+            .cull_bounds
+            .map_or(DrawCullBounds::UNBOUNDED, |(min, max)| {
+                DrawCullBounds::from_aabb(min, max)
+            });
+        CameraRow {
+            bounds: b,
+            authored_model: draw
+                .model_authored_bounds
+                .map_or(DrawCullBounds::UNBOUNDED, |b| {
+                    DrawCullBounds::from_aabb(b.mid(), b.half())
+                }),
+            lod: draw.model_lod.map_or([u32::MAX, 0, 0, 0], |(slot, lod)| {
+                [
+                    slot,
+                    u32::from(lod),
+                    u32::from(draw.camera_lod_variants.is_some()),
+                    0,
+                ]
+            }),
+            variants: std::array::from_fn(|i| {
+                let variant = draw
+                    .camera_lod_variants
+                    .as_ref()
+                    .map(|v| v[i])
+                    .unwrap_or_default();
+                CameraVariant {
+                    bounds: variant
+                        .bounds
+                        .map_or(DrawCullBounds::UNBOUNDED, |(lo, hi)| {
+                            DrawCullBounds::from_aabb(lo, hi)
+                        }),
+                    span: [variant.start, variant.count, 0, 0],
+                }
+            }),
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct SunRow {
@@ -375,6 +416,8 @@ pub(super) fn extract_frustum_planes(clip_from_world: Mat4) -> [[f32; 4]; 6] {
 }
 
 pub(super) struct CameraCull<'a> {
+    pub(super) bounds_delta_from: Option<u64>,
+    pub(super) changed_bounds: &'a [usize],
     pub(super) draws: &'a [PreparedExactDraw],
     pub(super) revision: u64,
     pub(super) args: &'a Buffer,
@@ -438,6 +481,7 @@ pub(super) struct GpuFrustumCuller {
     device: Option<NativeDevice>,
     camera_cap: usize,
     camera_bounds_scratch: Vec<CameraRow>,
+    camera_dirty_ranges: Vec<std::ops::Range<usize>>,
     camera_bounds_revision: Option<u64>,
     last_camera: Option<(
         u64,
@@ -608,61 +652,8 @@ impl GpuFrustumCuller {
         if self.camera_bounds_revision == Some(camera.revision) {
             return;
         }
-        let mut dirty: Option<(usize, usize)> = None;
-        for (index, draw) in camera.draws.iter().enumerate() {
-            let b = draw
-                .cull_bounds
-                .map_or(DrawCullBounds::UNBOUNDED, |(min, max)| {
-                    DrawCullBounds::from_aabb(min, max)
-                });
-            let row = CameraRow {
-                bounds: b,
-                authored_model: draw
-                    .model_authored_bounds
-                    .map_or(DrawCullBounds::UNBOUNDED, |b| {
-                        DrawCullBounds::from_aabb(b.mid(), b.half())
-                    }),
-                lod: draw.model_lod.map_or([u32::MAX, 0, 0, 0], |(slot, lod)| {
-                    [
-                        slot,
-                        u32::from(lod),
-                        u32::from(draw.camera_lod_variants.is_some()),
-                        0,
-                    ]
-                }),
-                variants: std::array::from_fn(|i| {
-                    let variant = draw
-                        .camera_lod_variants
-                        .as_ref()
-                        .map(|v| v[i])
-                        .unwrap_or_default();
-                    CameraVariant {
-                        bounds: variant
-                            .bounds
-                            .map_or(DrawCullBounds::UNBOUNDED, |(lo, hi)| {
-                                DrawCullBounds::from_aabb(lo, hi)
-                            }),
-                        span: [variant.start, variant.count, 0, 0],
-                    }
-                }),
-            };
-            let changed = match self.camera_bounds_scratch.get_mut(index) {
-                Some(previous) if bytemuck::bytes_of(previous) == bytemuck::bytes_of(&row) => false,
-                Some(previous) => {
-                    *previous = row;
-                    true
-                }
-                None => {
-                    self.camera_bounds_scratch.push(row);
-                    true
-                }
-            };
-            if changed {
-                dirty = Some(dirty.map_or((index, index + 1), |(first, _)| (first, index + 1)));
-            }
-        }
         let needed = camera.draws.len();
-        self.camera_bounds_scratch.truncate(needed);
+
         let pipe = self.pipeline.as_mut().expect("cull pipeline");
         let reallocated = needed > self.camera_cap;
         if reallocated {
@@ -675,17 +666,49 @@ impl GpuFrustumCuller {
             );
             self.cached_bg = None;
         }
-        if reallocated {
-            dirty = Some((0, needed));
+        let full = reallocated
+            || self.camera_bounds_revision.is_none()
+            || self.camera_bounds_revision != camera.bounds_delta_from;
+        let ranges = &mut self.camera_dirty_ranges;
+        ranges.clear();
+        if full {
+            ranges.push(0..needed);
+        } else {
+            for &i in camera.changed_bounds {
+                // Bridge at most one page to avoid a GPU copy command for each tiny hole.
+                if let Some(last) = ranges.last_mut()
+                    && i - last.end <= 4096 / std::mem::size_of::<CameraRow>()
+                {
+                    last.end = i + 1;
+                } else {
+                    ranges.push(i..i + 1);
+                }
+            }
         }
-        if let Some((first, end)) = dirty {
-            upload_at(
-                device,
-                encoder,
-                &pipe.camera_bounds,
-                (first * std::mem::size_of::<CameraRow>()) as u64,
-                bytemuck::cast_slice(&self.camera_bounds_scratch[first..end]),
-            );
+        let staging = &mut self.camera_bounds_scratch;
+        staging.clear();
+        for range in ranges.iter() {
+            staging.extend(camera.draws[range.clone()].iter().map(CameraRow::from_draw));
+        }
+        if !staging.is_empty() {
+            let buffer = device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("camera_bounds_upload"),
+                contents: bytemuck::cast_slice(staging),
+                usage: BufferUsages::COPY_SRC,
+            });
+            let stride = std::mem::size_of::<CameraRow>() as u64;
+            let mut offset = 0;
+            for range in ranges.iter() {
+                let bytes = range.len() as u64 * stride;
+                encoder.copy_buffer_to_buffer(
+                    &buffer,
+                    offset,
+                    &pipe.camera_bounds,
+                    range.start as u64 * stride,
+                    bytes,
+                );
+                offset += bytes;
+            }
         }
         self.camera_bounds_revision = Some(camera.revision);
     }

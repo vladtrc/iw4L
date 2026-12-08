@@ -176,6 +176,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         dynamic_rows: Vec::new(),
         order: Vec::new(),
         lane_ends: [0; COLOUR_PREPARE_LANES],
+        resident_ends: None,
     });
     let tables = [colour, light, emissive];
     let static_geometry = &extracted.world.static_geometry.smodel_draw_rows;
@@ -199,6 +200,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             continue;
         }
         rebuilt = true;
+        colour_plan.resident_ends = None;
         colour_plan.roots[product] = root.cloned();
         let rows = &mut colour_plan.resident_rows[product];
         let ranges = &mut colour_plan.resident_ranges[product];
@@ -239,13 +241,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     }
     if rebuilt {
         colour_plan.key = plan_key;
-        let anchors = colour_plan.lane_ends.map(|end| {
-            colour_plan
-                .order
-                .get(end)
-                .copied()
-                .filter(|row| row.resident)
-        });
         colour_plan.dynamic_rows.clear();
         colour_plan.order.clear();
         for (product, table) in tables.iter().enumerate() {
@@ -293,7 +288,8 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         // Same stable primary-key order as the original whole-row sort,
         // but only compact references move, never static geometry descriptors.
         colour_plan.order.sort_by_key(|row| row.primary);
-        colour_plan.lane_ends = camera_lane_ends(&colour_plan.order, anchors);
+        colour_plan.lane_ends =
+            camera_lane_ends(&colour_plan.order, &mut colour_plan.resident_ends);
         if plan_key.gpu_model_lod {
             attach_variant_geometry(
                 &mut colour_plan.dynamic_rows,
@@ -466,6 +462,19 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             .zip(&scratch.prepared)
             .all(|(a, b)| a.same_submission(b));
     if !unchanged {
+        // Save the ordered cull-table edits while both command lists are available.
+        // A consumer that skipped this revision must republish its whole table.
+        scratch.bounds_delta_from = Some(scratch.prepared_revision);
+        scratch.changed_bounds.clear();
+        scratch
+            .changed_bounds
+            .extend(prepared.iter().enumerate().filter_map(|(i, next)| {
+                scratch
+                    .prepared
+                    .get(i)
+                    .is_none_or(|old| !next.same_cull_geometry(old))
+                    .then_some(i)
+            }));
         std::mem::swap(&mut prepared, &mut scratch.prepared);
         scratch.prepared_revision = scratch.prepared_revision.wrapping_add(1);
     }
@@ -921,28 +930,43 @@ struct CameraRowsInput<'a> {
     sun_shadow_view_ready: bool,
 }
 
-/// Keep the previous boundary at the same static draw when small dynamic
-/// insertions shift its index. Rebalance when that would skew the lanes.
+/// Keep the initial balanced assignment of resident commands for the lifetime
+/// of the geometry plan. Dynamic rows can move the cuts within the gaps.
 fn camera_lane_ends(
     rows: &[ColourPlanRowRef],
-    anchors: [Option<ColourPlanRowRef>; COLOUR_PREPARE_LANES],
+    resident_ends: &mut Option<[usize; COLOUR_PREPARE_LANES]>,
 ) -> [usize; COLOUR_PREPARE_LANES] {
     let share = rows.len().div_ceil(COLOUR_PREPARE_LANES);
-    let radius = share / 8;
-    std::array::from_fn(|i| {
-        let target = ((i + 1) * share).min(rows.len());
-        let Some(anchor) = anchors[i].filter(|_| target < rows.len()) else {
-            return target;
-        };
-        let lo = target - radius;
-        let hi = (target + radius + 1).min(rows.len());
-        rows[lo..hi]
+    let mut ends = std::array::from_fn(|i| ((i + 1) * share).min(rows.len()));
+    if let Some(quotas) = resident_ends {
+        let mut positions = rows
             .iter()
-            .position(|row| {
-                row.resident && row.product == anchor.product && row.index == anchor.index
-            })
-            .map_or(target, |offset| lo + offset)
-    })
+            .enumerate()
+            .filter(|(_, row)| row.resident)
+            .map(|(i, _)| i)
+            .peekable();
+        let mut consumed = 0;
+        let mut lo = 0;
+        for (end, &quota) in ends.iter_mut().zip(quotas.iter()) {
+            while consumed < quota {
+                lo = positions
+                    .next()
+                    .expect("resident rows belong to the installed root")
+                    + 1;
+                consumed += 1;
+            }
+            *end = (*end).clamp(lo, positions.peek().copied().unwrap_or(rows.len()));
+        }
+    } else {
+        let mut start = 0;
+        let mut count = 0;
+        *resident_ends = Some(ends.map(|end| {
+            count += rows[start..end].iter().filter(|row| row.resident).count();
+            start = end;
+            count
+        }));
+    }
+    ends
 }
 
 #[derive(Default)]
@@ -1507,6 +1531,8 @@ pub(crate) struct ColourSubmitScratch {
     pub(super) prepared: Vec<PreparedExactDraw>,
     next_prepared: Vec<PreparedExactDraw>,
     pub(super) prepared_revision: u64,
+    pub(super) bounds_delta_from: Option<u64>,
+    pub(super) changed_bounds: Vec<usize>,
     pub(super) recorded_revision: Option<u64>,
     pub(super) retained_pass_runs: super::encode::RetainedPassRuns,
     pub(super) recorded_dependencies: super::ShadowProductDependencies,

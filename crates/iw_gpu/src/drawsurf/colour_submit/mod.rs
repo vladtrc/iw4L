@@ -558,6 +558,7 @@ struct ColourPlan {
     dynamic_rows: Vec<ColourRowPlan>,
     order: Vec<ColourPlanRowRef>,
     lane_ends: [usize; COLOUR_PREPARE_LANES],
+    resident_ends: Option<[usize; COLOUR_PREPARE_LANES]>,
 }
 
 impl ColourPlan {
@@ -886,6 +887,17 @@ struct PreparedExactDraw {
 }
 
 impl PreparedExactDraw {
+    fn same_cull_geometry(&self, other: &Self) -> bool {
+        self.cull_bounds == other.cull_bounds
+            && self.model_authored_bounds == other.model_authored_bounds
+            && self.model_lod == other.model_lod
+            && match (&self.camera_lod_variants, &other.camera_lod_variants) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     /// Compare the actual camera command, not frame time or a probabilistic
     /// frame digest. Constant values are independently refreshed by the arena;
     /// only the address, geometry and encoding contract affect this revision.
@@ -908,10 +920,7 @@ impl PreparedExactDraw {
             && self.bsp_surf_count == other.bsp_surf_count
             && self.shadow_dependencies.sun == other.shadow_dependencies.sun
             && self.shadow_dependencies.spot == other.shadow_dependencies.spot
-            && self.cull_bounds == other.cull_bounds
-            && self.model_authored_bounds == other.model_authored_bounds
-            && self.model_lod == other.model_lod
-            && self.camera_lod_variants == other.camera_lod_variants
+            && self.same_cull_geometry(other)
             && self.arena_lane == other.arena_lane
             && self.portal_tag == other.portal_tag
             && self.slice_clip.as_deref() == other.slice_clip.as_deref()

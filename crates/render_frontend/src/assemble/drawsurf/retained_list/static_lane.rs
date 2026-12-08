@@ -44,7 +44,7 @@ pub struct StaticDrawLane {
     smodel_items: Vec<RetainedDrawItem>,
 
     last_smodel_picks: Vec<SmodelLodPick>,
-    root_rigid_picks: Vec<SmodelLodPick>,
+    root_rigid_items: Vec<RetainedDrawItem>,
     root_skinned: Vec<usize>,
     root_revision: Option<u64>,
     smodel_pick_scratch: Vec<SmodelLodPick>,
@@ -202,14 +202,16 @@ fn refresh_root_picks(
     lighting: Option<&WorldSmodelLighting>,
     revision: u64,
     generation_hold: bool,
+    catalog: &crate::assemble::drawsurf::material_runtime::RuntimeMaterialCatalog,
 ) -> bool {
     if generation_hold && list.root_revision == Some(revision) {
         return false;
     }
     list.root_revision = Some(revision);
-    list.root_rigid_picks.clear();
+    list.root_rigid_items.clear();
     list.root_skinned.clear();
     if let Some(plan) = plan {
+        let mut rigid = Vec::new();
         for (placement_i, placement) in plan.placements.iter().enumerate() {
             let slot = placement.lighting_slot.unwrap_or(placement_i);
             if smodel_vis_skips_slot(vis, slot) {
@@ -227,7 +229,7 @@ fn refresh_root_picks(
                     if let Some(pick) =
                         smodel_descriptor_pick(placement_i, placement, plan, lighting, lod as u8)
                     {
-                        list.root_rigid_picks.push(pick);
+                        rigid.push(pick);
                     }
                 } else {
                     direct = true;
@@ -237,6 +239,7 @@ fn refresh_root_picks(
                 list.root_skinned.push(placement_i);
             }
         }
+        emit_smodel_items(&mut list.root_rigid_items, plan, &rigid, catalog);
     }
     true
 }
@@ -496,16 +499,14 @@ fn collapse_rigid_variants(items: &mut Vec<RetainedDrawItem>) {
     }
 }
 
-fn emit_smodel_static_lane(
-    list: &mut StaticDrawLane,
+fn emit_smodel_items(
+    items: &mut Vec<RetainedDrawItem>,
     plan: &SmodelGpuPlan,
     picks: &[SmodelLodPick],
     catalog: &crate::assemble::drawsurf::material_runtime::RuntimeMaterialCatalog,
 ) {
     let mut destinations = Vec::new();
-    list.last_smodel_picks.clear();
-    list.last_smodel_picks.extend_from_slice(picks);
-    for pick in list.root_rigid_picks.iter().chain(picks) {
+    for pick in picks {
         let Some(placement) = plan.placements.get(pick.placement as usize) else {
             continue;
         };
@@ -528,10 +529,7 @@ fn emit_smodel_static_lane(
         .expand(source, smodel_lod_path(mesh, usize::from(pick.lod)));
     }
     for destination in destinations {
-        list.smodel_items.push(destination.into_item(catalog));
-    }
-    if list.root_revision.is_some() {
-        collapse_rigid_variants(&mut list.smodel_items);
+        items.push(destination.into_item(catalog));
     }
 }
 
@@ -630,9 +628,10 @@ pub(crate) fn rebuild_static_draw_lane_into(
             lighting,
             dpvs.gpu_smodel_revision,
             generation_hold,
+            &runtime.catalog,
         )
     } else if list.root_revision.take().is_some() {
-        list.root_rigid_picks.clear();
+        list.root_rigid_items.clear();
         list.root_skinned.clear();
         true
     } else {
@@ -700,7 +699,17 @@ pub(crate) fn rebuild_static_draw_lane_into(
                 );
             }
             if !smodel_hold && let Some(plan) = smodel_plan {
-                emit_smodel_static_lane(list, plan, &smodel_picks, &runtime.catalog);
+                list.last_smodel_picks.extend_from_slice(&smodel_picks);
+                list.smodel_items.extend_from_slice(&list.root_rigid_items);
+                emit_smodel_items(
+                    &mut list.smodel_items,
+                    plan,
+                    &smodel_picks,
+                    &runtime.catalog,
+                );
+                if root.is_some() {
+                    collapse_rigid_variants(&mut list.smodel_items);
+                }
             }
             compose_static_lanes(list);
         }

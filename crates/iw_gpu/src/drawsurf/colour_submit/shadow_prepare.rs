@@ -401,6 +401,7 @@ struct SunPartitionCommands {
     material_slots: MaterialSlotRows,
     revision: u64,
     static_revision: Option<u64>,
+    dynamic_draws: Vec<PreparedExactDraw>,
     world_draws: Vec<PreparedExactDraw>,
     smodel_draws: Vec<PreparedExactDraw>,
     slots: Vec<SunArenaSlot>,
@@ -511,7 +512,6 @@ impl SunPartitionCommands {
     }
 
     fn push_dynamic_flushes(&mut self, flushes: &[ShadowFlushGpu]) -> Vec<PreparedExactDraw> {
-        self.revision = self.revision.wrapping_add(1);
         let mut draws = Vec::with_capacity(flushes.len());
         let mut seen = HashMap::default();
         for flush in flushes {
@@ -1006,7 +1006,6 @@ struct PreparedSunPartition {
     clip: Mat4,
     authored_planes: crate::contracts::SunShadowClipPlanes,
     envelope: crate::drawsurf::backend::SunShadowPartitionPass,
-    dynamic_draws: Vec<PreparedExactDraw>,
 }
 
 #[derive(Default)]
@@ -1626,10 +1625,20 @@ impl<'a> ShadowPrepareInput<'a> {
                     &mut ctx.prepare.slice_groups,
                 );
             }
+            if plan.dynamic_draws.len() != dynamic_draws.len()
+                || !plan
+                    .dynamic_draws
+                    .iter()
+                    .zip(&dynamic_draws)
+                    .all(|(a, b)| a.same_submission(b))
+            {
+                plan.revision = plan.revision.wrapping_add(1);
+            }
+            plan.dynamic_draws = dynamic_draws;
             let layout = plan
                 .world_draws
                 .iter()
-                .chain(dynamic_draws.iter())
+                .chain(plan.dynamic_draws.iter())
                 .chain(plan.smodel_draws.iter())
                 .find_map(|draw| {
                     self.pipeline
@@ -1653,7 +1662,6 @@ impl<'a> ShadowPrepareInput<'a> {
                 clip: frame.partitions[pi].clip_from_world,
                 authored_planes: frame.partitions[pi].clip_planes,
                 envelope,
-                dynamic_draws,
             });
         }
         let miss = ctx.miss;
@@ -2050,7 +2058,7 @@ impl ShadowRecorder<'_> {
             && work.partitions.iter().any(|part| {
                 let plan = &static_draws.commands[part.pi];
                 !plan.world_draws.is_empty()
-                    || !part.dynamic_draws.is_empty()
+                    || !plan.dynamic_draws.is_empty()
                     || !plan.smodel_draws.is_empty()
             })
         {
@@ -2101,7 +2109,7 @@ impl ShadowRecorder<'_> {
                     },
                     plan.world_draws
                         .iter()
-                        .chain(part.dynamic_draws.iter())
+                        .chain(plan.dynamic_draws.iter())
                         .chain(plan.smodel_draws.iter()),
                 );
                 indexed = indexed.saturating_add(part_indexed);
@@ -2130,7 +2138,7 @@ impl ShadowSubmitScratch {
             let plan = &static_draws.commands[pi];
             Some(super::gpu_cull::SunDrawList {
                 world: &plan.world_draws,
-                dynamic: &part.dynamic_draws,
+                dynamic: &plan.dynamic_draws,
                 smodel: &plan.smodel_draws,
                 revision: plan.revision,
                 clip: part.clip,

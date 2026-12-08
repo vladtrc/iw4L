@@ -216,6 +216,8 @@ impl ColourPassRecorder<'_> {
             Some(super::gpu_cull::CameraCull {
                 draws: rows,
                 revision: self.scratch.prepared_revision,
+                bounds_delta_from: self.scratch.bounds_delta_from,
+                changed_bounds: &self.scratch.changed_bounds,
                 args,
                 clip,
                 lod: products.0.camera_lod.as_ref(),
