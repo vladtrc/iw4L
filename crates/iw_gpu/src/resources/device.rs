@@ -41,12 +41,13 @@ impl GpuOptions {
         }
     }
 
-    /// The retained renderer has one immutable texture-table ABI. Request its
-    /// minimum capabilities explicitly even in the conservative settings mode.
+    /// Request the minimum descriptor-chunk capabilities explicitly even in
+    /// the conservative settings mode.
     pub fn retained_renderer() -> Self {
         let mut options = Self::from_env();
         options.required = Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
             | Features::TEXTURE_FORMAT_16BIT_NORM
+            | Features::FLOAT32_FILTERABLE
             | Features::TEXTURE_COMPRESSION_BC
             | Features::POLYGON_MODE_LINE
             | Features::TEXTURE_BINDING_ARRAY
@@ -59,27 +60,15 @@ impl GpuOptions {
     }
 }
 
-/// Derive the binding-array limits from the actual cooker/runtime ABI rather
-/// than maintaining a second texture-count table in the application.
+/// One descriptor chunk needs at most sixteen sampled textures and four
+/// samplers in the conservative profile; additional resident textures use
+/// another chunk instead of enlarging every pipeline layout.
 pub fn retained_renderer_limits() -> Limits {
-    use asset_material::runtime::{WgpuBindingKind, texture_table_bind_entries};
-    let mut array_elements = 0;
-    let mut samplers = 0;
-    for entry in texture_table_bind_entries() {
-        match entry.kind {
-            WgpuBindingKind::TextureArray { count, .. } => array_elements += count,
-            WgpuBindingKind::SamplerArray { count } => {
-                samplers += count;
-                // wgpu 30's binding-count validator includes sampler arrays
-                // in the general array counter as well as the sampler counter.
-                array_elements += count;
-            }
-            _ => unreachable!("texture table contains only binding arrays"),
-        }
-    }
     Limits {
-        max_binding_array_elements_per_shader_stage: array_elements,
-        max_binding_array_sampler_elements_per_shader_stage: samplers,
+        max_sampled_textures_per_shader_stage: 16,
+        max_samplers_per_shader_stage: 16,
+        max_binding_array_elements_per_shader_stage: 20,
+        max_binding_array_sampler_elements_per_shader_stage: 4,
         ..Limits::default()
     }
 }

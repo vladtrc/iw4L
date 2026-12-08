@@ -33,7 +33,6 @@ use super::gpu_contract::{
 use super::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers, overlay_packed_code_on_banks};
 use super::gpu_resources::{
     RuntimeUploadedImageRegistry, SamplerTable, TextureBindRefusal, TextureImageTables,
-    UploadedTextureBind,
 };
 use super::shadowmap_spot_gpu::{
     SHADOWMAP_SPOT_COLOR_FORMAT, SHADOWMAP_SPOT_DEPTH_FORMAT, ShadowmapSpotGpu,
@@ -45,7 +44,7 @@ use super::shadowmap_sun_gpu::{
 };
 use super::state::{ChangeState0Host, ChangeState1Host, GfxPassState};
 use super::texture_table::{
-    self, ExactTextureTable, SceneTextureTables, ShadowTextureTable, TableEpoch,
+    self, SceneTextureTables, ShadowTextureTable, TableEpoch, TextureTableChunks,
     TextureTableRefusal,
 };
 use super::{PASS_FRAGMENT_ENTRY, alpha_test_fragment_entry};
@@ -217,6 +216,7 @@ use constants::{
 };
 
 mod binding;
+pub(in crate::drawsurf) use binding::BoundTextureSlots;
 use binding::{BoundTextureKey, ColourBindingLanes};
 pub(super) use binding::{ExactColourBindingCache, ExactShadowBindingCache};
 
@@ -852,6 +852,7 @@ struct PreparedExactDraw {
     resident_constant: Option<constants::ResidentConstantSpan>,
 
     texture_slots: Arc<[u32]>,
+    texture_chunk: u32,
     start: u32,
     count: u32,
     tess: ExactTessBind,
@@ -1063,7 +1064,7 @@ impl ExactPrepare<'_> {
         executable: ExecutablePassView<'_>,
         surface: super::SurfaceSamplerInputs,
         after_scene_resolve: bool,
-    ) -> Result<Arc<[u32]>, GpuSubmitRefusal> {
+    ) -> Result<BoundTextureSlots, GpuSubmitRefusal> {
         let port_gpu = self
             .pipeline_res
             .get(executable.port)
@@ -1089,24 +1090,27 @@ impl ExactPrepare<'_> {
         let sampler_table = self.sampler_table;
         let spot_shadow_select = self.spot_shadow_select;
         let device = self.device;
-        let resolve = |table: &mut ExactTextureTable| -> Result<Arc<[u32]>, GpuSubmitRefusal> {
-            let images = TextureImageTables::new(
-                &extracted.world.image_handles,
-                extracted.world.generation,
-                uploaded,
-            )
-            .map_err(GpuSubmitRefusal::TextureBind)?;
-            let textures = images
-                .resolve(
-                    &port_gpu.port,
-                    executable,
-                    surface,
-                    sampler_table,
-                    spot_shadow_select,
+        let resolve =
+            |table: &mut TextureTableChunks| -> Result<BoundTextureSlots, GpuSubmitRefusal> {
+                let images = TextureImageTables::new(
+                    &extracted.world.image_handles,
+                    extracted.world.generation,
+                    uploaded,
                 )
                 .map_err(GpuSubmitRefusal::TextureBind)?;
-            texture_slot_words(device, table, &textures)
-        };
+                let textures = images
+                    .resolve(
+                        &port_gpu.port,
+                        executable,
+                        surface,
+                        sampler_table,
+                        spot_shadow_select,
+                    )
+                    .map_err(GpuSubmitRefusal::TextureBind)?;
+                table
+                    .slot_words(device, &textures)
+                    .map_err(GpuSubmitRefusal::TextureTable)
+            };
         match &mut self.textures {
             PrepareTextureTables::SceneShared {
                 shared,
@@ -1117,28 +1121,28 @@ impl ExactPrepare<'_> {
                     .get(&key)
                     .or_else(|| local[scene_index].get(&key))
                 {
-                    return Ok(Arc::clone(slots));
+                    return Ok(slots.clone());
                 }
                 {
                     let guard = shared
                         .read()
                         .expect("scene texture tables are never poisoned");
                     if let Some(slots) = guard.slots[scene_index].get(&key) {
-                        local[scene_index].insert(key, Arc::clone(slots));
-                        return Ok(Arc::clone(slots));
+                        local[scene_index].insert(key, slots.clone());
+                        return Ok(slots.clone());
                     }
                 }
                 let mut guard = shared
                     .write()
                     .expect("scene texture tables are never poisoned");
                 if let Some(slots) = guard.slots[scene_index].get(&key) {
-                    local[scene_index].insert(key, Arc::clone(slots));
-                    return Ok(Arc::clone(slots));
+                    local[scene_index].insert(key, slots.clone());
+                    return Ok(slots.clone());
                 }
                 let refs = &mut *guard;
                 let slots = resolve(&mut refs.tables[scene_index])?;
-                refs.slots[scene_index].insert(key, Arc::clone(&slots));
-                local[scene_index].insert(key, Arc::clone(&slots));
+                refs.slots[scene_index].insert(key, slots.clone());
+                local[scene_index].insert(key, slots.clone());
                 Ok(slots)
             }
             PrepareTextureTables::Shadow { shared } => {
@@ -1147,7 +1151,7 @@ impl ExactPrepare<'_> {
                         .read()
                         .expect("shadow texture tables are never poisoned");
                     if let Some(slots) = guard.slots.get(&key) {
-                        return Ok(Arc::clone(slots));
+                        return Ok(slots.clone());
                     }
                 }
                 let mut guard = shared
@@ -1155,41 +1159,25 @@ impl ExactPrepare<'_> {
                     .expect("shadow texture tables are never poisoned");
                 let ShadowTextureState { slots, table } = &mut *guard;
                 if let Some(slots) = slots.get(&key) {
-                    return Ok(Arc::clone(slots));
+                    return Ok(slots.clone());
                 }
                 let resolved = resolve(table)?;
-                slots.insert(key, Arc::clone(&resolved));
+                slots.insert(key, resolved.clone());
                 Ok(resolved)
             }
         }
     }
 }
 
-fn texture_slot_words(
-    device: &NativeDevice,
-    table: &mut ExactTextureTable,
-    textures: &[UploadedTextureBind],
-) -> Result<Arc<[u32]>, GpuSubmitRefusal> {
-    textures
-        .iter()
-        .map(|lane| {
-            table
-                .slot_word(device, lane)
-                .map_err(GpuSubmitRefusal::TextureTable)
-        })
-        .collect::<Result<Vec<u32>, _>>()
-        .map(Arc::from)
-}
-
 #[derive(Default)]
 struct SceneTextureState {
     slots: ColourBindingLanes,
-    tables: [ExactTextureTable; 4],
+    tables: [TextureTableChunks; 4],
 }
 
 struct ShadowTextureState {
-    slots: HashMap<BoundTextureKey, Arc<[u32]>>,
-    table: ExactTextureTable,
+    slots: HashMap<BoundTextureKey, BoundTextureSlots>,
+    table: TextureTableChunks,
 }
 
 enum PrepareTextureTables<'a> {
@@ -1463,8 +1451,9 @@ fn bsp_run_identity_continues(
 }
 
 fn same_texture_slots(prev: &PreparedExactDraw, next: &PreparedExactDraw) -> bool {
-    Arc::ptr_eq(&prev.texture_slots, &next.texture_slots)
-        || prev.texture_slots == next.texture_slots
+    prev.texture_chunk == next.texture_chunk
+        && (Arc::ptr_eq(&prev.texture_slots, &next.texture_slots)
+            || prev.texture_slots == next.texture_slots)
 }
 
 fn same_packed_constants(prev: &PreparedExactDraw, next: &PreparedExactDraw) -> bool {
@@ -2037,8 +2026,12 @@ impl ExactPrepare<'_> {
                     return Err(GpuSubmitRefusal::PipelineMissing);
                 };
                 let port_gpu = &pipeline_res.ports[port_index];
-                let texture_slots =
+                let bound_textures =
                     self.bind_hit_textures(executable, surface, after_scene_resolve)?;
+                let BoundTextureSlots {
+                    chunk: texture_chunk,
+                    words: texture_slots,
+                } = bound_textures;
                 // Shadow placement is applied after preparation, independently for each
                 // light and object. Its unplaced banks belong to the prepared draw.
                 let unplaced_shadow = matches!(self.textures, PrepareTextureTables::Shadow { .. });
@@ -2105,6 +2098,7 @@ impl ExactPrepare<'_> {
                     constant_base,
                     resident_constant,
                     texture_slots,
+                    texture_chunk,
                     start,
                     count,
                     tess,

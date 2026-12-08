@@ -4,20 +4,19 @@ use super::shadow_encode::{
 use super::{
     Arc, ArenaDirty, ArenaPack, BTreeMap, Buffer, ConstantBankIntern, ExactColourGeometry,
     ExactColourPipeline, ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget,
-    ExactShadowBindingCache, ExactTessBind, ExactTextureTable, ExtractedColourRefs, FrameProduct,
-    FrameProductKind, GPU_SPAN_SPOT, GPU_SPAN_SUN, GpuConstantArena, HashMap, MaterialDrawExecutor,
-    MaterialExecView, MaterialGenerationId, MaterialSlotRows, ModelIndexRingCopyRefuse,
-    ModelIndexStream, NativeDevice, NativeQueue, PackedArenaUpdate, PackedCodeConstantLane,
-    PackedCodeConstants, PassConstantBuffers, PrepareTextureTables, PreparedExactDraw,
-    PublishedRenderFrame, RenderContext, RetainedDrawItem, RetainedDrawKind, RuntimeCodeSources,
-    RuntimeShaderStage, RuntimeUploadedImageRegistry, SHADOWMAP_SPOT_COLOR_FORMAT,
-    SHADOWMAP_SPOT_DEPTH_FORMAT, SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT,
-    SamplerTable, ShadowTextureTable, ShadowmapSpotGpu, ShadowmapSunGpu, SmodelRigidFlush,
-    SunShadowPartition, TableEpoch, TechType, append_constant_span, coalesce_indexed_runs,
-    draw_spot_shadow_map, draw_sun_shadow_map_forced, encode, ensure_shadowmap_spot_targets,
-    ensure_shadowmap_sun_target, exec_tables, geometry, overlay_packed_code_on_banks,
-    prepare_constant_bases, prim_args_from_world_flush, prim_args_u32_index_span,
-    same_texture_slots, texture_table_layout,
+    ExactShadowBindingCache, ExactTessBind, ExtractedColourRefs, FrameProduct, FrameProductKind,
+    GPU_SPAN_SPOT, GPU_SPAN_SUN, GpuConstantArena, HashMap, MaterialDrawExecutor, MaterialExecView,
+    MaterialGenerationId, MaterialSlotRows, ModelIndexRingCopyRefuse, ModelIndexStream,
+    NativeDevice, NativeQueue, PackedArenaUpdate, PackedCodeConstantLane, PackedCodeConstants,
+    PassConstantBuffers, PrepareTextureTables, PreparedExactDraw, PublishedRenderFrame,
+    RenderContext, RetainedDrawItem, RetainedDrawKind, RuntimeCodeSources, RuntimeShaderStage,
+    RuntimeUploadedImageRegistry, SHADOWMAP_SPOT_COLOR_FORMAT, SHADOWMAP_SPOT_DEPTH_FORMAT,
+    SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT, SamplerTable, ShadowTextureTable,
+    ShadowmapSpotGpu, ShadowmapSunGpu, SmodelRigidFlush, SunShadowPartition, TableEpoch, TechType,
+    TextureTableChunks, append_constant_span, coalesce_indexed_runs, draw_spot_shadow_map,
+    draw_sun_shadow_map_forced, encode, ensure_shadowmap_spot_targets, ensure_shadowmap_sun_target,
+    exec_tables, geometry, overlay_packed_code_on_banks, prepare_constant_bases,
+    prim_args_from_world_flush, prim_args_u32_index_span, same_texture_slots, texture_table_layout,
 };
 use crate::drawsurf::ExtractedRenderFrameProducts;
 use crate::resources::timing::RecordDiagnostics;
@@ -341,6 +340,7 @@ struct ShadowFlushGpu {
 pub(super) struct SunStaticPreparation {
     generation: Option<u64>,
     root_product: Option<Arc<FrameProduct>>,
+    replaced_revision: u64,
     revision: u64,
     incomplete: bool,
     world_flushes: Vec<ShadowFlushGpu>,
@@ -349,8 +349,14 @@ pub(super) struct SunStaticPreparation {
 }
 
 impl SunStaticPreparation {
-    fn needs_rebuild(&mut self, generation: u64, root: &Arc<FrameProduct>) -> bool {
+    fn needs_rebuild(
+        &mut self,
+        generation: u64,
+        root: &Arc<FrameProduct>,
+        replaced_revision: u64,
+    ) -> bool {
         let changed = self.generation != Some(generation)
+            || self.replaced_revision != replaced_revision
             || self
                 .root_product
                 .as_ref()
@@ -359,6 +365,7 @@ impl SunStaticPreparation {
         if changed {
             self.generation = Some(generation);
             self.root_product = Some(Arc::clone(root));
+            self.replaced_revision = replaced_revision;
             self.revision = self.revision.wrapping_add(1);
         }
         changed
@@ -1479,7 +1486,7 @@ impl<'a> ShadowPrepareInput<'a> {
             let Some(envelope) = draw_sun_shadow_map_forced(partition) else {
                 continue;
             };
-            if static_draws.needs_rebuild(generation, root) {
+            if static_draws.needs_rebuild(generation, root, self.uploaded.replaced_revision()) {
                 ctx.product = static_product;
                 let miss_before = ctx.miss;
                 let mut world = Vec::with_capacity(static_packed.world.len());
@@ -1852,7 +1859,7 @@ pub(super) struct ShadowRecorder<'a> {
     pub(super) registry: &'a ExactPipelineRegistry,
     pub(super) geometry: &'a ExactColourGeometry,
     pub(super) device: &'a NativeDevice,
-    pub(super) table: &'a mut ExactTextureTable,
+    pub(super) table: &'a mut TextureTableChunks,
     pub(super) context: &'a mut RenderContext,
 }
 
@@ -1860,7 +1867,7 @@ struct ShadowPassTarget<'a> {
     smodel_indices: &'a [Buffer],
     xmodel_indices: &'a [Buffer],
     constants_bind: Option<&'a wgpu::BindGroup>,
-    textures_bind: &'a wgpu::BindGroup,
+    textures_bind: &'a [&'a wgpu::BindGroup],
     color_view: &'a TextureView,
     depth_view: &'a TextureView,
     scissor: crate::drawsurf::backend::D3dScissorRect,
@@ -1932,7 +1939,9 @@ impl ShadowRecorder<'_> {
                 ..SpotShadowSubmit::default()
             };
         };
-        let table_binds = self.table.binds(self.device, self.registry, table_layout);
+        let table_binds = self
+            .table
+            .scene_binds(self.device, self.registry, table_layout);
         let diagnostics = self.context.diagnostic_recorder();
         let diagnostics = diagnostics.as_deref();
         let encoder = self.context.command_encoder();
@@ -1982,7 +1991,7 @@ impl ShadowRecorder<'_> {
                     smodel_indices: &slot.smodel_index_epochs,
                     xmodel_indices: &slot.xmodel_index_epochs,
                     constants_bind: shadow_arena.arena.gpu[0].bind_group.as_ref(),
-                    textures_bind: &table_binds.scene,
+                    textures_bind: &table_binds,
                     color_view: &slot.color_view,
                     depth_view: &slot.depth_view,
                     scissor: slot.envelope.scissor,
@@ -2061,7 +2070,9 @@ impl ShadowRecorder<'_> {
                 gpu_span.end(encoder);
                 return SunShadowSubmit::refused();
             };
-            let table_binds = self.table.binds(self.device, self.registry, table_layout);
+            let table_binds = self
+                .table
+                .sun_binds(self.device, self.registry, table_layout);
             for part in &work.partitions {
                 let plan = &static_draws.commands[part.pi];
                 let part_indexed = Self::record_pass(
@@ -2073,7 +2084,7 @@ impl ShadowRecorder<'_> {
                         smodel_indices: self.geometry.smodel_index.as_slice(),
                         xmodel_indices: self.geometry.xmodel_index_epochs(),
                         constants_bind: shadow_arena.gpu[part.pi].bind_group.as_ref(),
-                        textures_bind: &table_binds.sun_caster,
+                        textures_bind: &table_binds,
                         color_view: &color_view,
                         depth_view: &depth_view,
                         scissor: part.envelope.scissor,

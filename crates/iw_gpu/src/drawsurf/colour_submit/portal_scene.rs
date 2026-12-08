@@ -686,7 +686,7 @@ fn fog_for_view(
 pub(super) struct PortalScene<'a, 'input> {
     pub(super) input: &'a ColourPassInputs<'input>,
     pub(super) target: &'a ColourSurface<'a>,
-    pub(super) binds: [&'a BindGroup; 4],
+    pub(super) binds: [Vec<&'a BindGroup>; 4],
     pub(super) draws: &'a [PreparedExactDraw],
     pub(super) retained_runs: &'a super::encode::RetainedPassRuns,
     pub(super) retained_revision: Option<u64>,
@@ -709,7 +709,7 @@ impl PortalScene<'_, '_> {
                 self.input,
                 encoder,
                 self.target,
-                [self.binds[0], self.binds[1]],
+                [self.binds[0].as_slice(), self.binds[1].as_slice()],
                 self.draws,
                 "portal view opaque",
             );
@@ -728,7 +728,7 @@ impl PortalScene<'_, '_> {
                         self.input,
                         encoder,
                         self.target,
-                        [self.binds[2], self.binds[3]],
+                        [self.binds[2].as_slice(), self.binds[3].as_slice()],
                         self.draws,
                         "portal view late",
                     ));
@@ -797,7 +797,7 @@ impl<F: FnMut(&mut CommandEncoder) -> bool> PortalViewRecorder<'_, '_, '_, F> {
         level: u8,
     ) -> ColourRecordResult {
         let target = self.scene.target;
-        let binds = self.scene.binds;
+        let binds = &self.scene.binds;
         let draws = self.scene.draws;
         let diagnostics = self.scene.diagnostics;
         let masks = self.masks;
@@ -823,7 +823,7 @@ impl<F: FnMut(&mut CommandEncoder) -> bool> PortalViewRecorder<'_, '_, '_, F> {
             &input,
             self.encoder,
             target,
-            [binds[0], binds[1]],
+            [binds[0].as_slice(), binds[1].as_slice()],
             draws
                 .iter()
                 .filter(accepts)
@@ -879,7 +879,7 @@ impl<F: FnMut(&mut CommandEncoder) -> bool> PortalViewRecorder<'_, '_, '_, F> {
                 &input,
                 self.encoder,
                 target,
-                [binds[0], binds[1]],
+                [binds[0].as_slice(), binds[1].as_slice()],
                 draws
                     .iter()
                     .filter(accepts)
@@ -911,7 +911,7 @@ impl<F: FnMut(&mut CommandEncoder) -> bool> PortalViewRecorder<'_, '_, '_, F> {
                 &input,
                 self.encoder,
                 target,
-                [binds[2], binds[3]],
+                [binds[2].as_slice(), binds[3].as_slice()],
                 draws
                     .iter()
                     .filter(accepts)
@@ -928,7 +928,7 @@ impl<F: FnMut(&mut CommandEncoder) -> bool> PortalViewRecorder<'_, '_, '_, F> {
                 &input,
                 self.encoder,
                 target,
-                [binds[0], binds[1]],
+                [binds[0].as_slice(), binds[1].as_slice()],
                 draws
                     .iter()
                     .filter(|d| viewmodel_overlay(d) && !d.after_scene_resolve),
@@ -943,7 +943,7 @@ impl<F: FnMut(&mut CommandEncoder) -> bool> PortalViewRecorder<'_, '_, '_, F> {
                     &input,
                     self.encoder,
                     target,
-                    [binds[2], binds[3]],
+                    [binds[2].as_slice(), binds[3].as_slice()],
                     draws
                         .iter()
                         .filter(|d| viewmodel_overlay(d) && d.after_scene_resolve),

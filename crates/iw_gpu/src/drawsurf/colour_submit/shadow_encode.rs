@@ -51,7 +51,7 @@ pub(super) struct ShadowPassInputs<'a> {
     pub(super) registry: &'a ExactPipelineRegistry,
     pub(super) geometry: ShadowGeometry<'a>,
     pub(super) constants_bind: Option<&'a BindGroup>,
-    pub(super) textures_bind: &'a BindGroup,
+    pub(super) textures_bind: &'a [&'a BindGroup],
     pub(super) color_view: &'a TextureView,
     pub(super) depth_view: &'a TextureView,
     pub(super) scissor: D3dScissorRect,
@@ -148,6 +148,7 @@ pub(super) fn record_shadowmap_draws<'a>(
     let mut bound_epoch = None;
     let mut bound_depth = None;
     let mut constants_bound = false;
+    let mut bound_textures = None;
     let mut bound_slice = None;
     let mut indexed = 0u32;
     // Only the first owner in each GPU compacted group binds render state.
@@ -245,8 +246,15 @@ pub(super) fn record_shadowmap_draws<'a>(
         }
         if !constants_bound {
             pass.set_bind_group(0, Some(constants_bind), &[]);
-            pass.set_bind_group(1, Some(textures_bind), &[]);
             constants_bound = true;
+        }
+        let Some(textures_bind) = textures_bind.get(draw.texture_chunk as usize) else {
+            diag::warn_once!(World, "shadow texture chunk missing");
+            continue;
+        };
+        if bound_textures != Some(draw.texture_chunk) {
+            pass.set_bind_group(1, Some(*textures_bind), &[]);
+            bound_textures = Some(draw.texture_chunk);
         }
         if let Some((lane, group)) = indirect {
             pass.multi_draw_indexed_indirect_count(

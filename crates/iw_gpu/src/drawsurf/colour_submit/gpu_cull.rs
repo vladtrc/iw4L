@@ -322,6 +322,7 @@ fn same_sun_group(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
     a.pipeline == b.pipeline
         && a.tess == b.tess
         && a.ring_epoch == b.ring_epoch
+        && a.texture_chunk == b.texture_chunk
         && (a.depth_min, a.depth_max) == (b.depth_min, b.depth_max)
         && a.slice_clip.as_deref() == b.slice_clip.as_deref()
 }

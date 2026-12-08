@@ -120,6 +120,21 @@ impl ExactPipelineRegistry {
             .clone()
     }
 
+    pub(super) fn texture_bind_group_layout(
+        &self,
+        device: &NativeDevice,
+        descriptor: &crate::resources::pipeline::BindingLayout,
+    ) -> wgpu::BindGroupLayout {
+        self.layouts
+            .lock()
+            .expect("exact pipeline layout cache is never poisoned")
+            .entry(descriptor.clone())
+            .or_insert_with(|| {
+                super::texture_table::create_layout(device.wgpu_device(), descriptor)
+            })
+            .clone()
+    }
+
     pub(super) fn material_pipeline_layout(
         &self,
         device: &NativeDevice,
@@ -130,7 +145,7 @@ impl ExactPipelineRegistry {
             .get_or_insert_with(|| {
                 let [constants, textures] = super::colour_submit::shared_material_layouts();
                 let constants = self.bind_group_layout(device, constants);
-                let textures = self.bind_group_layout(device, textures);
+                let textures = self.texture_bind_group_layout(device, textures);
                 let exit = clipped.then(|| {
                     super::colour_submit::portal_scene::exit_plane_layout(device.wgpu_device())
                 });

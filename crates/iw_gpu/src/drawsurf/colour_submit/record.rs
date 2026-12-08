@@ -179,7 +179,7 @@ impl ColourPassRecorder<'_> {
                 self.texture_table
                     .0
                     .each_ref()
-                    .map(ExactTextureTable::epoch),
+                    .map(TextureTableChunks::epoch),
                 shadow.shadow_table.epoch(),
             );
             return;
@@ -325,11 +325,10 @@ impl ColourPassRecorder<'_> {
                 scissor: None,
             };
             let table_layout = bindings.texture_layout();
-            let table_binds = self.texture_table.0.each_mut().map(|table| {
-                &table
-                    .binds(&bindings.device, &bindings.registry, table_layout)
-                    .scene
-            });
+            let table_binds =
+                self.texture_table.0.each_mut().map(|table| {
+                    table.scene_binds(&bindings.device, &bindings.registry, table_layout)
+                });
 
             let diagnostics = context.diagnostic_recorder();
             let diagnostics = diagnostics.as_deref();
@@ -406,7 +405,7 @@ impl ColourPassRecorder<'_> {
                             &input,
                             encoder,
                             &scratch_target,
-                            [table_binds[0], table_binds[1]],
+                            [table_binds[0].as_slice(), table_binds[1].as_slice()],
                             &prepared,
                             "hiz predicted visible",
                             range.clone(),

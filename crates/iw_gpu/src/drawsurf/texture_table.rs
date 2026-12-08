@@ -1,15 +1,17 @@
 use crate::contracts::NativeDevice;
 use std::num::NonZeroU32;
 
+use super::colour_submit::BoundTextureSlots;
 use super::gpu_contract::{
     TEXTURE_TABLE_2D_CAPACITY, TEXTURE_TABLE_3D_CAPACITY, TEXTURE_TABLE_CUBE_CAPACITY,
     TEXTURE_TABLE_SAMPLER_CAPACITY,
 };
 use super::gpu_resources::{DecodedSampler, UploadedTextureBind, UploadedTextureIdentity};
-use std::ops::{Deref, DerefMut};
-use d3d9_sm3::{TEXTURE_TABLE_BINDING_2D, TEXTURE_TABLE_BINDING_3D, TEXTURE_TABLE_BINDING_CUBE};
 use asset_material::runtime::{MaterialGenerationId, SamplerTextureDimension};
+use d3d9_sm3::{TEXTURE_TABLE_BINDING_2D, TEXTURE_TABLE_BINDING_3D, TEXTURE_TABLE_BINDING_CUBE};
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 use wgpu::{
     BindGroupEntry, BindingResource, Extent3d, Sampler as WgpuSampler, SamplerDescriptor,
     TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
@@ -46,6 +48,98 @@ pub(super) enum TextureTableRefusal {
     },
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TextureTableLimits {
+    textures: [u32; 3],
+    samplers: u32,
+}
+
+impl TextureTableLimits {
+    pub fn from_wgpu(limits: &wgpu::Limits) -> Self {
+        const MAX_TEXTURES: [u32; 3] = [
+            TEXTURE_TABLE_2D_CAPACITY,
+            TEXTURE_TABLE_CUBE_CAPACITY,
+            TEXTURE_TABLE_3D_CAPACITY,
+        ];
+        let array_budget = limits.max_binding_array_elements_per_shader_stage;
+        assert!(
+            array_budget >= 4
+                && limits.max_sampled_textures_per_shader_stage >= 3
+                && limits.max_samplers_per_shader_stage >= 1
+                && limits.max_binding_array_sampler_elements_per_shader_stage >= 1,
+            "retained renderer requires three texture slots and one sampler per descriptor chunk"
+        );
+        let texture_budget = limits
+            .max_sampled_textures_per_shader_stage
+            .min(array_budget - 1);
+        let mut textures = [1; 3];
+        let extra = texture_budget.saturating_sub(3);
+        let weight: u64 = MAX_TEXTURES
+            .iter()
+            .map(|capacity| u64::from(*capacity - 1))
+            .sum();
+        for (slot, maximum) in textures.iter_mut().zip(MAX_TEXTURES) {
+            let share = (u64::from(extra) * u64::from(maximum - 1) / weight) as u32;
+            *slot = (*slot + share).min(maximum);
+        }
+        let mut remaining = texture_budget.saturating_sub(textures.iter().sum());
+        let mut lane = 0;
+        while remaining > 0 {
+            if textures[lane] < MAX_TEXTURES[lane] {
+                textures[lane] += 1;
+                remaining -= 1;
+            } else if textures
+                .iter()
+                .zip(MAX_TEXTURES)
+                .all(|(have, max)| have == &max)
+            {
+                break;
+            }
+            lane = (lane + 1) % textures.len();
+        }
+        let samplers = TEXTURE_TABLE_SAMPLER_CAPACITY
+            .min(limits.max_samplers_per_shader_stage)
+            .min(limits.max_binding_array_sampler_elements_per_shader_stage)
+            .min(array_budget - textures.iter().sum::<u32>());
+        Self { textures, samplers }
+    }
+
+    fn texture(self, dimension: SamplerTextureDimension) -> u32 {
+        self.textures[dimension_lane(dimension)]
+    }
+}
+
+pub fn create_layout(
+    device: &wgpu::Device,
+    descriptor: &crate::resources::pipeline::BindingLayout,
+) -> wgpu::BindGroupLayout {
+    let limits = TextureTableLimits::from_wgpu(&device.limits());
+    let entries: Vec<_> = descriptor
+        .entries
+        .iter()
+        .map(|entry| {
+            let count = match (&entry.ty, entry.count) {
+                (wgpu::BindingType::Texture { view_dimension, .. }, Some(_)) => {
+                    let dimension = match view_dimension {
+                        wgpu::TextureViewDimension::D2 => SamplerTextureDimension::D2,
+                        wgpu::TextureViewDimension::Cube => SamplerTextureDimension::Cube,
+                        wgpu::TextureViewDimension::D3 => SamplerTextureDimension::D3,
+                        _ => return *entry,
+                    };
+                    Some(array_count(limits.texture(dimension)))
+                }
+                (wgpu::BindingType::Sampler(_), Some(_)) => Some(array_count(limits.samplers)),
+                _ => entry.count,
+            };
+            wgpu::BindGroupLayoutEntry { count, ..*entry }
+        })
+        .collect();
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(descriptor.label),
+        entries: &entries,
+    })
+}
+
 pub(super) struct TextureTableBinds {
     pub scene: wgpu::BindGroup,
     pub sun_caster: wgpu::BindGroup,
@@ -57,13 +151,19 @@ struct Placeholders {
 }
 
 #[derive(Default)]
-pub(super) struct ShadowTextureTable(pub ExactTextureTable);
+pub(super) struct TextureTableChunks {
+    epoch: TableEpoch,
+    tables: Vec<ExactTextureTable>,
+}
 
 #[derive(Default)]
-pub(super) struct SceneTextureTables(pub [ExactTextureTable; 4]);
+pub(super) struct ShadowTextureTable(pub TextureTableChunks);
+
+#[derive(Default)]
+pub(super) struct SceneTextureTables(pub [TextureTableChunks; 4]);
 
 impl Deref for ShadowTextureTable {
-    type Target = ExactTextureTable;
+    type Target = TextureTableChunks;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -77,7 +177,7 @@ impl DerefMut for ShadowTextureTable {
 }
 
 impl Deref for SceneTextureTables {
-    type Target = [ExactTextureTable; 4];
+    type Target = [TextureTableChunks; 4];
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -89,7 +189,6 @@ impl DerefMut for SceneTextureTables {
         &mut self.0
     }
 }
-
 
 pub(super) fn scene_table_index(after_scene_resolve: bool, srgb_write: bool) -> usize {
     usize::from(after_scene_resolve) * 2 + usize::from(srgb_write)
@@ -125,19 +224,7 @@ const fn dimension_lane(dimension: SamplerTextureDimension) -> usize {
     }
 }
 
-const fn capacity(dimension: SamplerTextureDimension) -> u32 {
-    match dimension {
-        SamplerTextureDimension::D2 => TEXTURE_TABLE_2D_CAPACITY,
-        SamplerTextureDimension::Cube => TEXTURE_TABLE_CUBE_CAPACITY,
-        SamplerTextureDimension::D3 => TEXTURE_TABLE_3D_CAPACITY,
-    }
-}
-
 impl ExactTextureTable {
-    pub fn epoch(&self) -> TableEpoch {
-        self.epoch
-    }
-
     pub fn open_epoch(&mut self, epoch: TableEpoch) {
         if self.epoch == epoch {
             return;
@@ -153,9 +240,35 @@ impl ExactTextureTable {
         self.binds = None;
     }
 
-    pub fn slot_word(
+    fn fits(&self, limits: TextureTableLimits, textures: &[UploadedTextureBind]) -> bool {
+        let mut new_views: [Vec<(usize, wgpu::TextureView)>; 3] = Default::default();
+        let mut new_samplers = Vec::<SamplerKey>::new();
+        for lane in textures {
+            let lane_i = dimension_lane(lane.dimension);
+            let key = (lane_i, lane.view.clone());
+            if !self.view_index.contains_key(&key) && !new_views[lane_i].contains(&key) {
+                new_views[lane_i].push(key);
+            }
+            let key = SamplerKey::from(&lane.sampler);
+            if !self.sampler_index.contains_key(&key) && !new_samplers.contains(&key) {
+                new_samplers.push(key);
+            }
+        }
+        (0..3).all(|lane| {
+            let dimension = match lane {
+                0 => SamplerTextureDimension::D2,
+                1 => SamplerTextureDimension::Cube,
+                _ => SamplerTextureDimension::D3,
+            };
+            self.views[lane].len().max(1) + new_views[lane].len()
+                <= limits.texture(dimension) as usize
+        }) && self.samplers.len().max(1) + new_samplers.len() <= limits.samplers as usize
+    }
+
+    fn slot_word(
         &mut self,
         device: &NativeDevice,
+        limits: TextureTableLimits,
         lane: &UploadedTextureBind,
     ) -> Result<u32, TextureTableRefusal> {
         self.ensure_placeholders(device);
@@ -164,7 +277,7 @@ impl ExactTextureTable {
         let texture = match self.view_index.get(&view_key) {
             Some(&index) => index,
             None => {
-                let cap = capacity(lane.dimension);
+                let cap = limits.texture(lane.dimension);
                 let index = u32::try_from(self.views[lane_i].len()).expect("table index fits u32");
                 if index >= cap {
                     return Err(TextureTableRefusal::TexturesFull {
@@ -188,9 +301,9 @@ impl ExactTextureTable {
             Some(&index) => index,
             None => {
                 let index = u32::try_from(self.samplers.len()).expect("table index fits u32");
-                if index >= TEXTURE_TABLE_SAMPLER_CAPACITY {
+                if index >= limits.samplers {
                     return Err(TextureTableRefusal::SamplersFull {
-                        capacity: TEXTURE_TABLE_SAMPLER_CAPACITY,
+                        capacity: limits.samplers,
                     });
                 }
                 let index = u16::try_from(index).expect("capacities fit the 16-bit slot half");
@@ -215,7 +328,7 @@ impl ExactTextureTable {
     ) -> &TextureTableBinds {
         self.ensure_placeholders(device);
         if self.binds.is_none() {
-            let bgl = registry.bind_group_layout(device, layout);
+            let bgl = registry.texture_bind_group_layout(device, layout);
             let placeholder_2d = self.views[0][0].clone();
             let scene = self.create_bind_group(device, &bgl, "iw4_texture_table_scene", None);
             let sun_caster = if self.sun_shadow_indices.is_empty() {
@@ -370,6 +483,95 @@ impl ExactTextureTable {
         if self.samplers.is_empty() {
             self.samplers.push(placeholders.sampler.clone());
         }
+    }
+}
+
+impl TextureTableChunks {
+    pub fn epoch(&self) -> TableEpoch {
+        self.epoch
+    }
+
+    pub fn open_epoch(&mut self, epoch: TableEpoch) {
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.tables.clear();
+        }
+        if self.tables.is_empty() {
+            let mut table = ExactTextureTable::default();
+            table.open_epoch(epoch);
+            self.tables.push(table);
+        }
+    }
+
+    pub fn slot_words(
+        &mut self,
+        device: &NativeDevice,
+        textures: &[UploadedTextureBind],
+    ) -> Result<BoundTextureSlots, TextureTableRefusal> {
+        self.open_epoch(self.epoch);
+        let limits = TextureTableLimits::from_wgpu(&device.wgpu_device().limits());
+        if let Some(chunk) = self
+            .tables
+            .iter()
+            .position(|table| table.fits(limits, textures))
+        {
+            let words = textures
+                .iter()
+                .map(|lane| self.tables[chunk].slot_word(device, limits, lane))
+                .collect::<Result<Vec<u32>, _>>()?;
+            return Ok(BoundTextureSlots {
+                chunk: chunk as u32,
+                words: Arc::from(words),
+            });
+        }
+        let mut table = ExactTextureTable::default();
+        table.open_epoch(self.epoch);
+        let words = textures
+            .iter()
+            .map(|lane| table.slot_word(device, limits, lane))
+            .collect::<Result<Vec<u32>, _>>()?;
+        self.tables.push(table);
+        Ok(BoundTextureSlots {
+            chunk: (self.tables.len() - 1) as u32,
+            words: Arc::from(words),
+        })
+    }
+
+    fn binds(
+        &mut self,
+        device: &NativeDevice,
+        registry: &super::exact_pipeline::ExactPipelineRegistry,
+        layout: &crate::resources::pipeline::BindingLayout,
+    ) -> Vec<&TextureTableBinds> {
+        self.open_epoch(self.epoch);
+        self.tables
+            .iter_mut()
+            .map(|table| table.binds(device, registry, layout))
+            .collect()
+    }
+
+    pub fn scene_binds(
+        &mut self,
+        device: &NativeDevice,
+        registry: &super::exact_pipeline::ExactPipelineRegistry,
+        layout: &crate::resources::pipeline::BindingLayout,
+    ) -> Vec<&wgpu::BindGroup> {
+        self.binds(device, registry, layout)
+            .into_iter()
+            .map(|binds| &binds.scene)
+            .collect()
+    }
+
+    pub fn sun_binds(
+        &mut self,
+        device: &NativeDevice,
+        registry: &super::exact_pipeline::ExactPipelineRegistry,
+        layout: &crate::resources::pipeline::BindingLayout,
+    ) -> Vec<&wgpu::BindGroup> {
+        self.binds(device, registry, layout)
+            .into_iter()
+            .map(|binds| &binds.sun_caster)
+            .collect()
     }
 }
 

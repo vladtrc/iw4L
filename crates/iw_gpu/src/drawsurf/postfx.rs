@@ -10,18 +10,18 @@ use super::postfx_dof::{
 use super::texture_table::SamplerKey;
 use super::{NativeRenderShared, NativeScenePass};
 use super::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
-use crate::diag::render_frame_diag::GPU_SPAN_POSTFX;
-use glam::prelude::*;
-use crate::resources::timing::RecordDiagnostics;
 use crate::contracts::NativeRenderContext as RenderContext;
 use crate::contracts::device::NativeGpuHandles;
 use crate::contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
 use crate::contracts::water_sheeting::{WATER_SHEETING_MATERIAL, WaterSheetingFrame};
 use crate::contracts::{NativeDevice, NativeQueue};
+use crate::diag::render_frame_diag::GPU_SPAN_POSTFX;
+use crate::resources::timing::RecordDiagnostics;
 use asset_material::runtime::{
-    ExecutablePassView, MaterialGenerationId, MaterialRefusal, PortId, RuntimeCodeSources,
-    SamplerSource, SamplerTextureDimension, MaterialPassRows, rebind_stable_material,
+    ExecutablePassView, MaterialGenerationId, MaterialPassRows, MaterialRefusal, PortId,
+    RuntimeCodeSources, SamplerSource, SamplerTextureDimension, rebind_stable_material,
 };
+use glam::prelude::*;
 use std::collections::HashMap;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
@@ -270,12 +270,13 @@ impl PostFxTargets {
     }
     fn ensure_water(&mut self, device: &NativeDevice) {
         if self.images.len() == 8 {
-            self.images.push(crate::resources::texture::ColourTarget::new(
-                device.wgpu_device(),
-                "iw4_dof_intermediate",
-                self.size.x,
-                self.size.y,
-            ));
+            self.images
+                .push(crate::resources::texture::ColourTarget::new(
+                    device.wgpu_device(),
+                    "iw4_dof_intermediate",
+                    self.size.x,
+                    self.size.y,
+                ));
         }
     }
     fn intermediate(&self, image: Image) -> &crate::resources::texture::ColourTarget {
@@ -529,12 +530,14 @@ fn build_postfx_pipeline(
         false,
     )
     .create(device);
-    let textures_layout = super::colour_submit::bind_group_layout_from_entries(
-        "iw4_postfx_textures",
-        &texture_entries,
-        false,
-    )
-    .create(device);
+    let textures_layout = super::texture_table::create_layout(
+        device,
+        &super::colour_submit::bind_group_layout_from_entries(
+            "iw4_postfx_textures",
+            &texture_entries,
+            false,
+        ),
+    );
     let host_state = state.apply_change_state_0_host(false);
     let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         label: Some("iw4_postfx_film"),
@@ -764,7 +767,8 @@ impl PostFxFrame<'_> {
         self.extracted.frame.dof.active()
     }
     fn graded(&self) -> bool {
-        self.extracted.frame.grading != [0.0, 1.0, 0.0, 1.0] || self.extracted.native_vision.is_some()
+        self.extracted.frame.grading != [0.0, 1.0, 0.0, 1.0]
+            || self.extracted.native_vision.is_some()
     }
 }
 

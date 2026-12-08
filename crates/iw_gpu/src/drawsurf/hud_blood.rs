@@ -1,5 +1,5 @@
-use crate::resources::texture::NativeTexture;
 use crate::contracts::NativeDevice;
+use crate::resources::texture::NativeTexture;
 use asset_material::runtime::{MaterialGenerationId, MaterialRefusal, rebind_stable_material};
 use wgpu::*;
 
@@ -73,12 +73,14 @@ impl BloodPortGpu {
             false,
         )
         .create(device);
-        let textures_layout = super::colour_submit::bind_group_layout_from_entries(
-            "iw4_blood_textures",
-            &texture_entries,
-            false,
-        )
-        .create(device);
+        let textures_layout = super::texture_table::create_layout(
+            device,
+            &super::colour_submit::bind_group_layout_from_entries(
+                "iw4_blood_textures",
+                &texture_entries,
+                false,
+            ),
+        );
         let arena = device.create_buffer(&BufferDescriptor {
             label: Some("iw4_blood_constant_arena"),
             size: size as u64,

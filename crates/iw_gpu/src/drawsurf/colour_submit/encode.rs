@@ -122,7 +122,7 @@ impl RetainedPassRuns {
         input: &ColourPassInputs<'_>,
         encoder: &mut CommandEncoder,
         target: &ColourSurface<'_>,
-        binds: [&BindGroup; 2],
+        binds: [&[&BindGroup]; 2],
         draws: &[PreparedExactDraw],
         label: &'static str,
     ) -> ColourRecordResult {
@@ -146,7 +146,7 @@ impl RetainedPassRuns {
         input: &ColourPassInputs<'_>,
         encoder: &mut CommandEncoder,
         target: &ColourSurface<'_>,
-        binds: [&BindGroup; 2],
+        binds: [&[&BindGroup]; 2],
         draws: &[PreparedExactDraw],
         label: &'static str,
         range: std::ops::Range<usize>,
@@ -182,7 +182,7 @@ pub(super) fn record_colour_pass<'a>(
     input: &ColourPassInputs<'_>,
     encoder: &mut CommandEncoder,
     target: &ColourSurface<'_>,
-    textures_bind: [&BindGroup; 2],
+    textures_bind: [&[&BindGroup]; 2],
     draws: impl IntoIterator<Item = &'a PreparedExactDraw>,
     label: &'static str,
 ) -> ColourRecordResult {
@@ -213,7 +213,7 @@ fn record_colour_group<'a>(
     input: &ColourPassInputs<'_>,
     encoder: &mut CommandEncoder,
     target: &ColourSurface<'_>,
-    textures_bind: [&BindGroup; 2],
+    textures_bind: [&[&BindGroup]; 2],
     srgb_write: bool,
     draws: impl IntoIterator<Item = &'a PreparedExactDraw>,
     label: &'static str,
@@ -261,7 +261,7 @@ fn record_colour_run<'a>(
     input: &ColourPassInputs<'_>,
     encoder: &mut CommandEncoder,
     attachment: RenderPassColorAttachment<'_>,
-    textures_bind: &BindGroup,
+    textures_bind: &[&BindGroup],
     draws: impl IntoIterator<Item = &'a PreparedExactDraw>,
     label: &'static str,
 ) -> ColourRecordResult {
@@ -298,7 +298,7 @@ fn record_colour_run<'a>(
     let mut bound_mesh = None;
     let mut bound_depth = None;
     let mut bound_arena = None;
-    let mut textures_bound = false;
+    let mut bound_textures = None;
 
     let indirect_args = input.indirect_args;
     let mut batch = indirect::IndirectBatch::default();
@@ -393,9 +393,14 @@ fn record_colour_run<'a>(
             pass.set_bind_group(0, Some(constants_bind), &[]);
             bound_arena = Some(draw.arena_lane);
         }
-        if !textures_bound {
-            pass.set_bind_group(1, Some(textures_bind), &[]);
-            textures_bound = true;
+        let Some(textures_bind) = textures_bind.get(draw.texture_chunk as usize) else {
+            result.refused_draws = result.refused_draws.saturating_add(1);
+            continue;
+        };
+        if bound_textures != Some(draw.texture_chunk) {
+            issue_indirect_batch!();
+            pass.set_bind_group(1, Some(*textures_bind), &[]);
+            bound_textures = Some(draw.texture_chunk);
         }
         if draw.tess == ExactTessBind::World {
             let logical = input.geometry.world_index_count;

@@ -3,7 +3,13 @@ use asset_material::runtime::MaterialGenerationId;
 use frame::collections::HashMap;
 use std::sync::Arc;
 
-pub(super) type ColourBindingLanes = [HashMap<BoundTextureKey, Arc<[u32]>>; 4];
+#[derive(Clone)]
+pub(in crate::drawsurf) struct BoundTextureSlots {
+    pub(in crate::drawsurf) chunk: u32,
+    pub(in crate::drawsurf) words: Arc<[u32]>,
+}
+
+pub(super) type ColourBindingLanes = [HashMap<BoundTextureKey, BoundTextureSlots>; 4];
 pub(crate) type ExactColourBindingCache = TextureSlotCache<4>;
 pub(crate) type ExactShadowBindingCache = TextureSlotCache<1>;
 
@@ -12,7 +18,7 @@ pub(crate) type ExactShadowBindingCache = TextureSlotCache<1>;
 pub(crate) struct TextureSlotCache<const N: usize> {
     pub(super) generation: MaterialGenerationId,
     views_revision: u64,
-    pub(super) textures: [HashMap<BoundTextureKey, Arc<[u32]>>; N],
+    pub(super) textures: [HashMap<BoundTextureKey, BoundTextureSlots>; N],
 }
 
 impl<const N: usize> Default for TextureSlotCache<N> {
