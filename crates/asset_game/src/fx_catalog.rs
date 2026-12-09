@@ -207,6 +207,13 @@ impl OwnedFxVisual {
         }
     }
 
+    pub fn mark_bound_index(&self, slot: usize) -> Option<usize> {
+        match self {
+            Self::Mark { materials, .. } if slot < 2 => materials[slot].bound_index(),
+            _ => None,
+        }
+    }
+
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

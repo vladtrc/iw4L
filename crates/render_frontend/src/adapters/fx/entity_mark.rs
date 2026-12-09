@@ -35,6 +35,7 @@ pub(crate) fn queue(host: &fx::FxSystemHost, marks: &EntityMarks) {
         axis: fx_iw4::impact_mark_axis(axis, rotation),
         radius,
         material: material.clone(),
+        material_asset_id: host.last_decal_mat_index[0],
         color,
     });
 }
@@ -227,8 +228,12 @@ fn stage(
         return;
     };
     let model_key = asset_world::MapXModelAssetKey(model.to_string());
-    let mark_bits = super::world_mark::runtime_material_by_name(scene, &request.material)
-        .and_then(|m| m.surface_type_bits);
+    let mark_bits = super::world_mark::runtime_material_for_mark(
+        scene,
+        request.material_asset_id,
+        Some(&request.material),
+    )
+    .and_then(|m| m.surface_type_bits);
     let planes = dpvs_iw4::marks::mark_fragment_clip_planes(request.origin, request.axis, request.radius);
     let mut by_bone =
         std::collections::BTreeMap::<usize, (Vec<FxMarkStagingTri>, Vec<FxMarkStagingPoint>)>::new(
@@ -387,6 +392,8 @@ fn stage(
         if let Some(handle) = host.marks.alloc_mark_from_go_callback(req, &tris, &points) {
             host.marks
                 .set_material_name(handle, Some(&request.material));
+            host.marks
+                .set_material_asset_id(handle, request.material_asset_id);
             state.attached.retain(|a| a.handle != handle);
             state.attached.push(EntityMarkAttachment {
                 entity: request.entity,

@@ -301,6 +301,7 @@ pub struct FxSystemHost {
 
     pub last_decal_mat0: Option<String>,
     pub last_decal_mat1: Option<String>,
+    pub last_decal_mat_index: [Option<usize>; 2],
 
     pub last_decal_origin: Option<[f32; 3]>,
 
@@ -481,6 +482,7 @@ impl FxSystemHost {
 
             last_decal_mat0: None,
             last_decal_mat1: None,
+            last_decal_mat_index: [None, None],
             last_decal_color: None,
             last_decal_origin: None,
             last_decal_axis: None,

@@ -1111,11 +1111,16 @@ fn fill_mark_mesh_plan(
         if surf.index_count == 0 {
             continue;
         }
-        let Some(name) = host.marks.material_name(surf.mark_slot) else {
-            skip_why = Some("no_material");
-            continue;
+        let bound = if let Some(asset_id) = host.marks.material_asset_id(surf.mark_slot) {
+            mark_mesh_bind_asset(asset_id, runtime)
+        } else {
+            let Some(name) = host.marks.material_name(surf.mark_slot) else {
+                skip_why = Some("no_material");
+                continue;
+            };
+            mark_mesh_bind(name, runtime)
         };
-        let Some((sort_key, ordinal)) = mark_mesh_bind(name, runtime) else {
+        let Some((sort_key, ordinal)) = bound else {
             skip_why = Some("no_ordinal");
             continue;
         };
@@ -1171,6 +1176,18 @@ fn material_sort_key(
                 .map(|packed| dpvs_iw4::GfxDrawSurf { packed }.primary_sort_key())
         })
         .unwrap_or(0)
+}
+
+fn mark_mesh_bind_asset(asset_id: usize, runtime: &MaterialGeneration) -> Option<(u8, u32)> {
+    let material = runtime
+        .catalog
+        .derived(assets::MaterialIndex::from_order(asset_id))?;
+    let ordinal = runtime
+        .catalog
+        .parts()
+        .sorted_materials
+        .ordinal_for_asset_id(asset_id)?;
+    Some((material_sort_key(material, None), ordinal.get()))
 }
 
 fn mark_mesh_bind(name: &str, runtime: &MaterialGeneration) -> Option<(u8, u32)> {

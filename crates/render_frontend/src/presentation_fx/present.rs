@@ -479,6 +479,7 @@ fn record_spawn_decal(
 
     host.last_decal_mat0 = None;
     host.last_decal_mat1 = None;
+    host.last_decal_mat_index = [None, None];
     host.last_decal_color = None;
 
     if let Some(elem) = catalog_lookup(catalog, req.catalog_index)
@@ -498,6 +499,7 @@ fn record_spawn_decal(
         if let Some(visual) = elem.decal_mark_pair(req.random_seed) {
             host.last_decal_mat0 = visual.mark_bound_name(0).map(str::to_owned);
             host.last_decal_mat1 = visual.mark_bound_name(1).map(str::to_owned);
+            host.last_decal_mat_index = [visual.mark_bound_index(0), visual.mark_bound_index(1)];
         }
     }
 

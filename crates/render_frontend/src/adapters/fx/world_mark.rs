@@ -117,12 +117,20 @@ fn pose_material(host: &FxSystemHost, against: MarkFragmentsAgainst) -> Option<&
     )
 }
 
+fn pose_material_asset_id(host: &FxSystemHost, against: MarkFragmentsAgainst) -> Option<usize> {
+    match against {
+        MarkFragmentsAgainst::WorldBrushes => host.last_decal_mat_index[1],
+        MarkFragmentsAgainst::Models => host.last_decal_mat_index[0],
+    }
+}
+
 pub(crate) struct WorldMarkPose<'a> {
     pub origin: [f32; 3],
     pub radius: f32,
     pub axis: Option<[[f32; 3]; 3]>,
 
     pub material: Option<&'a str>,
+    pub material_asset_id: Option<usize>,
 }
 
 struct SurfaceMarkLookup {
@@ -144,8 +152,26 @@ pub(crate) fn runtime_material_by_name<'a>(
         .find(|material| asset_core::AssetRef::bare_name(&material.name) == want)
 }
 
-fn mark_material_surface_bits(scene: &WorldScene, name: &str) -> Option<u32> {
-    runtime_material_by_name(scene, name).and_then(|material| material.surface_type_bits)
+pub(crate) fn runtime_material_for_mark<'a>(
+    scene: &'a WorldScene,
+    asset_id: Option<usize>,
+    name: Option<&str>,
+) -> Option<&'a crate::assemble::drawsurf::RuntimeMaterial> {
+    asset_id
+        .and_then(|id| {
+            scene
+                .runtime_material_catalog
+                .derived(assets::MaterialIndex::from_order(id))
+        })
+        .or_else(|| name.and_then(|name| runtime_material_by_name(scene, name)))
+}
+
+fn mark_material_surface_bits(
+    scene: &WorldScene,
+    asset_id: Option<usize>,
+    name: Option<&str>,
+) -> Option<u32> {
+    runtime_material_for_mark(scene, asset_id, name).and_then(|material| material.surface_type_bits)
 }
 
 pub(crate) fn receiver_allow_inputs(
@@ -239,9 +265,7 @@ struct WorldFilterMeta {
 fn fill_world_filter(scene: &WorldScene, pose: &WorldMarkPose<'_>) -> Option<WorldFilterMeta> {
     let cull = scene.cull.as_ref()?;
     let dpvs = &cull.dpvs;
-    let mark_bits = pose
-        .material
-        .and_then(|name| mark_material_surface_bits(scene, name));
+    let mark_bits = mark_material_surface_bits(scene, pose.material_asset_id, pose.material);
     MARK_CLIP_SCRATCH.with(|clip_cell| {
         let mut clip = clip_cell.borrow_mut();
         clip.clear_filter();
@@ -369,6 +393,7 @@ fn pose_from_fx_host(host: &FxSystemHost) -> Option<WorldMarkPose<'_>> {
         radius: host.last_decal_size0?,
         axis: Some(impact_mark_axis(host)?),
         material: pose_material(host, MarkFragmentsAgainst::WorldBrushes),
+        material_asset_id: pose_material_asset_id(host, MarkFragmentsAgainst::WorldBrushes),
     })
 }
 
@@ -474,6 +499,7 @@ fn complete_world_generate(host: &mut FxSystemHost, scene: &WorldScene, def_inde
         return;
     };
     let material = pose.material.map(str::to_owned);
+    let material_asset_id = pose.material_asset_id;
     let Some(native_color) = host.last_decal_color else {
         host.note_world_go_skip(def_index);
         return;
@@ -533,6 +559,7 @@ fn complete_world_generate(host: &mut FxSystemHost, scene: &WorldScene, def_inde
     match host.marks.alloc_mark_from_go_callback(req, &tris, &points) {
         Some(handle) => {
             host.marks.set_material_name(handle, material.as_deref());
+            host.marks.set_material_asset_id(handle, material_asset_id);
         }
         None => host.note_world_go_skip(def_index),
     }
@@ -553,10 +580,11 @@ fn complete_glass_marks(host: &mut FxSystemHost, scene: &WorldScene) {
     else {
         return;
     };
+    let material_asset_id = pose_material_asset_id(host, MarkFragmentsAgainst::Models);
     let Some(native_color) = host.last_decal_color else {
         return;
     };
-    let mark_bits = mark_material_surface_bits(scene, &material);
+    let mark_bits = mark_material_surface_bits(scene, material_asset_id, Some(&material));
     let planes = dpvs_iw4::marks::mark_fragment_clip_planes(origin, axis, radius);
     let mut vertices = [fx_iw4::FxGlassIntactVert {
         xyz: [0.0; 3],
@@ -603,17 +631,21 @@ fn complete_glass_marks(host: &mut FxSystemHost, scene: &WorldScene) {
             continue;
         };
         let allows = *def_allows[def_index].get_or_insert_with(|| {
-            glass
+            let receiver_asset = glass
+                .def_material_edges
+                .get(def_index)
+                .and_then(|(intact, _)| intact.bound_index());
+            let receiver_name = glass
                 .def_materials
                 .get(def_index)
-                .and_then(|(name, _)| runtime_material_by_name(scene, name))
-                .is_some_and(|receiver| {
-                    dpvs_iw4::marks::mark_include_in_world_clip(dpvs_iw4::marks::mark_allow(
-                        Some(receiver.info_game_flags),
-                        receiver.surface_type_bits,
-                        mark_bits,
-                    ))
-                })
+                .map(|(name, _)| name.as_str());
+            runtime_material_for_mark(scene, receiver_asset, receiver_name).is_some_and(|receiver| {
+                dpvs_iw4::marks::mark_include_in_world_clip(dpvs_iw4::marks::mark_allow(
+                    Some(receiver.info_game_flags),
+                    receiver.surface_type_bits,
+                    mark_bits,
+                ))
+            })
         });
         if !allows {
             continue;
@@ -719,6 +751,7 @@ fn complete_glass_marks(host: &mut FxSystemHost, scene: &WorldScene) {
             &points[..used_point as usize],
         ) {
             host.marks.set_material_name(handle, Some(&material));
+            host.marks.set_material_asset_id(handle, material_asset_id);
         }
     }
 }
@@ -798,6 +831,7 @@ fn pose_from_fx_host_models(host: &FxSystemHost) -> Option<WorldMarkPose<'_>> {
         radius: host.last_decal_size0?,
         axis: Some(impact_mark_axis(host)?),
         material: pose_material(host, MarkFragmentsAgainst::Models),
+        material_asset_id: pose_material_asset_id(host, MarkFragmentsAgainst::Models),
     })
 }
 
@@ -817,9 +851,8 @@ fn complete_models_generate(host: &mut FxSystemHost, scene: &WorldScene, def_ind
         return;
     };
     let material = pose.material.map(str::to_owned);
-    let mark_bits = material
-        .as_deref()
-        .and_then(|name| mark_material_surface_bits(scene, name));
+    let material_asset_id = pose.material_asset_id;
+    let mark_bits = mark_material_surface_bits(scene, material_asset_id, material.as_deref());
     let projection = dpvs_iw4::marks::MarkProjection {
         origin,
         radius,
@@ -901,6 +934,7 @@ fn complete_models_generate(host: &mut FxSystemHost, scene: &WorldScene, def_ind
                 &clip.points[..used_p],
             ) {
                 host.marks.set_material_name(handle, material.as_deref());
+                host.marks.set_material_asset_id(handle, material_asset_id);
             }
         }
     });

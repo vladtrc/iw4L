@@ -24,6 +24,7 @@ pub struct FxMarksSystemHost {
     allocation_order: VecDeque<u16>,
 
     material_names: Vec<Option<String>>,
+    material_asset_ids: Vec<Option<usize>>,
     tri_first: u32,
     tri_next: Vec<u32>,
     tri_groups: Vec<FxTriGroup>,
@@ -105,6 +106,7 @@ impl FxMarksSystemHost {
             constructed: vec![None; n],
             allocation_order: VecDeque::new(),
             material_names: vec![None; n],
+            material_asset_ids: vec![None; n],
             tri_first: 1,
             tri_next,
             tri_groups: vec![FxTriGroup::ZERO; FX_TRI_GROUP_LIMIT as usize],
@@ -196,6 +198,19 @@ impl FxMarksSystemHost {
         self.material_names
             .get(handle as usize)
             .and_then(|n| n.as_deref())
+    }
+
+    pub fn set_material_asset_id(&mut self, handle: u16, asset_id: Option<usize>) {
+        if let Some(slot) = self.material_asset_ids.get_mut(handle as usize) {
+            *slot = asset_id;
+        }
+    }
+
+    pub fn material_asset_id(&self, handle: u16) -> Option<usize> {
+        self.material_asset_ids
+            .get(handle as usize)
+            .copied()
+            .flatten()
     }
 
     pub fn tri_group(&self, slot: u16) -> Option<&FxTriGroup> {
@@ -291,6 +306,7 @@ impl FxMarksSystemHost {
         self.recycle_tri_chain(mark.tris);
         self.recycle_point_chain(mark.points);
         self.material_names[handle as usize] = None;
+        self.material_asset_ids[handle as usize] = None;
         self.next[handle as usize] = self.first_free;
         self.first_free = handle;
         self.live -= 1;
@@ -500,5 +516,60 @@ impl FxMarksSystemHost {
                 req.receivers.fx_marks_smodels,
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn material_asset_id_tracks_slot_and_clears_on_release() {
+        let mut marks = FxMarksSystemHost::init();
+        let req = FxAllocMarkRequest {
+            any_marks: true,
+            tri_count: 1,
+            point_count: 3,
+            origin: [0.0; 3],
+            radius: 2.0,
+            tex_coord_axis: [0.0, 1.0, 0.0],
+            native_color: 0xffff_ffff,
+            material: 0,
+            frame_count: 1,
+            first_tri_context: 0,
+        };
+        let tris = [FxMarkStagingTri {
+            indices: [0, 1, 2],
+            context: [0; 7],
+            ..FxMarkStagingTri::ZERO
+        }];
+        let points = [
+            FxMarkStagingPoint {
+                xyz: [0.0, 0.0, 0.0],
+                lmap_coord: [0.0; 2],
+                normal: [0.0, 0.0, 1.0],
+            },
+            FxMarkStagingPoint {
+                xyz: [1.0, 0.0, 0.0],
+                lmap_coord: [0.0; 2],
+                normal: [0.0, 0.0, 1.0],
+            },
+            FxMarkStagingPoint {
+                xyz: [0.0, 1.0, 0.0],
+                lmap_coord: [0.0; 2],
+                normal: [0.0, 0.0, 1.0],
+            },
+        ];
+        let handle = marks
+            .alloc_mark_from_go_callback(req, &tris, &points)
+            .expect("mark allocated");
+        marks.set_material_name(handle, Some("wc/gfx_impact_metal02"));
+        marks.set_material_asset_id(handle, Some(3835));
+        assert_eq!(marks.material_name(handle), Some("wc/gfx_impact_metal02"));
+        assert_eq!(marks.material_asset_id(handle), Some(3835));
+
+        marks.release_mark(handle);
+        assert_eq!(marks.material_name(handle), None);
+        assert_eq!(marks.material_asset_id(handle), None);
     }
 }

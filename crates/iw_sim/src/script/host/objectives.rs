@@ -291,7 +291,10 @@ pub(crate) fn publish(world: &mut World) {
         .filter(|((kind, _), _)| *kind == "rumble")
         .map(|((_, name), index)| (*index, name.clone()))
         .collect();
-    let scripted_effects = runtime.program.is_some();
+    let scripted_effects = runtime
+        .program
+        .as_ref()
+        .is_some_and(|program| program.has_createfx_module());
     let naked_vision = runtime.engine.naked_vision.clone();
     let thermal_vision = runtime.engine.thermal_vision.clone();
     let thermal_body_material = runtime.engine.thermal_body_material.clone();

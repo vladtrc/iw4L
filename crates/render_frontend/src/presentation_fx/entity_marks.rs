@@ -19,6 +19,7 @@ pub struct EntityMarkRequest {
     pub axis: [[f32; 3]; 3],
     pub radius: f32,
     pub material: String,
+    pub material_asset_id: Option<usize>,
     pub color: u32,
 }
 
