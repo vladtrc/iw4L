@@ -330,7 +330,7 @@ pub(crate) fn prepare_fx_model_geometry(
     diag::info!(
         World,
         "FX model geometry: models prepared={prepared} refused={refused} (LODs prepared={lods_prepared} refused={lods_refused}) vertices={} packed_exact={}",
-        plan.vertices().len(),
+        plan.vertex_count(),
         plan.packed_exact()
     );
     plan.into()

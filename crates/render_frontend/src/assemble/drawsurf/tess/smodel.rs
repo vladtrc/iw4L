@@ -7,7 +7,7 @@ use glam::prelude::*;
 pub use crate::scene::{
     AuthoredMaps, LodRampArgs, SmodelPassMaterial, runtime_maps, smodel_camera_lod,
 };
-pub use render_gpu::contracts::{PackedVertexRefusal, SmodelVertex};
+pub use render_gpu::contracts::PackedVertexRefusal;
 
 pub use assets::SmodelMeshSurfaces;
 

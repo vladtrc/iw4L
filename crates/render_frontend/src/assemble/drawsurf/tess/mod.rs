@@ -9,8 +9,8 @@ pub use crate::presentation_fx::drawsurf::tess::mark::GfxMarkSubKey;
 pub use crate::presentation_fx::drawsurf::tess::mark::mark_mesh_surface_samplers;
 pub use crate::presentation_fx::{FxCodeMeshPlan, FxParticleCloudPlan, GfxMarkMeshPlan};
 pub use glass::{GfxGlassMeshPlan, GlassTable};
-pub use smodel::{PackedVertexRefusal, SmodelGpuPlan, SmodelPassMaterial, SmodelVertex};
-pub use world::{WorldDrawGpuPlan, WorldVertex, WorldVertexRefusal};
+pub use smodel::{PackedVertexRefusal, SmodelGpuPlan, SmodelPassMaterial};
+pub use world::{WorldDrawGpuPlan, WorldVertexRefusal};
 pub use xmodel::{
     DynEntDrawPlan, FpvDrawPlan, FxModelDrawPlan, ItemDrawPlan, MissileDrawPlan,
     RemoteBodyDrawPlan, ScriptModelDrawPlan, XModelDrawPlan,

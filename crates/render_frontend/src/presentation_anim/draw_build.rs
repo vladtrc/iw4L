@@ -1,4 +1,4 @@
-use crate::presentation_anim::geometry::{append_mesh, install_retained_packed};
+use crate::presentation_anim::geometry::install_retained_packed;
 use crate::scene::{SmodelPassMaterial, WorldModelLightingAtlas};
 use asset_material::runtime::{RuntimeMaterialCatalog, SortedMaterialOrdinal};
 
@@ -7,7 +7,7 @@ use crate::presentation_anim::anim::remote_body::RemoteBodySkinnedItem;
 use crate::presentation_anim::anim::xmodel_pose::PosedSmodelSurface;
 use crate::presentation_anim::draw::{
     DynEntAssetDraw, DynEntDrawPlan, FPV_PACKED_EMPTY_PLAN, FPV_PACKED_UNAVAILABLE, FpvDrawPlan,
-    ItemDrawPlan, MergedModelRows, MissileDrawPlan, RemoteBodyDrawPlan, RemoteBodySurfaceDraw,
+    ItemDrawPlan, MissileDrawPlan, PackedModelRows, RemoteBodyDrawPlan, RemoteBodySurfaceDraw,
     RigidModelDrawPlan, ScriptModelAssetDraw, ScriptModelDrawPlan, stamp_plan_geometry,
     topology_fingerprint,
 };
@@ -16,13 +16,14 @@ pub const XMODEL_PACKED_UNAVAILABLE: &str =
     "xmodel merge GfxPackedVertex missing or count-mismatched; decoded float is not packed VB";
 pub const XMODEL_PACKED_EMPTY_PLAN: &str = "xmodel plan has no vertices";
 
-impl MergedModelRows {
+impl PackedModelRows {
     pub fn append_posed(
         &mut self,
         surfaces: &[PosedModelSurface],
         materials: &[Option<SmodelPassMaterial>],
     ) -> Vec<(u32, u32)> {
-        let mut packed_ok = self.vertices.is_empty()
+        let mut vertex_count = self.vertex_count();
+        let mut packed_ok = vertex_count == 0
             || matches!(
                 self.packed_vertices,
                 asset_world::PackedVertexPayload::Iw4(_)
@@ -34,12 +35,21 @@ impl MergedModelRows {
         let mut rows = Vec::new();
         for (surface, material) in surfaces.iter().zip(materials) {
             let Some(material) = material else { continue };
-            let before = self.vertices.len();
-            let Some(range) = append_mesh(&surface.mesh, &mut self.vertices, &mut self.indices)
-            else {
+            if surface.vert_n == 0
+                || surface.indices.is_empty()
+                || surface
+                    .indices
+                    .iter()
+                    .any(|&i| i as usize >= surface.vert_n)
+            {
                 continue;
-            };
-            if packed_ok && surface.packed_vertices.len() == self.vertices.len() - before {
+            }
+            let base = vertex_count as u32;
+            let range = (self.indices.len() as u32, surface.indices.len() as u32);
+            self.indices
+                .extend(surface.indices.iter().map(|&i| base + i));
+            vertex_count += surface.vert_n;
+            if packed_ok && surface.packed_vertices.len() == surface.vert_n {
                 packed.extend_from_slice(&surface.packed_vertices);
             } else {
                 packed_ok = false;
@@ -52,10 +62,11 @@ impl MergedModelRows {
             self.surface_ranges.push(range);
             self.materials.push(material.clone());
         }
+        self.unavailable_vertex_count = if packed_ok { 0 } else { vertex_count };
         self.packed_vertices = install_retained_packed(
             packed_ok,
             packed,
-            self.vertices.len(),
+            vertex_count,
             XMODEL_PACKED_EMPTY_PLAN,
             XMODEL_PACKED_UNAVAILABLE,
         );
@@ -498,4 +509,101 @@ pub fn clear_fpv_draw_plan(plan: &mut FpvDrawPlan, lighting_handle: u32) {
     plan.plan_draw_n = Some(0);
     plan.plan_skip_n = Some(0);
     stamp_fpv_geometry(plan);
+}
+
+#[cfg(test)]
+mod packed_rows_tests {
+    use super::*;
+
+    fn surface(value: u8) -> PosedModelSurface {
+        PosedModelSurface {
+            surface_index: 0,
+            vert_n: 3,
+            indices: vec![0, 1, 2],
+            material: None,
+            packed_vertices: vec![[value; asset_iw4::size::GFX_PACKED_VERTEX]; 3],
+            model: 0,
+        }
+    }
+
+    fn material() -> Option<SmodelPassMaterial> {
+        Some(SmodelPassMaterial {
+            model_lighting_required: false,
+            color: None,
+            specular: None,
+            probe: None,
+            atlas: None,
+            draw_mode: None,
+            cull_mode: None,
+            env_map_parms: [0.0; 4],
+            lighting_lookup_scale: [0.0; 4],
+            atlas_lookup: [0.0; 4],
+            sort_key: 0,
+            material_sorted_index: None,
+        })
+    }
+
+    #[test]
+    fn packed_append_offsets_and_refuses_mismatches() {
+        let mut rows = PackedModelRows::default();
+        let mut invalid = surface(9);
+        invalid.indices.push(3);
+        assert_eq!(
+            rows.append_posed(
+                &[surface(1), invalid, surface(2)],
+                &[material(), material(), material()]
+            ),
+            [(0, 0), (1, 1)]
+        );
+        assert_eq!(rows.vertex_count(), 6);
+        assert_eq!(rows.indices(), &[0, 1, 2, 3, 4, 5]);
+        assert_eq!(rows.surface_ranges(), &[(0, 3), (3, 3)]);
+        assert!(
+            matches!(rows.packed_vertices(), asset_world::PackedVertexPayload::Iw4(packed) if packed[0][0] == 1 && packed[3][0] == 2)
+        );
+
+        let mut missing = surface(3);
+        missing.packed_vertices.pop();
+        rows.append_posed(&[missing], &[material()]);
+        rows.append_posed(&[surface(4)], &[material()]);
+        assert_eq!(rows.vertex_count(), 12);
+        assert_eq!(&rows.indices()[9..], &[9, 10, 11]);
+        assert!(matches!(
+            rows.packed_vertices(),
+            asset_world::PackedVertexPayload::Unavailable {
+                source_layout: XMODEL_PACKED_UNAVAILABLE
+            }
+        ));
+        rows.clear();
+        assert_eq!(rows.vertex_count(), 0);
+        assert!(rows.indices().is_empty());
+        rows.append_posed(&[surface(5)], &[material()]);
+        assert!(
+            matches!(rows.packed_vertices(), asset_world::PackedVertexPayload::Iw4(packed) if packed.len() == 3)
+        );
+    }
+
+    #[test]
+    fn rebuild_publishes_changed_packed_bytes_but_not_identical_rows() {
+        let mut plan = MissileDrawPlan::default();
+        let mut staged = MissileDrawPlan::default();
+        let mut draws = Vec::new();
+        let mut owners = Vec::new();
+        staged.append_surfaces(&[surface(1)], &[material()]);
+        plan.publish_rebuild(&mut staged, &mut draws, &mut owners);
+        let revision = plan.revision;
+        let topology = plan.revisions.topology;
+        staged.clear_rebuild();
+        staged.append_surfaces(&[surface(1)], &[material()]);
+        plan.publish_rebuild(&mut staged, &mut draws, &mut owners);
+        assert_eq!(plan.revision, revision);
+        staged.clear_rebuild();
+        staged.append_surfaces(&[surface(2)], &[material()]);
+        plan.publish_rebuild(&mut staged, &mut draws, &mut owners);
+        assert_ne!(plan.revision, revision);
+        assert_eq!(plan.revisions.topology, topology);
+        assert!(
+            matches!(plan.packed_vertices(), asset_world::PackedVertexPayload::Iw4(packed) if packed[0][0] == 2)
+        );
+    }
 }

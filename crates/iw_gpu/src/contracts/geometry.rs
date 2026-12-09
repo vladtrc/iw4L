@@ -1,23 +1,3 @@
-#[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct SmodelVertex {
-    pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub color: [f32; 4],
-    pub uv0: [f32; 2],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct WorldVertex {
-    pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub tangent: [f32; 4],
-    pub color: [f32; 4],
-    pub uv0: [f32; 2],
-    pub uv1: [f32; 2],
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PackedVertexRefusal {
     ForeignLayout { source_layout: &'static str },

@@ -1,7 +1,7 @@
-use net::{LocalPresentClient, PresentedSnapshot};
-use render_gpu::contracts::skinning::PackedSkinJob;
 use crate::scene::camera_state::Projection;
 use crate::scene::{ActiveSceneCamera, SmodelPassMaterial};
+use net::{LocalPresentClient, PresentedSnapshot};
+use render_gpu::contracts::skinning::PackedSkinJob;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -33,6 +33,30 @@ fn texture(dir: &Path, m: &SmodelPassMaterial, seen: &mut HashSet<String>) -> Op
     }
     Some(tag)
 }
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct CaptureVertex {
+    position: [f32; 3],
+    normal: [f32; 3],
+    color: [f32; 4],
+    uv0: [f32; 2],
+}
+
+impl CaptureVertex {
+    fn decode(row: &[u8; asset_iw4::size::GFX_PACKED_VERTEX]) -> Self {
+        use asset_model::{
+            normalize_or_up, unpack_color, unpack_packed_tex_coords, unpack_unit_vec,
+        };
+        let word = |offset| u32::from_le_bytes(row[offset..offset + 4].try_into().unwrap());
+        Self {
+            position: [0, 4, 8].map(|offset| f32::from_bits(word(offset))),
+            normal: normalize_or_up(unpack_unit_vec(word(24))),
+            color: unpack_color(word(16)),
+            uv0: unpack_packed_tex_coords(word(20)),
+        }
+    }
+}
+
 struct PacketWriter<'a> {
     dir: &'a Path,
     tess: &'a crate::scene::TessMaterials,
@@ -123,13 +147,16 @@ impl PacketWriter<'_> {
         &mut self,
         kind: &str,
         geometry: u64,
-        rows: &crate::presentation_anim::MergedModelRows,
+        rows: &crate::presentation_anim::PackedModelRows,
         draws: &[crate::scene::XModelSurfaceDraw],
     ) -> Value {
         let prefix = format!("{kind}-{geometry}");
         let vertices = self.dir.join(format!("{prefix}.verts"));
-        if !vertices.exists() {
-            fs::write(vertices, bytemuck::cast_slice(rows.vertices())).unwrap();
+        if !vertices.exists()
+            && let asset_world::PackedVertexPayload::Iw4(packed) = rows.packed_vertices()
+        {
+            let decoded: Vec<_> = packed.iter().map(CaptureVertex::decode).collect();
+            fs::write(vertices, bytemuck::cast_slice(&decoded)).unwrap();
         }
         let draws = draws
             .iter()
@@ -221,7 +248,9 @@ pub(super) fn capture(
     state.tick = Some(tick);
     fs::create_dir_all(&dir).unwrap();
     let fov = |p: Option<&Projection>| match p {
-        Some(Projection(crate::scene::camera_state::ProjectionState::Perspective(a))) => Some(a.fov),
+        Some(Projection(crate::scene::camera_state::ProjectionState::Perspective(a))) => {
+            Some(a.fov)
+        }
         _ => None,
     };
     let mut doc = json!({"tick":tick,"cmdtime":ps.command_time,"weapon":ps.weapon,"weapAnim":ps.weap_anim,"weaponstate":ps.weaponstate_primary,"origin":ps.origin,"angles":ps.viewangles,"camera":view.as_ref().filter(|v|v.ready).map(|v|v.view_from_world.inverse()).unwrap_or_else(||cam.to_matrix()).to_cols_array_2d(),"world":view.as_ref().map(|v|v.physical_world),"projection":view.as_ref().filter(|v|v.ready).map(|v|v.fov).or_else(||fov(proj)),"fpv_projection":fov(Some(&scene_cam.projection)),"fpv_visible":fpv.visible,"fpv_placement":fpv.world_from_local.to_cols_array_2d()});
@@ -319,4 +348,36 @@ pub(super) fn capture(
         None => format!("frame-{tick:07}.json"),
     };
     fs::write(dir.join(name), serde_json::to_vec(&doc).unwrap()).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_vertex_preserves_legacy_layout() {
+        let words = [
+            1.0f32.to_bits(),
+            (-2.0f32).to_bits(),
+            3.0f32.to_bits(),
+            0,
+            0xff_80_40_20,
+            0x3c00_3800,
+            u32::from_le_bytes([127, 127, 254, 0]),
+            0,
+        ];
+        let mut row = [0; asset_iw4::size::GFX_PACKED_VERTEX];
+        for (dst, word) in row.chunks_exact_mut(4).zip(words) {
+            dst.copy_from_slice(&word.to_le_bytes());
+        }
+        let decoded = CaptureVertex::decode(&row);
+        assert_eq!(std::mem::size_of::<CaptureVertex>(), 48);
+        assert_eq!(decoded.position, [1.0, -2.0, 3.0]);
+        assert_eq!(decoded.normal, [0.0, 0.0, 1.0]);
+        assert_eq!(
+            decoded.color,
+            [128.0 / 255.0, 64.0 / 255.0, 32.0 / 255.0, 1.0]
+        );
+        assert_eq!(decoded.uv0, [1.0, 0.5]);
+    }
 }

@@ -25,8 +25,8 @@ pub use code_mesh::{
 pub use entries::{ShadowModelSpan, ShadowWorldSpan, triangles_list_run_continues};
 pub use exec::{MaterialExecFrame, OutdoorLookup, SpotShadowReceiver, WorldCamera};
 pub use geometry::{
-    DYNAMIC_INDEX_BUFFER_CAPACITY, PackedVertexRefusal, SmodelVertex, SurfaceLightmapId,
-    SurfaceReflectionProbeId, SurfaceSamplerInputs, WorldVertex, WorldVertexRefusal,
+    DYNAMIC_INDEX_BUFFER_CAPACITY, PackedVertexRefusal, SurfaceLightmapId,
+    SurfaceReflectionProbeId, SurfaceSamplerInputs, WorldVertexRefusal,
     xmodel_tess_info_packed_arm, xmodel_tess_info_vert_decl_type,
 };
 pub use gpu_contract::{

@@ -386,13 +386,13 @@ impl<'a> XModelProducers<'a> {
             ),
         };
         [
-            producer_slot!(ADMIT_DYNENT, self.dynents, self.dynents.vertices().len()),
+            producer_slot!(ADMIT_DYNENT, self.dynents, self.dynents.vertex_count()),
             producer_slot!(ADMIT_BODY, self.bodies, self.bodies.decoded_n(), None),
             producer_slot!(ADMIT_FPV, self.fpv, self.fpv.decoded_n()),
             producer_slot!(ADMIT_SCRIPT, self.scripts, self.scripts.vertex_count()),
-            producer_slot!(ADMIT_MISSILE, self.missiles, self.missiles.vertices().len()),
-            producer_slot!(ADMIT_ITEM, self.items, self.items.vertices().len()),
-            producer_slot!(ADMIT_FX, self.fx_models, self.fx_models.vertices().len()),
+            producer_slot!(ADMIT_MISSILE, self.missiles, self.missiles.vertex_count()),
+            producer_slot!(ADMIT_ITEM, self.items, self.items.vertex_count()),
+            producer_slot!(ADMIT_FX, self.fx_models, self.fx_models.vertex_count()),
             sky_slot,
         ]
     }
@@ -602,7 +602,7 @@ impl<'a> XModelProducers<'a> {
                 self.fpv,
                 self.bodies,
                 self.scripts,
-                self.dynents.vertices().len(),
+                self.dynents.vertex_count(),
             );
             return;
         }
@@ -672,7 +672,7 @@ impl<'a> XModelProducers<'a> {
                 self.fpv,
                 self.bodies,
                 self.scripts,
-                self.dynents.vertices().len(),
+                self.dynents.vertex_count(),
             );
             return;
         }
@@ -729,7 +729,7 @@ impl<'a> XModelProducers<'a> {
             self.fpv,
             self.bodies,
             self.scripts,
-            self.dynents.vertices().len(),
+            self.dynents.vertex_count(),
         );
     }
 }
@@ -1020,15 +1020,6 @@ mod tests {
         let fx_models = FxModelDrawPlan::default();
         let draw = skinned_surface_draw(0, 0, Mat4::IDENTITY, 1, 0x600, 0, 0, false, None, None);
         let row = [0u8; asset_iw4::size::GFX_PACKED_VERTEX];
-        dynents.rows.vertices = vec![
-            render_gpu::contracts::SmodelVertex {
-                position: [0.; 3],
-                normal: [0.; 3],
-                color: [0.; 4],
-                uv0: [0.; 2]
-            };
-            3
-        ];
         dynents.rows.packed_vertices = asset_world::PackedVertexPayload::Iw4(vec![row; 3]);
         dynents.rows.indices = vec![0, 1, 2];
         dynents.rows.surface_ranges = vec![(0, 3)];

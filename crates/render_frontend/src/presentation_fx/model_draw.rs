@@ -1,6 +1,6 @@
-use render_gpu::contracts::{SmodelVertex, SourceRevisions};
 use crate::presentation_anim::draw::finalize_surface_draws_lighting;
 use crate::scene::{SmodelPassMaterial, XModelSurfaceDraw};
+use render_gpu::contracts::SourceRevisions;
 use std::sync::Arc;
 
 pub const XMODEL_OBJECT_ID_FX_BASE: u16 = 0x700;
@@ -14,7 +14,7 @@ pub struct FxModelAssetDraw {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FxModelGeometry {
-    pub(crate) rows: crate::presentation_anim::MergedModelRows,
+    pub(crate) rows: crate::presentation_anim::PackedModelRows,
     pub(crate) assets: Vec<FxModelAssetDraw>,
 }
 
@@ -46,18 +46,32 @@ pub struct FxModelDrawPlan {
 }
 
 impl FxModelDrawPlan {
-    pub fn draws(&self) -> &[XModelSurfaceDraw] { &self.draws }
-    pub fn push_draw(&mut self, draw: XModelSurfaceDraw) { self.draws.push(draw); }
-    pub fn materials(&self) -> &[SmodelPassMaterial] { self.geometry.rows.materials() }
-    pub fn vertices(&self) -> &[SmodelVertex] { self.geometry.rows.vertices() }
-    pub fn indices(&self) -> &[u32] { self.geometry.rows.indices() }
-    pub fn surface_ranges(&self) -> &[(u32, u32)] { self.geometry.rows.surface_ranges() }
-    pub fn packed_vertices(&self) -> &asset_world::PackedVertexPayload { self.geometry.rows.packed_vertices() }
+    pub fn draws(&self) -> &[XModelSurfaceDraw] {
+        &self.draws
+    }
+    pub fn push_draw(&mut self, draw: XModelSurfaceDraw) {
+        self.draws.push(draw);
+    }
+    pub fn materials(&self) -> &[SmodelPassMaterial] {
+        self.geometry.rows.materials()
+    }
+    pub fn vertex_count(&self) -> usize {
+        self.geometry.rows.vertex_count()
+    }
+    pub fn indices(&self) -> &[u32] {
+        self.geometry.rows.indices()
+    }
+    pub fn surface_ranges(&self) -> &[(u32, u32)] {
+        self.geometry.rows.surface_ranges()
+    }
+    pub fn packed_vertices(&self) -> &asset_world::PackedVertexPayload {
+        self.geometry.rows.packed_vertices()
+    }
 
     pub fn packed_exact(&self) -> bool {
         matches!(
             self.geometry.rows.packed_vertices(),
-            asset_world::PackedVertexPayload::Iw4(rows) if rows.len() == self.geometry.rows.vertices().len()
+            asset_world::PackedVertexPayload::Iw4(rows) if rows.len() == self.vertex_count()
         )
     }
 
@@ -99,7 +113,7 @@ pub fn fx_model_packed_mismatch(
     surfaces: &[crate::presentation_anim::fpv_pose::PosedModelSurface],
 ) -> Option<(usize, usize, usize)> {
     surfaces.iter().find_map(|surface| {
-        let decoded = surface.mesh.positions.len();
+        let decoded = surface.vert_n;
         let packed = surface.packed_vertices.len();
         (packed != decoded).then_some((surface.surface_index, packed, decoded))
     })

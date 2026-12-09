@@ -1,5 +1,3 @@
-use asset_core::TriangleMesh;
-
 use glam::{Mat4, Vec3};
 
 use crate::presentation_anim::anim::FpvSkel;
@@ -18,10 +16,10 @@ pub enum FpvSurfOwner {
 #[derive(Debug)]
 pub struct PosedModelSurface {
     pub surface_index: usize,
-    pub mesh: TriangleMesh,
+    pub vert_n: usize,
+    pub indices: Vec<u32>,
     pub material: Option<usize>,
     pub packed_vertices: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
-    pub owner: FpvSurfOwner,
     pub model: u16,
 }
 
@@ -42,9 +40,8 @@ pub(crate) fn bake_model_bind_pose(
     lod: u8,
 ) -> Option<Vec<PosedModelSurface>> {
     let _scope = perf::span!("present_pose_vertices", "iw4l.render");
-    let (active_vert, rigid_vert) = vertex_stream_masks(skel, lod, &surface_is_visible, surface_rigid);
-    let mut positions = skel.positions.to_vec();
-    let mut normals = skel.normals().collect::<Vec<_>>();
+    let (active_vert, rigid_vert) =
+        vertex_stream_masks(skel, lod, &surface_is_visible, surface_rigid);
     let mut posed_packed =
         (skel.packed_vertices.len() == skel.positions.len()).then(|| skel.packed_vertices.to_vec());
     let max_bone = skel
@@ -73,49 +70,41 @@ pub(crate) fn bake_model_bind_pose(
             continue;
         }
         let p = Vec3::from_array(skel.positions[i]);
-        let n = Vec3::from_array(normals[i]);
-        let (mut posed_position, mut posed_normal, primary) =
-            if rigid_vert.get(i).copied().unwrap_or(false) {
-                let matrix = bone_cache[usize::from(skin.bones[0])].0;
-                (matrix.transform_point3(p), matrix.transform_vector3(n), matrix)
-            } else {
-                let (primary, primary_esi) = &bone_cache[usize::from(skin.bones[0])];
-                let mut extras = [(primary_esi, 0u16); 3];
-                let mut extra_n = 0;
-                for extra in 1..4 {
-                    if skin.has_extra_weight(extra) {
-                        extras[extra_n] = (
-                            &bone_cache[usize::from(skin.bones[extra])].1,
-                            skin.extra_weight(extra),
-                        );
-                        extra_n += 1;
-                    }
+        let (mut posed_position, primary) = if rigid_vert.get(i).copied().unwrap_or(false) {
+            let matrix = bone_cache[usize::from(skin.bones[0])].0;
+            (matrix.transform_point3(p), matrix)
+        } else {
+            let (primary, primary_esi) = &bone_cache[usize::from(skin.bones[0])];
+            let mut extras = [(primary_esi, 0u16); 3];
+            let mut extra_n = 0;
+            for extra in 1..4 {
+                if skin.has_extra_weight(extra) {
+                    extras[extra_n] = (
+                        &bone_cache[usize::from(skin.bones[extra])].1,
+                        skin.extra_weight(extra),
+                    );
+                    extra_n += 1;
                 }
-                (
-                    Vec3::from_array(dpvs_iw4::skin_packed_weighted_point(
-                        p.to_array(), primary_esi, &extras[..extra_n],
-                    )),
-                    primary.transform_vector3(n),
-                    *primary,
-                )
-            };
+            }
+            (
+                Vec3::from_array(dpvs_iw4::skin_packed_weighted_point(
+                    p.to_array(),
+                    primary_esi,
+                    &extras[..extra_n],
+                )),
+                *primary,
+            )
+        };
         if posed_position == Vec3::ZERO && skin.primary_is_zero() {
             posed_position = p;
-            posed_normal = n;
         }
-        positions[i] = posed_position.to_array();
-        normals[i] = if posed_normal == Vec3::ZERO {
-            [0.0, 0.0, 1.0]
-        } else {
-            posed_normal.normalize_or_zero().to_array()
-        };
         if let Some(out) = &mut posed_packed {
             pose_packed_vertex(&mut out[i], posed_position, primary);
         }
     }
     drop(_scope);
     let _scope = perf::span!("present_pose_meshes", "iw4l.render");
-    meshes_from_bind_pose(skel, surface_is_visible, lod, positions, normals, posed_packed)
+    surfaces_from_bind_pose(skel, surface_is_visible, lod, posed_packed)
 }
 
 pub fn lod_local_surface(skel: &FpvSkel, lod: u8, surface_index: usize) -> usize {
@@ -169,30 +158,20 @@ fn vertex_stream_masks(
     (active, rigid)
 }
 
-fn meshes_from_bind_pose(
+fn surfaces_from_bind_pose(
     skel: &FpvSkel,
     surface_is_visible: impl Fn(usize) -> bool,
     lod: u8,
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
     posed_packed: Option<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>,
 ) -> Option<Vec<PosedModelSurface>> {
     let surface_count = skel.surface_vertex_ranges.len();
     if surface_count == 0 {
-        let mesh = TriangleMesh {
-            positions,
-            normals: Some(normals),
-            uv0: Some(skel.uvs().collect::<Vec<_>>()),
-            colors: Some(skel.colors().collect::<Vec<_>>()),
-            indices: skel.indices.to_vec(),
-            ..TriangleMesh::default()
-        };
         return Some(vec![PosedModelSurface {
             surface_index: 0,
-            mesh,
+            vert_n: skel.positions.len(),
+            indices: skel.indices.to_vec(),
             material: None,
             packed_vertices: posed_packed.unwrap_or(Vec::new()),
-            owner: FpvSurfOwner::Gun,
             model: 0,
         }]);
     }
@@ -212,9 +191,8 @@ fn meshes_from_bind_pose(
         let (index_start, index_count) = skel.surface_index_ranges[surface_index];
         let vertex_end = first_vertex.checked_add(vertex_count)?;
         let index_end = index_start.checked_add(index_count)?;
-        if vertex_end > positions.len()
+        if vertex_end > skel.positions.len()
             || vertex_end > skel.packed_vertices.len()
-            || vertex_end > normals.len()
             || index_end > skel.indices.len()
         {
             return None;
@@ -234,24 +212,6 @@ fn meshes_from_bind_pose(
         } else {
             Vec::new()
         };
-        let mesh = TriangleMesh {
-            positions: positions[first_vertex..vertex_end].to_vec(),
-            normals: Some(normals[first_vertex..vertex_end].to_vec()),
-            uv0: Some(
-                skel.uvs()
-                    .skip(first_vertex)
-                    .take(vertex_count)
-                    .collect::<Vec<_>>(),
-            ),
-            colors: Some(
-                skel.colors()
-                    .skip(first_vertex)
-                    .take(vertex_count)
-                    .collect::<Vec<_>>(),
-            ),
-            indices: local_indices,
-            ..TriangleMesh::default()
-        };
         let packed_vertices = posed_packed
             .as_ref()
             .and_then(|vertices| vertices.get(first_vertex..vertex_end))
@@ -259,10 +219,10 @@ fn meshes_from_bind_pose(
             .unwrap_or(Vec::new());
         out.push(PosedModelSurface {
             surface_index,
-            mesh,
+            vert_n: vertex_count,
+            indices: local_indices,
             material: skel.surface_materials[surface_index].map(|i| i.get()),
             packed_vertices,
-            owner: FpvSurfOwner::Gun,
             model: 0,
         });
     }

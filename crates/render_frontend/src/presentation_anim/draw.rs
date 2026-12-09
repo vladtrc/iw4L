@@ -1,6 +1,5 @@
 use crate::scene::{SmodelPassMaterial, XModelSurfaceDraw};
 use glam::prelude::*;
-use render_gpu::contracts::SmodelVertex;
 
 pub use render_gpu::contracts::SourceRevisions;
 
@@ -95,19 +94,31 @@ impl RemoteBodyDrawPlan {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ScriptGpuPlacement {
+    pub source_surface: usize,
+    pub first_vertex: u32,
+    pub vertex_count: u32,
+}
+
 #[derive(Clone, Debug, Default)]
-pub struct MergedModelRows {
-    pub(crate) vertices: Vec<SmodelVertex>,
+pub struct PackedModelRows {
+    // Retain topology counts even when a malformed payload refuses GPU admission.
+    pub(crate) unavailable_vertex_count: usize,
     pub(crate) indices: Vec<u32>,
     pub(crate) surface_ranges: Vec<(u32, u32)>,
     pub(crate) materials: Vec<SmodelPassMaterial>,
     pub(crate) packed_vertices: asset_world::PackedVertexPayload,
 }
 
-impl MergedModelRows {
-    pub fn vertices(&self) -> &[SmodelVertex] {
-        &self.vertices
+impl PackedModelRows {
+    pub fn vertex_count(&self) -> usize {
+        match &self.packed_vertices {
+            asset_world::PackedVertexPayload::Iw4(rows) => rows.len(),
+            asset_world::PackedVertexPayload::Unavailable { .. } => self.unavailable_vertex_count,
+        }
     }
+
     pub fn indices(&self) -> &[u32] {
         &self.indices
     }
@@ -121,42 +132,14 @@ impl MergedModelRows {
         &self.packed_vertices
     }
 
-    pub fn topology(&self) -> u64 {
-        topology_fingerprint(&self.indices, &self.surface_ranges, self.vertices.len())
-    }
-
     pub fn clear(&mut self) {
-        self.vertices.clear();
+        self.unavailable_vertex_count = 0;
         self.indices.clear();
         self.surface_ranges.clear();
         self.materials.clear();
         self.packed_vertices = asset_world::PackedVertexPayload::Unavailable {
             source_layout: crate::presentation_anim::XMODEL_PACKED_UNAVAILABLE,
         };
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ScriptGpuPlacement {
-    pub source_surface: usize,
-    pub first_vertex: u32,
-    pub vertex_count: u32,
-}
-
-#[derive(Clone, Debug, Default)]
-pub(crate) struct PackedModelRows {
-    pub indices: Vec<u32>,
-    pub surface_ranges: Vec<(u32, u32)>,
-    pub materials: Vec<SmodelPassMaterial>,
-    pub packed_vertices: asset_world::PackedVertexPayload,
-}
-
-impl PackedModelRows {
-    pub fn vertex_count(&self) -> usize {
-        match &self.packed_vertices {
-            asset_world::PackedVertexPayload::Iw4(rows) => rows.len(),
-            asset_world::PackedVertexPayload::Unavailable { .. } => 0,
-        }
     }
 
     pub fn topology(&self) -> u64 {
@@ -297,7 +280,7 @@ pub struct DynEntAssetDraw {
 
 #[derive(Clone, Debug)]
 pub struct RigidModelDrawPlan<A = ()> {
-    pub(crate) rows: MergedModelRows,
+    pub(crate) rows: PackedModelRows,
     pub(crate) assets: Vec<A>,
     pub(crate) owners: Vec<RigidModelOwnerDraw>,
     pub(crate) draws: Vec<XModelSurfaceDraw>,
@@ -309,7 +292,7 @@ pub struct RigidModelDrawPlan<A = ()> {
 impl<A> Default for RigidModelDrawPlan<A> {
     fn default() -> Self {
         Self {
-            rows: MergedModelRows::default(),
+            rows: PackedModelRows::default(),
             assets: Vec::new(),
             owners: Vec::new(),
             draws: Vec::new(),
@@ -333,8 +316,8 @@ impl<A> RigidModelDrawPlan<A> {
     pub fn materials(&self) -> &[SmodelPassMaterial] {
         self.rows.materials()
     }
-    pub fn vertices(&self) -> &[SmodelVertex] {
-        self.rows.vertices()
+    pub fn vertex_count(&self) -> usize {
+        self.rows.vertex_count()
     }
     pub fn indices(&self) -> &[u32] {
         self.rows.indices()
@@ -378,12 +361,25 @@ impl<A> RigidModelDrawPlan<A> {
             render_gpu::contracts::publish_rows(&mut rows.surface_ranges, &mut next.surface_ranges);
         let materials =
             render_gpu::contracts::publish_rows(&mut rows.materials, &mut next.materials);
-        geometry |= materials || rows.vertices.len() != next.vertices.len();
+        // Missile poses can change packed bytes without changing topology.
+        // Identical rebuilds must not invalidate retained GPU geometry.
+        let packed_changed = match (&rows.packed_vertices, &next.packed_vertices) {
+            (
+                asset_world::PackedVertexPayload::Iw4(a),
+                asset_world::PackedVertexPayload::Iw4(b),
+            ) => a != b,
+            (
+                asset_world::PackedVertexPayload::Unavailable { .. },
+                asset_world::PackedVertexPayload::Unavailable { .. },
+            ) => false,
+            _ => true,
+        };
+        geometry |= materials || rows.vertex_count() != next.vertex_count() || packed_changed;
         if materials {
             self.revisions.bump_materials();
         }
         if geometry {
-            std::mem::swap(&mut rows.vertices, &mut next.vertices);
+            rows.unavailable_vertex_count = next.unavailable_vertex_count;
             rows.packed_vertices = std::mem::replace(
                 &mut next.packed_vertices,
                 asset_world::PackedVertexPayload::Unavailable {
@@ -393,7 +389,7 @@ impl<A> RigidModelDrawPlan<A> {
             self.revisions.bump_vertices();
             self.revisions.topology = rows.topology();
         }
-        next.vertices.clear();
+        next.unavailable_vertex_count = 0;
         let mut changed = render_gpu::contracts::publish_rows(&mut self.draws, draws);
         changed |= render_gpu::contracts::publish_rows(&mut self.owners, owners);
         if geometry || changed {
