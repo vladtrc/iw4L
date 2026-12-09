@@ -1,4 +1,3 @@
-use glam::{Mat4, Quat, Vec3};
 pub use crate::contracts::code_math::{
     camera_relative_view_projection, code_transpose_matrix_row4, code_transpose_matrix_rows,
     float4_bits,
@@ -7,6 +6,7 @@ use crate::contracts::{LightAttenuationBind, OutdoorLookup};
 use asset_material::runtime::{
     MaterialRefusal, RuntimeCodeSources, RuntimeImageId, RuntimeMaterialCatalog,
 };
+use glam::{Mat4, Quat, Vec3};
 
 pub const CODE_LIGHT_POSITION: u16 = lighting_iw4::CONST_SRC_CODE_LIGHT_POSITION;
 
@@ -124,7 +124,6 @@ impl OverlayCodeNeed {
             light_probe: has(CODE_LIGHT_PROBE_AMBIENT),
         }
     }
-
 }
 
 pub fn overlay_world_matrix(
@@ -397,6 +396,28 @@ fn overlay_falloff_placement(sources: &mut RuntimeCodeSources, row: Option<[f32;
         return;
     };
     sources.set_constant_rows(CODE_LIGHT_FALLOFF_PLACEMENT, &[float4_bits(row)]);
+}
+
+pub fn overlay_shadowable_light_attenuation(
+    sources: &mut RuntimeCodeSources,
+    packed_drawsurf: u64,
+    frame: &crate::contracts::MaterialExecFrame,
+) -> bool {
+    let index = dpvs_iw4::GfxDrawSurf {
+        packed: packed_drawsurf,
+    }
+    .scene_light_index();
+    if index == 0 {
+        return false;
+    }
+    let Some(light) = frame.primary_lights.get(usize::from(index)) else {
+        return false;
+    };
+    if light.light_type == lighting_iw4::GFX_LIGHT_TYPE_DIR {
+        return false;
+    }
+    overlay_attenuation(sources, frame.attenuation.get(usize::from(index)));
+    true
 }
 
 fn overlay_attenuation(sources: &mut RuntimeCodeSources, bind: Option<&LightAttenuationBind>) {

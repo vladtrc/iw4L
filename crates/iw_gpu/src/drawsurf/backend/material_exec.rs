@@ -5,8 +5,8 @@ use crate::contracts::{
 };
 use crate::drawsurf::backend::overlay::{
     OverlayCodeNeed, apply_shadowable_light, overlay_code_mesh_tess_code_constants,
-    overlay_particle_cloud_tess_code_constants, overlay_smodel_tess_code_constants,
-    overlay_viewmodel_depth_hack, overlay_world_matrix,
+    overlay_particle_cloud_tess_code_constants, overlay_shadowable_light_attenuation,
+    overlay_smodel_tess_code_constants, overlay_viewmodel_depth_hack, overlay_world_matrix,
 };
 use asset_material::runtime::{
     LayeredCodeSources, MaterialDrawKey, MaterialExecution, MaterialPassRows, MaterialRefusal,
@@ -315,21 +315,23 @@ impl MaterialDrawExecutor {
         self.execution = None;
     }
 
-    pub fn execute(
+    pub fn execute_structured(
         &mut self,
         view: MaterialExecView<'_>,
         draw: &RetainedDrawItem,
         tech_type: TechType,
+        all_structured: impl FnOnce(&MaterialPassRows) -> bool,
     ) -> Result<(), MaterialRefusal> {
-        self.execute_admitted(view, draw, tech_type, None)
+        self.execute_admitted_structured(view, draw, tech_type, None, all_structured)
     }
 
-    pub fn execute_admitted(
+    pub fn execute_admitted_structured(
         &mut self,
         view: MaterialExecView<'_>,
         draw: &RetainedDrawItem,
         tech_type: TechType,
         admitted: Option<&Result<MaterialPassRows, MaterialRefusal>>,
+        all_structured: impl FnOnce(&MaterialPassRows) -> bool,
     ) -> Result<(), MaterialRefusal> {
         validate_draw_light(view, draw)?;
         let mut execution = self
@@ -352,17 +354,35 @@ impl MaterialDrawExecutor {
                 &resolved
             }
         };
-        overlay_draw_execution(
-            view,
-            draw,
-            &mut self.scratch,
-            OverlayCodeNeed::from_mask(rows.code_constant_mask),
-        )?;
-        let sources = LayeredCodeSources {
-            base: view.code_sources,
-            overlay: &self.scratch,
-        };
-        execution.rebind_into(rows, view.catalog, &sources)?;
+        if all_structured(rows) {
+            // Structured shaders read transforms, view globals, and lights from GPU
+            // scene storage buffers directly — only per-draw code samplers (light
+            // attenuation texture) need binding.
+            let scene_light = dpvs_iw4::GfxDrawSurf { packed: draw.key }.scene_light_index();
+            if scene_light != 0 {
+                self.scratch.begin_overlay();
+                overlay_shadowable_light_attenuation(&mut self.scratch, draw.key, view.frame);
+                let sources = LayeredCodeSources {
+                    base: view.code_sources,
+                    overlay: &self.scratch,
+                };
+                execution.rebind_samplers_only_into(rows, view.catalog, &sources)?;
+            } else {
+                execution.rebind_samplers_only_into(rows, view.catalog, view.code_sources)?;
+            }
+        } else {
+            overlay_draw_execution(
+                view,
+                draw,
+                &mut self.scratch,
+                OverlayCodeNeed::from_mask(rows.code_constant_mask),
+            )?;
+            let sources = LayeredCodeSources {
+                base: view.code_sources,
+                overlay: &self.scratch,
+            };
+            execution.rebind_into(rows, view.catalog, &sources)?;
+        }
         self.execution = Some(execution);
         Ok(())
     }

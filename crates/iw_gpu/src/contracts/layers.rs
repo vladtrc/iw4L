@@ -2,7 +2,11 @@ use crate::contracts::NativeViewId;
 
 /// A native layer owns its transfer snapshot and its renderer directly.
 pub trait NativeFrameLayer: std::any::Any + Send + Sync {
-    fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<crate::resources::wgpu::CommandEncoder>;
+    fn record(
+        &mut self,
+        frame: NativeLayerFrame<'_>,
+        encoder: &mut crate::resources::wgpu::CommandEncoder,
+    );
 }
 
 /// The layer receives the actual owned view target, never a render world.

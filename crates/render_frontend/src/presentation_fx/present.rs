@@ -744,7 +744,15 @@ pub fn tick_fx_remaining(
     world: Option<&dyn FxScene>,
 ) {
     host.set_msec_now(msec);
-    tick_fx_pass(host, catalog, cache, camera_origin, clip_world, world, false)
+    tick_fx_pass(
+        host,
+        catalog,
+        cache,
+        camera_origin,
+        clip_world,
+        world,
+        false,
+    )
 }
 
 struct CatalogUpdateHooks<'a> {
@@ -846,10 +854,7 @@ impl fx::FxUpdateHooks for CatalogUpdateHooks<'_> {
             msec: req.msec,
         };
         let played = !matches!(
-            spawn_impact_or_death_effect(
-                sys,
-                make_play_request(self.catalog, child, &elems, pose),
-            ),
+            spawn_impact_or_death_effect(sys, make_play_request(self.catalog, child, &elems, pose),),
             PlayResult::Failed(_)
         );
         (sys.spawn_products, sys.spawn_mark_entity) = prev;
@@ -972,12 +977,14 @@ struct CatalogDrawResolver<'a> {
     cull: FxDrawCull<'a>,
     gaps: FxVertsGaps,
     vis_blocker_adds: RefCell<VisibilityBlockerAdds>,
-    sprite_names: Option<(Arc<str>, Arc<str>)>,
+    sprite_names: HashMap<(u16, u8), (Arc<str>, Arc<str>)>,
 }
 
 impl<'a> CatalogDrawResolver<'a> {
     fn elem(&self, catalog_index: u16, def_index: u8) -> Option<&'a OwnedFxElemDef> {
-        catalog_lookup(self.catalog, catalog_index)?.elems.get(def_index as usize)
+        catalog_lookup(self.catalog, catalog_index)?
+            .elems
+            .get(def_index as usize)
     }
 
     fn culled(&self, flags: i32, origin: [f32; 3], radius: f32) -> bool {
@@ -992,6 +999,9 @@ impl<'a> CatalogDrawResolver<'a> {
     }
 
     fn push_vis_blocker(&self, elem: &OwnedFxElemDef, origin: [f32; 3], size0: f32, alpha: u8) {
+        if (elem.view.flags & fx_iw4::FX_ELEM_FLAG_VIS_BLOCKER) == 0 {
+            return;
+        }
         self.vis_blocker_adds.borrow_mut().push((
             elem.view.flags,
             origin,
@@ -1033,9 +1043,19 @@ impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
         } else {
             0.0
         };
-        let color = elem_color(elem, ctx.norm_time, ctx.elem_random_seed)
-            .unwrap_or([255, 255, 255, 255]);
-        let vis_alpha = color[3];
+        let is_vis_blocker = (elem.view.flags & fx_iw4::FX_ELEM_FLAG_VIS_BLOCKER) != 0;
+        let cull_radius = size0.max(size1) * 1.5;
+        if !is_vis_blocker && self.culled(elem.view.flags, ctx.origin, cull_radius) {
+            return None;
+        }
+        let color =
+            elem_color(elem, ctx.norm_time, ctx.elem_random_seed).unwrap_or([255, 255, 255, 255]);
+        if is_vis_blocker {
+            self.push_vis_blocker(elem, ctx.origin, size0, color[3]);
+            if self.culled(elem.view.flags, ctx.origin, cull_radius) {
+                return None;
+            }
+        }
         let color = apply_elem_lighting(
             color,
             elem.view.lighting_frac,
@@ -1060,8 +1080,12 @@ impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
         } else {
             [0.0; 3]
         };
-        let rotation_rad =
-            elem_rotation(elem, ctx.norm_time, ctx.elem_random_seed, ctx.life_msec as f32);
+        let rotation_rad = elem_rotation(
+            elem,
+            ctx.norm_time,
+            ctx.elem_random_seed,
+            ctx.life_msec as f32,
+        );
         let atlas = if elem.raw.len() >= FX_ELEM_ATLAS_OFF + FX_ELEM_ATLAS_SIZE {
             sprite_atlas_uv(
                 &elem.raw[FX_ELEM_ATLAS_OFF..FX_ELEM_ATLAS_OFF + FX_ELEM_ATLAS_SIZE],
@@ -1073,13 +1097,10 @@ impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
         } else {
             fx_iw4::FxSpriteAtlasUv::FULL
         };
-        self.push_vis_blocker(elem, ctx.origin, size0, vis_alpha);
-        if !self.sprite_names.as_ref().is_some_and(|(def, material)| {
-            def.as_ref() == ctx.def_name && material.as_ref() == material_name
-        }) {
-            self.sprite_names = Some((Arc::from(ctx.def_name), Arc::from(material_name)));
-        }
-        let (def_name, material_name) = self.sprite_names.as_ref().unwrap();
+        let (def_name, material_name) = self
+            .sprite_names
+            .entry((ctx.catalog_index, ctx.def_index))
+            .or_insert_with(|| (Arc::from(ctx.def_name), Arc::from(material_name)));
         Some(FxSpriteInstance {
             viewmodel: false,
             origin: ctx.origin,
@@ -1131,10 +1152,14 @@ impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
             return None;
         }
         let size1 = elem_size1(elem, ctx.norm_time, ctx.elem_random_seed).unwrap_or(size0);
-        let color = elem_color(elem, ctx.norm_time, ctx.elem_random_seed)
-            .unwrap_or([255, 255, 255, 255]);
-        let rotation =
-            elem_rotation(elem, ctx.norm_time, ctx.elem_random_seed, ctx.life_msec as f32);
+        let color =
+            elem_color(elem, ctx.norm_time, ctx.elem_random_seed).unwrap_or([255, 255, 255, 255]);
+        let rotation = elem_rotation(
+            elem,
+            ctx.norm_time,
+            ctx.elem_random_seed,
+            ctx.life_msec as f32,
+        );
         self.push_vis_blocker(elem, ctx.sample_origin, size0, color[3]);
         Some(FxTrailSampleVisual {
             size: [size0, size1],
@@ -1161,8 +1186,8 @@ impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
         if self.culled(ctx.flags, ctx.origin, shape.cull_radius(ctx.cull_reach)) {
             return None;
         }
-        let color = elem_color(elem, ctx.norm_time, ctx.elem_random_seed)
-            .unwrap_or([255, 255, 255, 255]);
+        let color =
+            elem_color(elem, ctx.norm_time, ctx.elem_random_seed).unwrap_or([255, 255, 255, 255]);
         Some(FxCloudInstance {
             def_name: ctx.def_name.to_owned(),
             catalog_index: ctx.catalog_index,
@@ -1259,7 +1284,7 @@ pub fn build_fx_verts(
         cull,
         gaps: FxVertsGaps::default(),
         vis_blocker_adds: RefCell::new(std::mem::take(visibility_blockers)),
-        sprite_names: None,
+        sprite_names: HashMap::new(),
     };
     generate_verts_with_trails_into(host, &mut resolver, camera, out);
     for (flags, origin, size0, alpha, fade) in resolver.vis_blocker_adds.get_mut().drain(..) {

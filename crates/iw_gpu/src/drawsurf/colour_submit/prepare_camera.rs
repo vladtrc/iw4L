@@ -339,6 +339,19 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         scene: camera_scene,
     };
 
+    let mut spot_rt_map = [(0u8, 0u8); 8];
+    let mut spot_rt_len = 0u8;
+    for slot in &products.0.product(FrameProductKind::SpotShadow).spot_slots {
+        if (spot_rt_len as usize) < spot_rt_map.len() {
+            spot_rt_map[spot_rt_len as usize] =
+                (slot.emitted.light_index, slot.emitted.plan.render_target_id);
+            spot_rt_len += 1;
+        }
+    }
+    spot_rt_map[..spot_rt_len as usize].sort_unstable();
+    let spot_ready_mask = u8::from(uploaded.spot_shadow_rt10.is_some())
+        | (u8::from(uploaded.spot_shadow_rt11.is_some()) << 1);
+
     let resident_epoch = ResidentCameraEpoch {
         roots: [
             colour.camera_static.clone(),
@@ -354,6 +367,9 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         format: prepare_target.color,
         samples,
         sun_ready: sun_shadow_view_ready,
+        spot_ready_mask,
+        spot_rt_len,
+        spot_rt_map,
     };
 
     let mut row_ctx = RowPrepCtx {
@@ -413,10 +429,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
                     scratch.resident_pending_rows.push(row_ref);
                     scratch.resident_refused =
                         scratch.resident_refused.saturating_add(outcome.refused);
-                } else if outcome.all_structured
-                    && !outcome.was_viewmodel
-                    && !outcome.used_spot_shadow
-                {
+                } else if outcome.all_structured && !outcome.was_viewmodel {
                     for draw in row_buf.drain(..) {
                         if is_static_opaque_draw(&draw) {
                             scratch.resident_opaque.push(draw);
@@ -459,10 +472,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
                 if outcome.refused > 0 {
                     still_pending.push(row_ref);
                     new_refused = new_refused.saturating_add(outcome.refused);
-                } else if outcome.all_structured
-                    && !outcome.was_viewmodel
-                    && !outcome.used_spot_shadow
-                {
+                } else if outcome.all_structured && !outcome.was_viewmodel {
                     for draw in row_buf.drain(..) {
                         if is_static_opaque_draw(&draw) {
                             scratch.resident_opaque.push(draw);
@@ -699,7 +709,6 @@ struct RowOutcome {
     refused: u32,
     all_structured: bool,
     was_viewmodel: bool,
-    used_spot_shadow: bool,
 }
 
 fn is_static_opaque_draw(draw: &PreparedExactDraw) -> bool {
@@ -727,7 +736,6 @@ fn prepare_single_row(
         refused: 0,
         all_structured: true,
         was_viewmodel: false,
-        used_spot_shadow: false,
     };
     let planned = ctx.plan.row(id);
     let Some(row) = colour_row_at(
@@ -845,7 +853,18 @@ fn prepare_single_row(
                     let admitted = (admitted_tech == Some(tech))
                         .then_some(admitted_material)
                         .flatten();
-                    executor.execute_admitted(view, item, tech, admitted)
+                    let pipeline = exact_prepare.pipeline_res;
+                    executor.execute_admitted_structured(view, item, tech, admitted, |rows| {
+                        let vt = usize::from(rows.vertex_type());
+                        rows.passes().iter().all(|pass| {
+                            pass.port
+                                .get(vt)
+                                .copied()
+                                .flatten()
+                                .and_then(|port| pipeline.get(port))
+                                .is_some_and(|gpu| gpu.port.module.structured)
+                        })
+                    })
                 },
             );
             let execution = match executed {
@@ -872,9 +891,6 @@ fn prepare_single_row(
                 outcome.was_viewmodel = true;
             }
             let dependencies = super::ShadowProductDependencies::from_execution(execution);
-            if dependencies.spot {
-                outcome.used_spot_shadow = true;
-            }
             let spot_select = if dependencies.spot {
                 let light = GfxDrawSurf { packed: item.key }.scene_light_index();
                 spot_rt_for_light(ctx.products, light)
@@ -1366,6 +1382,9 @@ struct ResidentCameraEpoch {
     format: wgpu::TextureFormat,
     samples: u32,
     sun_ready: bool,
+    spot_ready_mask: u8,
+    spot_rt_len: u8,
+    spot_rt_map: [(u8, u8); 8],
 }
 
 impl ResidentCameraEpoch {
@@ -1379,6 +1398,10 @@ impl ResidentCameraEpoch {
             && self.format == other.format
             && self.samples == other.samples
             && self.sun_ready == other.sun_ready
+            && self.spot_ready_mask == other.spot_ready_mask
+            && self.spot_rt_len == other.spot_rt_len
+            && self.spot_rt_map[..self.spot_rt_len as usize]
+                == other.spot_rt_map[..other.spot_rt_len as usize]
             && self
                 .roots
                 .iter()

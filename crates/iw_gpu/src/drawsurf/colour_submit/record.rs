@@ -97,13 +97,16 @@ impl ColourPassRecorder<'_> {
         &mut self,
         prepared: &mut Vec<PreparedExactDraw>,
         portal: bool,
+        distinct_srgb: bool,
         clip: Option<glam::Mat4>,
         bindings: &ColourPassBindings,
     ) {
         let revision = self.scratch.prepared_revision;
         if self.scratch.recorded_revision != Some(revision) {
             if !portal {
-                self.scratch.retained_pass_runs.rebuild(prepared);
+                self.scratch
+                    .retained_pass_runs
+                    .rebuild(prepared, distinct_srgb);
             }
             let mut deps = super::ShadowProductDependencies::NONE;
             for draw in prepared.iter() {
@@ -183,10 +186,14 @@ impl ColourPassRecorder<'_> {
         let portal = exec_frame.portal.is_some();
         // Portal rows are admitted in their unfolded spaces, never by the root frustum.
         let cull_clip = exec_frame.clip_from_world.filter(|_| !portal);
+        let distinct_srgb = view.target.as_ref().is_some_and(|t| {
+            let fmt = t.main_texture_format();
+            fmt.add_srgb_suffix() != fmt
+        });
         let first_record = self.scratch.recorded_revision != Some(self.scratch.prepared_revision);
         let mut prepared = camera_ready.then(|| std::mem::take(&mut self.scratch.prepared));
         if let Some(rows) = prepared.as_mut() {
-            self.publish_camera(rows, portal, cull_clip, &bindings);
+            self.publish_camera(rows, portal, distinct_srgb, cull_clip, &bindings);
         }
         let camera_cull = prepared.as_ref().and_then(|rows| {
             let (args, clip) = self.indirect.buffer().zip(cull_clip)?;
@@ -332,6 +339,7 @@ impl ColourPassRecorder<'_> {
                     .dispatch(
                         &prepared,
                         revision,
+                        distinct_srgb,
                         args,
                         clip,
                         &bindings.device,

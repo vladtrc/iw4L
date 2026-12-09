@@ -720,6 +720,23 @@ impl SceneGpuBuffers {
         id
     }
 
+    /// Append a slice of pre-built `GpuDrawInstance`s to the per-frame dynamic tail.
+    /// Returns the base `first_instance` draw_id for `instances[0]`.
+    pub(super) fn push_dynamic_draws(&mut self, instances: &[GpuDrawInstance]) -> u32 {
+        let base = self
+            .static_draw_reserved
+            .checked_add(u32::try_from(self.dynamic_draws.len()).expect("dynamic draw id"))
+            .expect("dynamic draw id fits u32");
+        self.dynamic_draws.extend_from_slice(instances);
+        base
+    }
+
+    /// Read back a per-frame dynamic `GpuDrawInstance` by its `draw_id`.
+    pub(super) fn dynamic_draw_at(&self, draw_id: u32) -> Option<GpuDrawInstance> {
+        let index = draw_id.checked_sub(self.static_draw_reserved)? as usize;
+        self.dynamic_draws.get(index).copied()
+    }
+
     /// Push a flat-arena fallback span (for `!port.module.structured` draws like ParticleCloud,
     /// CodeMesh with args, DXBC SM5, or relative-indexed shaders). Returns `first_instance` row base.
     pub(super) fn push_dynamic_flat(

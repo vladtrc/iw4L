@@ -11,7 +11,7 @@ use crate::resources::pipeline::VertexLayout as VertexBufferLayout;
 use crate::resources::timing::RecordDiagnostics;
 use frame::collections::{HashMap, HashSet};
 use glam::prelude::*;
-use wgpu::{BindGroup, Buffer};
+use wgpu::BindGroup;
 use wgpu::{
     ColorTargetState, ColorWrites, CompareFunction, DepthBiasState, DepthStencilState, Face,
     FrontFace, MultisampleState, PolygonMode, PrimitiveState, SamplerBindingType, ShaderStages,

@@ -1,12 +1,13 @@
 use super::shadow_encode::{
-    ShadowPassInputs, SunIndirect, clear_empty_shadowmap_sun_partition_zero, record_shadowmap_draws,
+    ShadowDrawSlice, ShadowPassInputs, ShadowPassSubpass, SunIndirect,
+    clear_empty_shadowmap_sun_partition_zero, record_shadowmap_subpasses,
 };
 use super::{
-    Arc, BTreeMap, Buffer, ExactColourGeometry, ExactColourPipeline, ExactPipelineRegistry,
-    ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache, ExactTessBind, ExtractedColourRefs,
-    FrameProduct, FrameProductKind, GPU_SPAN_SPOT, GPU_SPAN_SUN, HashMap, MaterialDrawExecutor,
-    MaterialExecView, MaterialGenerationId, NativeDevice, NativeQueue, PreparedExactDraw,
-    PublishedRenderFrame, RenderContext, RetainedDrawItem, RetainedDrawKind, RuntimeCodeSources,
+    Arc, BTreeMap, ExactColourGeometry, ExactColourPipeline, ExactPipelineRegistry, ExactPrepare,
+    ExactPrepareTarget, ExactShadowBindingCache, ExactTessBind, ExtractedColourRefs, FrameProduct,
+    FrameProductKind, GPU_SPAN_SPOT, GPU_SPAN_SUN, HashMap, MaterialDrawExecutor, MaterialExecView,
+    MaterialGenerationId, NativeDevice, NativeQueue, PreparedExactDraw, PublishedRenderFrame,
+    RenderContext, RetainedDrawItem, RetainedDrawKind, RuntimeCodeSources,
     RuntimeUploadedImageRegistry, SHADOWMAP_SPOT_COLOR_FORMAT, SHADOWMAP_SPOT_DEPTH_FORMAT,
     SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT, SamplerTable, SceneGpuBuffers,
     ShadowTextureTable, ShadowmapSpotGpu, ShadowmapSunGpu, SmodelRigidFlush, TableEpoch, TechType,
@@ -123,11 +124,92 @@ pub(crate) struct ShadowSubmitScratch {
     sun_prepared: PreparedSunWork,
     spot_prepared: PreparedSpotWork,
     spot_cache: Vec<SpotShadowContent>,
+    spot_static_cache: HashMap<u8, SpotStaticCacheEntry>,
     cached_sun: Option<(ShadowCacheKey, SunShadowSubmit)>,
     pending_sun_key: Option<ShadowCacheKey>,
     cached_spot: Option<(ShadowCacheKey, SpotShadowSubmit)>,
     pending_spot_key: Option<ShadowCacheKey>,
     pub(super) prepared_shadow_epoch: TableEpoch,
+}
+
+struct SpotStaticCacheEntry {
+    generation: MaterialGenerationId,
+    table_clear_epoch: u64,
+    static_geometry_ptr: usize,
+    static_hash: u64,
+    draws: Vec<PreparedExactDraw>,
+    instances: Vec<super::scene_buffers::GpuDrawInstance>,
+}
+
+fn spot_slot_static_hash(
+    spot: &FrameProduct,
+    work: &crate::drawsurf::backend::ShadowDrawListWork,
+    packed: &crate::contracts::ShadowGeometryStreams,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = FnvHasher::default();
+    work.world_flushes.len().hash(&mut h);
+    packed.smodel.len().hash(&mut h);
+    for flush in &work.world_flushes {
+        flush.base_index.hash(&mut h);
+        flush.tri_count.hash(&mut h);
+        flush.entry_start.hash(&mut h);
+        flush.entry_count.hash(&mut h);
+        let owner_start = flush.entry_start as usize;
+        if let Some(&owner) = packed.world_draw_indices.get(owner_start) {
+            if let Some(item) = spot.ordered_draws.get(owner as usize) {
+                item.key.hash(&mut h);
+                item.material_id.hash(&mut h);
+                item.material_rank.hash(&mut h);
+                if let Some(&tech) = spot.draw_tech.get(owner as usize) {
+                    tech.0.hash(&mut h);
+                }
+                if let RetainedDrawKind::World {
+                    surf,
+                    run,
+                    run_off,
+                    world_from_local,
+                    ..
+                } = item.kind
+                {
+                    surf.hash(&mut h);
+                    run.hash(&mut h);
+                    run_off.hash(&mut h);
+                    for f in world_from_local.to_cols_array() {
+                        f.to_bits().hash(&mut h);
+                    }
+                }
+            }
+        }
+    }
+    for (owner_i, entry) in packed.smodel.iter().enumerate() {
+        entry.index_start.hash(&mut h);
+        entry.index_count.hash(&mut h);
+        if let Some(&owner) = packed.smodel_draw_indices.get(owner_i) {
+            if let Some(item) = spot.ordered_draws.get(owner as usize) {
+                item.key.hash(&mut h);
+                item.material_id.hash(&mut h);
+                item.material_rank.hash(&mut h);
+                if let Some(&tech) = spot.draw_tech.get(owner as usize) {
+                    tech.0.hash(&mut h);
+                }
+                if let RetainedDrawKind::Smodel {
+                    placement,
+                    surface,
+                    world_from_local,
+                    ..
+                } = item.kind
+                {
+                    placement.hash(&mut h);
+                    surface.hash(&mut h);
+                    for f in world_from_local.to_cols_array() {
+                        f.to_bits().hash(&mut h);
+                    }
+                }
+            }
+        }
+    }
+    h.finish()
 }
 
 #[derive(Clone, Copy)]
@@ -315,8 +397,19 @@ impl ExactPrepare<'_> {
             )?;
             let view = view.ok_or_else(|| "MaterialTablesMissing".to_string())?;
 
+            let pipeline = self.pipeline_res;
             executor
-                .execute(view, item, tech)
+                .execute_structured(view, item, tech, |rows| {
+                    let vt = usize::from(rows.vertex_type());
+                    rows.passes().iter().all(|pass| {
+                        pass.port
+                            .get(vt)
+                            .copied()
+                            .flatten()
+                            .and_then(|port| pipeline.get(port))
+                            .is_some_and(|gpu| gpu.port.module.structured)
+                    })
+                })
                 .map_err(|_| "ExecRefused".to_string())?;
             let start_idx = out.len();
             self.slice_plane = match item.kind {
@@ -531,11 +624,115 @@ struct SpotShadowContent {
     generation: MaterialGenerationId,
     geometry: Arc<super::ExtractedStaticGeometry>,
     // Published stream versions deliberately over-invalidate on unrelated
-    // animation; copying/sorting each light's vertex set cost more than the GPU work.
+    // animation; hashing jobs/draws avoids cloning all bone matrices and draw
+    // vectors 2-4x per frame on every spot shadow update.
     xmodel_revision: Option<(u64, u64)>,
-    skin_jobs: Vec<crate::contracts::skinning::PackedSkinJob>,
+    skin_jobs_hash: u64,
     table_clear_epoch: u64,
-    draws: Vec<PreparedExactDraw>,
+    draws_len: usize,
+    draws_hash: u64,
+}
+
+struct FnvHasher(u64);
+
+impl Default for FnvHasher {
+    fn default() -> Self {
+        Self(0xcbf29ce484222325)
+    }
+}
+
+impl std::hash::Hasher for FnvHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in chunks.by_ref() {
+            h ^= u64::from_ne_bytes(chunk.try_into().unwrap());
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        for &b in chunks.remainder() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0 ^ i).wrapping_mul(0x100000001b3);
+    }
+}
+
+#[inline]
+fn fnv_mix(h: &mut u64, word: u64) {
+    *h ^= word;
+    *h = h.wrapping_mul(0x100000001b3);
+}
+
+fn hash_skin_jobs(jobs: &[crate::contracts::skinning::PackedSkinJob]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    fnv_mix(&mut h, jobs.len() as u64);
+    for job in jobs {
+        fnv_mix(&mut h, job.shape.id() as u64);
+        fnv_mix(&mut h, u64::from(job.destination));
+        for f in job.offset {
+            fnv_mix(&mut h, u64::from(f.to_bits()));
+        }
+        fnv_mix(&mut h, job.bones.len() as u64);
+        for bone in job.bones.iter() {
+            for &word in bytemuck::cast_slice::<_, u64>(bytemuck::bytes_of(bone)) {
+                fnv_mix(&mut h, word);
+            }
+        }
+        fnv_mix(&mut h, job.ranges.len() as u64);
+        for r in job.ranges.iter() {
+            fnv_mix(&mut h, (u64::from(r.start) << 32) | u64::from(r.count));
+            fnv_mix(&mut h, u64::from(r.rigid));
+        }
+    }
+    h
+}
+
+fn hash_spot_draws(draws: &[PreparedExactDraw]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = FnvHasher::default();
+    h.write_u64(draws.len() as u64);
+    for d in draws {
+        d.pipeline.hash(&mut h);
+        h.write_u64(d.port.vertex_program_hash);
+        h.write_u64(u64::from(d.port.vertex_type));
+        h.write_u64(d.constant_base.map_or(u64::MAX, u64::from));
+        h.write_u64(d.texture_slots.len() as u64);
+        for &slot in d.texture_slots.iter() {
+            h.write_u64(u64::from(slot));
+        }
+        h.write_u64((u64::from(d.start) << 32) | u64::from(d.count));
+        h.write_u64(d.tess as u64);
+        h.write_u64((u64::from(d.depth_min.to_bits()) << 32) | u64::from(d.depth_max.to_bits()));
+        h.write_u64(u64::from(d.ring_epoch));
+        let [w0, w1] = d.state.authored_words();
+        h.write_u64((u64::from(w0) << 32) | u64::from(w1));
+        h.write_u64(u64::from(d.portal_slice.is_some()));
+        if let Some(slice) = d.portal_slice.as_deref() {
+            if let Some(plane) = slice.plane {
+                for f in plane {
+                    h.write_u64(f.to_bits());
+                }
+            }
+            if let Some(aperture) = slice.aperture {
+                h.write_u64(u64::from(aperture.is_clone));
+                for row in aperture.planes {
+                    for f in row {
+                        h.write_u64(f.to_bits());
+                    }
+                }
+            }
+        }
+    }
+    h.finish()
 }
 
 fn viewports_overlap(
@@ -543,21 +740,6 @@ fn viewports_overlap(
     b: crate::contracts::SunShadowViewport,
 ) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-}
-
-fn same_spot_draw(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
-    a.pipeline == b.pipeline
-        && a.port == b.port
-        && a.constant_base == b.constant_base
-        && a.texture_slots == b.texture_slots
-        && a.start == b.start
-        && a.count == b.count
-        && a.tess == b.tess
-        && a.depth_min.to_bits() == b.depth_min.to_bits()
-        && a.depth_max.to_bits() == b.depth_max.to_bits()
-        && a.ring_epoch == b.ring_epoch
-        && a.state == b.state
-        && a.portal_slice == b.portal_slice
 }
 
 impl SpotShadowContent {
@@ -571,24 +753,10 @@ impl SpotShadowContent {
             && self.generation == other.generation
             && Arc::ptr_eq(&self.geometry, &other.geometry)
             && self.xmodel_revision == other.xmodel_revision
+            && self.skin_jobs_hash == other.skin_jobs_hash
             && self.table_clear_epoch == other.table_clear_epoch
-            && self.skin_jobs.len() == other.skin_jobs.len()
-            && self.skin_jobs.iter().zip(&other.skin_jobs).all(|(a, b)| {
-                a.shape.id() == b.shape.id()
-                    && a.bones == b.bones
-                    && a.destination == b.destination
-                    && a.offset.map(f32::to_bits) == b.offset.map(f32::to_bits)
-                    && a.ranges.len() == b.ranges.len()
-                    && a.ranges.iter().zip(b.ranges.iter()).all(|(a, b)| {
-                        a.start == b.start && a.count == b.count && a.rigid == b.rigid
-                    })
-            })
-            && self.draws.len() == other.draws.len()
-            && self
-                .draws
-                .iter()
-                .zip(&other.draws)
-                .all(|(a, b)| same_spot_draw(a, b))
+            && self.draws_len == other.draws_len
+            && self.draws_hash == other.draws_hash
     }
 }
 
@@ -709,6 +877,7 @@ impl<'a> ShadowPrepareInput<'a> {
         shadow_scene: &mut SceneGpuBuffers,
         shadowmap: &mut ShadowmapSpotGpu,
         spot_cache: &[SpotShadowContent],
+        spot_static_cache: &mut HashMap<u8, SpotStaticCacheEntry>,
     ) -> PreparedSpotWork {
         let spot = products.0.product(FrameProductKind::SpotShadow);
         if spot.spot_slots.is_empty() {
@@ -756,6 +925,7 @@ impl<'a> ShadowPrepareInput<'a> {
         let mut prepared_slots = Vec::new();
         let world_index_count = self.geometry.static_identity.world_index_count;
         let base_spot_view_slot = crate::drawsurf::SUN_SHADOW_PARTITION_COUNT as usize;
+        let mut skin_jobs_hash: Option<u64> = None;
 
         for (slot_order, slot) in slots.into_iter().enumerate() {
             let view_slot = base_spot_view_slot + slot_order;
@@ -830,10 +1000,81 @@ impl<'a> ShadowPrepareInput<'a> {
             }
 
             let start = all_prepared.len();
-            ctx.prepare_world_flushes(
-                work.world_flushes.iter().copied(),
-                &slot.packed.world_draw_indices,
-                world_index_count,
+            let static_geometry_ptr = Arc::as_ptr(&extracted.world.static_geometry) as usize;
+            let static_hash = spot_slot_static_hash(spot, work, &slot.packed);
+            let can_cache_static = spot.code_sampler_mask == 0;
+            let static_hit = can_cache_static
+                && spot_static_cache
+                    .get(&emitted.light_index)
+                    .is_some_and(|e| {
+                        e.generation == extracted.frame.generation
+                            && e.table_clear_epoch == table_clear_epoch
+                            && e.static_geometry_ptr == static_geometry_ptr
+                            && e.static_hash == static_hash
+                    });
+            if static_hit {
+                let entry = spot_static_cache
+                    .get(&emitted.light_index)
+                    .expect("checked static_hit");
+                let base_id = ctx.prepare.scene.push_dynamic_draws(&entry.instances);
+                all_prepared.reserve(entry.draws.len());
+                for (i, draw) in entry.draws.iter().enumerate() {
+                    let mut copy = draw.clone();
+                    copy.constant_base = Some(base_id + i as u32);
+                    all_prepared.push(copy);
+                }
+            } else {
+                let static_start = all_prepared.len();
+                ctx.prepare.last_all_structured = true;
+                ctx.prepare_world_flushes(
+                    work.world_flushes.iter().copied(),
+                    &slot.packed.world_draw_indices,
+                    world_index_count,
+                    0,
+                    &mut all_prepared,
+                );
+                ctx.prepare_model_flushes(
+                    ShadowFlushKind::Smodel,
+                    &slot.packed.smodel,
+                    &slot.packed.smodel_draw_indices,
+                    extracted.world.static_geometry.smodel_indices.as_slice(),
+                    0,
+                    &mut all_prepared,
+                );
+                if can_cache_static && ctx.miss == miss_before && ctx.prepare.last_all_structured {
+                    let live = coalesce_shadow_draws_prefix(&mut all_prepared[static_start..]);
+                    all_prepared.truncate(static_start + live);
+                    let mut instances = Vec::with_capacity(live);
+                    let mut all_dynamic = true;
+                    for draw in &all_prepared[static_start..] {
+                        if let Some(inst) = draw
+                            .constant_base
+                            .and_then(|id| ctx.prepare.scene.dynamic_draw_at(id))
+                        {
+                            instances.push(inst);
+                        } else {
+                            all_dynamic = false;
+                            break;
+                        }
+                    }
+                    if all_dynamic {
+                        spot_static_cache.insert(
+                            emitted.light_index,
+                            SpotStaticCacheEntry {
+                                generation: extracted.frame.generation,
+                                table_clear_epoch,
+                                static_geometry_ptr,
+                                static_hash,
+                                draws: all_prepared[static_start..].to_vec(),
+                                instances,
+                            },
+                        );
+                    }
+                }
+            }
+            ctx.prepare_skinned_flushes(
+                &work.smodel_skinned_flushes,
+                &slot.packed.smodel_skinned_draw_indices,
                 0,
                 &mut all_prepared,
             );
@@ -842,20 +1083,6 @@ impl<'a> ShadowPrepareInput<'a> {
                 &slot.packed.xmodel,
                 &slot.packed.xmodel_draw_indices,
                 &extracted.frame.xmodel_indices,
-                0,
-                &mut all_prepared,
-            );
-            ctx.prepare_model_flushes(
-                ShadowFlushKind::Smodel,
-                &slot.packed.smodel,
-                &slot.packed.smodel_draw_indices,
-                extracted.world.static_geometry.smodel_indices.as_slice(),
-                0,
-                &mut all_prepared,
-            );
-            ctx.prepare_skinned_flushes(
-                &work.smodel_skinned_flushes,
-                &slot.packed.smodel_skinned_draw_indices,
                 0,
                 &mut all_prepared,
             );
@@ -887,13 +1114,15 @@ impl<'a> ShadowPrepareInput<'a> {
                     extracted.frame.xmodel_revision,
                     extracted.frame.xmodel_topology_revision,
                 )),
-                skin_jobs: if has_xmodel {
-                    extracted.frame.skin_jobs.clone()
+                skin_jobs_hash: if has_xmodel {
+                    *skin_jobs_hash
+                        .get_or_insert_with(|| hash_skin_jobs(&extracted.frame.skin_jobs))
                 } else {
-                    Vec::new()
+                    0
                 },
                 table_clear_epoch,
-                draws: draws.to_vec(),
+                draws_len: draws.len(),
+                draws_hash: hash_spot_draws(draws),
             });
             prepared_slots.push(PreparedSpotSlot {
                 view_slot,
@@ -1069,6 +1298,100 @@ impl<'a> ShadowPrepareInput<'a> {
         // Begin per-frame dynamic draws AFTER any static rebuild finalized static_draw_reserved.
         ctx.prepare.scene.begin_frame();
 
+        // Prepare and frustum-cull dynamic XModel / skinned casters once across both sun
+        // cascades so off-cascade dynents/models skip MaterialDrawExecutor, GPU draw instances,
+        // and thousands of direct draw_indexed commands.
+        let mut shared_dynamic_by_part: [Vec<PreparedExactDraw>; 2] = [Vec::new(), Vec::new()];
+        let mut shared_dynamic_miss = 0u32;
+        if let (Some(dynamic), Some(packed)) = (dynamic_product, dynamic_packed) {
+            let miss_before = ctx.miss;
+            ctx.product = dynamic;
+            let cascade_planes = extracted.frame.sun_shadow.as_ref().map(|frame| {
+                std::array::from_fn::<_, 2, _>(|pi| {
+                    (
+                        super::gpu_cull::extract_frustum_planes(
+                            frame.partitions[pi].clip_from_world,
+                        ),
+                        frame.partitions[pi].clip_planes,
+                    )
+                })
+            });
+            let xmodel_src_len = extracted.frame.xmodel_indices.len();
+            let mut single = Vec::with_capacity(2);
+            for (owner, entry) in packed.xmodel.iter().enumerate() {
+                let (vis0, vis1) = if let Some(ref cascades) = cascade_planes
+                    && let Some(&draw_index) = packed.xmodel_draw_indices.get(owner)
+                    && let Some(item) = dynamic.ordered_draws.get(draw_index as usize)
+                    && let RetainedDrawKind::XModel {
+                        cull_bounds: Some((lo, hi)),
+                        ..
+                    } = item.kind
+                {
+                    (
+                        sun_aabb_visible(lo, hi, &cascades[0].0, cascades[0].1.as_slice()),
+                        sun_aabb_visible(lo, hi, &cascades[1].0, cascades[1].1.as_slice()),
+                    )
+                } else {
+                    (true, true)
+                };
+                if !vis0 && !vis1 {
+                    continue;
+                }
+                let span = if packed.xmodel_draw_indices.get(owner).is_none() {
+                    Err("SunModelOwnerMissing".into())
+                } else {
+                    sun_model_index_span(xmodel_src_len, entry.index_start, entry.index_count)
+                };
+                let (ring_epoch, draw_start, draw_count) = match span {
+                    Ok(span) => span,
+                    Err(cause) => {
+                        ctx.record_miss(cause);
+                        continue;
+                    }
+                };
+                let owners = packed
+                    .xmodel_draw_indices
+                    .get(owner..owner + 1)
+                    .unwrap_or(&[]);
+                single.clear();
+                ctx.prepare_flush(
+                    ShadowFlush {
+                        kind: ShadowFlushKind::XModel,
+                        draw_start,
+                        draw_count,
+                        ring_epoch,
+                        owner_draws: owners,
+                        draw_offset: 0,
+                    },
+                    &mut single,
+                );
+                if vis0 && vis1 {
+                    shared_dynamic_by_part[0].extend(single.iter().cloned());
+                    shared_dynamic_by_part[1].append(&mut single);
+                } else if vis0 {
+                    shared_dynamic_by_part[0].append(&mut single);
+                } else {
+                    shared_dynamic_by_part[1].append(&mut single);
+                }
+            }
+            if !packed.smodel_skinned.is_empty() {
+                single.clear();
+                ctx.prepare_skinned_flushes(
+                    &crate::drawsurf::backend::work::group_shadow_skinned(&packed.smodel_skinned),
+                    &packed.smodel_skinned_draw_indices,
+                    0,
+                    &mut single,
+                );
+                shared_dynamic_by_part[0].extend(single.iter().cloned());
+                shared_dynamic_by_part[1].append(&mut single);
+            }
+            for list in &mut shared_dynamic_by_part {
+                coalesce_shadow_draws(list);
+            }
+            shared_dynamic_miss = ctx.miss.saturating_sub(miss_before);
+            ctx.miss = miss_before;
+        }
+
         for partition in 0..crate::drawsurf::SUN_SHADOW_PARTITION_COUNT {
             let pi = partition as usize;
             let draws = if pi == 0 {
@@ -1123,25 +1446,19 @@ impl<'a> ShadowPrepareInput<'a> {
                 draw_offset,
                 &mut dynamic_draws,
             );
-            if let (Some(dynamic), Some(packed)) = (dynamic_product, dynamic_packed) {
-                ctx.product = dynamic;
-                ctx.prepare_model_flushes(
-                    ShadowFlushKind::XModel,
-                    &packed.xmodel,
-                    &packed.xmodel_draw_indices,
-                    &extracted.frame.xmodel_indices,
-                    0,
-                    &mut dynamic_draws,
-                );
-                ctx.prepare_skinned_flushes(
-                    &crate::drawsurf::backend::work::group_shadow_skinned(&packed.smodel_skinned),
-                    &packed.smodel_skinned_draw_indices,
-                    0,
-                    &mut dynamic_draws,
-                );
+            if !dynamic_draws.is_empty() {
+                coalesce_shadow_draws(&mut dynamic_draws);
             }
-            coalesce_shadow_draws(&mut dynamic_draws);
-            ctx.miss = ctx.miss.saturating_add(static_draws.refused);
+            let mut part_shared = std::mem::take(&mut shared_dynamic_by_part[pi]);
+            if dynamic_draws.is_empty() {
+                dynamic_draws = part_shared;
+            } else {
+                dynamic_draws.append(&mut part_shared);
+            }
+            ctx.miss = ctx
+                .miss
+                .saturating_add(static_draws.refused)
+                .saturating_add(shared_dynamic_miss);
             if static_draws.world_draws.is_empty()
                 && static_draws.smodel_draws.is_empty()
                 && dynamic_draws.is_empty()
@@ -1193,7 +1510,7 @@ fn spot_slot_input_hash(
     packed: &crate::contracts::ShadowGeometryStreams,
 ) -> u64 {
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = FnvHasher::default();
     emitted.light_index.hash(&mut h);
     emitted.slot_index.hash(&mut h);
     [viewport.x, viewport.y, viewport.width, viewport.height].hash(&mut h);
@@ -1353,6 +1670,7 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
             lane.shadow_scene,
             lane.spotmap,
             &scratch.spot_cache,
+            &mut scratch.spot_static_cache,
         );
     }
 
@@ -1408,59 +1726,7 @@ pub(super) struct ShadowRecorder<'a> {
     pub(super) context: &'a mut RenderContext,
 }
 
-struct ShadowPassTarget<'a> {
-    smodel_indices: &'a [Buffer],
-    xmodel_indices: &'a [Buffer],
-    constants_bind: Option<&'a wgpu::BindGroup>,
-    textures_bind: &'a [&'a wgpu::BindGroup],
-    color_view: &'a TextureView,
-    depth_view: &'a TextureView,
-    scissor: crate::drawsurf::backend::D3dScissorRect,
-    viewport: crate::contracts::SunShadowViewport,
-    cleared: bool,
-    tile_clear: Option<&'a wgpu::RenderPipeline>,
-    sun_indirect: Option<SunIndirect<'a>>,
-    label: &'static str,
-}
-
 impl ShadowRecorder<'_> {
-    fn record_pass<'a>(
-        registry: &ExactPipelineRegistry,
-        geom: &ExactColourGeometry,
-        skinned: encode::RecordMesh<'_>,
-        encoder: &mut wgpu::CommandEncoder,
-        target: ShadowPassTarget<'_>,
-        draws: impl IntoIterator<Item = &'a PreparedExactDraw>,
-        direct_draws: &'a [PreparedExactDraw],
-    ) -> u32 {
-        record_shadowmap_draws(
-            encoder,
-            ShadowPassInputs {
-                registry,
-                geometry: geometry::shadow_record_geometry(
-                    geom,
-                    geom.world_index.as_ref(),
-                    target.smodel_indices,
-                    target.xmodel_indices,
-                    skinned,
-                ),
-                constants_bind: target.constants_bind,
-                textures_bind: target.textures_bind,
-                color_view: target.color_view,
-                depth_view: target.depth_view,
-                scissor: target.scissor,
-                viewport: target.viewport,
-                cleared: target.cleared,
-                tile_clear: target.tile_clear,
-                sun_indirect: target.sun_indirect,
-            },
-            draws,
-            direct_draws,
-            target.label,
-        )
-        .indexed
-    }
-
     fn record_shadowmap_spot(
         &mut self,
         mut work: PreparedSpotWork,
@@ -1511,7 +1777,15 @@ impl ShadowRecorder<'_> {
                     .iter()
                     .any(|slot| slot.color_view == entry.target)
         });
-        for slot in &mut work.prepared_slots {
+        let clear_pipeline = work
+            .clear_pipeline
+            .as_ref()
+            .expect("prepared spot slots have a clear pipeline");
+        // Coalesce updated slots and batch consecutive slots targeting the same RT into
+        // one RenderPass so wgpu-core validates the bindless texture table once per RT.
+        let mut pending_slots: Vec<(usize, std::ops::Range<usize>)> =
+            Vec::with_capacity(work.prepared_slots.len());
+        for (slot_i, slot) in work.prepared_slots.iter().enumerate() {
             if slot.cached_hit
                 || slot
                     .content
@@ -1527,40 +1801,70 @@ impl ShadowRecorder<'_> {
                     || !viewports_overlap(entry.viewport, slot.envelope.viewport)
             });
             updates += 1;
-            let draws = &mut work.all_prepared[slot.draw_range.clone()];
-            let live = coalesce_shadow_draws_prefix(draws);
-            let slot_indexed = Self::record_pass(
-                self.registry,
-                self.geometry,
-                skinned,
-                encoder,
-                ShadowPassTarget {
-                    smodel_indices: self.geometry.smodel_index.as_slice(),
-                    xmodel_indices: self.geometry.xmodel_index_epochs(),
+            let start = slot.draw_range.start;
+            let live =
+                coalesce_shadow_draws_prefix(&mut work.all_prepared[slot.draw_range.clone()]);
+            pending_slots.push((slot_i, start..start + live));
+        }
+        let mut group_start = 0usize;
+        while group_start < pending_slots.len() {
+            let first_slot = &work.prepared_slots[pending_slots[group_start].0];
+            let mut group_end = group_start + 1;
+            while group_end < pending_slots.len() {
+                let next_slot = &work.prepared_slots[pending_slots[group_end].0];
+                if next_slot.color_view == first_slot.color_view
+                    && next_slot.depth_view == first_slot.depth_view
+                {
+                    group_end += 1;
+                } else {
+                    break;
+                }
+            }
+            let group = &pending_slots[group_start..group_end];
+            let mut subpasses = Vec::with_capacity(group.len());
+            for (slot_i, range) in group {
+                let slot = &work.prepared_slots[*slot_i];
+                subpasses.push(ShadowPassSubpass {
                     constants_bind: shadow_scene.view_bind_group(slot.view_slot),
-                    textures_bind: &table_binds,
-                    color_view: &slot.color_view,
-                    depth_view: &slot.depth_view,
                     scissor: slot.envelope.scissor,
                     viewport: slot.envelope.viewport,
-                    cleared: false,
-                    tile_clear: Some(
-                        work.clear_pipeline
-                            .as_ref()
-                            .expect("prepared spot slots have a clear pipeline"),
-                    ),
+                    tile_clear: Some(clear_pipeline),
                     sun_indirect: None,
-                    label: "iw4_shadowmap_spot_slot",
-                },
-                &draws[..live],
-                &[],
-            );
-            if slot_indexed as usize == live
-                && let Some(content) = slot.content.take()
-            {
-                cache.push(content);
+                    draws: ShadowDrawSlice::Single(&work.all_prepared[range.clone()]),
+                    direct_draws: &[],
+                });
             }
-            indexed = indexed.saturating_add(slot_indexed);
+            let mut per_slot_indexed = [0u32; 8];
+            let count = subpasses.len();
+            let res = record_shadowmap_subpasses(
+                encoder,
+                ShadowPassInputs {
+                    registry: self.registry,
+                    geometry: geometry::shadow_record_geometry(
+                        self.geometry,
+                        self.geometry.world_index.as_ref(),
+                        self.geometry.smodel_index.as_slice(),
+                        self.geometry.xmodel_index_epochs(),
+                        skinned,
+                    ),
+                    textures_bind: &table_binds,
+                    color_view: &first_slot.color_view,
+                    depth_view: &first_slot.depth_view,
+                    cleared: false,
+                },
+                &subpasses,
+                &mut per_slot_indexed[..count],
+                "iw4_shadowmap_spot_rt",
+            );
+            indexed = indexed.saturating_add(res.indexed);
+            for (sub_i, (slot_i, range)) in group.iter().enumerate() {
+                if per_slot_indexed[sub_i] as usize == range.len()
+                    && let Some(content) = work.prepared_slots[*slot_i].content.take()
+                {
+                    cache.push(content);
+                }
+            }
+            group_start = group_end;
         }
         gpu_span.end(encoder);
         SpotShadowSubmit {
@@ -1617,39 +1921,53 @@ impl ShadowRecorder<'_> {
             let table_binds = self
                 .table
                 .sun_binds(self.device, self.registry, table_layout);
-            for part in &work.partitions {
-                let part_indexed = Self::record_pass(
-                    self.registry,
-                    self.geometry,
-                    skinned,
-                    encoder,
-                    ShadowPassTarget {
-                        smodel_indices: self.geometry.smodel_index.as_slice(),
-                        xmodel_indices: self.geometry.xmodel_index_epochs(),
-                        constants_bind: shadow_scene.view_bind_group(part.pi),
-                        textures_bind: &table_binds,
-                        color_view: &color_view,
-                        depth_view: &depth_view,
-                        scissor: part.envelope.scissor,
-                        viewport: part.envelope.viewport,
-                        cleared: part.envelope.cleared,
-                        tile_clear: None,
-                        sun_indirect: indirect.as_ref().map(|indirect| SunIndirect {
-                            buffer: indirect.buffer,
-                            counts: indirect.counts,
-                            groups: indirect.groups[part.pi],
-                            base: indirect.offsets[part.pi],
-                        }),
-                        label: "iw4_shadowmap_sun_partition",
-                    },
-                    static_draws
-                        .world_draws
-                        .iter()
-                        .chain(static_draws.smodel_draws.iter()),
-                    &static_draws.dynamic_draws[part.pi],
-                );
-                indexed = indexed.saturating_add(part_indexed);
-            }
+            // Both sun cascades share one color/depth atlas target: encode them in a single
+            // RenderPass so wgpu-core validates the bindless texture table once instead of twice.
+            let cleared = work.partitions.first().is_some_and(|p| p.envelope.cleared);
+            let subpasses: Vec<_> = work
+                .partitions
+                .iter()
+                .map(|part| ShadowPassSubpass {
+                    constants_bind: shadow_scene.view_bind_group(part.pi),
+                    scissor: part.envelope.scissor,
+                    viewport: part.envelope.viewport,
+                    tile_clear: None,
+                    sun_indirect: indirect.as_ref().map(|indirect| SunIndirect {
+                        buffer: indirect.buffer,
+                        counts: indirect.counts,
+                        groups: indirect.groups[part.pi],
+                        base: indirect.offsets[part.pi],
+                    }),
+                    draws: ShadowDrawSlice::Chain(
+                        &static_draws.world_draws,
+                        &static_draws.smodel_draws,
+                    ),
+                    direct_draws: &static_draws.dynamic_draws[part.pi],
+                })
+                .collect();
+            let mut per_part = [0u32; 2];
+            let count = subpasses.len().min(per_part.len());
+            indexed = record_shadowmap_subpasses(
+                encoder,
+                ShadowPassInputs {
+                    registry: self.registry,
+                    geometry: geometry::shadow_record_geometry(
+                        self.geometry,
+                        self.geometry.world_index.as_ref(),
+                        self.geometry.smodel_index.as_slice(),
+                        self.geometry.xmodel_index_epochs(),
+                        skinned,
+                    ),
+                    textures_bind: &table_binds,
+                    color_view: &color_view,
+                    depth_view: &depth_view,
+                    cleared,
+                },
+                &subpasses,
+                &mut per_part[..count],
+                "iw4_shadowmap_sun",
+            )
+            .indexed;
         }
         gpu_span.end(encoder);
         SunShadowSubmit {
@@ -1728,6 +2046,36 @@ impl ShadowSubmitScratch {
 pub(super) struct ShadowSubmitResult {
     pub(super) sun: SunShadowSubmit,
     pub(super) spot: SpotShadowSubmit,
+}
+
+#[inline]
+fn sun_aabb_visible(
+    lo: [f32; 3],
+    hi: [f32; 3],
+    frustum: &[[f32; 4]; 6],
+    authored: &[[f32; 4]],
+) -> bool {
+    // Match gpu_cull.rs::sun_visible: test authored cascade planes tightly, and
+    // clip frustum planes with the established 16-unit conservative margin.
+    for p in authored {
+        let cx = if p[0] >= 0.0 { hi[0] } else { lo[0] };
+        let cy = if p[1] >= 0.0 { hi[1] } else { lo[1] };
+        let cz = if p[2] >= 0.0 { hi[2] } else { lo[2] };
+        if p[0] * cx + p[1] * cy + p[2] * cz + p[3] <= 0.0 {
+            return false;
+        }
+    }
+    let elo = [lo[0] - 16.0, lo[1] - 16.0, lo[2] - 16.0];
+    let ehi = [hi[0] + 16.0, hi[1] + 16.0, hi[2] + 16.0];
+    for p in frustum {
+        let cx = if p[0] >= 0.0 { ehi[0] } else { elo[0] };
+        let cy = if p[1] >= 0.0 { ehi[1] } else { elo[1] };
+        let cz = if p[2] >= 0.0 { ehi[2] } else { elo[2] };
+        if p[0] * cx + p[1] * cy + p[2] * cz + p[3] < -1.0 {
+            return false;
+        }
+    }
+    true
 }
 
 fn prepare_shadow_slice(

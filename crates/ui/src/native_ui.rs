@@ -2,12 +2,12 @@
 use std::sync::Arc;
 
 use frame::FrameState;
+use render_frontend::scene::RenderSceneState;
+use render_frontend::scene::camera_state::{Camera, RenderTarget};
+use render_gpu::contracts::canvas_layer::{CanvasCommands, NativeCanvasLayer};
 use render_gpu::contracts::layers::{NativeFrameLayer, NativeLayerFrame};
 use render_gpu::contracts::native_camera::NativeViewId;
 use render_gpu::resources::canvas::Canvas;
-use render_gpu::contracts::canvas_layer::{CanvasCommands, NativeCanvasLayer};
-use render_frontend::scene::RenderSceneState;
-use render_frontend::scene::camera_state::{Camera, RenderTarget};
 
 use crate::UiState;
 
@@ -108,19 +108,22 @@ impl NativeUiLayer {
             }
         }
         let target = best.map(|(_, _, _, id)| id);
-        let visible = crate::screen::layers_for_screen(
-            frame.screen,
-            frame.ui_draw.0,
-            has_loading_screen,
+        let visible =
+            crate::screen::layers_for_screen(frame.screen, frame.ui_draw.0, has_loading_screen);
+        self.0.set_view(
+            target,
+            UiCanvasSlot::ALL.map(|slot| visible.contains(&slot.group())),
         );
-        self.0
-            .set_view(target, UiCanvasSlot::ALL.map(|slot| visible.contains(&slot.group())));
         ui.native_ui.commands.transfer(&mut self.0);
     }
 }
 
 impl NativeFrameLayer for NativeUiLayer {
-    fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<render_gpu::resources::wgpu::CommandEncoder> {
-        self.0.record(frame)
+    fn record(
+        &mut self,
+        frame: NativeLayerFrame<'_>,
+        encoder: &mut render_gpu::resources::wgpu::CommandEncoder,
+    ) {
+        self.0.record(frame, encoder);
     }
 }

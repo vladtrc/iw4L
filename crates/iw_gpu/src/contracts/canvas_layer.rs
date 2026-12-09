@@ -1,10 +1,10 @@
 use std::sync::{Arc, Weak};
 
-use ab_glyph::FontArc;
 use crate::resources::{
     canvas::{Canvas, CanvasRenderer},
     wgpu,
 };
+use ab_glyph::FontArc;
 
 use crate::contracts::{
     NativeViewId,
@@ -75,7 +75,7 @@ impl<const N: usize> NativeCanvasLayer<N> {
 }
 
 impl<const N: usize> NativeFrameLayer for NativeCanvasLayer<N> {
-    fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<wgpu::CommandEncoder> {
+    fn record(&mut self, frame: NativeLayerFrame<'_>, encoder: &mut wgpu::CommandEncoder) {
         if self.target != Some(frame.id)
             || !self
                 .canvases
@@ -83,7 +83,7 @@ impl<const N: usize> NativeFrameLayer for NativeCanvasLayer<N> {
                 .zip(self.visible)
                 .any(|(canvas, visible)| visible && canvas.is_some())
         {
-            return None;
+            return;
         }
         let device = frame.device.wgpu_device();
         if self
@@ -93,17 +93,13 @@ impl<const N: usize> NativeFrameLayer for NativeCanvasLayer<N> {
         {
             self.renderer = Some(CanvasRenderer::new(device, frame.queue, self.font.clone()));
         }
-        // One stream upload: later writes must not replace vertices referenced by an earlier pass.
         let attachment = frame.target.get_unsampled_color_attachment();
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("native UI pass"),
-        });
         self.renderer
             .as_mut()
             .expect("canvas renderer")
             .record_layers(
                 frame.queue,
-                &mut encoder,
+                encoder,
                 attachment.view,
                 frame.target.main_texture_format(),
                 self.canvases
@@ -115,6 +111,5 @@ impl<const N: usize> NativeFrameLayer for NativeCanvasLayer<N> {
                         },
                     ),
             );
-        Some(encoder)
     }
 }

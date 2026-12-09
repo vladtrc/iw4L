@@ -584,6 +584,45 @@ fn resolve_code_sampler(
     })
 }
 
+fn resolve_pass_samplers_only_into(
+    belts: &PreparedArgBelts,
+    code_sources: &impl CodeSourceLookup,
+    pass_index: u8,
+    constants: &mut PackedCodeConstants,
+    samplers: &mut PackedCodeSamplers,
+) -> Result<(), MaterialRefusal> {
+    constants.lanes.clear();
+    samplers.lanes.clear();
+    for argument in belts
+        .stable
+        .code
+        .iter()
+        .copied()
+        .chain(belts.per_prim.code.iter().copied())
+        .chain(belts.per_obj.code.iter().copied())
+    {
+        match argument {
+            PackedCodeArg::Constant { .. } => {}
+            PackedCodeArg::Sampler { destination, index } => {
+                samplers.lanes.push(resolve_code_sampler(
+                    code_sources,
+                    pass_index,
+                    destination,
+                    index,
+                )?);
+            }
+            PackedCodeArg::Unknown { argument_type } => {
+                return Err(MaterialRefusal::UnknownArgumentType {
+                    pass_index,
+                    argument_type,
+                });
+            }
+        }
+    }
+    samplers.id = hash_packed_code_lanes(&samplers.lanes);
+    Ok(())
+}
+
 fn resolve_pass_code_into(
     belts: &PreparedArgBelts,
     code_sources: &impl CodeSourceLookup,
@@ -665,11 +704,13 @@ pub struct MaterialPassRows {
 }
 
 impl MaterialPassRows {
+    pub fn vertex_type(&self) -> u8 {
+        self.vertex_type
+    }
+
     pub fn passes(&self) -> &[PreparedPass] {
         &self.passes
     }
-
-
 }
 
 #[derive(Clone, Copy)]
@@ -718,16 +759,31 @@ pub fn prepared_material_rows(
     for (index, pass) in technique.passes.iter().enumerate() {
         let pass_index = u8::try_from(index)
             .map_err(|_| MaterialRefusal::PassIndexOverflow { pass_index: index })?;
-        let pair = pass.shader_pair.ok_or(MaterialRefusal::ShaderProgramMissing { pass_index })?;
-        let prepared_pass = prepared_tech.passes.get(index)
+        let pair = pass
+            .shader_pair
+            .ok_or(MaterialRefusal::ShaderProgramMissing { pass_index })?;
+        let prepared_pass = prepared_tech
+            .passes
+            .get(index)
             .ok_or(MaterialRefusal::UnsupportedShaderPair { pass_index, pair })?;
-        if prepared_pass.port.get(usize::from(vertex_type)).copied().flatten().is_none() {
+        if prepared_pass
+            .port
+            .get(usize::from(vertex_type))
+            .copied()
+            .flatten()
+            .is_none()
+        {
             return Err(MaterialRefusal::UnsupportedShaderPair { pass_index, pair });
         }
         let state = prepared_pass.state;
         if let Some(fields) = state.unsupported_host_fields() {
             let [word0, word1] = state.authored_words();
-            return Err(MaterialRefusal::UnsupportedState { pass_index, fields, word0, word1 });
+            return Err(MaterialRefusal::UnsupportedState {
+                pass_index,
+                fields,
+                word0,
+                word1,
+            });
         }
         if prepared_pass.belts.is_none() {
             return Err(MaterialRefusal::PassArgCountMismatch {
@@ -755,7 +811,13 @@ pub fn execute_material(
     tech_type: TechType,
     vertex_type: u8,
 ) -> Result<MaterialExecution, MaterialRefusal> {
-    let rows = prepared_material_rows(catalog, prepared, key, tech_type, MaterialVertexType::Fixed(vertex_type))?;
+    let rows = prepared_material_rows(
+        catalog,
+        prepared,
+        key,
+        tech_type,
+        MaterialVertexType::Fixed(vertex_type),
+    )?;
     let mut execution = MaterialExecution::vacant();
     execution.rebind_into(&rows, catalog, code_sources)?;
     Ok(execution)
@@ -813,10 +875,17 @@ impl MaterialExecution {
         let samplers = self.code_samplers.get(index)?;
         Some(ExecutablePassView {
             pass_index: u8::try_from(index).ok()?,
-            port: pass.port.get(usize::from(self.vertex_type)).copied().flatten()?,
+            port: pass
+                .port
+                .get(usize::from(self.vertex_type))
+                .copied()
+                .flatten()?,
             shader_pair: pass.shader_pair?,
             state: pass.state,
-            local_banks: pass.local_banks.get(usize::from(self.vertex_type))?.as_ref(),
+            local_banks: pass
+                .local_banks
+                .get(usize::from(self.vertex_type))?
+                .as_ref(),
             local_samplers: pass.local_samplers.as_ref(),
             code_constants: &constants.lanes,
             code_samplers: &samplers.lanes,
@@ -827,6 +896,42 @@ impl MaterialExecution {
 
     pub fn iter_passes(&self) -> impl Iterator<Item = ExecutablePassView<'_>> + '_ {
         (0..self.pass_count()).filter_map(|index| self.pass(index))
+    }
+
+    pub fn rebind_samplers_only_into(
+        &mut self,
+        shell: &MaterialPassRows,
+        catalog: &RuntimeMaterialCatalog,
+        code_sources: &impl CodeSourceLookup,
+    ) -> Result<(), MaterialRefusal> {
+        let generation = catalog.generation_id();
+        if shell.generation_id != generation {
+            return Err(MaterialRefusal::StaleMaterialGeneration {
+                retained: shell.generation_id,
+                current: generation,
+            });
+        }
+        self.vertex_type = shell.vertex_type;
+        self.shell = shell.clone();
+        let n = shell.passes.len();
+        if self.code_constants.len() > n {
+            self.code_constants.truncate(n);
+            self.code_samplers.truncate(n);
+        }
+        while self.code_constants.len() < n {
+            self.code_constants.push(PackedCodeConstants::default());
+            self.code_samplers.push(PackedCodeSamplers::default());
+        }
+        for (index, pass) in shell.passes.iter().enumerate() {
+            resolve_pass_samplers_only_into(
+                pass.belts.as_ref().expect("admitted pass belts"),
+                code_sources,
+                index as u8,
+                &mut self.code_constants[index],
+                &mut self.code_samplers[index],
+            )?;
+        }
+        Ok(())
     }
 
     pub fn rebind_into(

@@ -1,7 +1,7 @@
-use crate::native_view::NativeFrameState;
-use crate::resources::wgpu;
 use crate::contracts::device::NativeGpuHandles;
 pub use crate::contracts::surface::NativeSurfaceSource;
+use crate::native_view::NativeFrameState;
+use crate::resources::wgpu;
 
 #[derive(Clone, Default)]
 pub struct NativePresentedFrames(std::sync::Arc<std::sync::atomic::AtomicU64>);
@@ -21,8 +21,9 @@ pub(crate) fn render_native_frame(
     passes: &mut crate::NativeScenePasses,
     layers: &mut crate::contracts::layers::NativeFrameLayers,
     presented: &NativePresentedFrames,
+    targeted_window: bool,
 ) {
-    crate::native_view::render_native_graph(shared, gpu, owner, passes, layers);
+    crate::native_view::render_native_graph(shared, gpu, owner, passes, layers, targeted_window);
     {
         let _span = perf::span!("render_present", "iw4l.render");
         if owner.surface.present(&mut owner.window, &gpu.queue) {

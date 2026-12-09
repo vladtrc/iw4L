@@ -1,6 +1,11 @@
 //! Frame-local native CPU and GPU timestamp spans. Results are delivered only
 //! after the corresponding command batch has been submitted.
-use std::{collections::HashMap, sync::Mutex, thread::ThreadId, time::Instant};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    thread::ThreadId,
+    time::Instant,
+};
 use wgpu::*;
 
 const QUERY_CAPACITY: u32 = 1024;
@@ -39,6 +44,7 @@ struct GpuQueries {
     set: QuerySet,
     resolve: Buffer,
     period: f64,
+    readback_pool: Arc<Mutex<Vec<Buffer>>>,
 }
 
 pub struct TimingRecorder {
@@ -63,6 +69,7 @@ impl TimingRecorder {
                 mapped_at_creation: false,
             }),
             period: f64::from(queue.get_timestamp_period()),
+            readback_pool: Arc::new(Mutex::new(Vec::new())),
         });
         Self {
             device: device.clone(),
@@ -133,15 +140,23 @@ impl TimingRecorder {
             .filter(|_| all_closed && count > 0)
             .map(|gpu| {
                 let bytes = u64::from(count) * QUERY_SIZE as u64;
-                let staging = self.device.create_buffer(&BufferDescriptor {
-                    label: Some("native timestamp readback"),
-                    size: bytes,
-                    usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-                    mapped_at_creation: false,
-                });
+                let capacity = u64::from(QUERY_CAPACITY) * QUERY_SIZE as u64;
+                let staging = gpu
+                    .readback_pool
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .pop()
+                    .unwrap_or_else(|| {
+                        self.device.create_buffer(&BufferDescriptor {
+                            label: Some("native timestamp readback"),
+                            size: capacity,
+                            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+                            mapped_at_creation: false,
+                        })
+                    });
                 encoder.resolve_query_set(&gpu.set, 0..count, &gpu.resolve, 0);
                 encoder.copy_buffer_to_buffer(&gpu.resolve, 0, &staging, 0, bytes);
-                (staging, gpu.period)
+                (staging, bytes, gpu.period, Arc::clone(&gpu.readback_pool))
             });
         TimingReadback { frame, spans, gpu }
     }
@@ -195,7 +210,7 @@ impl RecordDiagnostics for Option<&TimingRecorder> {
 pub struct TimingReadback {
     frame: u64,
     spans: Vec<OpenSpan>,
-    gpu: Option<(Buffer, f64)>,
+    gpu: Option<(Buffer, u64, f64, Arc<Mutex<Vec<Buffer>>>)>,
 }
 
 fn batch(frame: u64, spans: Vec<OpenSpan>, timestamps: Option<(&[u64], f64)>) -> TimingBatch {
@@ -225,24 +240,34 @@ fn batch(frame: u64, spans: Vec<OpenSpan>, timestamps: Option<(&[u64], f64)>) ->
 impl TimingReadback {
     pub fn resolve(self, done: impl FnOnce(TimingBatch) + Send + 'static) {
         let Self { frame, spans, gpu } = self;
-        let Some((buffer, period)) = gpu else {
+        let Some((buffer, bytes, period, pool)) = gpu else {
             done(batch(frame, spans, None));
             return;
         };
         let mapped = buffer.clone();
-        buffer.slice(..).map_async(MapMode::Read, move |result| {
-            if result.is_ok() {
-                let bytes = mapped.slice(..).get_mapped_range().expect("timestamp map");
-                let data: Vec<u64> = bytes
-                    .chunks_exact(8)
-                    .map(|value| u64::from_ne_bytes(value.try_into().unwrap()))
-                    .collect();
-                drop(bytes);
-                mapped.unmap();
-                done(batch(frame, spans, Some((&data, period))));
-            } else {
-                done(batch(frame, spans, None));
-            }
-        });
+        buffer
+            .slice(..bytes)
+            .map_async(MapMode::Read, move |result| {
+                if result.is_ok() {
+                    let mapped_bytes = mapped
+                        .slice(..bytes)
+                        .get_mapped_range()
+                        .expect("timestamp map");
+                    let data: Vec<u64> = mapped_bytes
+                        .chunks_exact(8)
+                        .map(|value| u64::from_ne_bytes(value.try_into().unwrap()))
+                        .collect();
+                    drop(mapped_bytes);
+                    mapped.unmap();
+                    if let Ok(mut guard) = pool.lock()
+                        && guard.len() < 8
+                    {
+                        guard.push(mapped);
+                    }
+                    done(batch(frame, spans, Some((&data, period))));
+                } else {
+                    done(batch(frame, spans, None));
+                }
+            });
     }
 }

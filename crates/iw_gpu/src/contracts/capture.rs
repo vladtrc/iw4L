@@ -1,6 +1,5 @@
 //! Capture requests and asynchronous readback independent of a component store.
 use crate::contracts::{camera_state::NormalizedRenderTarget, native_outputs::FrameOutputs};
-use frame::window::NativeWindowId;
 use crate::resources::{
     commands::CommandBatch,
     present::{PresentBlitter, PresentKey, SourceColour},
@@ -8,6 +7,7 @@ use crate::resources::{
     surface::OutputAttachment,
     wgpu,
 };
+use frame::window::NativeWindowId;
 use std::sync::{Arc, Mutex};
 
 pub type CaptureResult = Result<RgbaFrame, String>;
@@ -77,6 +77,9 @@ pub struct CaptureState {
 impl CaptureState {
     pub fn enqueue(&mut self, id: Option<u64>, callback: CaptureCallback) {
         self.waiting.push(Request { id, callback });
+    }
+    pub fn has_target(&self) -> bool {
+        self.target.is_some()
     }
 }
 

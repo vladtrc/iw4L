@@ -1,7 +1,11 @@
 //! GPU-owned scaled presentation target and retained background layer.
-use crate::contracts::{NativeDevice, NativeQueue, NativeViewId, FrameViewTarget as ViewTarget};
 use crate::contracts::layers::{NativeFrameLayer, NativeLayerFrame};
-use crate::resources::{blit::Blitter, texture::{NativeTexture, TextureHandle, TextureUpload}, wgpu as rr};
+use crate::contracts::{FrameViewTarget as ViewTarget, NativeDevice, NativeQueue, NativeViewId};
+use crate::resources::{
+    blit::Blitter,
+    texture::{NativeTexture, TextureHandle, TextureUpload},
+    wgpu as rr,
+};
 use glam::UVec2;
 
 #[derive(Clone, Default)]
@@ -29,7 +33,11 @@ pub struct ExtractedScaledTarget {
     blitter: Option<Blitter>,
 }
 
-pub fn create_scaled_target(device: &NativeDevice, queue: &NativeQueue, size: UVec2) -> TextureHandle {
+pub fn create_scaled_target(
+    device: &NativeDevice,
+    queue: &NativeQueue,
+    size: UVec2,
+) -> TextureHandle {
     NativeTexture::upload(
         device.wgpu_device(),
         queue,
@@ -60,21 +68,24 @@ pub fn create_scaled_target(device: &NativeDevice, queue: &NativeQueue, size: UV
 }
 
 impl NativeFrameLayer for ExtractedScaledTarget {
-    fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<rr::CommandEncoder> {
+    fn record(&mut self, frame: NativeLayerFrame<'_>, encoder: &mut rr::CommandEncoder) {
         let (texture, present) = {
             let slot = self.channel.0.lock().unwrap_or_else(|e| e.into_inner());
             (slot.0.clone(), slot.1)
         };
         if present != Some(frame.id) {
-            return None;
+            return;
         }
-        let texture = texture?;
-        Some(record_scaled_target(
+        let Some(texture) = texture else {
+            return;
+        };
+        record_scaled_target(
             frame.target,
             &texture,
             frame.device.wgpu_device(),
             &mut self.blitter,
-        ))
+            encoder,
+        );
     }
 }
 
@@ -83,7 +94,8 @@ fn record_scaled_target(
     texture: &TextureHandle,
     device: &rr::Device,
     blitter: &mut Option<Blitter>,
-) -> rr::CommandEncoder {
+    encoder: &mut rr::CommandEncoder,
+) {
     if blitter
         .as_ref()
         .is_none_or(|blitter| !blitter.belongs_to(device))
@@ -91,17 +103,13 @@ fn record_scaled_target(
         *blitter = Some(Blitter::new(device));
     }
     let attachment = target.get_unsampled_color_attachment();
-    let mut encoder = device.create_command_encoder(&rr::CommandEncoderDescriptor {
-        label: Some("native scaled background"),
-    });
     blitter
         .as_mut()
         .expect("native presentation")
         .record_display(
-            &mut encoder,
+            encoder,
             texture,
             attachment.view,
             target.main_texture_format(),
         );
-    encoder
 }

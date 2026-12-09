@@ -86,12 +86,13 @@ struct RetainedPassRun {
 }
 
 impl RetainedPassRuns {
-    pub(super) fn rebuild(&mut self, draws: &[PreparedExactDraw]) {
-        self.rebuild_rows(
-            draws
-                .iter()
-                .map(|draw| (draw.after_scene_resolve, draw.state.srgb_write_enable())),
-        );
+    pub(super) fn rebuild(&mut self, draws: &[PreparedExactDraw], distinct_srgb: bool) {
+        self.rebuild_rows(draws.iter().map(|draw| {
+            (
+                draw.after_scene_resolve,
+                distinct_srgb && draw.state.srgb_write_enable(),
+            )
+        }));
     }
 
     fn rebuild_rows(&mut self, rows: impl IntoIterator<Item = (bool, bool)>) {
@@ -159,9 +160,11 @@ pub(super) fn record_colour_pass<'a>(
     if draws.peek().is_none() {
         return ColourRecordResult::default();
     }
+    let distinct_srgb =
+        target.main_texture_format().add_srgb_suffix() != target.main_texture_format();
     let mut result = ColourRecordResult::default();
     while let Some(first) = draws.peek() {
-        let srgb_write = first.state.srgb_write_enable();
+        let srgb_write = distinct_srgb && first.state.srgb_write_enable();
         result.add(record_colour_group(
             input,
             encoder,
@@ -169,7 +172,8 @@ pub(super) fn record_colour_pass<'a>(
             textures_bind,
             srgb_write,
             std::iter::from_fn(|| {
-                draws.next_if(|draw| draw.state.srgb_write_enable() == srgb_write)
+                draws
+                    .next_if(|draw| (distinct_srgb && draw.state.srgb_write_enable()) == srgb_write)
             }),
             label,
             None,
