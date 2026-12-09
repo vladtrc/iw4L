@@ -258,9 +258,8 @@ impl ColourPassRecorder<'_> {
         let needs_floatz = self.cam.needs_floatz;
         let needs_resolved_scene = self.cam.needs_resolved_scene;
         let sun_shadow_produced = sun_submit.gpu != 0;
-        let spot_shadow_produced = spot_submit.slots != 0 || spot_submit.gpu != 0;
         let deps = self.scratch.recorded_dependencies;
-        if (deps.sun && !sun_shadow_produced) || (deps.spot && !spot_shadow_produced) {
+        if deps.sun && !sun_shadow_produced {
             // Required frame products are an admission contract. Never
             // rewrite the admitted draw domain after its indirect dispatch.
             diag::warn_once!(

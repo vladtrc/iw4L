@@ -67,10 +67,6 @@ impl SpotShadowCasterPlan {
         self.marked_n = 0;
     }
 
-    pub(crate) fn shadowed_light_indices(&self) -> Vec<u8> {
-        self.emitted.iter().map(|slot| slot.light_index).collect()
-    }
-
     pub(crate) fn receivers_by_light_index(
         &self,
     ) -> Vec<Option<render_gpu::contracts::SpotShadowReceiver>> {

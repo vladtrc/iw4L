@@ -12,6 +12,15 @@ pub const CODE_LIGHT_POSITION: u16 = lighting_iw4::CONST_SRC_CODE_LIGHT_POSITION
 
 pub const CODE_SPOT_SHADOWMAP_PIXEL_ADJUST: u16 = 0x35;
 
+// All four PCF taps sample the center of the white R32Float fallback,
+// at receiver depth zero (forward-Z comparison).
+pub const UNSHADOWED_SPOT_LOOKUP: [[f32; 4]; 4] = [
+    [0.0, 0.0, 0.0, 0.5],
+    [0.0, 0.0, 0.0, 0.5],
+    [0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
 pub const CODE_LIGHT_DIFFUSE: u16 = lighting_iw4::CONST_SRC_CODE_LIGHT_DIFFUSE;
 
 pub const CODE_LIGHT_SPECULAR: u16 = lighting_iw4::CONST_SRC_CODE_LIGHT_SPECULAR;
@@ -373,17 +382,27 @@ pub fn apply_shadowable_light(
         packed,
         lighting_iw4::ShadowableLightPack::Omni { .. }
             | lighting_iw4::ShadowableLightPack::Spot { .. }
-    ) && let Some(receiver) = frame
-        .spot_receivers
-        .get(usize::from(index))
-        .copied()
-        .flatten()
-    {
-        overlay_shadow_lookup(sources, &receiver.lookup);
-        sources.set_constant_rows(
-            CODE_SPOT_SHADOWMAP_PIXEL_ADJUST,
-            &[float4_bits(receiver.pixel_adjust)],
-        );
+    ) {
+        if let Some(receiver) = frame
+            .spot_receivers
+            .get(usize::from(index))
+            .copied()
+            .flatten()
+        {
+            overlay_shadow_lookup(sources, &receiver.lookup);
+            sources.set_constant_rows(
+                CODE_SPOT_SHADOWMAP_PIXEL_ADJUST,
+                &[float4_bits(receiver.pixel_adjust)],
+            );
+        } else if matches!(packed, lighting_iw4::ShadowableLightPack::Spot { .. }) {
+            // Flat passes still resolve code descriptors before packing. A
+            // spot light without an assigned tile must supply these rows too.
+            sources.set_constant_rows(
+                CODE_SHADOWMAP_LOOKUP_TRANSPOSE,
+                &UNSHADOWED_SPOT_LOOKUP.map(float4_bits),
+            );
+            sources.set_constant_rows(CODE_SPOT_SHADOWMAP_PIXEL_ADJUST, &[[0; 4]]);
+        }
     }
     if let Some(bindings) = bindings {
         bindings.apply(catalog, sources)?;

@@ -88,6 +88,7 @@ pub struct SamplerBinding {
 }
 
 const CODE_TEXTURE_SHADOWMAP_SUN: u32 = 6;
+pub(super) const CODE_TEXTURE_SHADOWMAP_SPOT: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PassProgramAbi {

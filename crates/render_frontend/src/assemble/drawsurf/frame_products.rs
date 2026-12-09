@@ -1,6 +1,4 @@
-use super::lit_draw_method::{
-    MapPrimaryLightTypes, SpotShadowMapLights, SunShadowMapPresent, SunShadowUnmatchedLights,
-};
+use super::lit_draw_method::{MapPrimaryLightTypes, SunShadowMapPresent, SunShadowUnmatchedLights};
 use super::retained_list::{FxDrawLane, StaticDrawLane, SunShadowCasterPlan, XModelDrawLane};
 use super::spot_shadow_casters::SpotShadowCasterPlan;
 use super::tess::{smodel::SmodelGpuPlan, world::WorldDrawGpuPlan, xmodel::XModelDrawPlan};
@@ -13,8 +11,8 @@ use super::command_context::LightAttenuationBind;
 
 use super::TechType;
 use super::material_runtime::{
-    MaterialGenerationId, PreparedMaterialTable, RuntimeCodeSources, RuntimeMaterialCatalog,
-    RuntimeProgramRegistry, SurfaceSamplerInputs,
+    MaterialGenerationId, MaterialRefusal, PreparedMaterialTable, RuntimeCodeSources,
+    RuntimeMaterialCatalog, RuntimeProgramRegistry, SurfaceSamplerInputs,
 };
 use super::retained_list::{RetainedDrawItem, RetainedDrawKind};
 pub use render_gpu::contracts::{
@@ -280,14 +278,18 @@ impl ProductCompaction {
         if n != previous.draw_tech.len() {
             return false;
         }
-        let mut filled = 0;
-        for (input, &slot) in self.compact_remap.iter().enumerate() {
-            if slot as usize == filled {
-                product.ordered_draws[filled] = product.ordered_draws[input];
-                filled += 1;
+        if n != product.ordered_draws.len() {
+            let mut filled = 0;
+            for (input, &slot) in self.compact_remap.iter().enumerate() {
+                if slot as usize == filled {
+                    if filled != input {
+                        product.ordered_draws[filled] = product.ordered_draws[input];
+                    }
+                    filled += 1;
+                }
             }
+            product.ordered_draws.truncate(filled);
         }
-        product.ordered_draws.truncate(filled);
         restore_compact_metadata(product, previous);
         true
     }
@@ -400,7 +402,28 @@ struct ProductTechniquePolicy<'a> {
     dfog: bool,
     remap_lit: bool,
     sun_shadow_map: super::SunShadowReceivers,
-    spot_shadowed: &'a [u8],
+}
+
+// Spot shadow capability is a material property, not a frame's RT assignment.
+fn resolve_spot_technique<T>(
+    tech: TechType,
+    mut resolve: impl FnMut(TechType) -> Result<T, MaterialRefusal>,
+) -> (TechType, Result<T, MaterialRefusal>) {
+    let result = resolve(tech);
+    if matches!(
+        &result,
+        Err(MaterialRefusal::TechniqueAbsent { .. } | MaterialRefusal::EmptyTechnique { .. })
+    ) {
+        let fallback = match tech.0 {
+            0x11 | 0x12 | 0x1f | 0x20 => TechType(tech.0 - 2),
+            lighting_iw4::TECHNIQUE_LIGHT_SPOT_SHADOW => {
+                TechType(lighting_iw4::TECHNIQUE_LIGHT_SPOT)
+            }
+            _ => return (tech, result),
+        };
+        return (fallback, resolve(fallback));
+    }
+    (tech, result)
 }
 
 impl ProductTechniquePolicy<'_> {
@@ -411,27 +434,18 @@ impl ProductTechniquePolicy<'_> {
             light_types,
             dfog,
             sun_shadow_map,
-            spot_shadowed,
         } = self;
         let tech = if remap_lit {
-            super::colour_lit_technique(
-                base,
-                draw.key,
-                light_types,
-                dfog,
-                sun_shadow_map,
-                spot_shadowed,
-            )
+            super::colour_lit_technique(base, draw.key, light_types, dfog, sun_shadow_map)
         } else {
             base
         };
-        !super::material_runtime::resolve_material_technique(
-            catalog,
-            asset_material::runtime::MaterialDrawKey::new(draw.key, draw.material_rank)
-                .with_material_id(draw.material_id),
-            tech,
-        )
-        .is_ok_and(|(_, technique)| technique.flags & 1 != 0)
+        let key = asset_material::runtime::MaterialDrawKey::new(draw.key, draw.material_rank)
+            .with_material_id(draw.material_id);
+        let (_, result) = resolve_spot_technique(tech, |tech| {
+            super::material_runtime::resolve_material_technique(catalog, key, tech)
+        });
+        !result.is_ok_and(|(_, technique)| technique.flags & 1 != 0)
     }
 }
 
@@ -454,7 +468,6 @@ impl ProductListWriter<'_> {
             dfog,
             remap_lit,
             sun_shadow_map,
-            spot_shadowed,
         } = policy;
         persist.compact_seen.clear();
         persist.compact_seen.reserve(product.ordered_draws.len());
@@ -480,10 +493,7 @@ impl ProductListWriter<'_> {
             let draw_tech = if product.kind() == FrameProductKind::Light {
                 let index = dpvs_iw4::GfxDrawSurf { packed: draw.key }.scene_light_index();
                 let light_type = light_types.get(usize::from(index)).copied().unwrap_or(0);
-                TechType(lighting_iw4::additional_light_tech_type(
-                    light_type,
-                    spot_shadowed.contains(&index),
-                ))
+                TechType(lighting_iw4::additional_light_tech_type(light_type, true))
             } else if remap_lit
                 && tech_type.0 == lighting_iw4::GFX_DRAW_METHOD_LIT_BEGIN
                 && asset_material::runtime::resolve_sorted_material(
@@ -495,41 +505,38 @@ impl ProductListWriter<'_> {
             {
                 TechType(asset_iw4::TECHNIQUE_UNLIT as u8 + u8::from(dfog))
             } else if remap_lit {
-                super::colour_lit_technique(
-                    tech_type,
-                    draw.key,
-                    light_types,
-                    dfog,
-                    sun_shadow_map,
-                    spot_shadowed,
-                )
+                super::colour_lit_technique(tech_type, draw.key, light_types, dfog, sun_shadow_map)
             } else {
                 tech_type
             };
+            let material_key =
+                asset_material::runtime::MaterialDrawKey::new(draw.key, draw.material_rank)
+                    .with_material_id(draw.material_id);
+            // The requested technique is stable for the logical input; dedup
+            // before material lookup, even if the material needs the fallback.
             let key = logical_input_key(&draw, draw_tech);
             if let Some(&compact) = persist.compact_seen.get(&key) {
                 persist.compact_remap.push(compact);
                 continue;
             }
-            let material_key =
-                asset_material::runtime::MaterialDrawKey::new(draw.key, draw.material_rank)
-                    .with_material_id(draw.material_id);
-            let mask =
-                match super::draw_code_sampler_mask(catalog, prepared, material_key, draw_tech) {
-                    Ok(mask) => mask,
-                    Err(cause) => {
-                        product.material_refusals.push(
-                            render_gpu::contracts::FrameMaterialRefusal {
-                                key: material_key,
-                                tech_type: draw_tech,
-                                cause,
-                            },
-                        );
-                        persist.compact_seen.insert(key, u32::MAX);
-                        persist.compact_remap.push(u32::MAX);
-                        continue;
-                    }
-                };
+            let (draw_tech, mask) = resolve_spot_technique(draw_tech, |tech| {
+                super::draw_code_sampler_mask(catalog, prepared, material_key, tech)
+            });
+            let mask = match mask {
+                Ok(mask) => mask,
+                Err(cause) => {
+                    product
+                        .material_refusals
+                        .push(render_gpu::contracts::FrameMaterialRefusal {
+                            key: material_key,
+                            tech_type: draw_tech,
+                            cause,
+                        });
+                    persist.compact_seen.insert(key, u32::MAX);
+                    persist.compact_remap.push(u32::MAX);
+                    continue;
+                }
+            };
             let compact = u32::try_from(output).unwrap_or(u32::MAX);
             persist.compact_seen.insert(key, compact);
             persist.compact_remap.push(compact);
@@ -698,10 +705,8 @@ pub fn open_frame_products(
     let prepared = &scene_state.prepared_scene_view;
     let inputs = &mut frontend.frame_assembly_inputs;
     let spot_casters = &mut frontend.spot_shadow_caster_plan;
-    let spot_lights = &mut frontend.spot_shadow_map_lights;
     let mat_frame = &mut frontend.material_frame_inputs;
     spot_casters.clear_frame();
-    spot_lights.0.clear();
     mat_frame.spot_receivers.clear();
     inputs.frame_id = perf::frames::open_index();
     inputs.catalog_generation = generation.catalog.generation_id();
@@ -1157,7 +1162,6 @@ fn execute_sun_product(
         dfog: inputs.dfog,
         remap_lit: false,
         sun_shadow_map: super::SunShadowReceivers::NONE,
-        spot_shadowed: &[],
     };
     if let Some(source) = casters.root_items.take() {
         if shared_source
@@ -1317,7 +1321,6 @@ fn bake_spot_shadow_casters(
     smodel_gpu_plan: &Option<SmodelGpuPlan>,
     lod_ramp_dvar: &LodRampDvar,
     spot_shadow_caster_plan: &mut SpotShadowCasterPlan,
-    spot_shadow_map_lights: &mut SpotShadowMapLights,
     portal: &Option<render_gpu::contracts::PortalView>,
     spot_receivers: &mut Vec<Option<render_gpu::contracts::SpotShadowReceiver>>,
     world_scene: &Option<WorldScene>,
@@ -1336,11 +1339,9 @@ fn bake_spot_shadow_casters(
     let sm_enable = &scene_state.sm_enable;
     let sm_sun_enable = &scene_state.sm_sun_enable;
     let spot_casters = spot_shadow_caster_plan;
-    let spot_lights = spot_shadow_map_lights;
 
     let Some(world) = world_scene.as_ref() else {
         spot_casters.clear_frame();
-        spot_lights.0.clear();
         spot_receivers.clear();
         return;
     };
@@ -1365,7 +1366,6 @@ fn bake_spot_shadow_casters(
         sm_sun_enable.enabled,
         portal.as_ref(),
     );
-    spot_lights.0 = spot_casters.shadowed_light_indices();
     *spot_receivers = spot_casters.receivers_by_light_index();
 }
 
@@ -1419,7 +1419,6 @@ fn execute_spot_product(
                 dfog: inputs.dfog,
                 remap_lit: false,
                 sun_shadow_map: super::SunShadowReceivers::NONE,
-                spot_shadowed: &[],
             },
             ProductTarget::SpotShadowMaps,
             digest,
@@ -1441,7 +1440,6 @@ fn execute_camera_products(
     world_scene: &Option<WorldScene>,
     sun_shadow_map_present: bool,
     sun_shadow_unmatched_lights: &SunShadowUnmatchedLights,
-    spot_shadow_map_lights: &SpotShadowMapLights,
     render_frame_products: &RenderFrameProducts,
     camera_products: &mut CameraProducts,
     scene_state: &crate::scene::RenderSceneState,
@@ -1458,7 +1456,6 @@ fn execute_camera_products(
     let gfx = Some(&scene_state.host_gfx_scene);
 
     let sun_unmatched = sun_shadow_unmatched_lights;
-    let spot_lights = spot_shadow_map_lights;
     let published = render_frame_products;
     let world_run_surfs = retained.world_run_surfs.as_slice();
     let sort_key_distortion = scene
@@ -1486,7 +1483,6 @@ fn execute_camera_products(
             u64::from(distortion_settings.enabled),
             sort_key_distortion.map_or(0, |key| u64::from(key) + 1),
             light_types_id(light_types),
-            light_types_id(&spot_lights.0),
         ]),
     );
     let composition_digest = content_digest([
@@ -1513,7 +1509,6 @@ fn execute_camera_products(
         dfog: inputs.dfog,
         remap_lit: true,
         sun_shadow_map: sun_receivers,
-        spot_shadowed: &spot_lights.0,
     };
     let emissive_policy = ProductTechniquePolicy {
         base: draw_method.emissive_tech_type(),
@@ -1521,7 +1516,6 @@ fn execute_camera_products(
         dfog: inputs.dfog,
         remap_lit: false,
         sun_shadow_map: super::SunShadowReceivers::NONE,
-        spot_shadowed: &[],
     };
     let target = ProductTarget::Core3dViewColour;
     for (resident, kind, policy) in [
@@ -1712,7 +1706,6 @@ fn execute_camera_products(
             dfog: inputs.dfog,
             remap_lit: true,
             sun_shadow_map: super::SunShadowReceivers::NONE,
-            spot_shadowed: &spot_lights.0,
         },
     );
 }
@@ -1870,7 +1863,6 @@ pub fn execute_frame_products(
                 &frontend.smodel_gpu_plan,
                 &frontend.lod_ramp_dvar,
                 &mut frontend.spot_shadow_caster_plan,
-                &mut frontend.spot_shadow_map_lights,
                 &frontend.material_frame_inputs.portal,
                 &mut frontend.material_frame_inputs.spot_receivers,
                 &frontend.world_scene,
@@ -1904,10 +1896,84 @@ pub fn execute_frame_products(
             &frontend.world_scene,
             sun_present,
             &frontend.sun_shadow_unmatched_lights,
-            &frontend.spot_shadow_map_lights,
             &frontend.render_frame_products,
             &mut frontend.camera_products,
             scene_state,
         );
     });
+}
+
+#[cfg(test)]
+mod spot_technique_tests {
+    use super::*;
+
+    #[test]
+    fn spot_technique_is_slot_independent_with_material_fallback() {
+        let light_types = [0, lighting_iw4::GFX_LIGHT_TYPE_SPOT];
+        for surf_type in [0, 3] {
+            for dfog in [false, true] {
+                let key = dpvs_iw4::pack(dpvs_iw4::GfxDrawSurfFields {
+                    scene_light_index: 1,
+                    surf_type,
+                    ..Default::default()
+                })
+                .packed;
+                let base = TechType(lighting_iw4::GFX_DRAW_METHOD_LIT_BEGIN);
+                let shadowed = super::super::colour_lit_technique(
+                    base,
+                    key,
+                    &light_types,
+                    dfog,
+                    super::super::SunShadowReceivers::NONE,
+                );
+                assert_eq!(
+                    shadowed.0,
+                    lighting_iw4::lit_tech_type(
+                        base.0,
+                        surf_type,
+                        lighting_iw4::GFX_LIGHT_TYPE_SPOT,
+                        dfog,
+                        true
+                    )
+                );
+                let unshadowed = TechType(lighting_iw4::lit_tech_type(
+                    base.0,
+                    surf_type,
+                    lighting_iw4::GFX_LIGHT_TYPE_SPOT,
+                    dfog,
+                    false,
+                ));
+                let mut slots = vec![None; asset_material::runtime::TECHNIQUE_SLOT_COUNT];
+                slots[usize::from(unshadowed.0)] =
+                    Some(asset_material::runtime::RuntimeTechnique {
+                        source_selection: None,
+                        flags: 0,
+                        passes: vec![],
+                    });
+                let set = asset_material::runtime::RuntimeTechniqueSet::new(slots).unwrap();
+                let (selected, result) = resolve_spot_technique(shadowed, |tech| {
+                    set.technique(tech)
+                        .ok_or(MaterialRefusal::TechniqueAbsent { tech_type: tech })
+                });
+                assert_eq!(selected, unshadowed);
+                assert!(result.is_ok());
+                let (selected, result) =
+                    resolve_spot_technique(shadowed, |_| Ok::<_, MaterialRefusal>(()));
+                assert_eq!(selected, shadowed);
+                assert!(result.is_ok());
+            }
+        }
+        let (selected, result) = resolve_spot_technique(
+            TechType(lighting_iw4::TECHNIQUE_LIGHT_SPOT_SHADOW),
+            |tech| {
+                if tech.0 == lighting_iw4::TECHNIQUE_LIGHT_SPOT {
+                    Ok(())
+                } else {
+                    Err(MaterialRefusal::TechniqueAbsent { tech_type: tech })
+                }
+            },
+        );
+        assert_eq!(selected, TechType(lighting_iw4::TECHNIQUE_LIGHT_SPOT));
+        assert!(result.is_ok());
+    }
 }

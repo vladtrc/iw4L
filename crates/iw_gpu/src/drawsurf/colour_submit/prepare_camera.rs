@@ -11,7 +11,7 @@ use super::{
     ShadowmapSpotGpu, ShadowmapSunGpu, TableEpoch, Vec3, Vec4, ViewTarget, as_u32, colour_plan_key,
     colour_row_at, exec_tables, floatz, is_viewmodel_colour_draw, pack_view_globals,
     plan_colour_draw, publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view,
-    spot_rt_for_light, spot_shadow_view_missing, sun_shadow_view_missing, world_geometry_key,
+    sun_shadow_view_missing, world_geometry_key,
 };
 use crate::contracts::native_camera::{FrameCamera, NativeFrameViews};
 use dpvs_iw4::GfxDrawSurf;
@@ -158,11 +158,11 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         geometry.xmodel.index.len(),
         products.0.camera_lod.is_some(),
     );
+    let new_plan = scratch.colour_plan.is_none();
     let mut colour_plan = scratch.colour_plan.take().unwrap_or_else(|| ColourPlan {
         key: plan_key,
         roots: Default::default(),
         resident_rows: Default::default(),
-        resident_ranges: Default::default(),
         dynamic_rows: Vec::new(),
         resident_order: Vec::new(),
         dynamic_order: Vec::new(),
@@ -175,7 +175,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         || old.world.world_run_revision != plan_key.world.world_run_revision
         || old.smodel_index_count != plan_key.smodel_index_count
         || old.gpu_model_lod != plan_key.gpu_model_lod;
-    let mut static_plan_rebuilt = colour_plan.resident_order.is_empty() && static_geometry_changed;
+    let mut static_plan_rebuilt = static_geometry_changed;
     for (product, table) in tables.iter().enumerate() {
         let root = table.camera_static.as_ref();
         let same_root = match (colour_plan.roots[product].as_ref(), root) {
@@ -189,12 +189,9 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         static_plan_rebuilt = true;
         colour_plan.roots[product] = root.cloned();
         let rows = &mut colour_plan.resident_rows[product];
-        let ranges = &mut colour_plan.resident_ranges[product];
         rows.clear();
-        ranges.clear();
         if let Some(root) = root {
             for (id, item) in root.ordered_draws.iter().enumerate() {
-                let start = rows.len();
                 let tech = root
                     .draw_tech
                     .get(id)
@@ -211,7 +208,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
                     &geometry.xmodel_surface_ranges,
                     rows,
                 );
-                ranges.push(start..rows.len());
             }
             if plan_key.gpu_model_lod {
                 attach_variant_geometry(
@@ -231,37 +227,42 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             let Some(root) = table.camera_static.as_ref() else {
                 continue;
             };
-            for (id, item) in root.ordered_draws.iter().enumerate() {
-                let primary = GfxDrawSurf { packed: item.key }.primary_sort_key();
-                if let Some(range) = colour_plan.resident_ranges[product].get(id) {
-                    colour_plan
-                        .resident_order
-                        .extend(range.clone().map(|index| ColourPlanRowRef {
+            colour_plan.resident_order.extend(
+                colour_plan.resident_rows[product]
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| {
+                        let item = &root.ordered_draws[row.draw_index as usize];
+                        ColourPlanRowRef {
                             product: product as u8,
                             resident: true,
                             index: index as u32,
-                            primary,
-                        }));
-                }
-            }
+                            primary: GfxDrawSurf { packed: item.key }.primary_sort_key(),
+                        }
+                    }),
+            );
         }
         colour_plan.resident_order.sort_by_key(|row| row.primary);
     }
 
-    let rebuilt_dynamic = static_plan_rebuilt || colour_plan.key != plan_key;
+    let rebuilt_dynamic = new_plan || static_plan_rebuilt || colour_plan.key != plan_key;
     if rebuilt_dynamic {
         colour_plan.key = plan_key;
         colour_plan.dynamic_rows.clear();
         colour_plan.dynamic_order.clear();
         for (product, table) in tables.iter().enumerate() {
-            let static_len = colour_plan.resident_ranges[product].len();
+            let static_len = table
+                .camera_static
+                .as_ref()
+                .map_or(0, |root| root.ordered_draws.len());
             for (i, item) in table.ordered_draws.iter().enumerate() {
                 let id = static_len + i;
                 let primary = GfxDrawSurf { packed: item.key }.primary_sort_key();
                 let start = colour_plan.dynamic_rows.len();
                 let tech = table
-                    .camera_row_at(id)
-                    .and_then(|row| row.tech)
+                    .draw_tech
+                    .get(i)
+                    .copied()
                     .unwrap_or(asset_material::runtime::TechType(0));
                 plan_colour_draw(
                     product as u8,
@@ -317,7 +318,37 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let mut executor = std::mem::take(&mut scratch.executor);
     executor.begin_list();
 
+    texture_table.install_spot_views(device, uploaded, true);
     let table_clear_epoch = texture_table.clear_epoch();
+    let mut spot_indices = [None; 256];
+    for slot in &products.0.product(FrameProductKind::SpotShadow).spot_slots {
+        let index = match slot.emitted.plan.render_target_id {
+            lighting_iw4::GFX_SPOT_SHADOW_RT_LARGE
+                if uploaded
+                    .spot_shadow_rt10
+                    .as_ref()
+                    .is_some_and(Result::is_ok) =>
+            {
+                Some(super::super::texture_table::SPOT_LARGE_INDEX)
+            }
+            lighting_iw4::GFX_SPOT_SHADOW_RT_SMALL
+                if uploaded
+                    .spot_shadow_rt11
+                    .as_ref()
+                    .is_some_and(Result::is_ok) =>
+            {
+                Some(super::super::texture_table::SPOT_SMALL_INDEX)
+            }
+            _ => None,
+        };
+        spot_indices[usize::from(slot.emitted.light_index)] = index;
+    }
+    camera_scene.set_lights(
+        exec_frame,
+        &exec_frame.code_sources,
+        exec_frame.view_origin,
+        &spot_indices,
+    );
     let mut exact_prepare = ExactPrepare {
         is_scene: true,
         portal_view: None,
@@ -332,25 +363,11 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         registry,
         device,
         uploaded,
-        spot_shadow_select: None,
         sampler_table,
         cached_textures: &mut binding_cache.textures[0],
         texture_table: &mut texture_table.0,
         scene: camera_scene,
     };
-
-    let mut spot_rt_map = [(0u8, 0u8); 8];
-    let mut spot_rt_len = 0u8;
-    for slot in &products.0.product(FrameProductKind::SpotShadow).spot_slots {
-        if (spot_rt_len as usize) < spot_rt_map.len() {
-            spot_rt_map[spot_rt_len as usize] =
-                (slot.emitted.light_index, slot.emitted.plan.render_target_id);
-            spot_rt_len += 1;
-        }
-    }
-    spot_rt_map[..spot_rt_len as usize].sort_unstable();
-    let spot_ready_mask = u8::from(uploaded.spot_shadow_rt10.is_some())
-        | (u8::from(uploaded.spot_shadow_rt11.is_some()) << 1);
 
     let resident_epoch = ResidentCameraEpoch {
         roots: [
@@ -367,9 +384,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         format: prepare_target.color,
         samples,
         sun_ready: sun_shadow_view_ready,
-        spot_ready_mask,
-        spot_rt_len,
-        spot_rt_map,
     };
 
     let mut row_ctx = RowPrepCtx {
@@ -379,7 +393,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         light,
         emissive,
         geometry,
-        uploaded,
         exec_view,
         plan: &colour_plan,
         prepare_target,
@@ -504,51 +517,36 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         ready_draws = ready_draws.saturating_add(scratch.resident_ready);
         refused_draws = refused_draws.saturating_add(scratch.resident_refused);
 
-        exact_prepare.scene.begin_frame();
-        exact_prepare.static_draw_mode = false;
+        // Resident probes may discover a viewmodel/flat row. They are
+        // re-prepared below, so discard any viewmodel draws from the probe.
+        viewmodel_prepared.clear();
+    }
 
-        let mut row_buf = Vec::new();
-        for &row_ref in scratch
-            .resident_flat_rows
-            .iter()
-            .chain(&colour_plan.dynamic_order)
-        {
-            row_buf.clear();
-            let outcome = prepare_single_row(
-                &mut row_ctx,
-                &mut exact_prepare,
-                &mut executor,
-                row_ref,
-                &mut row_buf,
-                &mut viewmodel_prepared,
-            );
-            dynamic_prepared.extend(row_buf.drain(..).map(|draw| (row_ref.primary, draw)));
-            ready_draws = ready_draws.saturating_add(outcome.ready);
-            refused_draws = refused_draws.saturating_add(outcome.refused);
-        }
+    exact_prepare.scene.begin_frame();
+    exact_prepare.static_draw_mode = false;
+    // Portals unfold all rows dynamically; ordinary frames only repack
+    // resident rows that could not use the structured path.
+    let resident_dynamic = if portal_active {
+        &colour_plan.resident_order
     } else {
-        // Portal frames unfold views dynamically; run all rows through dynamic path.
-        exact_prepare.scene.begin_frame();
-        exact_prepare.static_draw_mode = false;
-        let mut row_buf = Vec::new();
-        for &row_ref in colour_plan
-            .resident_order
-            .iter()
-            .chain(&colour_plan.dynamic_order)
-        {
-            row_buf.clear();
-            let outcome = prepare_single_row(
-                &mut row_ctx,
-                &mut exact_prepare,
-                &mut executor,
-                row_ref,
-                &mut row_buf,
-                &mut viewmodel_prepared,
-            );
-            dynamic_prepared.extend(row_buf.drain(..).map(|draw| (row_ref.primary, draw)));
-            ready_draws = ready_draws.saturating_add(outcome.ready);
-            refused_draws = refused_draws.saturating_add(outcome.refused);
-        }
+        &scratch.resident_flat_rows
+    };
+    let mut row_buf = Vec::new();
+    for &row_ref in resident_dynamic.iter().chain(&colour_plan.dynamic_order) {
+        row_buf.clear();
+        let outcome = prepare_single_row(
+            &mut row_ctx,
+            &mut exact_prepare,
+            &mut executor,
+            row_ref,
+            &mut row_buf,
+            &mut viewmodel_prepared,
+        );
+        dynamic_prepared.extend(row_buf.drain(..).map(|draw| (row_ref.primary, draw)));
+        ready_draws = ready_draws.saturating_add(outcome.ready);
+        refused_draws = refused_draws.saturating_add(outcome.refused);
+    }
+    if !resident_dynamic.is_empty() {
         dynamic_prepared.sort_by_key(|(primary, _)| *primary);
     }
 
@@ -556,7 +554,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     scratch.executor = executor;
 
     // Upload shared GPU buffers + per-view ViewGlobals.
-    camera_scene.set_lights(exec_frame, &exec_frame.code_sources, exec_frame.view_origin);
     camera_scene.upload_shared(device, queue);
     camera_scene.upload_view_with(
         0,
@@ -607,9 +604,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let mut next_tail = std::mem::take(&mut scratch.next_prepared);
     next_tail.clear();
     if !portal_active {
-        if !scratch.resident_flat_rows.is_empty() {
-            dynamic_prepared.sort_by_key(|(primary, _)| *primary);
-        }
         // Keep the coalesced static opaque prefix in place in `scratch.prepared[0..static_len]`
         // so normal frames never clone, re-coalesce, or shift indices of ~3,600 static draws.
         let static_len = scratch.resident_opaque.len();
@@ -695,7 +689,6 @@ struct RowPrepCtx<'a> {
     light: &'a FrameProduct,
     emissive: &'a FrameProduct,
     geometry: &'a ExactColourGeometry,
-    uploaded: &'a RuntimeUploadedImageRegistry,
     exec_view: Option<MaterialExecView<'a>>,
     plan: &'a ColourPlan,
     prepare_target: ExactPrepareTarget,
@@ -891,18 +884,7 @@ fn prepare_single_row(
                 outcome.was_viewmodel = true;
             }
             let dependencies = super::ShadowProductDependencies::from_execution(execution);
-            let spot_select = if dependencies.spot {
-                let light = GfxDrawSurf { packed: item.key }.scene_light_index();
-                spot_rt_for_light(ctx.products, light)
-            } else {
-                None
-            };
-            exact_prepare.spot_shadow_select = spot_select;
             if sun_shadow_view_missing(ctx.sun_shadow_view_ready, dependencies.sun) {
-                outcome.refused = outcome.refused.saturating_add(1);
-                continue;
-            }
-            if spot_shadow_view_missing(ctx.uploaded, dependencies.spot, spot_select) {
                 outcome.refused = outcome.refused.saturating_add(1);
                 continue;
             }
@@ -1258,7 +1240,7 @@ fn install_shared_colour_resources(
         install.shadowmap,
         install.device,
     );
-    let _spot_shadow_view_ready = publish_this_frame_spot_shadow_views(
+    publish_this_frame_spot_shadow_views(
         install.products,
         install.uploaded,
         install.spotmap,
@@ -1382,9 +1364,6 @@ struct ResidentCameraEpoch {
     format: wgpu::TextureFormat,
     samples: u32,
     sun_ready: bool,
-    spot_ready_mask: u8,
-    spot_rt_len: u8,
-    spot_rt_map: [(u8, u8); 8],
 }
 
 impl ResidentCameraEpoch {
@@ -1398,10 +1377,6 @@ impl ResidentCameraEpoch {
             && self.format == other.format
             && self.samples == other.samples
             && self.sun_ready == other.sun_ready
-            && self.spot_ready_mask == other.spot_ready_mask
-            && self.spot_rt_len == other.spot_rt_len
-            && self.spot_rt_map[..self.spot_rt_len as usize]
-                == other.spot_rt_map[..other.spot_rt_len as usize]
             && self
                 .roots
                 .iter()

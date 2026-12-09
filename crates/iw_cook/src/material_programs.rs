@@ -63,7 +63,7 @@ fn cooked_ports_key(
         asset_material::runtime::uber::uber_shaders_enabled(),
     )];
     Some(asset_transport::artifact_cache::cooked_key(
-        "compiled_ports_v3",
+        "compiled_ports_v4",
         &[source.as_bytes(), &uber, &jobs],
     ))
 }

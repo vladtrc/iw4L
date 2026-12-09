@@ -17,7 +17,7 @@ pub(crate) type ExactShadowBindingCache = TextureSlotCache<1>;
 pub(crate) struct TextureSlotCache<const N: usize> {
     pub(super) generation: MaterialGenerationId,
     clear_epoch: u64,
-    pub(super) textures: [HashMap<BoundTextureKey, BoundTextureSlots>; N],
+    pub(super) textures: [HashMap<TextureBindIdentity, BoundTextureSlots>; N],
 }
 
 impl<const N: usize> Default for TextureSlotCache<N> {
@@ -28,12 +28,6 @@ impl<const N: usize> Default for TextureSlotCache<N> {
             textures: std::array::from_fn(|_| HashMap::default()),
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct BoundTextureKey {
-    pub(super) identity: TextureBindIdentity,
-    pub(super) spot_shadow_select: Option<u8>,
 }
 
 impl<const N: usize> TextureSlotCache<N> {

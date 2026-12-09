@@ -89,6 +89,7 @@ pub struct SamplerSlot {
     pub dimension: SamplerTextureDimension,
 
     pub depth_compare: bool,
+    pub spot_shadow: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

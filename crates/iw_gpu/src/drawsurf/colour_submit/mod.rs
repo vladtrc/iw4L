@@ -20,8 +20,8 @@ use wgpu::{
 
 use super::ExtractedRenderFrameProducts;
 use super::backend::{
-    SmodelRigidFlush, draw_spot_shadow_map, draw_sun_shadow_map_forced,
-    prim_args_from_world_flush, prim_args_u32_index_span,
+    SmodelRigidFlush, draw_spot_shadow_map, draw_sun_shadow_map_forced, prim_args_from_world_flush,
+    prim_args_u32_index_span,
 };
 use super::exact_pipeline::{
     ExactModuleSource, ExactPipelinePlan, ExactPipelineRegistry, ExactPipelineSlot,
@@ -212,7 +212,6 @@ use scene_buffers::{
 
 mod binding;
 pub(in crate::drawsurf) use binding::BoundTextureSlots;
-use binding::BoundTextureKey;
 pub(super) use binding::{ExactColourBindingCache, ExactShadowBindingCache};
 
 #[derive(Default)]
@@ -541,7 +540,6 @@ struct ColourPlan {
     key: ColourPlanKey,
     roots: [Option<Arc<FrameProduct>>; 3],
     resident_rows: [Vec<ColourRowPlan>; 3],
-    resident_ranges: [Vec<std::ops::Range<usize>>; 3],
     dynamic_rows: Vec<ColourRowPlan>,
     resident_order: Vec<ColourPlanRowRef>,
     dynamic_order: Vec<ColourPlanRowRef>,
@@ -744,45 +742,17 @@ fn publish_this_frame_sun_shadow_view(
     uploaded.sun_shadow.is_some()
 }
 
-fn spot_rt_for_light(products: &ExtractedRenderFrameProducts, light_index: u8) -> Option<u8> {
-    products
-        .0
-        .product(FrameProductKind::SpotShadow)
-        .spot_slots
-        .iter()
-        .find(|slot| slot.emitted.light_index == light_index)
-        .map(|slot| slot.emitted.plan.render_target_id)
-}
-
-fn spot_shadow_view_missing(
-    uploaded: &RuntimeUploadedImageRegistry,
-    binds: bool,
-    select: Option<u8>,
-) -> bool {
-    if !binds {
-        return false;
-    }
-    let Some(rt) = select else {
-        return true;
-    };
-    match rt {
-        lighting_iw4::GFX_SPOT_SHADOW_RT_LARGE => uploaded.spot_shadow_rt10.is_none(),
-        lighting_iw4::GFX_SPOT_SHADOW_RT_SMALL => uploaded.spot_shadow_rt11.is_none(),
-        _ => true,
-    }
-}
-
 fn publish_this_frame_spot_shadow_views(
     products: &ExtractedRenderFrameProducts,
     uploaded: &mut RuntimeUploadedImageRegistry,
     shadowmap: &mut ShadowmapSpotGpu,
     device: &NativeDevice,
-) -> bool {
+) {
     let spot = products.0.product(FrameProductKind::SpotShadow);
     if spot.spot_slots.is_empty() {
-        uploaded.publish_frame_target(|registry| &mut registry.spot_shadow_rt10, None);
-        uploaded.publish_frame_target(|registry| &mut registry.spot_shadow_rt11, None);
-        return false;
+        // Atlas residency is independent of light assignment. The light
+        // buffer selects fallback for every unassigned light.
+        return;
     }
     ensure_shadowmap_spot_targets(shadowmap, device);
 
@@ -794,7 +764,6 @@ fn publish_this_frame_spot_shadow_views(
         .cloned();
     uploaded.publish_frame_target(|registry| &mut registry.spot_shadow_rt10, large);
     uploaded.publish_frame_target(|registry| &mut registry.spot_shadow_rt11, small);
-    uploaded.spot_shadow_rt10.is_some() || uploaded.spot_shadow_rt11.is_some()
 }
 
 fn as_u32(n: usize) -> u32 {
@@ -996,17 +965,14 @@ impl ExactPrepare<'_> {
             .pipeline_res
             .get(executable.port)
             .expect("exact port was admitted before texture binding");
-        let key = BoundTextureKey {
-            identity: TextureBindIdentity {
-                port: executable.port,
-                local: executable
-                    .local_samplers
-                    .map(|packed| packed.id)
-                    .unwrap_or(0),
-                code: executable.code_sampler_id,
-                surface,
-            },
-            spot_shadow_select: self.spot_shadow_select,
+        let key = TextureBindIdentity {
+            port: executable.port,
+            local: executable
+                .local_samplers
+                .map(|packed| packed.id)
+                .unwrap_or(0),
+            code: executable.code_sampler_id,
+            surface,
         };
         if let Some(slots) = self.cached_textures.get(&key) {
             return Ok(slots.clone());
@@ -1018,13 +984,7 @@ impl ExactPrepare<'_> {
         )
         .map_err(GpuSubmitRefusal::TextureBind)?;
         let textures = images
-            .resolve(
-                &port_gpu.port,
-                executable,
-                surface,
-                self.sampler_table,
-                self.spot_shadow_select,
-            )
+            .resolve(&port_gpu.port, executable, surface, self.sampler_table)
             .map_err(GpuSubmitRefusal::TextureBind)?;
         let resolved = self
             .texture_table
@@ -1051,10 +1011,9 @@ struct ExactPrepare<'a> {
     device: &'a NativeDevice,
     uploaded: &'a RuntimeUploadedImageRegistry,
 
-    spot_shadow_select: Option<u8>,
     sampler_table: &'a SamplerTable,
 
-    cached_textures: &'a mut HashMap<BoundTextureKey, BoundTextureSlots>,
+    cached_textures: &'a mut HashMap<TextureBindIdentity, BoundTextureSlots>,
     texture_table: &'a mut TextureTableChunks,
 
     scene: &'a mut SceneGpuBuffers,
@@ -1870,7 +1829,7 @@ impl ExactPrepare<'_> {
                 let bound_textures = self.bind_hit_textures(executable, surface)?;
                 let BoundTextureSlots {
                     chunk: texture_chunk,
-                    words: texture_slots,
+                    words: mut texture_slots,
                 } = bound_textures;
                 let structured = port_gpu.port.module.structured;
                 if !structured {
@@ -1909,7 +1868,7 @@ impl ExactPrepare<'_> {
                 } else {
                     let base = self
                         .scene
-                        .push_dynamic_flat(&port_gpu.port, executable, &texture_slots)
+                        .push_dynamic_flat(&port_gpu.port, executable, &mut texture_slots, key)
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
                     Some(base)
                 };
@@ -2080,6 +2039,9 @@ impl super::NativeScenePass for ColourPass {
             &mut self.state.kicked,
             &mut shared.warmup,
         );
+        shared
+            .uploaded
+            .ensure_spot_shadow_fallback(&gpu.device, &gpu.queue);
         prepare_camera::install_shared_colour_pass(
             views,
             &shared.frame,

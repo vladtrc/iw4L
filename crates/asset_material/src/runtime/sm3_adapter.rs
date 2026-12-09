@@ -145,6 +145,11 @@ pub fn pass_lowering_abi(abi: &PassProgramAbi) -> PassLoweringAbi {
                 register: binding.register,
                 dimension: binding.dimension,
                 depth_compare: binding.depth_compare,
+                spot_shadow: binding.dimension == d3d9_sm3::SamplerTextureDimension::D2
+                    && binding.source
+                        == (crate::runtime::SamplerSource::CodeTexture {
+                            index: super::sm3_abi::CODE_TEXTURE_SHADOWMAP_SPOT,
+                        }),
             })
             .collect(),
         alpha_tests: MATERIAL_ALPHA_TESTS.to_vec(),

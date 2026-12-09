@@ -17,7 +17,7 @@ use crate::drawsurf::backend::overlay::{
     CODE_LIGHT_DIFFUSE, CODE_LIGHT_FALLOFF_PLACEMENT, CODE_LIGHT_POSITION, CODE_LIGHT_SPECULAR,
     CODE_LIGHT_SPOTDIR, CODE_LIGHT_SPOTFACTORS, CODE_SHADOWMAP_LOOKUP_TRANSPOSE,
     CODE_SHADOWMAP_POLYGON_OFFSET, CODE_SPOT_SHADOWMAP_PIXEL_ADJUST, CODE_TRANSPOSE_PROJECTION,
-    CODE_TRANSPOSE_VIEW_PROJECTION, tess_base_lighting_handle,
+    CODE_TRANSPOSE_VIEW_PROJECTION, UNSHADOWED_SPOT_LOOKUP, tess_base_lighting_handle,
 };
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::gpu_prepare::ConstantPackRefusal;
@@ -58,7 +58,7 @@ pub(super) struct GpuSceneLight {
     pub spot_factors: [f32; 4],
     pub falloff_placement: [f32; 4],
     pub spot_pixel_adjust: [f32; 4],
-    pub _pad: [f32; 4],
+    pub spot_shadow_slot: [u32; 4],
     pub shadow_lookup: [[f32; 4]; 4],
 }
 const _: () = assert!(std::mem::size_of::<GpuSceneLight>() == 192);
@@ -119,6 +119,15 @@ fn code_world_from_local(kind: &RetainedDrawKind) -> Mat4 {
     }
 }
 
+fn draw_light_index(draw_key: u64, primary_light_count: usize) -> u32 {
+    let sl = dpvs_iw4::GfxDrawSurf { packed: draw_key }.scene_light_index();
+    if sl != 0 && usize::from(sl) < primary_light_count {
+        1 + u32::from(sl)
+    } else {
+        0
+    }
+}
+
 pub(super) fn build_draw_instance(
     kind: &RetainedDrawKind,
     draw_key: u64,
@@ -171,12 +180,7 @@ pub(super) fn build_draw_instance(
             RetainedDrawKind::CodeMesh { viewmodel, .. } => viewmodel,
             _ => false,
         };
-    let sl = dpvs_iw4::GfxDrawSurf { packed: draw_key }.scene_light_index();
-    let light_index = if sl != 0 && usize::from(sl) < primary_light_count {
-        1 + u32::from(sl)
-    } else {
-        0
-    };
+    let light_index = draw_light_index(draw_key, primary_light_count);
     GpuDrawInstance {
         world_from_local: world_from_local.to_cols_array_2d(),
         lighting_coords,
@@ -410,35 +414,56 @@ pub(super) fn pack_spot_shadow_view_globals(
     }
 }
 
-pub(super) fn pack_scene_lights(
-    frame: &MaterialExecFrame,
-    code_sources: &RuntimeCodeSources,
-    eye: Vec3,
-    out: &mut Vec<GpuSceneLight>,
+fn pack_spot_shadow(
+    entry: &mut GpuSceneLight,
+    active: Option<(u16, crate::contracts::SpotShadowReceiver)>,
 ) {
-    out.clear();
+    let (index, lookup, adjust) = match active {
+        Some((index, receiver)) => (
+            index,
+            bytemuck::cast(receiver.lookup),
+            receiver.pixel_adjust,
+        ),
+        None => (
+            super::super::texture_table::SPOT_FALLBACK_INDEX,
+            UNSHADOWED_SPOT_LOOKUP,
+            [0.0; 4],
+        ),
+    };
+    entry.spot_shadow_slot = [u32::from(index), 0, 0, 0];
+    entry.shadow_lookup = lookup;
+    entry.spot_pixel_adjust = adjust;
+}
+
+fn base_scene_light(code_sources: &RuntimeCodeSources) -> GpuSceneLight {
     let word = |index: u16, row: u16| {
         code_sources
             .constant_word(index, row)
             .map(bits_to_f4)
             .unwrap_or([0.0; 4])
     };
-    let base = GpuSceneLight {
+    let mut base = GpuSceneLight {
         position: word(CODE_LIGHT_POSITION, 0),
         diffuse: word(CODE_LIGHT_DIFFUSE, 0),
         specular: word(CODE_LIGHT_SPECULAR, 0),
         spot_dir: word(CODE_LIGHT_SPOTDIR, 0),
         spot_factors: word(CODE_LIGHT_SPOTFACTORS, 0),
         falloff_placement: word(CODE_LIGHT_FALLOFF_PLACEMENT, 0),
-        spot_pixel_adjust: word(CODE_SPOT_SHADOWMAP_PIXEL_ADJUST, 0),
-        _pad: [0.0; 4],
-        shadow_lookup: [
-            word(CODE_SHADOWMAP_LOOKUP_TRANSPOSE, 0),
-            word(CODE_SHADOWMAP_LOOKUP_TRANSPOSE, 1),
-            word(CODE_SHADOWMAP_LOOKUP_TRANSPOSE, 2),
-            word(CODE_SHADOWMAP_LOOKUP_TRANSPOSE, 3),
-        ],
+        ..Default::default()
     };
+    pack_spot_shadow(&mut base, None);
+    base
+}
+
+pub(super) fn pack_scene_lights(
+    frame: &MaterialExecFrame,
+    code_sources: &RuntimeCodeSources,
+    eye: Vec3,
+    spot_indices: &[Option<u16>],
+    out: &mut Vec<GpuSceneLight>,
+) {
+    out.clear();
+    let base = base_scene_light(code_sources);
     out.push(base);
     for (idx, light_def) in frame.primary_lights.iter().enumerate() {
         let mut entry = base;
@@ -494,21 +519,6 @@ pub(super) fn pack_scene_lights(
                 }
             }
         }
-        if matches!(
-            packed,
-            lighting_iw4::ShadowableLightPack::Omni { .. }
-                | lighting_iw4::ShadowableLightPack::Spot { .. }
-        ) && let Some(receiver) = frame.spot_receivers.get(idx).copied().flatten()
-        {
-            let l = &receiver.lookup;
-            entry.shadow_lookup = [
-                [l[0], l[1], l[2], l[3]],
-                [l[4], l[5], l[6], l[7]],
-                [l[8], l[9], l[10], l[11]],
-                [l[12], l[13], l[14], l[15]],
-            ];
-            entry.spot_pixel_adjust = receiver.pixel_adjust;
-        }
         if let Some(overlay) = frame.local_light_bindings.get(idx) {
             for &(code, words) in overlay.rows() {
                 let v = bits_to_f4(words);
@@ -519,11 +529,16 @@ pub(super) fn pack_scene_lights(
                     CODE_LIGHT_SPOTDIR => entry.spot_dir = v,
                     CODE_LIGHT_SPOTFACTORS => entry.spot_factors = v,
                     CODE_LIGHT_FALLOFF_PLACEMENT => entry.falloff_placement = v,
-                    CODE_SPOT_SHADOWMAP_PIXEL_ADJUST => entry.spot_pixel_adjust = v,
                     _ => {}
                 }
             }
         }
+        let active = spot_indices
+            .get(idx)
+            .copied()
+            .flatten()
+            .zip(frame.spot_receivers.get(idx).copied().flatten());
+        pack_spot_shadow(&mut entry, active);
         out.push(entry);
     }
 }
@@ -743,8 +758,66 @@ impl SceneGpuBuffers {
         &mut self,
         port: &AdmittedExactPort,
         executable: ExecutablePassView<'_>,
-        slots: &Arc<[u32]>,
+        slots: &mut Arc<[u32]>,
+        draw_key: u64,
     ) -> Result<u32, ConstantPackRefusal> {
+        let mut executable = executable;
+        // Flat shaders cannot read Sm3SceneLight. Use the exact same packed
+        // light as structured draws, but patch only transient pass data.
+        let light_index = draw_light_index(draw_key, self.lights.len().saturating_sub(1));
+        let light = &self.lights[light_index as usize];
+        let mut spot = false;
+        for (slot, sampler) in port.abi.samplers.iter().enumerate() {
+            if sampler.dimension == d3d9_sm3::SamplerTextureDimension::D2
+                && sampler.source
+                    == (asset_material::runtime::SamplerSource::CodeTexture {
+                        index: super::CODE_TEXTURE_SHADOWMAP_SPOT,
+                    })
+            {
+                spot = true;
+                let word = (slots[slot] & 0xffff0000) | light.spot_shadow_slot[0];
+                if slots[slot] != word {
+                    Arc::make_mut(slots)[slot] = word;
+                }
+            }
+        }
+        let mut patched_constants = None;
+        if spot {
+            // The ordinary code overlay already supplies these rows. Only
+            // copy when an unavailable RT requires the unshadowed values
+            // (or an authored overlay disagrees with the packed receiver).
+            for (i, lane) in executable.code_constants.iter().enumerate() {
+                let rows = match lane.index {
+                    CODE_SHADOWMAP_LOOKUP_TRANSPOSE => &light.shadow_lookup[..],
+                    CODE_SPOT_SHADOWMAP_PIXEL_ADJUST => {
+                        std::slice::from_ref(&light.spot_pixel_adjust)
+                    }
+                    _ => continue,
+                };
+                let source = |row: usize| {
+                    rows.get(usize::from(lane.first_row) + row)
+                        .map(|v| v.map(f32::to_bits))
+                };
+                if lane
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .any(|(row, words)| source(row).is_some_and(|v| v != *words))
+                {
+                    let constants =
+                        patched_constants.get_or_insert_with(|| executable.code_constants.to_vec());
+                    for (row, words) in Arc::make_mut(&mut constants[i].rows).iter_mut().enumerate()
+                    {
+                        if let Some(value) = source(row) {
+                            *words = value;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(constants) = &patched_constants {
+            executable.code_constants = constants;
+        }
         let mat_slot_base = self.material_slots.intern(slots);
         let base = self
             .static_const_reserved_rows
@@ -768,34 +841,14 @@ impl SceneGpuBuffers {
         frame: &MaterialExecFrame,
         code_sources: &RuntimeCodeSources,
         eye: Vec3,
+        spot_indices: &[Option<u16>],
     ) {
-        pack_scene_lights(frame, code_sources, eye, &mut self.lights);
+        pack_scene_lights(frame, code_sources, eye, spot_indices, &mut self.lights);
     }
 
     pub(super) fn set_default_light(&mut self, code_sources: &RuntimeCodeSources) {
-        let word = |index: u16, row: u16| {
-            code_sources
-                .constant_word(index, row)
-                .map(bits_to_f4)
-                .unwrap_or([0.0; 4])
-        };
         self.lights.clear();
-        self.lights.push(GpuSceneLight {
-            position: word(CODE_LIGHT_POSITION, 0),
-            diffuse: word(CODE_LIGHT_DIFFUSE, 0),
-            specular: word(CODE_LIGHT_SPECULAR, 0),
-            spot_dir: word(CODE_LIGHT_SPOTDIR, 0),
-            spot_factors: word(CODE_LIGHT_SPOTFACTORS, 0),
-            falloff_placement: word(CODE_LIGHT_FALLOFF_PLACEMENT, 0),
-            spot_pixel_adjust: word(CODE_SPOT_SHADOWMAP_PIXEL_ADJUST, 0),
-            _pad: [0.0; 4],
-            shadow_lookup: [
-                word(CODE_SHADOWMAP_LOOKUP_TRANSPOSE, 0),
-                word(CODE_SHADOWMAP_LOOKUP_TRANSPOSE, 1),
-                word(CODE_SHADOWMAP_LOOKUP_TRANSPOSE, 2),
-                word(CODE_SHADOWMAP_LOOKUP_TRANSPOSE, 3),
-            ],
-        });
+        self.lights.push(base_scene_light(code_sources));
     }
 
     /// Upload all shared buffers (0: constants, 1: material_slots, 3: draws, 4: lights).
@@ -968,5 +1021,82 @@ impl SceneGpuBuffers {
 
     pub(super) fn view_bind_groups(&self) -> Vec<Option<&BindGroup>> {
         self.views.iter().map(|v| v.bind_group.as_ref()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drawsurf::texture_table::{SPOT_FALLBACK_INDEX, SPOT_LARGE_INDEX, SPOT_SMALL_INDEX};
+
+    #[test]
+    fn spot_light_packing_switches_between_atlas_slots_and_unshadowed() {
+        let receiver = crate::contracts::SpotShadowReceiver {
+            lookup: std::array::from_fn(|i| i as f32),
+            pixel_adjust: [0.25, 0.125, 0.5, 0.75],
+        };
+        let mut spot = lighting_iw4::omni_light_pack([0.0; 3], 128.0, [1.0; 3]);
+        spot.light_type = lighting_iw4::GFX_LIGHT_TYPE_SPOT;
+        let frame = MaterialExecFrame {
+            primary_lights: vec![spot; 5],
+            spot_receivers: vec![None, Some(receiver), Some(receiver), Some(receiver), None],
+            ..Default::default()
+        };
+        let mut lights = Vec::new();
+        pack_scene_lights(
+            &frame,
+            &frame.code_sources,
+            Vec3::ZERO,
+            &[
+                None,
+                Some(SPOT_LARGE_INDEX),
+                Some(SPOT_SMALL_INDEX),
+                None,
+                Some(SPOT_LARGE_INDEX),
+            ],
+            &mut lights,
+        );
+        for (light, index) in lights[2..4]
+            .iter()
+            .zip([SPOT_LARGE_INDEX, SPOT_SMALL_INDEX])
+        {
+            assert_eq!(light.spot_shadow_slot, [u32::from(index), 0, 0, 0]);
+            assert_eq!(
+                light.shadow_lookup,
+                bytemuck::cast::<_, [[f32; 4]; 4]>(receiver.lookup)
+            );
+            assert_eq!(light.spot_pixel_adjust, receiver.pixel_adjust);
+        }
+        // Both missing receiver and missing RT assignment must select fallback.
+        for light in [&lights[0], &lights[1], &lights[4], &lights[5]] {
+            assert_eq!(
+                light.spot_shadow_slot,
+                [u32::from(SPOT_FALLBACK_INDEX), 0, 0, 0]
+            );
+            assert_eq!(light.shadow_lookup, UNSHADOWED_SPOT_LOOKUP);
+            assert_eq!(light.spot_pixel_adjust, [0.0; 4]);
+        }
+        let light = lights[4];
+        for scene_light in 0..=u8::MAX {
+            let draw = build_draw_instance(
+                &RetainedDrawKind::world(0),
+                u64::from(scene_light) << 45,
+                None,
+                false,
+                frame.primary_lights.len(),
+                0,
+                0,
+            );
+            assert!((draw.light_index as usize) < lights.len());
+        }
+        // Every projected receiver position lands at the sole texel's center,
+        // with zero comparison depth, so white (1.0) passes the forward-Z test.
+        for position in [[0.0, 0.0, 0.0, 1.0], [123.0, -456.0, 789.0, 1.0]] {
+            let projected = light
+                .shadow_lookup
+                .map(|row| row.iter().zip(position).map(|(x, y)| x * y).sum::<f32>());
+            assert_eq!(projected, [0.5, 0.5, 0.0, 1.0]);
+            assert!(1.0 >= projected[2] / projected[3]);
+        }
     }
 }

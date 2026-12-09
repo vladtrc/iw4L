@@ -839,7 +839,7 @@ impl<'a> ShadowPrepareInput<'a> {
         &'b self,
         extracted: ExtractedColourRefs<'b>,
         sampler_table: &'b SamplerTable,
-        cached: &'b mut HashMap<super::BoundTextureKey, super::BoundTextureSlots>,
+        cached: &'b mut HashMap<super::TextureBindIdentity, super::BoundTextureSlots>,
         table: &'b mut TextureTableChunks,
         scene: &'b mut SceneGpuBuffers,
     ) -> ExactPrepare<'b> {
@@ -857,7 +857,6 @@ impl<'a> ShadowPrepareInput<'a> {
             registry: self.registry,
             device: self.device,
             uploaded: self.uploaded,
-            spot_shadow_select: None,
             sampler_table,
             cached_textures: cached,
             texture_table: table,
@@ -872,7 +871,7 @@ impl<'a> ShadowPrepareInput<'a> {
         extracted: ExtractedColourRefs<'a>,
         sampler_table: &'a SamplerTable,
         shadow_exec: &mut ShadowExecScratch,
-        cached_textures: &mut HashMap<super::BoundTextureKey, super::BoundTextureSlots>,
+        cached_textures: &mut HashMap<super::TextureBindIdentity, super::BoundTextureSlots>,
         shadow_table: &mut TextureTableChunks,
         shadow_scene: &mut SceneGpuBuffers,
         shadowmap: &mut ShadowmapSpotGpu,
@@ -1157,7 +1156,7 @@ impl<'a> ShadowPrepareInput<'a> {
         extracted: ExtractedColourRefs<'a>,
         sampler_table: &'a SamplerTable,
         shadow_exec: &mut ShadowExecScratch,
-        cached_textures: &mut HashMap<super::BoundTextureKey, super::BoundTextureSlots>,
+        cached_textures: &mut HashMap<super::TextureBindIdentity, super::BoundTextureSlots>,
         shadow_table: &mut TextureTableChunks,
         shadow_scene: &mut SceneGpuBuffers,
         shadowmap: &mut ShadowmapSunGpu,
@@ -1568,6 +1567,8 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
             lane.scratch.cached_sun = None;
         }
     }
+    lane.shadow_table
+        .install_spot_views(lane.device, lane.uploaded, false);
     let table_clear_epoch = lane.shadow_table.clear_epoch();
     let sun_key = if sun_resized {
         None
@@ -1636,6 +1637,9 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
     if skip_sun && skip_spot {
         return;
     }
+    let exec_frame = &extracted.frame.exec_frame;
+    lane.shadow_scene
+        .set_default_light(&exec_frame.code_sources);
     let input = ShadowPrepareInput {
         geometry: lane.geometry,
         pipeline: lane.pipeline,
@@ -1674,9 +1678,6 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
         );
     }
 
-    let exec_frame = &extracted.frame.exec_frame;
-    lane.shadow_scene
-        .set_default_light(&exec_frame.code_sources);
     lane.shadow_scene.upload_shared(lane.device, lane.queue);
     if let Some(sun_frame) = extracted.frame.sun_shadow.as_ref() {
         for part in &scratch.sun_prepared.partitions {

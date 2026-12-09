@@ -56,7 +56,7 @@ struct Sm3SceneLight {\n\
     spot_factors: vec4<f32>,\n\
     falloff_placement: vec4<f32>,\n\
     spot_pixel_adjust: vec4<f32>,\n\
-    _pad: vec4<f32>,\n\
+    spot_shadow_slot: vec4<u32>,\n\
     shadow_lookup: array<vec4<f32>, 4>,\n\
 }\n\
 @group(0) @binding(2) var<storage, read> sm3_view: Sm3ViewGlobals;\n\
@@ -1109,6 +1109,7 @@ fn emit_structured_constant_prologue(
         Stage::Pixel => &abi.pixel_constants,
     };
     let regs = stage_constant_registers(plan);
+    let spot_shadow = abi.samplers.iter().any(|sampler| sampler.spot_shadow);
     writeln!(wgsl, "    let sm3_draw = sm3_draws[{draw_id_expr}];").unwrap();
 
     let mut need_wvp = false;
@@ -1144,7 +1145,8 @@ fn emit_structured_constant_prologue(
                     need_inv_wv = true;
                     need_inv_wv_t = true;
                 }
-                0x00..=0x05 | 0x35 | 0x5a => need_light = true,
+                0x00..=0x05 => need_light = true,
+                0x35 | 0x5a if spot_shadow => need_light = true,
                 _ => {}
             }
         }
@@ -1217,8 +1219,10 @@ fn emit_structured_constant_prologue(
                 0x03 => writeln!(wgsl, "    let {name} = sm3_light.spot_dir;").unwrap(),
                 0x04 => writeln!(wgsl, "    let {name} = sm3_light.spot_factors;").unwrap(),
                 0x05 => writeln!(wgsl, "    let {name} = sm3_light.falloff_placement;").unwrap(),
-                0x35 => writeln!(wgsl, "    let {name} = sm3_light.spot_pixel_adjust;").unwrap(),
-                0x5a => {
+                0x35 if spot_shadow => {
+                    writeln!(wgsl, "    let {name} = sm3_light.spot_pixel_adjust;").unwrap()
+                }
+                0x5a if spot_shadow => {
                     writeln!(wgsl, "    let {name} = sm3_light.shadow_lookup[{row}u];").unwrap()
                 }
                 0x56 => {
@@ -1385,6 +1389,10 @@ fn emit_structured_texture_slot_prologue(
             .ok_or(Sm3WgslError::UnboundSamplerRegister {
                 register: *register,
             })?;
+        if abi.samplers[slot].spot_shadow {
+            writeln!(wgsl, "    let sm3_slot_s{register} = (sm3_material_slots[sm3_draw.mat_slot_base + {slot}u] & 0xffff0000u) | (sm3_lights[sm3_draw.light_index].spot_shadow_slot.x & 0xffffu);").unwrap();
+            continue;
+        }
         writeln!(
             wgsl,
             "    let sm3_slot_s{register} = sm3_material_slots[sm3_draw.mat_slot_base + {slot}u];"
@@ -2320,4 +2328,56 @@ fn register_name(register: Sm3Register) -> String {
 
 fn component_name(component: u8) -> char {
     ['x', 'y', 'z', 'w'][usize::from(component)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::abi::{SamplerSlot, VaryingLink};
+
+    #[test]
+    fn structured_spot_sampler_uses_light_texture_and_material_sampler() {
+        let abi = PassLoweringAbi {
+            vertex_inputs: vec![],
+            position: VaryingLink {
+                semantic: crate::Semantic::position(0),
+                vertex_register: Sm3Register {
+                    file: Sm3RegisterFile::Output,
+                    index: 0,
+                },
+                pixel_register: None,
+                location: 0,
+            },
+            varyings: vec![],
+            vertex_constants: vec![],
+            pixel_constants: vec![],
+            samplers: vec![
+                SamplerSlot {
+                    register: 2,
+                    dimension: SamplerTextureDimension::D2,
+                    depth_compare: false,
+                    spot_shadow: false,
+                },
+                SamplerSlot {
+                    register: 7,
+                    dimension: SamplerTextureDimension::D2,
+                    depth_compare: false,
+                    spot_shadow: true,
+                },
+            ],
+            alpha_tests: vec![],
+            depth_to_colour: false,
+            allow_structured: true,
+        };
+        let mut plan = LoweringPlan::default();
+        plan.samplers.insert(2, SamplerTextureDimension::D2);
+        plan.samplers.insert(7, SamplerTextureDimension::D2);
+        let mut wgsl = String::new();
+        emit_structured_texture_slot_prologue(&mut wgsl, &abi, &plan).unwrap();
+        assert!(wgsl.contains("let sm3_slot_s7 = (sm3_material_slots[sm3_draw.mat_slot_base + 1u] & 0xffff0000u) | (sm3_lights[sm3_draw.light_index].spot_shadow_slot.x & 0xffffu);"));
+        assert!(
+            wgsl.contains("let sm3_slot_s2 = sm3_material_slots[sm3_draw.mat_slot_base + 0u];")
+        );
+        assert!(STRUCTURED_SCENE_WGSL_DECLS.contains("spot_shadow_slot: vec4<u32>"));
+    }
 }

@@ -16,8 +16,7 @@ use crate::assemble::drawsurf::frame_products::{
     MaterialGeneration, RenderFrameProducts, SpotProduct, StaticSunCasters, SunProduct,
 };
 use crate::assemble::drawsurf::lit_draw_method::{
-    DrawMethodDfog, MapPrimaryLightTypes, SpotShadowMapLights, SunShadowMapPresent,
-    SunShadowUnmatchedLights,
+    DrawMethodDfog, MapPrimaryLightTypes, SunShadowMapPresent, SunShadowUnmatchedLights,
 };
 use crate::assemble::drawsurf::retained_list::{
     FxDrawLane, StaticDrawLane, SunShadowCasterPlan, XModelDrawLane,
@@ -133,7 +132,6 @@ pub struct RenderFrontendState {
     pub draw_method_dfog: DrawMethodDfog,
     pub sun_shadow_map_present: SunShadowMapPresent,
     pub sun_shadow_unmatched_lights: SunShadowUnmatchedLights,
-    pub spot_shadow_map_lights: SpotShadowMapLights,
     pub sun_shadow_caster_plan: SunShadowCasterPlan,
     pub spot_shadow_caster_plan: SpotShadowCasterPlan,
 
@@ -254,6 +252,5 @@ impl RenderFrontendState {
         self.draw_method_dfog = DrawMethodDfog::default();
         self.sun_shadow_map_present = SunShadowMapPresent::default();
         self.sun_shadow_unmatched_lights = SunShadowUnmatchedLights::default();
-        self.spot_shadow_map_lights = SpotShadowMapLights::default();
     }
 }

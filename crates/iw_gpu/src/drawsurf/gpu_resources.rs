@@ -108,6 +108,7 @@ pub struct RuntimeUploadedImageRegistry {
 
     pub sun_shadow: Option<Result<TextureView, UploadedViewRefusal>>,
 
+    pub spot_shadow_fallback: Option<TextureView>,
     pub spot_shadow_rt10: Option<Result<TextureView, UploadedViewRefusal>>,
 
     pub spot_shadow_rt11: Option<Result<TextureView, UploadedViewRefusal>>,
@@ -134,6 +135,18 @@ impl ViewChange {
 }
 
 impl RuntimeUploadedImageRegistry {
+    pub(crate) fn ensure_spot_shadow_fallback(
+        &mut self,
+        device: &NativeDevice,
+        queue: &crate::contracts::NativeQueue,
+    ) {
+        if self.spot_shadow_fallback.is_none() {
+            self.spot_shadow_fallback = Some(
+                super::shadowmap_spot_gpu::create_unshadowed_spot_view(device, queue),
+            );
+        }
+    }
+
     pub(crate) fn published_revision(&self) -> u64 {
         self.published_revision
     }
@@ -174,6 +187,8 @@ impl RuntimeUploadedImageRegistry {
                         .and_then(|r| r.as_ref().ok())
                 } else if index == crate::drawsurf::CODE_TEXTURE_FLOATZ {
                     self.float_z.as_ref().and_then(|r| r.as_ref().ok())
+                } else if index == crate::drawsurf::CODE_TEXTURE_SHADOWMAP_SPOT {
+                    self.spot_shadow_fallback.as_ref()
                 } else if index == crate::drawsurf::CODE_TEXTURE_SHADOWMAP_SUN {
                     self.sun_shadow.as_ref().and_then(|r| r.as_ref().ok())
                 } else if index == u32::from(lighting_iw4::TEXTURE_SRC_CODE_MODEL_LIGHTING) {
@@ -182,15 +197,6 @@ impl RuntimeUploadedImageRegistry {
                     None
                 }
             }
-            UploadedTextureIdentity::SpotShadowRt(rt) => match rt {
-                lighting_iw4::GFX_SPOT_SHADOW_RT_LARGE => {
-                    self.spot_shadow_rt10.as_ref().and_then(|r| r.as_ref().ok())
-                }
-                lighting_iw4::GFX_SPOT_SHADOW_RT_SMALL => {
-                    self.spot_shadow_rt11.as_ref().and_then(|r| r.as_ref().ok())
-                }
-                _ => None,
-            },
             UploadedTextureIdentity::ReflectionProbe(id) => self
                 .reflection_probes
                 .get(usize::from(id.0))
@@ -678,7 +684,6 @@ fn d3d_mip_to_wgpu(filter: TextureFilter) -> MipmapFilterMode {
 pub enum UploadedTextureIdentity {
     Material(RuntimeImageId),
     Code(u32),
-    SpotShadowRt(u8),
     ReflectionProbe(SurfaceReflectionProbeId),
     PrimaryLightmap(SurfaceLightmapId),
     SecondaryLightmap(SurfaceLightmapId),
@@ -735,7 +740,6 @@ impl<'a> TextureImageTables<'a> {
         pass: ExecutablePassView<'_>,
         surface: SurfaceSamplerInputs,
         samplers: &SamplerTable,
-        spot_shadow_select: Option<u8>,
     ) -> Result<Vec<UploadedTextureBind>, TextureBindRefusal> {
         let images = self.images;
         let uploaded = self.uploaded;
@@ -758,13 +762,8 @@ impl<'a> TextureImageTables<'a> {
                     if !is_runtime_render_target_code_image(index) {
                         let _ = code_image(images, index, binding.register, lane.image)?;
                     }
-                    let (view, identity) = take_uploaded_code_image(
-                        uploaded,
-                        index,
-                        binding.register,
-                        lane.image,
-                        spot_shadow_select,
-                    )?;
+                    let (view, identity) =
+                        take_uploaded_code_image(uploaded, index, binding.register, lane.image)?;
                     Ok(UploadedTextureBind {
                         register: binding.register,
                         dimension: binding.dimension,
@@ -940,7 +939,6 @@ fn take_uploaded_code_image(
     index: u32,
     register: u16,
     catalog_image: Option<RuntimeImageId>,
-    spot_shadow_select: Option<u8>,
 ) -> Result<(TextureView, UploadedTextureIdentity), TextureBindRefusal> {
     if index == crate::drawsurf::CODE_TEXTURE_RESOLVED_POST_SUN {
         let view = uploaded
@@ -967,15 +965,11 @@ fn take_uploaded_code_image(
         return Ok((view, UploadedTextureIdentity::Code(index)));
     }
     if index == crate::drawsurf::CODE_TEXTURE_SHADOWMAP_SPOT {
-        let rt = spot_shadow_select.ok_or(TextureBindRefusal::SpotShadowUnresolved { register })?;
-        let view = match rt {
-            lighting_iw4::GFX_SPOT_SHADOW_RT_LARGE => uploaded.spot_shadow_rt10.clone(),
-            lighting_iw4::GFX_SPOT_SHADOW_RT_SMALL => uploaded.spot_shadow_rt11.clone(),
-            _ => None,
-        }
-        .ok_or(TextureBindRefusal::SpotShadowUnresolved { register })?
-        .map_err(|cause| TextureBindRefusal::UploadedView { register, cause })?;
-        return Ok((view, UploadedTextureIdentity::SpotShadowRt(rt)));
+        let view = uploaded
+            .spot_shadow_fallback
+            .clone()
+            .ok_or(TextureBindRefusal::CodeImageUnproduced { register, index })?;
+        return Ok((view, UploadedTextureIdentity::Code(index)));
     }
     if index == u32::from(lighting_iw4::TEXTURE_SRC_CODE_MODEL_LIGHTING) {
         let view = uploaded
@@ -1113,9 +1107,6 @@ pub enum TextureBindRefusal {
         register: u16,
     },
     SunShadowUnresolved {
-        register: u16,
-    },
-    SpotShadowUnresolved {
         register: u16,
     },
     MaterialImageUnavailable {

@@ -1,4 +1,4 @@
-use crate::contracts::NativeDevice;
+use crate::contracts::{NativeDevice, NativeQueue};
 use lighting_iw4::{GFX_SPOT_SHADOW_RT_LARGE, GFX_SPOT_SHADOW_RT_SMALL, spot_shadow_gpu_extent};
 use wgpu::{
     Extent3d, Texture, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
@@ -12,6 +12,36 @@ pub const SHADOWMAP_SPOT_DEPTH_FORMAT: TextureFormat = TextureFormat::Depth24Plu
 pub const SHADOWMAP_SPOT_RT10_LABEL: &str = "iw4_shadowmap_spot_rt10";
 pub const SHADOWMAP_SPOT_RT11_LABEL: &str = "iw4_shadowmap_spot_rt11";
 pub const SHADOWMAP_SUN_LABEL: &str = "iw4_shadowmap_sun";
+
+/// Shared by all table chunks and retained independently of atlas assignment.
+/// White is the same far depth written by an empty forward-Z spot tile.
+pub(super) fn create_unshadowed_spot_view(
+    device: &NativeDevice,
+    queue: &NativeQueue,
+) -> TextureView {
+    let size = Extent3d {
+        width: 1,
+        height: 1,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&TextureDescriptor {
+        label: Some("iw4_spot_shadow_unshadowed"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: SHADOWMAP_SPOT_COLOR_FORMAT,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        &1.0_f32.to_le_bytes(),
+        wgpu::TexelCopyBufferLayout::default(),
+        size,
+    );
+    texture.create_view(&TextureViewDescriptor::default())
+}
 
 struct SpotGpuTarget {
     _color: Texture,
