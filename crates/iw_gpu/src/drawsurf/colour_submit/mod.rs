@@ -197,6 +197,18 @@ impl ExactColourPipeline {
             self.by_id.insert(port.port.id(), index);
         }
     }
+
+    fn all_passes_structured(&self, rows: &asset_material::runtime::MaterialPassRows) -> bool {
+        let vt = usize::from(rows.vertex_type());
+        rows.passes().iter().all(|pass| {
+            pass.port
+                .get(vt)
+                .copied()
+                .flatten()
+                .and_then(|port| self.get(port))
+                .is_some_and(|gpu| gpu.port.module.structured)
+        })
+    }
 }
 
 struct ExactColourPortGpu {
@@ -531,6 +543,7 @@ struct CameraLodVariant {
 
 struct ColourRowPlan {
     product: u8,
+    primary: u8,
     draw_index: u32,
     world_surface_override: Option<u16>,
 
@@ -540,31 +553,11 @@ struct ColourRowPlan {
     rigid_bounds: Option<([f32; 3], [f32; 3])>,
 }
 
-#[derive(Clone, Copy)]
-struct ColourPlanRowRef {
-    product: u8,
-    resident: bool,
-    index: u32,
-    primary: u8,
-}
-
 struct ColourPlan {
     key: ColourPlanKey,
     roots: [Option<Arc<FrameProduct>>; 3],
-    resident_rows: [Vec<ColourRowPlan>; 3],
+    resident_rows: Vec<ColourRowPlan>,
     dynamic_rows: Vec<ColourRowPlan>,
-    resident_order: Vec<ColourPlanRowRef>,
-    dynamic_order: Vec<ColourPlanRowRef>,
-}
-
-impl ColourPlan {
-    fn row(&self, id: ColourPlanRowRef) -> &ColourRowPlan {
-        if id.resident {
-            &self.resident_rows[id.product as usize][id.index as usize]
-        } else {
-            &self.dynamic_rows[id.index as usize]
-        }
-    }
 }
 
 fn colour_plan_key(
@@ -614,7 +607,6 @@ struct CameraPrepareState {
     needs_resolved_scene: bool,
     ready_draws: u32,
     refused_draws: u32,
-    pipeline_not_ready: u32,
 }
 
 pub fn bind_group_layout_from_entries(
@@ -1013,7 +1005,6 @@ struct ExactPrepare<'a> {
     is_scene: bool,
     portal_view: Option<u8>,
     slice_plane: Option<[f64; 4]>,
-    instance: u16,
     static_draw_mode: bool,
     last_all_structured: bool,
     slice_groups: HashMap<[u32; 28], Arc<BindGroup>>,
@@ -1115,6 +1106,7 @@ fn colour_entry_index_span(
 
 fn plan_colour_draw(
     product: u8,
+    primary: u8,
     draw_index: u32,
     item: &RetainedDrawItem,
     technique: TechType,
@@ -1131,6 +1123,7 @@ fn plan_colour_draw(
     if let Some(index_span) = index_span {
         rows.push(ColourRowPlan {
             product,
+            primary,
             draw_index,
             world_surface_override: None,
             technique,
@@ -1139,7 +1132,15 @@ fn plan_colour_draw(
             rigid_bounds: None,
         });
     } else {
-        push_expanded_world_row_plan(item, product, draw_index, technique, world_run_surfs, rows);
+        push_expanded_world_row_plan(
+            item,
+            product,
+            primary,
+            draw_index,
+            technique,
+            world_run_surfs,
+            rows,
+        );
     }
 }
 
@@ -1182,6 +1183,7 @@ fn world_emit_run_span(
 fn push_expanded_world_row_plan(
     item: &RetainedDrawItem,
     product: u8,
+    primary: u8,
     draw_index: u32,
     tech: TechType,
     table: &[u16],
@@ -1195,6 +1197,7 @@ fn push_expanded_world_row_plan(
         for &s in surfs {
             out.push(ColourRowPlan {
                 product,
+                primary,
                 draw_index,
                 world_surface_override: Some(s),
                 technique: tech,
@@ -1207,6 +1210,7 @@ fn push_expanded_world_row_plan(
     }
     out.push(ColourRowPlan {
         product,
+        primary,
         draw_index,
         world_surface_override: None,
         technique: tech,
@@ -1331,6 +1335,19 @@ fn colour_look_past_sibling_pass(prev: &PreparedExactDraw, next: &PreparedExactD
             || (prev.start == next.start && prev.count == next.count))
 }
 
+fn merge_coalesced_draw(prev: &mut PreparedExactDraw, next: &PreparedExactDraw) {
+    prev.count = prev.count.saturating_add(next.count);
+    prev.bsp_surf_count = prev.bsp_surf_count.saturating_add(next.bsp_surf_count);
+    prev.shadow_dependencies.merge(next.shadow_dependencies);
+    prev.cull_bounds = match (prev.cull_bounds, next.cull_bounds) {
+        (Some((lo0, hi0)), Some((lo1, hi1))) => Some((
+            std::array::from_fn(|i| lo0[i].min(lo1[i])),
+            std::array::from_fn(|i| hi0[i].max(hi1[i])),
+        )),
+        _ => None,
+    };
+}
+
 fn coalesce_exact_draws(draws: &mut Vec<PreparedExactDraw>) {
     let mut len = 0usize;
     let mut read = 0usize;
@@ -1346,19 +1363,8 @@ fn coalesce_exact_draws(draws: &mut Vec<PreparedExactDraw>) {
         };
         match slot {
             Some(i) => {
-                let count = draws[read].count;
-                let bsp_surf_count = draws[read].bsp_surf_count;
-                draws[i].count = draws[i].count.saturating_add(count);
-                draws[i].bsp_surf_count = draws[i].bsp_surf_count.saturating_add(bsp_surf_count);
-                let dependencies = draws[read].shadow_dependencies;
-                draws[i].shadow_dependencies.merge(dependencies);
-                draws[i].cull_bounds = match (draws[i].cull_bounds, draws[read].cull_bounds) {
-                    (Some((lo0, hi0)), Some((lo1, hi1))) => Some((
-                        [lo0[0].min(lo1[0]), lo0[1].min(lo1[1]), lo0[2].min(lo1[2])],
-                        [hi0[0].max(hi1[0]), hi0[1].max(hi1[1]), hi0[2].max(hi1[2])],
-                    )),
-                    _ => None,
-                };
+                let (head, tail) = draws.split_at_mut(read);
+                merge_coalesced_draw(&mut head[i], &tail[0]);
             }
             None => {
                 if len != read {

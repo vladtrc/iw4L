@@ -1,16 +1,16 @@
 use super::shadow_prepare::{ShadowLane, open_shadow_table_epoch, prepare_shadow_passes};
 use super::{
-    CameraPrepareState, ColourPlan, ColourPlanRowRef, ColourRowPlan, ExactColourBindingCache,
-    ExactColourGeometry, ExactColourPipeline, ExactFloatZResolve, ExactPipelineRegistry,
-    ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache, ExtractedColourRefs,
-    ExtractedRenderFrameProducts, FrameProduct, FrameProductKind, FrameProductStatus, Mat4,
-    MaterialDrawExecutor, MaterialExecView, MaterialGenerationId, MaterialRefusal, NativeDevice,
-    NativeMsaa, NativeQueue, NativeView, PreparedColourRow, PreparedExactDraw,
-    PublishedRenderFrame, RetainedDrawKind, RuntimeUploadedImageRegistry, SCENE_DEPTH_FORMAT,
-    SceneDepthTexture, SceneGpuBuffers, SceneTextureTable, ShadowSubmitScratch, ShadowTextureTable,
-    ShadowmapSpotGpu, ShadowmapSunGpu, TableEpoch, Vec3, Vec4, ViewTarget, as_u32, colour_plan_key,
-    colour_row_at, exec_tables, floatz, is_viewmodel_colour_draw, pack_view_globals,
-    plan_colour_draw, publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view,
+    CameraPrepareState, ColourPlan, ColourRowPlan, ExactColourBindingCache, ExactColourGeometry,
+    ExactColourPipeline, ExactFloatZResolve, ExactPipelineRegistry, ExactPrepare,
+    ExactPrepareTarget, ExactShadowBindingCache, ExtractedColourRefs, ExtractedRenderFrameProducts,
+    FrameProduct, FrameProductKind, FrameProductStatus, Mat4, MaterialDrawExecutor,
+    MaterialExecView, MaterialGenerationId, MaterialRefusal, NativeDevice, NativeMsaa, NativeQueue,
+    NativeView, PreparedColourRow, PreparedExactDraw, PublishedRenderFrame, RetainedDrawKind,
+    RuntimeUploadedImageRegistry, SCENE_DEPTH_FORMAT, SceneDepthTexture, SceneGpuBuffers,
+    SceneTextureTable, ShadowSubmitScratch, ShadowTextureTable, ShadowmapSpotGpu, ShadowmapSunGpu,
+    TableEpoch, Vec3, Vec4, ViewTarget, as_u32, colour_plan_key, colour_row_at, exec_tables,
+    floatz, is_viewmodel_colour_draw, pack_view_globals, plan_colour_draw,
+    publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view,
     sun_shadow_view_missing, world_geometry_key,
 };
 use crate::contracts::native_camera::{FrameCamera, NativeFrameViews};
@@ -162,10 +162,8 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let mut colour_plan = scratch.colour_plan.take().unwrap_or_else(|| ColourPlan {
         key: plan_key,
         roots: Default::default(),
-        resident_rows: Default::default(),
+        resident_rows: Vec::new(),
         dynamic_rows: Vec::new(),
-        resident_order: Vec::new(),
-        dynamic_order: Vec::new(),
     });
     let tables = [colour, light, emissive];
     let static_geometry = &extracted.world.static_geometry.smodel_draw_rows;
@@ -175,30 +173,35 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         || old.world.world_run_revision != plan_key.world.world_run_revision
         || old.smodel_index_count != plan_key.smodel_index_count
         || old.gpu_model_lod != plan_key.gpu_model_lod;
-    let mut static_plan_rebuilt = static_geometry_changed;
-    for (product, table) in tables.iter().enumerate() {
-        let root = table.camera_static.as_ref();
-        let same_root = match (colour_plan.roots[product].as_ref(), root) {
+    let roots_changed = tables.iter().enumerate().any(|(product, table)| {
+        !match (
+            colour_plan.roots[product].as_ref(),
+            table.camera_static.as_ref(),
+        ) {
             (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
-        };
-        if same_root && !static_geometry_changed {
-            continue;
         }
-        static_plan_rebuilt = true;
-        colour_plan.roots[product] = root.cloned();
-        let rows = &mut colour_plan.resident_rows[product];
-        rows.clear();
-        if let Some(root) = root {
+    });
+    let static_plan_rebuilt = new_plan || static_geometry_changed || roots_changed;
+    if static_plan_rebuilt {
+        colour_plan.resident_rows.clear();
+        for (product, table) in tables.iter().enumerate() {
+            let root = table.camera_static.as_ref();
+            colour_plan.roots[product] = root.cloned();
+            let Some(root) = root else {
+                continue;
+            };
             for (id, item) in root.ordered_draws.iter().enumerate() {
                 let tech = root
                     .draw_tech
                     .get(id)
                     .copied()
                     .unwrap_or(asset_material::runtime::TechType(0));
+                let primary = GfxDrawSurf { packed: item.key }.primary_sort_key();
                 plan_colour_draw(
                     product as u8,
+                    primary,
                     id as u32,
                     item,
                     tech,
@@ -206,50 +209,27 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
                     &geometry.world_surface_ranges,
                     &geometry.smodel_surface_ranges,
                     &geometry.xmodel_surface_ranges,
-                    rows,
-                );
-            }
-            if plan_key.gpu_model_lod {
-                attach_variant_geometry(
-                    rows,
-                    colour,
-                    light,
-                    emissive,
-                    &geometry.smodel_surface_ranges,
-                    static_geometry,
+                    &mut colour_plan.resident_rows,
                 );
             }
         }
-    }
-    if static_plan_rebuilt {
-        colour_plan.resident_order.clear();
-        for (product, table) in tables.iter().enumerate() {
-            let Some(root) = table.camera_static.as_ref() else {
-                continue;
-            };
-            colour_plan.resident_order.extend(
-                colour_plan.resident_rows[product]
-                    .iter()
-                    .enumerate()
-                    .map(|(index, row)| {
-                        let item = &root.ordered_draws[row.draw_index as usize];
-                        ColourPlanRowRef {
-                            product: product as u8,
-                            resident: true,
-                            index: index as u32,
-                            primary: GfxDrawSurf { packed: item.key }.primary_sort_key(),
-                        }
-                    }),
+        colour_plan.resident_rows.sort_by_key(|row| row.primary);
+        if plan_key.gpu_model_lod {
+            attach_variant_geometry(
+                &mut colour_plan.resident_rows,
+                colour,
+                light,
+                emissive,
+                &geometry.smodel_surface_ranges,
+                static_geometry,
             );
         }
-        colour_plan.resident_order.sort_by_key(|row| row.primary);
     }
 
     let rebuilt_dynamic = new_plan || static_plan_rebuilt || colour_plan.key != plan_key;
     if rebuilt_dynamic {
         colour_plan.key = plan_key;
         colour_plan.dynamic_rows.clear();
-        colour_plan.dynamic_order.clear();
         for (product, table) in tables.iter().enumerate() {
             let static_len = table
                 .camera_static
@@ -258,7 +238,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             for (i, item) in table.ordered_draws.iter().enumerate() {
                 let id = static_len + i;
                 let primary = GfxDrawSurf { packed: item.key }.primary_sort_key();
-                let start = colour_plan.dynamic_rows.len();
                 let tech = table
                     .draw_tech
                     .get(i)
@@ -266,6 +245,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
                     .unwrap_or(asset_material::runtime::TechType(0));
                 plan_colour_draw(
                     product as u8,
+                    primary,
                     id as u32,
                     item,
                     tech,
@@ -275,19 +255,9 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
                     &geometry.xmodel_surface_ranges,
                     &mut colour_plan.dynamic_rows,
                 );
-                colour_plan
-                    .dynamic_order
-                    .extend((start..colour_plan.dynamic_rows.len()).map(|index| {
-                        ColourPlanRowRef {
-                            product: product as u8,
-                            resident: false,
-                            index: index as u32,
-                            primary,
-                        }
-                    }));
             }
         }
-        colour_plan.dynamic_order.sort_by_key(|row| row.primary);
+        colour_plan.dynamic_rows.sort_by_key(|row| row.primary);
         if plan_key.gpu_model_lod {
             attach_variant_geometry(
                 &mut colour_plan.dynamic_rows,
@@ -353,7 +323,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         is_scene: true,
         portal_view: None,
         slice_plane: None,
-        instance: 0,
         static_draw_mode: false,
         last_all_structured: true,
         slice_groups: Default::default(),
@@ -394,7 +363,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         emissive,
         geometry,
         exec_view,
-        plan: &colour_plan,
         prepare_target,
         glass_cull,
         sun_shadow_view_ready,
@@ -428,32 +396,22 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             scratch.resident_ready = 0;
             scratch.resident_refused = 0;
             let mut row_buf = Vec::new();
-            for &row_ref in &colour_plan.resident_order {
-                row_buf.clear();
-                let outcome = prepare_single_row(
+            for (row_idx, planned) in colour_plan.resident_rows.iter().enumerate() {
+                admit_resident_row(
                     &mut row_ctx,
                     &mut exact_prepare,
                     &mut executor,
-                    row_ref,
+                    row_idx,
+                    planned,
                     &mut row_buf,
                     &mut viewmodel_prepared,
+                    &mut scratch.resident_opaque,
+                    &mut scratch.resident_blended,
+                    &mut scratch.resident_flat_rows,
+                    &mut scratch.resident_pending_rows,
+                    &mut scratch.resident_ready,
+                    &mut scratch.resident_refused,
                 );
-                if outcome.refused > 0 {
-                    scratch.resident_pending_rows.push(row_ref);
-                    scratch.resident_refused =
-                        scratch.resident_refused.saturating_add(outcome.refused);
-                } else if outcome.all_structured && !outcome.was_viewmodel {
-                    for draw in row_buf.drain(..) {
-                        if is_static_opaque_draw(&draw) {
-                            scratch.resident_opaque.push(draw);
-                        } else {
-                            scratch.resident_blended.push((row_ref.primary, draw));
-                        }
-                    }
-                    scratch.resident_ready = scratch.resident_ready.saturating_add(outcome.ready);
-                } else {
-                    scratch.resident_flat_rows.push(row_ref);
-                }
             }
             super::coalesce_exact_draws(&mut scratch.resident_opaque);
             exact_prepare.scene.finalize_static_draws();
@@ -468,46 +426,35 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             exact_prepare.static_draw_mode = true;
             let pending = std::mem::take(&mut scratch.resident_pending_rows);
             let mut still_pending = Vec::new();
-            let mut added_opaque = false;
-            let mut added_blended = false;
+            let opaque_before = scratch.resident_opaque.len();
+            let blended_before = scratch.resident_blended.len();
             let mut new_refused = 0u32;
             let mut row_buf = Vec::new();
-            for row_ref in pending {
-                row_buf.clear();
-                let outcome = prepare_single_row(
+            for row_idx in pending {
+                admit_resident_row(
                     &mut row_ctx,
                     &mut exact_prepare,
                     &mut executor,
-                    row_ref,
+                    row_idx,
+                    &colour_plan.resident_rows[row_idx],
                     &mut row_buf,
                     &mut viewmodel_prepared,
+                    &mut scratch.resident_opaque,
+                    &mut scratch.resident_blended,
+                    &mut scratch.resident_flat_rows,
+                    &mut still_pending,
+                    &mut scratch.resident_ready,
+                    &mut new_refused,
                 );
-                if outcome.refused > 0 {
-                    still_pending.push(row_ref);
-                    new_refused = new_refused.saturating_add(outcome.refused);
-                } else if outcome.all_structured && !outcome.was_viewmodel {
-                    for draw in row_buf.drain(..) {
-                        if is_static_opaque_draw(&draw) {
-                            scratch.resident_opaque.push(draw);
-                            added_opaque = true;
-                        } else {
-                            scratch.resident_blended.push((row_ref.primary, draw));
-                            added_blended = true;
-                        }
-                    }
-                    scratch.resident_ready = scratch.resident_ready.saturating_add(outcome.ready);
-                } else {
-                    scratch.resident_flat_rows.push(row_ref);
-                }
             }
             scratch.resident_pending_rows = still_pending;
             scratch.resident_refused = new_refused;
             scratch.resident_published_rev = published_rev;
-            if added_opaque {
+            if scratch.resident_opaque.len() != opaque_before {
                 super::coalesce_exact_draws(&mut scratch.resident_opaque);
                 rebuilt_static_prefix = true;
             }
-            if added_blended {
+            if scratch.resident_blended.len() != blended_before {
                 scratch
                     .resident_blended
                     .sort_by_key(|(primary, _)| *primary);
@@ -526,27 +473,39 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     exact_prepare.static_draw_mode = false;
     // Portals unfold all rows dynamically; ordinary frames only repack
     // resident rows that could not use the structured path.
-    let resident_dynamic = if portal_active {
-        &colour_plan.resident_order
-    } else {
-        &scratch.resident_flat_rows
-    };
     let mut row_buf = Vec::new();
-    for &row_ref in resident_dynamic.iter().chain(&colour_plan.dynamic_order) {
+    let has_resident_dynamic = if portal_active {
+        !colour_plan.resident_rows.is_empty()
+    } else {
+        !scratch.resident_flat_rows.is_empty()
+    };
+    let mut run_dynamic_row = |planned: &ColourRowPlan| {
         row_buf.clear();
         let outcome = prepare_single_row(
             &mut row_ctx,
             &mut exact_prepare,
             &mut executor,
-            row_ref,
+            planned,
             &mut row_buf,
             &mut viewmodel_prepared,
         );
-        dynamic_prepared.extend(row_buf.drain(..).map(|draw| (row_ref.primary, draw)));
+        dynamic_prepared.extend(row_buf.drain(..).map(|draw| (planned.primary, draw)));
         ready_draws = ready_draws.saturating_add(outcome.ready);
         refused_draws = refused_draws.saturating_add(outcome.refused);
+    };
+    if portal_active {
+        for planned in &colour_plan.resident_rows {
+            run_dynamic_row(planned);
+        }
+    } else {
+        for &row_idx in &scratch.resident_flat_rows {
+            run_dynamic_row(&colour_plan.resident_rows[row_idx]);
+        }
     }
-    if !resident_dynamic.is_empty() {
+    for planned in &colour_plan.dynamic_rows {
+        run_dynamic_row(planned);
+    }
+    if has_resident_dynamic {
         dynamic_prepared.sort_by_key(|(primary, _)| *primary);
     }
 
@@ -599,7 +558,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     cam.needs_resolved_scene = needs_resolved_scene;
     cam.ready_draws = ready_draws;
     cam.refused_draws = refused_draws;
-    cam.pipeline_not_ready = 0;
 
     let mut next_tail = std::mem::take(&mut scratch.next_prepared);
     next_tail.clear();
@@ -690,11 +648,52 @@ struct RowPrepCtx<'a> {
     emissive: &'a FrameProduct,
     geometry: &'a ExactColourGeometry,
     exec_view: Option<MaterialExecView<'a>>,
-    plan: &'a ColourPlan,
     prepare_target: ExactPrepareTarget,
     glass_cull: Option<[Vec4; 5]>,
     sun_shadow_view_ready: bool,
     exit_discard: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn admit_resident_row(
+    row_ctx: &mut RowPrepCtx<'_>,
+    exact_prepare: &mut ExactPrepare<'_>,
+    executor: &mut MaterialDrawExecutor,
+    row_idx: usize,
+    planned: &ColourRowPlan,
+    row_buf: &mut Vec<PreparedExactDraw>,
+    viewmodel_prepared: &mut Vec<PreparedExactDraw>,
+    resident_opaque: &mut Vec<PreparedExactDraw>,
+    resident_blended: &mut Vec<(u8, PreparedExactDraw)>,
+    resident_flat_rows: &mut Vec<usize>,
+    resident_pending_rows: &mut Vec<usize>,
+    resident_ready: &mut u32,
+    resident_refused: &mut u32,
+) {
+    row_buf.clear();
+    let outcome = prepare_single_row(
+        row_ctx,
+        exact_prepare,
+        executor,
+        planned,
+        row_buf,
+        viewmodel_prepared,
+    );
+    if outcome.refused > 0 {
+        resident_pending_rows.push(row_idx);
+        *resident_refused = resident_refused.saturating_add(outcome.refused);
+    } else if outcome.all_structured && !outcome.was_viewmodel {
+        for draw in row_buf.drain(..) {
+            if is_static_opaque_draw(&draw) {
+                resident_opaque.push(draw);
+            } else {
+                resident_blended.push((planned.primary, draw));
+            }
+        }
+        *resident_ready = resident_ready.saturating_add(outcome.ready);
+    } else {
+        resident_flat_rows.push(row_idx);
+    }
 }
 
 struct RowOutcome {
@@ -720,7 +719,7 @@ fn prepare_single_row(
     ctx: &mut RowPrepCtx<'_>,
     exact_prepare: &mut ExactPrepare<'_>,
     executor: &mut MaterialDrawExecutor,
-    id: ColourPlanRowRef,
+    planned: &ColourRowPlan,
     prepared: &mut Vec<PreparedExactDraw>,
     viewmodel_prepared: &mut Vec<PreparedExactDraw>,
 ) -> RowOutcome {
@@ -730,7 +729,6 @@ fn prepare_single_row(
         all_structured: true,
         was_viewmodel: false,
     };
-    let planned = ctx.plan.row(id);
     let Some(row) = colour_row_at(
         ctx.colour,
         ctx.light,
@@ -781,7 +779,6 @@ fn prepare_single_row(
             None if instance == 0 => (item, None),
             None => continue,
         };
-        exact_prepare.instance = instance as u16;
         exact_prepare.slice_plane = slice_plane;
         let mut source_cache = None;
         for portal_tag in super::portal_draw_tags(
@@ -848,15 +845,7 @@ fn prepare_single_row(
                         .flatten();
                     let pipeline = exact_prepare.pipeline_res;
                     executor.execute_admitted_structured(view, item, tech, admitted, |rows| {
-                        let vt = usize::from(rows.vertex_type());
-                        rows.passes().iter().all(|pass| {
-                            pass.port
-                                .get(vt)
-                                .copied()
-                                .flatten()
-                                .and_then(|port| pipeline.get(port))
-                                .is_some_and(|gpu| gpu.port.module.structured)
-                        })
+                        pipeline.all_passes_structured(rows)
                     })
                 },
             );
@@ -1410,8 +1399,8 @@ pub(crate) struct ColourSubmitScratch {
     resident_published_rev: u64,
     resident_opaque: Vec<PreparedExactDraw>,
     resident_blended: Vec<(u8, PreparedExactDraw)>,
-    resident_flat_rows: Vec<ColourPlanRowRef>,
-    resident_pending_rows: Vec<ColourPlanRowRef>,
+    resident_flat_rows: Vec<usize>,
+    resident_pending_rows: Vec<usize>,
     resident_ready: u32,
     resident_refused: u32,
 

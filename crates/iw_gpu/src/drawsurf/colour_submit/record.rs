@@ -246,7 +246,7 @@ impl ColourPassRecorder<'_> {
         let extracted_view = &view.view;
         let ready_draws = self.cam.ready_draws;
         let mut refused_draws = self.cam.refused_draws;
-        let mut pipeline_not_ready = self.cam.pipeline_not_ready;
+        let mut pipeline_not_ready = 0u32;
         let needs_floatz = self.cam.needs_floatz;
         let needs_resolved_scene = self.cam.needs_resolved_scene;
         let sun_shadow_produced = sun_submit.gpu != 0;

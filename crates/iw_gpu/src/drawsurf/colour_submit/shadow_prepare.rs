@@ -72,20 +72,14 @@ fn shadow_cache_key(
     }
     let mut extra = extra;
     if let Some(lod) = product.sun_lod.as_ref() {
-        for word in [
-            lod.revision,
-            lod.scale_last.map_or(u64::MAX, |v| u64::from(v.to_bits())),
-            lod.eye.is_some() as u64,
-        ]
-        .into_iter()
-        .chain(
-            lod.eye
-                .into_iter()
-                .flatten()
-                .map(|v| u64::from(v.to_bits())),
-        ) {
-            extra = (extra ^ word).wrapping_mul(0x100000001b3);
+        let mut h = FnvHasher(extra);
+        h.mix_u64(lod.revision);
+        h.mix_u64(lod.scale_last.map_or(u64::MAX, |v| u64::from(v.to_bits())));
+        h.mix_u64(lod.eye.is_some() as u64);
+        if let Some(eye) = lod.eye {
+            h.mix_f32s(&eye);
         }
+        extra = h.finish_u64();
     }
     Some(ShadowCacheKey {
         generation: geometry.generation,
@@ -100,21 +94,15 @@ fn shadow_cache_key(
 
 fn sun_frame_hash(extracted: ExtractedColourRefs<'_>) -> Option<u64> {
     let sun_frame = extracted.frame.sun_shadow.as_ref()?;
-    let mut h: u64 = 0xcbf29ce484222325;
+    let mut h = FnvHasher::default();
     for part in &sun_frame.partitions {
-        for f in part
-            .clip_from_world
-            .to_cols_array()
-            .into_iter()
-            .chain(part.clip_planes.as_slice().iter().flatten().copied())
-        {
-            h ^= u64::from(f.to_bits());
-            h = h.wrapping_mul(0x100000001b3);
+        h.mix_f32s(&part.clip_from_world.to_cols_array());
+        for plane in part.clip_planes.as_slice() {
+            h.mix_f32s(plane);
         }
-        h ^= part.clip_planes.len() as u64;
-        h = h.wrapping_mul(0x100000001b3);
+        h.mix_u64(part.clip_planes.len() as u64);
     }
-    Some(h)
+    Some(h.finish_u64())
 }
 
 #[derive(Default)]
@@ -260,17 +248,11 @@ fn coalesce_shadow_draws(draws: &mut Vec<PreparedExactDraw>) {
 }
 
 fn coalesce_shadow_draws_prefix(draws: &mut [PreparedExactDraw]) -> usize {
-    coalesce_indexed_runs(draws, shadow_draw_run_continues, |prev, next| {
-        prev.count = prev.count.saturating_add(next.count);
-        prev.bsp_surf_count = prev.bsp_surf_count.saturating_add(next.bsp_surf_count);
-        prev.cull_bounds = match (prev.cull_bounds, next.cull_bounds) {
-            (Some((a, b)), Some((c, d))) => Some((
-                std::array::from_fn(|i| a[i].min(c[i])),
-                std::array::from_fn(|i| b[i].max(d[i])),
-            )),
-            _ => None,
-        };
-    })
+    coalesce_indexed_runs(
+        draws,
+        shadow_draw_run_continues,
+        super::merge_coalesced_draw,
+    )
 }
 
 fn shadow_flush_owner<'a>(
@@ -400,15 +382,7 @@ impl ExactPrepare<'_> {
             let pipeline = self.pipeline_res;
             executor
                 .execute_structured(view, item, tech, |rows| {
-                    let vt = usize::from(rows.vertex_type());
-                    rows.passes().iter().all(|pass| {
-                        pass.port
-                            .get(vt)
-                            .copied()
-                            .flatten()
-                            .and_then(|port| pipeline.get(port))
-                            .is_some_and(|gpu| gpu.port.module.structured)
-                    })
+                    pipeline.all_passes_structured(rows)
                 })
                 .map_err(|_| "ExecRefused".to_string())?;
             let start_idx = out.len();
@@ -641,6 +615,25 @@ impl Default for FnvHasher {
     }
 }
 
+impl FnvHasher {
+    #[inline]
+    fn finish_u64(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn mix_u64(&mut self, word: u64) {
+        self.0 = (self.0 ^ word).wrapping_mul(0x100000001b3);
+    }
+
+    #[inline]
+    fn mix_f32s(&mut self, values: &[f32]) {
+        for &f in values {
+            self.mix_u64(u64::from(f.to_bits()));
+        }
+    }
+}
+
 impl std::hash::Hasher for FnvHasher {
     #[inline]
     fn finish(&self) -> u64 {
@@ -648,52 +641,40 @@ impl std::hash::Hasher for FnvHasher {
     }
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        let mut h = self.0;
         let mut chunks = bytes.chunks_exact(8);
         for chunk in chunks.by_ref() {
-            h ^= u64::from_ne_bytes(chunk.try_into().unwrap());
-            h = h.wrapping_mul(0x100000001b3);
+            self.mix_u64(u64::from_ne_bytes(chunk.try_into().unwrap()));
         }
         for &b in chunks.remainder() {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x100000001b3);
+            self.mix_u64(u64::from(b));
         }
-        self.0 = h;
     }
     #[inline]
     fn write_u64(&mut self, i: u64) {
-        self.0 = (self.0 ^ i).wrapping_mul(0x100000001b3);
+        self.mix_u64(i);
     }
-}
-
-#[inline]
-fn fnv_mix(h: &mut u64, word: u64) {
-    *h ^= word;
-    *h = h.wrapping_mul(0x100000001b3);
 }
 
 fn hash_skin_jobs(jobs: &[crate::contracts::skinning::PackedSkinJob]) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    fnv_mix(&mut h, jobs.len() as u64);
+    let mut h = FnvHasher::default();
+    h.mix_u64(jobs.len() as u64);
     for job in jobs {
-        fnv_mix(&mut h, job.shape.id() as u64);
-        fnv_mix(&mut h, u64::from(job.destination));
-        for f in job.offset {
-            fnv_mix(&mut h, u64::from(f.to_bits()));
-        }
-        fnv_mix(&mut h, job.bones.len() as u64);
+        h.mix_u64(job.shape.id() as u64);
+        h.mix_u64(u64::from(job.destination));
+        h.mix_f32s(&job.offset);
+        h.mix_u64(job.bones.len() as u64);
         for bone in job.bones.iter() {
             for &word in bytemuck::cast_slice::<_, u64>(bytemuck::bytes_of(bone)) {
-                fnv_mix(&mut h, word);
+                h.mix_u64(word);
             }
         }
-        fnv_mix(&mut h, job.ranges.len() as u64);
+        h.mix_u64(job.ranges.len() as u64);
         for r in job.ranges.iter() {
-            fnv_mix(&mut h, (u64::from(r.start) << 32) | u64::from(r.count));
-            fnv_mix(&mut h, u64::from(r.rigid));
+            h.mix_u64((u64::from(r.start) << 32) | u64::from(r.count));
+            h.mix_u64(u64::from(r.rigid));
         }
     }
-    h
+    h.finish_u64()
 }
 
 fn hash_spot_draws(draws: &[PreparedExactDraw]) -> u64 {
@@ -847,7 +828,6 @@ impl<'a> ShadowPrepareInput<'a> {
             is_scene: false,
             portal_view: None,
             slice_plane: None,
-            instance: 0,
             static_draw_mode: false,
             last_all_structured: true,
             slice_groups: Default::default(),
@@ -1256,17 +1236,7 @@ impl<'a> ShadowPrepareInput<'a> {
             let mut smodel =
                 Vec::with_capacity(static_packed.smodel.len() + static_packed.smodel_skinned.len());
             ctx.prepare_world_flushes(
-                static_packed.world.iter().enumerate().map(|(i, span)| {
-                    crate::drawsurf::backend::TrianglesListFlush {
-                        vertex_count: span.vertex_count,
-                        base_index: span.base_index,
-                        tri_count: span.tri_count,
-                        rebind_streams: true,
-                        first_vertex: span.first_vertex,
-                        entry_start: i as u32,
-                        entry_count: 1,
-                    }
-                }),
+                world_spans_to_flushes(&static_packed.world),
                 &static_packed.world_draw_indices,
                 world_index_count,
                 0,
@@ -1415,17 +1385,7 @@ impl<'a> ShadowPrepareInput<'a> {
             ctx.product = sun;
             let mut dynamic_draws = Vec::new();
             ctx.prepare_world_flushes(
-                packed.world.iter().enumerate().map(|(i, span)| {
-                    crate::drawsurf::backend::TrianglesListFlush {
-                        vertex_count: span.vertex_count,
-                        base_index: span.base_index,
-                        tri_count: span.tri_count,
-                        rebind_streams: true,
-                        first_vertex: span.first_vertex,
-                        entry_start: i as u32,
-                        entry_count: 1,
-                    }
-                }),
+                world_spans_to_flushes(&packed.world),
                 &packed.world_draw_indices,
                 world_index_count,
                 draw_offset,
@@ -1495,6 +1455,23 @@ impl<'a> ShadowPrepareInput<'a> {
             miss,
         }
     }
+}
+
+fn world_spans_to_flushes(
+    spans: &[crate::contracts::ShadowWorldSpan],
+) -> impl Iterator<Item = crate::drawsurf::backend::TrianglesListFlush> + '_ {
+    spans
+        .iter()
+        .enumerate()
+        .map(|(i, span)| crate::drawsurf::backend::TrianglesListFlush {
+            vertex_count: span.vertex_count,
+            base_index: span.base_index,
+            tri_count: span.tri_count,
+            rebind_streams: true,
+            first_vertex: span.first_vertex,
+            entry_start: i as u32,
+            entry_count: 1,
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
