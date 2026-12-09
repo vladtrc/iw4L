@@ -389,6 +389,7 @@ pub(super) fn classify_view(
             return Some(mode);
         }
         match entity?.e_type {
+            entity_iw4::ET_PLAYER | entity_iw4::ET_PLAYER_CORPSE => return None,
             12 => KillCamMode::Mode1Heli,
             11 => KillCamMode::Mode6Turret,
             _ => KillCamMode::Mode2Airstrike,

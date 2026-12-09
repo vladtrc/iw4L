@@ -23,11 +23,18 @@ use crate::engine_state::EngineState;
 pub(crate) fn run(mut main: EngineState) -> i32 {
     crate::native_render_worker::install_interrupt_handler();
     if main.frame.window.is_none() {
+        let fast_tick =
+            std::env::var_os("IW4L_FAST_TICK").is_some_and(|v| v != "0" && !v.is_empty());
         let mut frames = crate::native_render_worker::NativeFrameLoop::take(&mut main);
         while !frames.exit_requested() {
             frames.update(&mut main);
-            // Dedicated processing is independent of display refresh.
-            std::thread::sleep(Duration::from_millis(1));
+            if !fast_tick
+                || !main.frame.in_match()
+                || main.frame.bot_navigation_ready.0.state != frame::ReadinessState::Ready
+            {
+                // Dedicated processing is independent of display refresh.
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         frames.shutdown(&mut main);
         return frames.exit_code().unwrap_or(0);

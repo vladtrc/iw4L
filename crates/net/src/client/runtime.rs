@@ -2045,7 +2045,7 @@ pub fn publish_presented(frame: &FrameState, net: &mut NetState) {
         }
     }
 
-    let view_offset = if archived {
+    let view_offset = if archived || role == RuntimeRole::Replay {
         [0.0; 3]
     } else {
         net.client_prediction

@@ -79,7 +79,7 @@ pub fn predict_player(
             sprint_unlimited,
         );
         crate::bg::player_step::constrain_mounted(ps, &mut cmd);
-        crate::bg::player_step::constrain_cmd(ps.weapon, &mut meta.controls, &mut cmd);
+        crate::bg::player_step::constrain_cmd(ps, &mut meta.controls, &mut cmd);
         if meta.location_selection.is_some() {
             cmd.buttons &= playerstate_iw4::buttons::CROUCH | playerstate_iw4::buttons::PRONE;
         }

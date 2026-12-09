@@ -4,6 +4,7 @@ use futures_lite::future;
 use net::{AUTHORITY_MS, NetState, look_angles_from_degrees};
 use sim::{ClientAction, ClientLifecycle, SimWorld, Tick};
 
+use crate::brain::BrainContext;
 use crate::nav::{self, NAV_HULL, NAV_SCHEMA, NavGraph};
 use crate::query::{Budgeted, TraceBudget};
 use crate::roster::{
@@ -11,6 +12,7 @@ use crate::roster::{
     default_class_index,
 };
 use crate::sensor;
+use crate::telemetry::ArenaTelemetry;
 
 const VIEW_PITCH_DOWN: f32 = 85.0;
 const TRACE_QUOTA: u32 = 96;
@@ -29,6 +31,7 @@ pub struct BotsState {
     pub hold: BotHold,
     pub tp_queue: BotTpQueue,
     pub fire_queue: BotFireQueue,
+    pub telemetry: ArenaTelemetry,
     nav: BotNav,
 }
 
@@ -36,6 +39,7 @@ impl BotsState {
     pub fn exit_match_scope(&mut self) {
         self.roster = BotRoster::default();
         self.nav = BotNav::default();
+        self.telemetry.reset();
     }
 }
 
@@ -133,9 +137,7 @@ fn drain_bot_add_queue(net: &NetState, bots: &mut BotsState) {
     }
     for request in requests {
         let count = request.count;
-        let added = bots
-            .roster
-            .add_bots(count, &taken, request.dummy, request.side);
+        let added = bots.roster.add_bot_request(&request, &taken);
         if added.len() < count as usize {
             diag::warn!(
                 Sim,
@@ -145,7 +147,8 @@ fn drain_bot_add_queue(net: &NetState, bots: &mut BotsState) {
         }
         diag::info!(
             Sim,
-            "bots: add {count} (dummy={}) → clients {:?}",
+            "bots: add {count} (brain={} dummy={}) → clients {:?}",
+            request.brain.as_deref().unwrap_or(crate::DEFAULT_BRAIN),
             request.dummy,
             added.iter().map(|id| id.0).collect::<Vec<_>>()
         );
@@ -207,7 +210,15 @@ fn boot_bots(frame: &FrameState, net: &mut NetState, bots: &mut BotsState) {
             );
             continue;
         }
-        let index = default_class_index(seed, bot.id, bot.class_picks);
+        let index = pick_bot_class_index(
+            &world.0,
+            seed,
+            bot.id,
+            bot.class_picks,
+            bot.fixed_class
+                .as_deref()
+                .or(bots.roster.locked_class.as_deref()),
+        );
         let queued = [
             net.action_inbox.push(bot.id, ClientAction::JoinMatch),
             team.map_or(Ok(()), |team| {
@@ -226,7 +237,7 @@ fn boot_bots(frame: &FrameState, net: &mut NetState, bots: &mut BotsState) {
             net.action_inbox.push(
                 bot.id,
                 ClientAction::SetName {
-                    name: entity_iw4::pack_client_state_name(bot.name),
+                    name: entity_iw4::pack_client_state_name(&bot.name),
                 },
             ),
         ];
@@ -347,20 +358,45 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
     let count = bots.roster.bots.len();
     let start = (net.authority_clock.tick as usize / 2) % count.max(1);
     let seed = bots.roster.seed;
+    let locked_class = bots.roster.locked_class.clone();
+    let telemetry_active = bots.telemetry.is_active();
+    let scoreboard = telemetry_active
+        .then(|| world.0.clients_scoreboard())
+        .unwrap_or_default();
     for offset in 0..count {
         let bot = &mut bots.roster.bots[(start + offset) % count];
+        let score_row = scoreboard
+            .iter()
+            .find(|(id, _)| *id == bot.id)
+            .map(|(_, state)| state);
         let Some(meta) = snapshot.meta.for_client(bot.id) else {
             continue;
         };
         if meta.lifecycle != ClientLifecycle::Alive {
+            if let Some(row) = score_row {
+                bots.telemetry.record_scoreboard_delta(
+                    net.authority_clock.tick,
+                    net.authority_clock.time_ms,
+                    bot.id,
+                    &bot.name,
+                    &bot.brain_id,
+                    row,
+                );
+            }
             if let Some(brain) = bot.brain.as_mut() {
-                brain.cancel_navigation();
+                brain.on_inactive();
             }
             continue;
         }
         if bot.class_picked_in != Some(meta.life_sequence) {
             bot.class_picked_in = Some(meta.life_sequence);
-            let index = default_class_index(seed, bot.id, bot.class_picks);
+            let index = pick_bot_class_index(
+                &world.0,
+                seed,
+                bot.id,
+                bot.class_picks,
+                bot.fixed_class.as_deref().or(locked_class.as_deref()),
+            );
             match net
                 .action_inbox
                 .push(bot.id, ClientAction::ChooseDefaultClass { index })
@@ -373,7 +409,11 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
                 ),
             }
         }
-        let mut cmd = if bots.hold.0 || bot.brain.is_none() {
+        let frozen = snapshot
+            .meta
+            .for_client(bot.id)
+            .is_some_and(|m| m.controls.frozen);
+        let mut cmd = if bots.hold.0 || frozen || bot.brain.is_none() {
             let Some((_, ps)) = snapshot.players.iter().find(|(id, _)| *id == bot.id) else {
                 continue;
             };
@@ -387,20 +427,43 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
                 ..playerstate_iw4::UserCmd::default()
             }
         } else if let Some(brain) = bot.brain.as_mut() {
+            let traces_before = budget.remaining;
+            let astar_before = astar;
+            let started = std::time::Instant::now();
             let mut queried = Budgeted::new(&mut world.0, &mut budget);
             let Some(obs) =
                 sensor::observe_focused(&snapshot, bot.id, &mut queried, brain.focus_target())
             else {
                 continue;
             };
-            let mut cmd = brain.drive_nav(
-                &obs,
-                &mut queried,
-                Some(&bots.nav.graph),
-                &mut astar,
-                AUTHORITY_MS,
-            );
+            let mut ctx = BrainContext {
+                obs: &obs,
+                world: &mut queried,
+                nav: Some(&bots.nav.graph),
+                astar_budget: &mut astar,
+                dt_ms: AUTHORITY_MS,
+            };
+            let mut cmd = brain.think(&mut ctx);
             cmd.server_time = net.authority_clock.time_ms;
+            if telemetry_active {
+                let think_us = started.elapsed().as_micros() as u64;
+                let traces_used = traces_before.saturating_sub(budget.remaining);
+                let astar_used = astar_before.saturating_sub(astar);
+                bots.telemetry.record_tick(
+                    net.authority_clock.tick,
+                    net.authority_clock.time_ms,
+                    bot.id,
+                    &bot.name,
+                    &bot.brain_id,
+                    &obs,
+                    &cmd,
+                    score_row,
+                    think_us,
+                    traces_used,
+                    astar_used,
+                    brain.debug_note(),
+                );
+            }
             cmd
         } else {
             continue;
@@ -647,6 +710,29 @@ fn bake_navigation(
     };
     *graph = nav::bake_seeded(collision, bounds, digest, seeds);
     graph.generation = generation;
+}
+
+fn pick_bot_class_index(
+    world: &SimWorld,
+    seed: u64,
+    client: sim::ClientId,
+    pick: u32,
+    preset_name: Option<&str>,
+) -> u8 {
+    if let Some(name) = preset_name {
+        if let Some(showcase_idx) = frame::showcase_classes()
+            .iter()
+            .position(|preset| preset.name.eq_ignore_ascii_case(name))
+            && let Some(index) = world.bot_class_index_for_id(sim::ClassId(showcase_idx as u32))
+        {
+            return index;
+        }
+        diag::warn!(
+            Sim,
+            "bots: class preset `{name}` not found or locked; falling back to random default class"
+        );
+    }
+    default_class_index(seed, client, pick)
 }
 
 fn aim_viewangles(from: [f32; 3], target: [f32; 3]) -> [f32; 3] {

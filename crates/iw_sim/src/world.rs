@@ -586,6 +586,15 @@ impl SimState {
         &self.rows.bootstrap
     }
 
+    pub fn bot_class_index_for_id(&self, class_id: crate::ClassId) -> Option<u8> {
+        self.rows
+            .bootstrap
+            .bot_classes
+            .iter()
+            .position(|def| def.id == class_id)
+            .and_then(|idx| u8::try_from(idx).ok())
+    }
+
     pub fn game_mode_kind(&self) -> gamemode_iw4::GameModeKind {
         self.rows.bootstrap.kind
     }

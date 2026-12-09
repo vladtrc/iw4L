@@ -1,16 +1,25 @@
-mod controller;
+pub mod brain;
+pub mod brains;
+pub mod controller;
 mod intent;
 mod memory;
 mod motor;
-mod nav;
-mod observation;
+pub mod nav;
+pub mod observation;
 mod plugin;
-mod query;
+pub mod query;
 mod roster;
 mod sensor;
 mod task;
+pub mod telemetry;
 pub mod unique_loadout;
 mod weapon;
+
+pub use brain::{BotBrain, BrainContext, encode_viewangles};
+pub use brains::{
+    BrainSpec, DEFAULT_BRAIN, brain_ids, create_brain, register_brain, register_brains,
+    registered_brains, resolve_brain_id,
+};
 
 pub use controller::HostController;
 pub use intent::{BotIntent, MotorReport, MoveMode, PathOutcome};

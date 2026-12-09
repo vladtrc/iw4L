@@ -47,7 +47,7 @@ macro_rules! impl_native_model_catalog {
             fn $method(&mut self, $s: &$stream, $st: &$strings,
                 $m: &asset_material::MaterialCatalog) {
                 let Some($g) = $s.latest_xmodel() else { return; };
-                let Some(model) = $decode else { return; };
+                let Some(model) = ($decode) else { return; };
                 self.insert_in(asset_core::FamilyId::new($family), model, Some($m));
             }
         }

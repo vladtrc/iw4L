@@ -133,6 +133,58 @@ pub trait WorldQuery {
     }
 }
 
+impl<T: WorldQuery + ?Sized> WorldQuery for &mut T {
+    fn sight_ray(
+        &mut self,
+        start: [f32; 3],
+        end: [f32; 3],
+        ignore: ClientId,
+    ) -> QueryResult<SightSample> {
+        (**self).sight_ray(start, end, ignore)
+    }
+
+    fn shot_ray(
+        &mut self,
+        start: [f32; 3],
+        end: [f32; 3],
+        ignore: ClientId,
+    ) -> QueryResult<SightSample> {
+        (**self).shot_ray(start, end, ignore)
+    }
+
+    fn hull_trace(&mut self, start: [f32; 3], end: [f32; 3]) -> QueryResult<HullTrace> {
+        (**self).hull_trace(start, end)
+    }
+
+    fn navigation_trace(&mut self, start: [f32; 3], end: [f32; 3]) -> QueryResult<HullTrace> {
+        (**self).navigation_trace(start, end)
+    }
+
+    fn walk_hull(&mut self, start: [f32; 3], end: [f32; 3]) -> QueryResult<WalkSample> {
+        (**self).walk_hull(start, end)
+    }
+
+    fn apparent_positions(&self, observer: [f32; 3], target: [f32; 3]) -> Vec<[f32; 3]> {
+        (**self).apparent_positions(observer, target)
+    }
+
+    fn portal_waypoint(&self, entry: [f32; 3], exit: [f32; 3]) -> Option<[f32; 3]> {
+        (**self).portal_waypoint(entry, exit)
+    }
+
+    fn objective_contains(&self, obj: ModeObjective, feet: [f32; 3]) -> bool {
+        (**self).objective_contains(obj, feet)
+    }
+
+    fn weapon_class(&self, weapon: u16) -> WeaponClass {
+        (**self).weapon_class(weapon)
+    }
+
+    fn weapon_facts(&self, weapon: u16) -> Option<WeaponFacts> {
+        (**self).weapon_facts(weapon)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct WalkProbe {
     step: u8,

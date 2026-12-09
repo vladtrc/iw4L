@@ -68,6 +68,7 @@ pub enum WaitKind {
     Weapon(u32),
     Move(WaitMovePose),
     Playing,
+    MatchEnd,
     Alive(sim::ClientId, sim::LifeSequence),
     SessionWorld,
     SessionTorn,
@@ -87,6 +88,7 @@ impl WaitKind {
             Self::Weapon(_) => "wait weapon",
             Self::Move(_) => "wait move",
             Self::Playing => "wait playing",
+            Self::MatchEnd => "wait match_end",
             Self::Alive(..) => "force_spawn",
         }
     }
@@ -94,6 +96,7 @@ impl WaitKind {
 
 pub(crate) fn parse_wait_args(args: &[String]) -> WaitKind {
     match args.first().map(String::as_str) {
+        Some(s) if s.eq_ignore_ascii_case("match_end") => WaitKind::MatchEnd,
         Some(s) if s.eq_ignore_ascii_case("progression") => WaitKind::Progression,
         Some(s) if s.eq_ignore_ascii_case("world") => WaitKind::World,
         Some(s) if s.eq_ignore_ascii_case("spawn") => WaitKind::Spawn,

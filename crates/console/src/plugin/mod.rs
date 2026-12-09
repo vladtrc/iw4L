@@ -1334,6 +1334,15 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
                 authority.is_some_and(|world| world.0.phase() == sim::MatchPhase::Playing),
                 "match Playing",
             ),
+            WaitKind::MatchEnd => (
+                authority.is_some_and(|world| {
+                    matches!(
+                        world.0.phase(),
+                        sim::MatchPhase::Intermission | sim::MatchPhase::PostGame
+                    )
+                }),
+                "match ended",
+            ),
             WaitKind::Alive(client, life) => (
                 authority
                     .and_then(|world| world.0.client_meta(*client))
@@ -1360,7 +1369,12 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             dispatch.release();
         } else {
             hold.elapsed += time.delta_secs();
-            if !matches!(hold.until, WaitKind::Seconds(_)) && hold.elapsed >= WAIT_TIMEOUT_SECS {
+            let timeout = if matches!(hold.until, WaitKind::MatchEnd) {
+                3600.0
+            } else {
+                WAIT_TIMEOUT_SECS
+            };
+            if !matches!(hold.until, WaitKind::Seconds(_)) && hold.elapsed >= timeout {
                 let kind = hold.until.label();
                 abort_script_on_wait_timeout(
                     kind,

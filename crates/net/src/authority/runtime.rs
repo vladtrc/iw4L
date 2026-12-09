@@ -356,7 +356,7 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
     }
 
     let runs_client = frame.role.runs_client();
-    let local_id = runs_client.then_some(net.local_present_client.0);
+    let local_id = (runs_client && !frame.headless).then_some(net.local_present_client.0);
     let mut listen_snapshot = tick.snapshot.clone();
     let mut seat_applied = 0i32;
     let mut seat_lookup_tick = None;
@@ -372,6 +372,40 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
         if let Some(sample) = sample {
             seat_applied = 1;
             seat_lookup_tick = sample.lookup.tick.map(|t| t.0 as i32);
+        }
+    } else if frame.headless {
+        // Headless server: never project ClientId(0)'s spectator seat onto live
+        // ticks (which would spawn a ghost soldier inside a watched bot's FPV).
+        // During final killcam, project the killcam onto the first bot viewer
+        // without overwriting other bots' archived PlayerStates.
+        let first_bot_viewer = net
+            .active_killcams
+            .viewers()
+            .into_iter()
+            .filter(|viewer| {
+                *viewer != net.local_present_client.0
+                    && net
+                        .active_killcams
+                        .get(*viewer)
+                        .is_some_and(|session| session.final_kill)
+            })
+            .min_by_key(|c| c.0);
+        if let Some(viewer) = first_bot_viewer {
+            let (mut out, sample) = crate::policy::seat::snapshot_and_sample_for_viewer(
+                &net.frame_archive,
+                &net.active_killcams,
+                &tick.snapshot,
+                viewer,
+                now_ms,
+            );
+            for record in &mut out.meta.entity_events {
+                record.audience = sim::EventAudience::All;
+            }
+            listen_snapshot = out;
+            if let Some(sample) = sample {
+                seat_applied = 1;
+                seat_lookup_tick = sample.lookup.tick.map(|t| t.0 as i32);
+            }
         }
     }
     let local_life = local_id.and_then(|local| {

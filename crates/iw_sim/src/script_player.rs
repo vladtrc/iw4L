@@ -879,10 +879,9 @@ pub(crate) fn constrain_cmd(
 ) {
     let Some(ps) = world.player(id) else { return };
     crate::bg::player_step::constrain_mounted(ps, cmd);
-    let held = ps.weapon;
     let Some(mut controls) = world.client_meta(id).map(|meta| meta.controls) else {
         return;
     };
-    crate::bg::player_step::constrain_cmd(held, &mut controls, cmd);
+    crate::bg::player_step::constrain_cmd(ps, &mut controls, cmd);
     world.client_meta_mut(id).controls = controls;
 }

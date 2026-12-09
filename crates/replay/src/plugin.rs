@@ -112,6 +112,7 @@ pub struct ReplayState {
     pub pending_arm: PendingReplayArm,
     pub clip_ring: ClipRing,
     pub playback: Option<ReplayPlayback>,
+    pub recording_final_killcam: bool,
 }
 
 impl ReplayState {
@@ -188,6 +189,15 @@ pub fn pre_update_sync_theater(
     });
 }
 
+fn render_pov_override() -> Option<u32> {
+    static POV: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *POV.get_or_init(|| {
+        std::env::var("IW4L_RENDER_POV")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+    })
+}
+
 pub fn pre_update_pump_playback(
     frame: &FrameState,
     net: &mut NetState,
@@ -195,6 +205,12 @@ pub fn pre_update_pump_playback(
 ) {
     if !frame.in_match() {
         return;
+    }
+    if frame.role == RuntimeRole::Replay
+        && replay.playback.is_some()
+        && let Some(pov) = render_pov_override()
+    {
+        net.local_present_client.0 = sim::ClientId(pov);
     }
     let Some(session) = replay.playback.as_mut() else {
         return;
@@ -294,6 +310,42 @@ pub fn pre_update_record_received_ticks(
             diag::warn!(Net, "clip: failed to retain tick: {error}");
         }
         if frame.role != RuntimeRole::Replay {
+            let in_final_killcam = tick
+                .snapshot
+                .meta
+                .clients
+                .iter()
+                .any(|(_, m)| m.killcam_hud.is_some_and(|k| k.final_kill));
+            if let Some(recording) = replay.session.0.as_ref() {
+                let log_stdout =
+                    std::env::var_os("IW4L_BOT_INPUT_LOG").is_some_and(|v| !v.is_empty());
+                if recording.ticks() == 0 {
+                    diag::info!(Net, "record: first_tick={}", tick.snapshot.tick.0);
+                    if log_stdout {
+                        eprintln!("ARENA_RECORD_FIRST_TICK {}", tick.snapshot.tick.0);
+                    }
+                }
+                if in_final_killcam && !replay.recording_final_killcam {
+                    diag::info!(
+                        Net,
+                        "record: final_killcam_start tick={}",
+                        tick.snapshot.tick.0
+                    );
+                    if log_stdout {
+                        eprintln!("ARENA_FINAL_KILLCAM_START {}", tick.snapshot.tick.0);
+                    }
+                } else if !in_final_killcam && replay.recording_final_killcam {
+                    diag::info!(
+                        Net,
+                        "record: final_killcam_end tick={}",
+                        tick.snapshot.tick.0
+                    );
+                    if log_stdout {
+                        eprintln!("ARENA_FINAL_KILLCAM_END {}", tick.snapshot.tick.0);
+                    }
+                }
+            }
+            replay.recording_final_killcam = in_final_killcam;
             record_snapshot(
                 &mut replay.session,
                 &tick.snapshot,
@@ -321,15 +373,93 @@ pub fn fixed_record_server_tick(
     if frame.role != RuntimeRole::Dedicated {
         return;
     }
-    if let Err(error) = replay.clip_ring.push(&tick.snapshot) {
+    let mut final_killcam_snapshot = None;
+    let final_viewers: Vec<_> = net
+        .active_killcams
+        .viewers()
+        .into_iter()
+        .filter(|viewer| {
+            net.active_killcams
+                .get(*viewer)
+                .is_some_and(|session| session.final_kill)
+        })
+        .collect();
+    if let Some(&first_viewer) = final_viewers.first() {
+        let now_ms = net.authority_clock.time_ms;
+        let mut snap = net::policy::seat::snapshot_for_viewer(
+            &net.frame_archive,
+            &net.active_killcams,
+            &tick.snapshot,
+            first_viewer,
+            now_ms,
+        );
+        let first_ps = snap
+            .players
+            .iter()
+            .find(|(id, _)| *id == first_viewer)
+            .map(|(_, ps)| *ps);
+        let first_hud = snap
+            .meta
+            .for_client(first_viewer)
+            .map(|m| (m.killcam_hud, m.hud_current.clone(), m.hud_archival.clone()));
+        for record in &mut snap.meta.entity_events {
+            record.audience = sim::EventAudience::All;
+        }
+        for &viewer in &final_viewers[1..] {
+            let applied = net.active_killcams.get(viewer).and_then(|session| {
+                net::policy::seat::sample_killcam_seat(
+                    &net.frame_archive,
+                    &tick.snapshot,
+                    viewer,
+                    session,
+                    now_ms,
+                )
+                .map(|s| s.player_state)
+            });
+            if let Some(ps) = applied.or(first_ps) {
+                if let Some((_, slot)) = snap.players.iter_mut().find(|(id, _)| *id == viewer) {
+                    *slot = ps;
+                } else {
+                    snap.players.push((viewer, ps));
+                }
+            }
+            if let Some((killcam_hud, hud_current, hud_archival)) = first_hud.as_ref()
+                && let Some((_, meta)) = snap.meta.clients.iter_mut().find(|(id, _)| *id == viewer)
+            {
+                meta.killcam_hud = *killcam_hud;
+                meta.hud_current = hud_current.clone();
+                meta.hud_archival = hud_archival.clone();
+            }
+        }
+        final_killcam_snapshot = Some(snap);
+    }
+    let in_final_killcam = final_killcam_snapshot.is_some();
+    let snap = final_killcam_snapshot.as_ref().unwrap_or(&tick.snapshot);
+    if let Some(recording) = replay.session.0.as_ref() {
+        let log_stdout = std::env::var_os("IW4L_BOT_INPUT_LOG").is_some_and(|v| !v.is_empty());
+        if recording.ticks() == 0 {
+            diag::info!(Net, "record: first_tick={}", snap.tick.0);
+            if log_stdout {
+                eprintln!("ARENA_RECORD_FIRST_TICK {}", snap.tick.0);
+            }
+        }
+        if in_final_killcam && !replay.recording_final_killcam {
+            diag::info!(Net, "record: final_killcam_start tick={}", snap.tick.0);
+            if log_stdout {
+                eprintln!("ARENA_FINAL_KILLCAM_START {}", snap.tick.0);
+            }
+        } else if !in_final_killcam && replay.recording_final_killcam {
+            diag::info!(Net, "record: final_killcam_end tick={}", snap.tick.0);
+            if log_stdout {
+                eprintln!("ARENA_FINAL_KILLCAM_END {}", snap.tick.0);
+            }
+        }
+    }
+    replay.recording_final_killcam = in_final_killcam;
+    if let Err(error) = replay.clip_ring.push(snap) {
         diag::warn!(Net, "clip: failed to retain tick: {error}");
     }
-    record_snapshot(
-        &mut replay.session,
-        &tick.snapshot,
-        None,
-        &mut replay.diagnostics,
-    );
+    record_snapshot(&mut replay.session, snap, None, &mut replay.diagnostics);
 }
 
 fn record_snapshot(

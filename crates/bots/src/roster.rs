@@ -1,6 +1,7 @@
 use sim::{ClientId, LifeSequence};
 
-use crate::controller::HostController;
+use crate::brain::BotBrain;
+use crate::brains::{DEFAULT_BRAIN, create_brain, resolve_brain_id};
 
 pub const MAX_HOST_BOTS: u32 = 20;
 
@@ -69,6 +70,9 @@ pub struct BotAddRequest {
     pub count: u32,
     pub dummy: bool,
     pub side: Option<BotSide>,
+    pub brain: Option<String>,
+    pub name: Option<String>,
+    pub class: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,7 +87,14 @@ impl BotAddQueue {
             count: count.max(1),
             dummy: false,
             side: None,
+            brain: None,
+            name: None,
+            class: None,
         });
+    }
+
+    pub fn push_configured(&mut self, request: BotAddRequest) {
+        self.0.push(request);
     }
 
     pub fn push_side(&mut self, count: u32, side: BotSide) {
@@ -92,6 +103,9 @@ impl BotAddQueue {
                 count,
                 dummy: false,
                 side: Some(side),
+                brain: None,
+                name: None,
+                class: None,
             });
         }
     }
@@ -101,6 +115,9 @@ impl BotAddQueue {
             count: count.max(1),
             dummy: true,
             side: None,
+            brain: None,
+            name: None,
+            class: None,
         });
     }
 
@@ -109,6 +126,9 @@ impl BotAddQueue {
             count: count.max(1),
             dummy: true,
             side: Some(side),
+            brain: None,
+            name: None,
+            class: None,
         });
     }
 
@@ -174,12 +194,14 @@ impl BotFireQueue {
 #[derive(Debug)]
 pub struct BotSlot {
     pub id: ClientId,
-    pub name: &'static str,
+    pub name: String,
+    pub brain_id: String,
     pub account: sim::AccountId,
-    pub brain: Option<HostController>,
+    pub brain: Option<Box<dyn BotBrain>>,
     pub joined: bool,
     pub class_picked_in: Option<LifeSequence>,
     pub class_picks: u32,
+    pub fixed_class: Option<String>,
     pub side: Option<BotSide>,
 }
 
@@ -189,16 +211,27 @@ pub struct BotRoster {
     pub rules_filled: bool,
     pub next_client: u32,
     pub seed: u64,
+    /// When set, all bots without a per-slot `fixed_class` spawn with this showcase class preset.
+    pub locked_class: Option<String>,
 }
 
 impl Default for BotRoster {
     fn default() -> Self {
+        let seed = std::env::var("IW4L_BOT_SEED")
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0xb075_0001);
+        let locked_class = std::env::var("IW4L_BOT_CLASS")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
         Self {
             bots: Vec::new(),
             rules_filled: false,
 
             next_client: 1,
-            seed: 0xb075_0001,
+            seed,
+            locked_class,
         }
     }
 }
@@ -219,9 +252,39 @@ impl BotRoster {
         dummy: bool,
         side: Option<BotSide>,
     ) -> Vec<ClientId> {
+        self.add_bot_request(
+            &BotAddRequest {
+                count,
+                dummy,
+                side,
+                brain: None,
+                name: None,
+                class: None,
+            },
+            taken,
+        )
+    }
+
+    pub fn add_bot_request(
+        &mut self,
+        request: &BotAddRequest,
+        taken: &[ClientId],
+    ) -> Vec<ClientId> {
         let room = MAX_HOST_BOTS.saturating_sub(self.bots.len() as u32);
-        let count = count.min(room);
+        let count = request.count.min(room);
         let seed = self.seed;
+        let requested_brain = request.brain.as_deref().unwrap_or(DEFAULT_BRAIN);
+        let brain_id = if request.dummy {
+            "dummy"
+        } else {
+            resolve_brain_id(requested_brain).unwrap_or_else(|| {
+                diag::warn!(
+                    Sim,
+                    "bots: unknown brain `{requested_brain}`, falling back to `{DEFAULT_BRAIN}`"
+                );
+                DEFAULT_BRAIN
+            })
+        };
         let mut added = Vec::with_capacity(count as usize);
         for i in 0..count {
             let Some(id) = self.claim_id(taken) else {
@@ -234,24 +297,39 @@ impl BotRoster {
                     return added;
                 }
             }
-            let brain = (!dummy)
-                .then(|| HostController::new(seed ^ (u64::from(id.0) << 32) ^ u64::from(i)));
-            let available: Vec<_> = BOT_NAMES
-                .iter()
-                .copied()
-                .filter(|name| !self.bots.iter().any(|bot| bot.name == *name))
-                .collect();
-            let random = u64::from_le_bytes(account[..8].try_into().unwrap());
-            let name = available[(random % available.len() as u64) as usize];
+            let brain_seed = seed ^ (u64::from(id.0) << 32) ^ u64::from(i);
+            let brain = (!request.dummy).then(|| {
+                create_brain(brain_id, brain_seed)
+                    .expect("resolved brain_id must exist in registry")
+            });
+            let name = match &request.name {
+                Some(custom) if count == 1 => custom.clone(),
+                Some(custom) => format!("{custom}_{}", i + 1),
+                None => {
+                    let available: Vec<_> = BOT_NAMES
+                        .iter()
+                        .copied()
+                        .filter(|name| !self.bots.iter().any(|bot| bot.name == *name))
+                        .collect();
+                    let random = u64::from_le_bytes(account[..8].try_into().unwrap());
+                    if available.is_empty() {
+                        format!("bot_{}", id.0)
+                    } else {
+                        available[(random % available.len() as u64) as usize].to_owned()
+                    }
+                }
+            };
             self.bots.push(BotSlot {
                 id,
                 name,
+                brain_id: brain_id.to_owned(),
                 account: sim::AccountId(account),
                 brain,
                 joined: false,
                 class_picked_in: None,
                 class_picks: 0,
-                side,
+                fixed_class: request.class.clone(),
+                side: request.side,
             });
             added.push(id);
         }

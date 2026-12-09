@@ -35,7 +35,8 @@ pub fn presented_is_third_person(
     if in_killcam && ps.kill_cam_entity != playerstate_iw4::ENTITYNUM_NONE {
         // Older demos name the eventual missile throughout the preroll.
         // The camera remains first person until it can resolve that entity.
-        return super::killcam::classify_view(presented, local, true, None).is_some();
+        return super::killcam::classify_view(presented, local, true, None)
+            .is_some_and(|mode| mode != KillCamMode::Mode0);
     }
     if remote_missile_link(presented, local).is_some() {
         return true;
