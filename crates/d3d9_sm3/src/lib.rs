@@ -6,13 +6,14 @@ extern crate alloc;
 pub mod abi;
 pub mod bytecode;
 pub mod decl;
-pub mod state;
 pub mod ir;
+pub mod state;
 pub mod wgsl;
 
 pub use abi::{
-    AlphaTest, CompareFunc, ConstantSlot, DeclType, PassLoweringAbi, SamplerSlot,
-    SamplerTextureDimension, Semantic, VaryingLink, VertexInput, missing_vertex_element,
+    AlphaTest, CompareFunc, ConstantBindingKind, ConstantSlot, DRAW_FLAG_VIEWMODEL, DeclType,
+    PassLoweringAbi, SamplerSlot, SamplerTextureDimension, Semantic, VaryingLink, VertexInput,
+    is_structured_code_supported, missing_vertex_element,
 };
 pub use bytecode::{Opcode, ShaderStage, TokenError, TokenStream};
 pub use ir::{
@@ -22,7 +23,8 @@ pub use ir::{
     validate_supported_opcode_surface,
 };
 pub use wgsl::{
-    ExitClipMode, PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY, PassWgsl, Sm3WgslError,
+    ExitClipMode, PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY, PassWgsl, SCENE_DRAWS_BINDING,
+    SCENE_LIGHTS_BINDING, SCENE_VIEW_BINDING, STRUCTURED_SCENE_WGSL_DECLS, Sm3WgslError,
     TEXTURE_TABLE_BINDING_2D, TEXTURE_TABLE_BINDING_3D, TEXTURE_TABLE_BINDING_CUBE,
     TEXTURE_TABLE_BINDING_SAMPLERS, TEXTURE_TABLE_GROUP, lower_pass_to_wgsl,
     lower_pass_to_wgsl_with_exit_clip, pass_fragment_alpha_test_entry, texture_slot_rows,

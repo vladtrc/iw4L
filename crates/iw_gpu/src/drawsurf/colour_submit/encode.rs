@@ -57,7 +57,7 @@ pub(super) struct ColourPassInputs<'a> {
     pub(super) indirect_args: Option<&'a wgpu::Buffer>,
     pub(super) compacted: Option<super::indirect_compact::CompactedIndirect<'a>>,
     pub(super) registry: &'a ExactPipelineRegistry,
-    pub(super) constants: [Option<&'a BindGroup>; super::COLOUR_PREPARE_LANES],
+    pub(super) views: &'a [Option<&'a BindGroup>],
 }
 
 #[derive(Default)]
@@ -297,7 +297,7 @@ fn record_colour_run<'a>(
     let mut bound_pipeline = None;
     let mut bound_mesh = None;
     let mut bound_depth = None;
-    let mut bound_arena = None;
+    let mut bound_view = None;
     let mut bound_textures = None;
 
     let indirect_args = input.indirect_args;
@@ -320,13 +320,15 @@ fn record_colour_run<'a>(
         if draw.count == 0 {
             continue;
         }
+        let view_slot = draw.portal_tag;
         let (Some(_), Some(constants_bind)) = (
             draw.first_instance(),
             input
-                .constants
-                .get(usize::from(draw.arena_lane))
+                .views
+                .get(usize::from(view_slot))
                 .copied()
-                .flatten(),
+                .flatten()
+                .or_else(|| input.views.first().copied().flatten()),
         ) else {
             result.refused_draws = result.refused_draws.saturating_add(1);
             continue;
@@ -388,10 +390,10 @@ fn record_colour_run<'a>(
             bound_depth = Some((draw.depth_min, draw.depth_max));
         }
 
-        if bound_arena != Some(draw.arena_lane) {
+        if bound_view != Some(view_slot) {
             issue_indirect_batch!();
             pass.set_bind_group(0, Some(constants_bind), &[]);
-            bound_arena = Some(draw.arena_lane);
+            bound_view = Some(view_slot);
         }
         let Some(textures_bind) = textures_bind.get(draw.texture_chunk as usize) else {
             result.refused_draws = result.refused_draws.saturating_add(1);

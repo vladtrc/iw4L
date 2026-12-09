@@ -13,7 +13,6 @@ pub struct RuntimeCodeSources {
     overlay_mode: bool,
     written_const: Vec<u16>,
     written_tex: Vec<u32>,
-
 }
 
 #[derive(Clone, Debug, Default)]
@@ -289,6 +288,10 @@ pub fn compile_constant_overlay(
 }
 
 impl CompiledConstantOverlay {
+    pub fn rows(&self) -> &[(u16, [u32; 4])] {
+        &self.rows
+    }
+
     pub fn validate_generation(
         &self,
         catalog: &crate::runtime::RuntimeMaterialCatalog,

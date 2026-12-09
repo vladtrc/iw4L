@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use crate::abi::{
-    ALPHA_REF_SCALE, AlphaTest, CompareFunc, DeclType, PassLoweringAbi, SamplerTextureDimension,
-    missing_vertex_element,
+    ALPHA_REF_SCALE, AlphaTest, CompareFunc, ConstantBindingKind, DRAW_FLAG_VIEWMODEL, DeclType,
+    PassLoweringAbi, SamplerTextureDimension, is_structured_code_supported, missing_vertex_element,
 };
 use crate::bytecode::ShaderStage;
 use crate::ir::{
@@ -24,6 +24,85 @@ pub const TEXTURE_TABLE_BINDING_2D: u32 = 0;
 pub const TEXTURE_TABLE_BINDING_CUBE: u32 = 1;
 pub const TEXTURE_TABLE_BINDING_3D: u32 = 2;
 pub const TEXTURE_TABLE_BINDING_SAMPLERS: u32 = 3;
+
+pub const SCENE_VIEW_BINDING: u32 = 2;
+pub const SCENE_DRAWS_BINDING: u32 = 3;
+pub const SCENE_LIGHTS_BINDING: u32 = 4;
+
+pub const STRUCTURED_SCENE_WGSL_DECLS: &str = "\
+struct Sm3ViewGlobals {\n\
+    clip_from_world: mat4x4<f32>,\n\
+    view_from_world: mat4x4<f32>,\n\
+    viewmodel_clip_from_world: mat4x4<f32>,\n\
+    viewmodel_view_proj_rows: array<vec4<f32>, 4>,\n\
+    view_origin: vec4<f32>,\n\
+    matrices: array<vec4<f32>, 80>,\n\
+    code_consts: array<vec4<f32>>,\n\
+}\n\
+struct Sm3DrawInstance {\n\
+    world_from_local: mat4x4<f32>,\n\
+    lighting_coords: vec4<f32>,\n\
+    light_probe_ambient: vec4<f32>,\n\
+    mat_const_base: u32,\n\
+    mat_slot_base: u32,\n\
+    light_index: u32,\n\
+    flags: u32,\n\
+}\n\
+struct Sm3SceneLight {\n\
+    position: vec4<f32>,\n\
+    diffuse: vec4<f32>,\n\
+    specular: vec4<f32>,\n\
+    spot_dir: vec4<f32>,\n\
+    spot_factors: vec4<f32>,\n\
+    falloff_placement: vec4<f32>,\n\
+    spot_pixel_adjust: vec4<f32>,\n\
+    _pad: vec4<f32>,\n\
+    shadow_lookup: array<vec4<f32>, 4>,\n\
+}\n\
+@group(0) @binding(2) var<storage, read> sm3_view: Sm3ViewGlobals;\n\
+@group(0) @binding(3) var<storage, read> sm3_draws: array<Sm3DrawInstance>;\n\
+@group(0) @binding(4) var<storage, read> sm3_lights: array<Sm3SceneLight>;\n\
+fn sm3_wvp_transpose(world: mat4x4<f32>, flags: u32) -> mat4x4<f32> {\n\
+    var clip = sm3_view.clip_from_world;\n\
+    if (flags & 1u) != 0u { clip = sm3_view.viewmodel_clip_from_world; }\n\
+    return transpose(clip * world);\n\
+}\n\
+fn sm3_world0_transpose(w: mat4x4<f32>, eye: vec3<f32>) -> mat4x4<f32> {\n\
+    return transpose(mat4x4<f32>(\n\
+        w[0] - vec4<f32>(eye * w[0].w, 0.0),\n\
+        w[1] - vec4<f32>(eye * w[1].w, 0.0),\n\
+        w[2] - vec4<f32>(eye * w[2].w, 0.0),\n\
+        w[3] - vec4<f32>(eye * w[3].w, 0.0),\n\
+    ));\n\
+}\n";
+
+const SM3_INV_MAT4_FN: &str = "\
+fn sm3_inv_mat4(m: mat4x4<f32>) -> mat4x4<f32> {\n\
+    let a00 = m[0][0]; let a01 = m[0][1]; let a02 = m[0][2]; let a03 = m[0][3];\n\
+    let a10 = m[1][0]; let a11 = m[1][1]; let a12 = m[1][2]; let a13 = m[1][3];\n\
+    let a20 = m[2][0]; let a21 = m[2][1]; let a22 = m[2][2]; let a23 = m[2][3];\n\
+    let a30 = m[3][0]; let a31 = m[3][1]; let a32 = m[3][2]; let a33 = m[3][3];\n\
+    let b00 = a00 * a11 - a01 * a10;\n\
+    let b01 = a00 * a12 - a02 * a10;\n\
+    let b02 = a00 * a13 - a03 * a10;\n\
+    let b03 = a01 * a12 - a02 * a11;\n\
+    let b04 = a01 * a13 - a03 * a11;\n\
+    let b05 = a02 * a13 - a03 * a12;\n\
+    let b06 = a20 * a31 - a21 * a30;\n\
+    let b07 = a20 * a32 - a22 * a30;\n\
+    let b08 = a20 * a33 - a23 * a30;\n\
+    let b09 = a21 * a32 - a22 * a31;\n\
+    let b10 = a21 * a33 - a23 * a31;\n\
+    let b11 = a22 * a33 - a23 * a32;\n\
+    let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;\n\
+    let inv_det = select(0.0, 1.0 / det, abs(det) > 1e-12);\n\
+    return mat4x4<f32>(\n\
+        vec4<f32>((a11 * b11 - a12 * b10 + a13 * b09) * inv_det, (-a01 * b11 + a02 * b10 - a03 * b09) * inv_det, (a31 * b05 - a32 * b04 + a33 * b03) * inv_det, (-a21 * b05 + a22 * b04 - a23 * b03) * inv_det),\n\
+        vec4<f32>((-a10 * b11 + a12 * b08 - a13 * b07) * inv_det, (a00 * b11 - a02 * b08 + a03 * b07) * inv_det, (-a30 * b05 + a32 * b02 - a33 * b01) * inv_det, (a20 * b05 - a22 * b02 + a23 * b01) * inv_det),\n\
+        vec4<f32>((a10 * b10 - a11 * b08 + a13 * b06) * inv_det, (-a00 * b10 + a01 * b08 - a03 * b06) * inv_det, (a30 * b04 - a31 * b02 + a33 * b00) * inv_det, (-a20 * b04 + a21 * b02 - a23 * b00) * inv_det),\n\
+        vec4<f32>((-a10 * b09 + a11 * b07 - a12 * b06) * inv_det, (a00 * b09 - a01 * b07 + a02 * b06) * inv_det, (-a30 * b03 + a31 * b01 - a32 * b00) * inv_det, (a20 * b03 - a21 * b01 + a22 * b00) * inv_det),\n\
+    );\n\
+}\n";
 
 pub const fn texture_slot_word(texture: u16, sampler: u16) -> u32 {
     (texture as u32) | ((sampler as u32) << 16)
@@ -56,6 +135,7 @@ pub struct PassWgsl {
     pub vertex_constant_len: usize,
     pub pixel_constant_len: usize,
     pub sampler_count: usize,
+    pub structured: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -522,6 +602,11 @@ pub fn lower_pass_to_wgsl_with_exit_clip(
         return Err(Sm3WgslError::MissingColourOutput);
     }
 
+    let structured = can_lower_structured(abi, &vertex_plan, &pixel_plan)?;
+    let needs_inv_mat4 = structured
+        && (stage_uses_inv_wv(abi, &vertex_plan, Stage::Vertex)
+            || stage_uses_inv_wv(abi, &pixel_plan, Stage::Pixel));
+
     let mut source = String::from("enable wgpu_binding_array;\n");
     if exit_clip == Some(ExitClipMode::ClipDistance) {
         source.push_str("enable clip_distances;\n");
@@ -532,6 +617,12 @@ pub fn lower_pass_to_wgsl_with_exit_clip(
     }
     source.push_str("struct Sm3ConstantArena { c: array<vec4<f32>> }\n");
     source.push_str("@group(0) @binding(0) var<storage, read> sm3_constants: Sm3ConstantArena;\n@group(0) @binding(1) var<storage, read> sm3_material_slots: array<u32>;\n");
+    if structured {
+        source.push_str(STRUCTURED_SCENE_WGSL_DECLS);
+        if needs_inv_mat4 {
+            source.push_str(SM3_INV_MAT4_FN);
+        }
+    }
     if vertex_plan.uses_relative_float {
         emit_vs_relative_const_loader(&mut source, vertex_constant_len);
     }
@@ -622,20 +713,32 @@ pub fn lower_pass_to_wgsl_with_exit_clip(
         )
         .unwrap();
     }
-    emit_constant_prologue(
-        &mut source,
-        abi,
-        &vertex_plan,
-        Stage::Vertex,
-        "sm3_constant_base",
-    )?;
-    emit_texture_slot_prologue(
-        &mut source,
-        abi,
-        &vertex_plan,
-        "sm3_constant_base",
-        slot_row_base,
-    )?;
+    if structured {
+        emit_structured_constant_prologue(
+            &mut source,
+            abi,
+            &vertex_plan,
+            Stage::Vertex,
+            "sm3_constant_base",
+            0,
+        )?;
+        emit_structured_texture_slot_prologue(&mut source, abi, &vertex_plan)?;
+    } else {
+        emit_constant_prologue(
+            &mut source,
+            abi,
+            &vertex_plan,
+            Stage::Vertex,
+            "sm3_constant_base",
+        )?;
+        emit_texture_slot_prologue(
+            &mut source,
+            abi,
+            &vertex_plan,
+            "sm3_constant_base",
+            slot_row_base,
+        )?;
+    }
     let mut defined = BTreeMap::new();
     emit_prologue(&mut source, &vertex_plan, &mut defined);
     let vertex_relative = vertex_plan.uses_relative_float.then_some("sm3_vs_c");
@@ -737,20 +840,32 @@ pub fn lower_pass_to_wgsl_with_exit_clip(
         )
         .unwrap();
     }
-    emit_constant_prologue(
-        &mut source,
-        abi,
-        &pixel_plan,
-        Stage::Pixel,
-        &format!("varyings.sm3_constant_base + {}u", vertex_constant_len),
-    )?;
-    emit_texture_slot_prologue(
-        &mut source,
-        abi,
-        &pixel_plan,
-        "varyings.sm3_constant_base",
-        slot_row_base,
-    )?;
+    if structured {
+        emit_structured_constant_prologue(
+            &mut source,
+            abi,
+            &pixel_plan,
+            Stage::Pixel,
+            "varyings.sm3_constant_base",
+            vertex_constant_len,
+        )?;
+        emit_structured_texture_slot_prologue(&mut source, abi, &pixel_plan)?;
+    } else {
+        emit_constant_prologue(
+            &mut source,
+            abi,
+            &pixel_plan,
+            Stage::Pixel,
+            &format!("varyings.sm3_constant_base + {}u", vertex_constant_len),
+        )?;
+        emit_texture_slot_prologue(
+            &mut source,
+            abi,
+            &pixel_plan,
+            "varyings.sm3_constant_base",
+            slot_row_base,
+        )?;
+    }
     let mut defined = BTreeMap::new();
     emit_prologue(&mut source, &pixel_plan, &mut defined);
     emit_body(
@@ -832,6 +947,7 @@ pub fn lower_pass_to_wgsl_with_exit_clip(
         vertex_constant_len,
         pixel_constant_len,
         sampler_count: abi.samplers.len(),
+        structured,
     })
 }
 
@@ -919,6 +1035,221 @@ fn constant_block_len(
         }
     }
     Ok(len)
+}
+
+fn can_lower_structured(
+    abi: &PassLoweringAbi,
+    vertex_plan: &LoweringPlan,
+    pixel_plan: &LoweringPlan,
+) -> Result<bool, Sm3WgslError> {
+    if !abi.allow_structured || vertex_plan.uses_relative_float || pixel_plan.uses_relative_float {
+        return Ok(false);
+    }
+    for (stage, plan) in [(Stage::Vertex, vertex_plan), (Stage::Pixel, pixel_plan)] {
+        let bindings = match stage {
+            Stage::Vertex => &abi.vertex_constants,
+            Stage::Pixel => &abi.pixel_constants,
+        };
+        for register in stage_constant_registers(plan) {
+            let bound = bindings
+                .iter()
+                .find(|binding| binding.register == register.index)
+                .ok_or(Sm3WgslError::UnboundConstantRegister { register })?;
+            if bound.program_defined {
+                continue;
+            }
+            match bound.binding {
+                ConstantBindingKind::FlatArena => return Ok(false),
+                ConstantBindingKind::Code { index, row }
+                    if !is_structured_code_supported(index, row) =>
+                {
+                    return Ok(false);
+                }
+                ConstantBindingKind::ProgramDefined
+                | ConstantBindingKind::Literal(_)
+                | ConstantBindingKind::Material
+                | ConstantBindingKind::Code { .. } => {}
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn stage_uses_inv_wv(abi: &PassLoweringAbi, plan: &LoweringPlan, stage: Stage) -> bool {
+    let bindings = match stage {
+        Stage::Vertex => &abi.vertex_constants,
+        Stage::Pixel => &abi.pixel_constants,
+    };
+    stage_constant_registers(plan).into_iter().any(|register| {
+        bindings
+            .iter()
+            .find(|binding| binding.register == register.index)
+            .is_some_and(|bound| {
+                matches!(
+                    bound.binding,
+                    ConstantBindingKind::Code {
+                        index: 0x65 | 0x67,
+                        ..
+                    }
+                )
+            })
+    })
+}
+
+fn emit_structured_constant_prologue(
+    wgsl: &mut String,
+    abi: &PassLoweringAbi,
+    plan: &LoweringPlan,
+    stage: Stage,
+    draw_id_expr: &str,
+    stage_const_offset: usize,
+) -> Result<(), Sm3WgslError> {
+    let bindings = match stage {
+        Stage::Vertex => &abi.vertex_constants,
+        Stage::Pixel => &abi.pixel_constants,
+    };
+    let regs = stage_constant_registers(plan);
+    writeln!(wgsl, "    let sm3_draw = sm3_draws[{draw_id_expr}];").unwrap();
+
+    let mut need_wvp = false;
+    let mut need_world0 = false;
+    let mut need_wv = false;
+    let mut need_wv_t = false;
+    let mut need_inv_wv = false;
+    let mut need_inv_wv_t = false;
+    let mut need_light = false;
+
+    for &register in &regs {
+        let bound = bindings
+            .iter()
+            .find(|binding| binding.register == register.index)
+            .ok_or(Sm3WgslError::UnboundConstantRegister { register })?;
+        if bound.program_defined {
+            continue;
+        }
+        if let ConstantBindingKind::Code { index, .. } = bound.binding {
+            match index {
+                0x6a => need_wvp = true,
+                0x62 => need_world0 = true,
+                0x66 => {
+                    need_wv = true;
+                    need_wv_t = true;
+                }
+                0x65 => {
+                    need_wv = true;
+                    need_inv_wv = true;
+                }
+                0x67 => {
+                    need_wv = true;
+                    need_inv_wv = true;
+                    need_inv_wv_t = true;
+                }
+                0x00..=0x05 | 0x35 | 0x5a => need_light = true,
+                _ => {}
+            }
+        }
+    }
+
+    if need_light {
+        wgsl.push_str("    let sm3_light = sm3_lights[sm3_draw.light_index];\n");
+    }
+    if need_wvp {
+        wgsl.push_str(
+            "    let sm3_wvp_t = sm3_wvp_transpose(sm3_draw.world_from_local, sm3_draw.flags);\n",
+        );
+    }
+    if need_world0 {
+        wgsl.push_str(
+            "    let sm3_world0_t = sm3_world0_transpose(sm3_draw.world_from_local, sm3_view.view_origin.xyz);\n",
+        );
+    }
+    if need_wv {
+        wgsl.push_str("    let sm3_wv = sm3_view.view_from_world * sm3_draw.world_from_local;\n");
+        if need_wv_t {
+            wgsl.push_str("    let sm3_wv_t = transpose(sm3_wv);\n");
+        }
+        if need_inv_wv {
+            wgsl.push_str("    let sm3_inv_wv = sm3_inv_mat4(sm3_wv);\n");
+        }
+        if need_inv_wv_t {
+            wgsl.push_str("    let sm3_inv_wv_t = transpose(sm3_inv_wv);\n");
+        }
+    }
+
+    for register in regs {
+        let bound = bindings
+            .iter()
+            .find(|binding| binding.register == register.index)
+            .ok_or(Sm3WgslError::UnboundConstantRegister { register })?;
+        if bound.program_defined {
+            continue;
+        }
+        let name = register_name(register);
+        match bound.binding {
+            ConstantBindingKind::ProgramDefined => {}
+            ConstantBindingKind::Literal(words) => {
+                writeln!(
+                    wgsl,
+                    "    let {name} = vec4<f32>(bitcast<f32>(0x{:08x}u), bitcast<f32>(0x{:08x}u), bitcast<f32>(0x{:08x}u), bitcast<f32>(0x{:08x}u));",
+                    words[0], words[1], words[2], words[3]
+                )
+                .unwrap();
+            }
+            ConstantBindingKind::Material => {
+                let offset = stage_const_offset + usize::from(register.index);
+                writeln!(
+                    wgsl,
+                    "    let {name} = sm3_constants.c[sm3_draw.mat_const_base + {offset}u];"
+                )
+                .unwrap();
+            }
+            ConstantBindingKind::Code { index, row } => match index {
+                0x6a => writeln!(wgsl, "    let {name} = sm3_wvp_t[{row}u];").unwrap(),
+                0x62 => writeln!(wgsl, "    let {name} = sm3_world0_t[{row}u];").unwrap(),
+                0x66 => writeln!(wgsl, "    let {name} = sm3_wv_t[{row}u];").unwrap(),
+                0x65 => writeln!(wgsl, "    let {name} = sm3_inv_wv[{row}u];").unwrap(),
+                0x67 => writeln!(wgsl, "    let {name} = sm3_inv_wv_t[{row}u];").unwrap(),
+                0x3a => writeln!(wgsl, "    let {name} = sm3_draw.lighting_coords;").unwrap(),
+                0x3b => writeln!(wgsl, "    let {name} = sm3_draw.light_probe_ambient;").unwrap(),
+                0x00 => writeln!(wgsl, "    let {name} = sm3_light.position;").unwrap(),
+                0x01 => writeln!(wgsl, "    let {name} = sm3_light.diffuse;").unwrap(),
+                0x02 => writeln!(wgsl, "    let {name} = sm3_light.specular;").unwrap(),
+                0x03 => writeln!(wgsl, "    let {name} = sm3_light.spot_dir;").unwrap(),
+                0x04 => writeln!(wgsl, "    let {name} = sm3_light.spot_factors;").unwrap(),
+                0x05 => writeln!(wgsl, "    let {name} = sm3_light.falloff_placement;").unwrap(),
+                0x35 => writeln!(wgsl, "    let {name} = sm3_light.spot_pixel_adjust;").unwrap(),
+                0x5a => {
+                    writeln!(wgsl, "    let {name} = sm3_light.shadow_lookup[{row}u];").unwrap()
+                }
+                0x56 => {
+                    let mat_slot = 40u32 + u32::from(row);
+                    writeln!(
+                        wgsl,
+                        "    let {name} = select(sm3_view.matrices[{mat_slot}u], sm3_view.viewmodel_view_proj_rows[{row}u], (sm3_draw.flags & {DRAW_FLAG_VIEWMODEL}u) != 0u);"
+                    )
+                    .unwrap();
+                }
+                0x49 => {
+                    writeln!(
+                        wgsl,
+                        "    let {name} = select(sm3_view.code_consts[73u], vec4<f32>(0.0, 0.0, 0.0, -1.0), (sm3_draw.flags & {DRAW_FLAG_VIEWMODEL}u) != 0u);"
+                    )
+                    .unwrap();
+                }
+                0x4c..=0x5f => {
+                    let mat_slot = u32::from(index - 0x4c) * 4u32 + u32::from(row);
+                    writeln!(wgsl, "    let {name} = sm3_view.matrices[{mat_slot}u];").unwrap();
+                }
+                _ => {
+                    writeln!(wgsl, "    let {name} = sm3_view.code_consts[{index}u];").unwrap();
+                }
+            },
+            ConstantBindingKind::FlatArena => {
+                unreachable!("flat-arena constant in structured lowering");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn emit_constant_prologue(
@@ -1040,6 +1371,28 @@ const SHADOW_COMPARE_FN: &str = "fn sm3_shadow_compare(slot: u32, uv: vec2<f32>,
     return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
 }
 ";
+
+fn emit_structured_texture_slot_prologue(
+    wgsl: &mut String,
+    abi: &PassLoweringAbi,
+    plan: &LoweringPlan,
+) -> Result<(), Sm3WgslError> {
+    for register in plan.samplers.keys() {
+        let slot = abi
+            .samplers
+            .iter()
+            .position(|bound| bound.register == *register)
+            .ok_or(Sm3WgslError::UnboundSamplerRegister {
+                register: *register,
+            })?;
+        writeln!(
+            wgsl,
+            "    let sm3_slot_s{register} = sm3_material_slots[sm3_draw.mat_slot_base + {slot}u];"
+        )
+        .unwrap();
+    }
+    Ok(())
+}
 
 fn emit_texture_slot_prologue(
     wgsl: &mut String,

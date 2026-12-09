@@ -30,7 +30,7 @@ use super::floatz::{self, ExactFloatZResolve};
 use super::gpu_contract::{
     WgpuBindLayoutEntry, WgpuBindingKind, WgpuShaderVisibility, WgpuVertexFormat,
 };
-use super::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers, overlay_packed_code_on_banks};
+use super::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers};
 use super::gpu_resources::{
     RuntimeUploadedImageRegistry, SamplerTable, TextureBindRefusal, TextureImageTables,
 };
@@ -49,9 +49,7 @@ use super::texture_table::{
 };
 use super::{PASS_FRAGMENT_ENTRY, alpha_test_fragment_entry};
 use crate::contracts::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
-use crate::contracts::{
-    FrameProduct, FrameProductKind, FrameProductStatus, SunShadowPartition, TextureBindIdentity,
-};
+use crate::contracts::{FrameProduct, FrameProductKind, FrameProductStatus, TextureBindIdentity};
 use crate::contracts::{
     GFX_DEPTH_RANGE_VIEWMODEL, depth_range_type_for_draw, reverse_z_viewport_depth,
 };
@@ -59,9 +57,8 @@ use crate::diag::render_frame_diag::{GPU_SPAN_COLOUR, GPU_SPAN_SPOT, GPU_SPAN_SU
 use crate::drawsurf::backend::{MaterialDrawExecutor, MaterialExecView};
 use asset_iw4::{D3DCMP_ALWAYS, D3DCMP_EQUAL, D3DCMP_LESS, D3DCMP_LESSEQUAL};
 use asset_material::runtime::{
-    ExecutablePassView, MaterialExecution, MaterialGenerationId, MaterialRefusal,
-    PackedCodeConstantLane, PackedCodeConstants, PortId, PreparedMaterialTable, RuntimeCodeSources,
-    RuntimeMaterialCatalog, RuntimeShaderPair, RuntimeShaderStage, TechType,
+    ExecutablePassView, MaterialExecution, MaterialGenerationId, MaterialRefusal, PortId,
+    PreparedMaterialTable, RuntimeCodeSources, RuntimeMaterialCatalog, RuntimeShaderPair, TechType,
 };
 
 pub const CODE_TEXTURE_FLOATZ: u32 = 0x0f;
@@ -84,7 +81,7 @@ pub(super) mod portal_scene;
 mod shadow_encode;
 mod shadow_prepare;
 pub(super) use shadow_prepare::ShadowSubmitScratch;
-use shadow_prepare::{ShadowmapSpotArena, ShadowmapSunArena, SunStaticPreparation};
+use shadow_prepare::SunStaticPreparation;
 mod geometry;
 use geometry::ExactColourGeometry;
 mod gpu_cull;
@@ -208,11 +205,10 @@ struct ExactColourPortGpu {
     port: super::AdmittedExactPort,
 }
 
-mod constant_patch;
-mod constants;
-use constants::{
-    ArenaDirty, ArenaPack, GpuConstantArena, MaterialSlotRows, PackedArenaUpdate, PlacedConstants,
-    append_constant_span,
+mod scene_buffers;
+use scene_buffers::{
+    SceneGpuBuffers, build_draw_instance, pack_spot_shadow_view_globals,
+    pack_sun_shadow_view_globals, pack_view_globals,
 };
 
 mod binding;
@@ -231,14 +227,6 @@ pub(super) struct ExactPipelineKickCache {
     sources_released: bool,
     portal_mode: Option<d3d9_sm3::ExitClipMode>,
 }
-
-#[derive(Default)]
-struct ExactConstantArena {
-    generation: MaterialGenerationId,
-    gpu: [GpuConstantArena; COLOUR_PREPARE_LANES],
-}
-
-const COLOUR_PREPARE_LANES: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ExactColourPipelineKey {
@@ -556,10 +544,8 @@ struct ColourPlan {
     resident_rows: [Vec<ColourRowPlan>; 3],
     resident_ranges: [Vec<std::ops::Range<usize>>; 3],
     dynamic_rows: Vec<ColourRowPlan>,
-    order: Vec<ColourPlanRowRef>,
-    lane_ends: [usize; COLOUR_PREPARE_LANES],
-    resident_ends: Option<[usize; COLOUR_PREPARE_LANES]>,
-    static_lanes: [bool; COLOUR_PREPARE_LANES],
+    resident_order: Vec<ColourPlanRowRef>,
+    dynamic_order: Vec<ColourPlanRowRef>,
 }
 
 impl ColourPlan {
@@ -647,7 +633,7 @@ pub fn bind_group_layout_from_entries(
                 wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Storage { read_only: true },
                     has_dynamic_offset: false,
-                    min_binding_size: NonZeroU64::new(16),
+                    min_binding_size: None,
                 },
                 None,
             ),
@@ -857,7 +843,6 @@ struct PreparedExactDraw {
     constants: Option<Arc<PassConstantBuffers>>,
 
     constant_base: Option<u32>,
-    resident_constant: Option<constants::ResidentConstantSpan>,
 
     texture_slots: Arc<[u32]>,
     texture_chunk: u32,
@@ -886,7 +871,6 @@ struct PreparedExactDraw {
     model_authored_bounds: Option<dpvs_iw4::Bounds>,
     model_lod: Option<(u32, u8)>,
     camera_lod_variants: Option<Arc<[CameraLodVariant; 4]>>,
-    arena_lane: u8,
 
     /// Unfolded view plus one; zero is a camera-only draw.
     portal_tag: u8,
@@ -927,7 +911,6 @@ impl PreparedExactDraw {
             && self.shadow_dependencies.sun == other.shadow_dependencies.sun
             && self.shadow_dependencies.spot == other.shadow_dependencies.spot
             && self.same_cull_geometry(other)
-            && self.arena_lane == other.arena_lane
             && self.portal_tag == other.portal_tag
             && self.slice_clip.as_deref() == other.slice_clip.as_deref()
             && self.portal_slice == other.portal_slice
@@ -1006,73 +989,6 @@ fn identity_placement_kind(kind: &RetainedDrawKind) -> bool {
     }
 }
 
-#[derive(Default)]
-struct ConstantBankIntern {
-    intern: HashMap<PackedBankKey, (Arc<PassConstantBuffers>, u32)>,
-    intern_stamp: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct PackedBankKey {
-    port: PortId,
-    local: usize,
-    code: u64,
-}
-
-fn packed_bank_key(
-    port: PortId,
-    local: Option<&Arc<asset_material::runtime::PackedLocalBanks>>,
-    code: u64,
-) -> PackedBankKey {
-    PackedBankKey {
-        port,
-        local: local.map(|banks| Arc::as_ptr(banks) as usize).unwrap_or(0),
-        code,
-    }
-}
-
-fn intern_packed_bank<E>(
-    intern: &mut HashMap<PackedBankKey, (Arc<PassConstantBuffers>, u32)>,
-    stamp: u32,
-    key: PackedBankKey,
-    miss: impl FnOnce() -> Result<Arc<PassConstantBuffers>, E>,
-) -> Result<(Arc<PassConstantBuffers>, bool), E> {
-    if let Some((existing, seen)) = intern.get_mut(&key) {
-        *seen = stamp;
-        return Ok((Arc::clone(existing), true));
-    }
-    let packed = miss()?;
-    intern.insert(key, (Arc::clone(&packed), stamp));
-    Ok((packed, false))
-}
-
-impl ConstantBankIntern {
-    fn begin_pack_intern_frame(&mut self) {
-        self.intern_stamp = self.intern_stamp.wrapping_add(1);
-    }
-
-    fn sweep_pack_intern(&mut self) {
-        self.intern
-            .retain(|_, (_, seen)| *seen == self.intern_stamp);
-    }
-
-    fn pack(
-        &mut self,
-        port: &super::AdmittedExactPort,
-        executable: ExecutablePassView<'_>,
-    ) -> Result<Arc<PassConstantBuffers>, ConstantPackRefusal> {
-        let key = packed_bank_key(
-            executable.port,
-            executable.local_banks,
-            executable.code_constant_id,
-        );
-        let (packed, _) = intern_packed_bank(&mut self.intern, self.intern_stamp, key, || {
-            port.pack_hit(executable).map(Arc::new)
-        })?;
-        Ok(packed)
-    }
-}
-
 impl ExactPrepare<'_> {
     fn bind_hit_textures(
         &mut self,
@@ -1127,82 +1043,34 @@ impl ExactPrepare<'_> {
                     .map_err(GpuSubmitRefusal::TextureTable)
             };
         match &mut self.textures {
-            PrepareTextureTables::SceneShared {
-                shared,
-                cached,
-                local,
-            } => {
-                if let Some(slots) = cached[scene_index]
-                    .get(&key)
-                    .or_else(|| local[scene_index].get(&key))
-                {
+            PrepareTextureTables::Scene { cached, tables } => {
+                if let Some(slots) = cached[scene_index].get(&key) {
                     return Ok(slots.clone());
                 }
-                {
-                    let guard = shared
-                        .read()
-                        .expect("scene texture tables are never poisoned");
-                    if let Some(slots) = guard.slots[scene_index].get(&key) {
-                        local[scene_index].insert(key, slots.clone());
-                        return Ok(slots.clone());
-                    }
-                }
-                let mut guard = shared
-                    .write()
-                    .expect("scene texture tables are never poisoned");
-                if let Some(slots) = guard.slots[scene_index].get(&key) {
-                    local[scene_index].insert(key, slots.clone());
-                    return Ok(slots.clone());
-                }
-                let refs = &mut *guard;
-                let slots = resolve(&mut refs.tables[scene_index])?;
-                refs.slots[scene_index].insert(key, slots.clone());
-                local[scene_index].insert(key, slots.clone());
+                let slots = resolve(&mut tables[scene_index])?;
+                cached[scene_index].insert(key, slots.clone());
                 Ok(slots)
             }
-            PrepareTextureTables::Shadow { shared } => {
-                {
-                    let guard = shared
-                        .read()
-                        .expect("shadow texture tables are never poisoned");
-                    if let Some(slots) = guard.slots.get(&key) {
-                        return Ok(slots.clone());
-                    }
-                }
-                let mut guard = shared
-                    .write()
-                    .expect("shadow texture tables are never poisoned");
-                let ShadowTextureState { slots, table } = &mut *guard;
-                if let Some(slots) = slots.get(&key) {
+            PrepareTextureTables::Shadow { cached, table } => {
+                if let Some(slots) = cached.get(&key) {
                     return Ok(slots.clone());
                 }
                 let resolved = resolve(table)?;
-                slots.insert(key, resolved.clone());
+                cached.insert(key, resolved.clone());
                 Ok(resolved)
             }
         }
     }
 }
 
-#[derive(Default)]
-struct SceneTextureState {
-    slots: ColourBindingLanes,
-    tables: [TextureTableChunks; 4],
-}
-
-struct ShadowTextureState {
-    slots: HashMap<BoundTextureKey, BoundTextureSlots>,
-    table: TextureTableChunks,
-}
-
 enum PrepareTextureTables<'a> {
-    SceneShared {
-        shared: &'a std::sync::RwLock<SceneTextureState>,
-        cached: &'a ColourBindingLanes,
-        local: &'a mut ColourBindingLanes,
+    Scene {
+        cached: &'a mut ColourBindingLanes,
+        tables: &'a mut [TextureTableChunks; 4],
     },
     Shadow {
-        shared: &'a std::sync::RwLock<ShadowTextureState>,
+        cached: &'a mut HashMap<BoundTextureKey, BoundTextureSlots>,
+        table: &'a mut TextureTableChunks,
     },
 }
 
@@ -1210,7 +1078,8 @@ struct ExactPrepare<'a> {
     portal_view: Option<u8>,
     slice_plane: Option<[f64; 4]>,
     instance: u16,
-    resident_constant_owner: Option<u64>,
+    static_draw_mode: bool,
+    last_all_structured: bool,
     slice_groups: HashMap<[u32; 28], Arc<BindGroup>>,
     extracted: ExtractedColourRefs<'a>,
     geometry: &'a ExactColourGeometry,
@@ -1225,8 +1094,7 @@ struct ExactPrepare<'a> {
 
     textures: PrepareTextureTables<'a>,
 
-    arena: Option<&'a mut ArenaPack>,
-    bank_intern: ConstantBankIntern,
+    scene: Option<&'a mut SceneGpuBuffers>,
 }
 
 #[derive(Clone, Copy)]
@@ -1477,7 +1345,7 @@ fn same_packed_constants(prev: &PreparedExactDraw, next: &PreparedExactDraw) -> 
         (None, None) => {
             prev.constant_base.is_some()
                 && prev.constant_base == next.constant_base
-                && prev.arena_lane == next.arena_lane
+                && prev.portal_tag == next.portal_tag
         }
         _ => false,
     }
@@ -1825,7 +1693,7 @@ impl ExactPrepare<'_> {
     ) -> Result<usize, GpuSubmitRefusal> {
         let execution = executor.execution();
         let surface = item.surface_samplers;
-        let after_scene_resolve = matches!(self.textures, PrepareTextureTables::SceneShared { .. })
+        let after_scene_resolve = matches!(self.textures, PrepareTextureTables::Scene { .. })
             && (item.camera_region == Some(asset_iw4::CAMERA_REGION_EMISSIVE)
                 || matches!(item.kind, RetainedDrawKind::CodeMesh { .. })
                 || matches!(item.kind, RetainedDrawKind::Glass { .. })
@@ -2003,8 +1871,9 @@ impl ExactPrepare<'_> {
             RetainedDrawKind::XModel { cull_bounds, .. } => cull_bounds,
             _ => None,
         };
+        self.last_all_structured = true;
         append_with_rollback(out, |out| {
-            for (pass_index, executable) in execution.iter_passes().enumerate() {
+            for executable in execution.iter_passes() {
                 debug_assert_eq!(
                     executable.port.vertex_type, vertex_type,
                     "ExecutablePass.port was admitted for a different tess vertex type"
@@ -2047,48 +1916,53 @@ impl ExactPrepare<'_> {
                     chunk: texture_chunk,
                     words: texture_slots,
                 } = bound_textures;
-                // Shadow placement is applied after preparation, independently for each
-                // light and object. Its unplaced banks belong to the prepared draw.
-                let unplaced_shadow = matches!(self.textures, PrepareTextureTables::Shadow { .. });
-                let gpu_owner = self
-                    .resident_constant_owner
-                    .filter(|_| matches!(tess, ExactTessBind::Smodel | ExactTessBind::World));
-                let (constants, constant_base, resident_constant) =
-                    if (identity_placement_kind(&kind) && gpu_owner.is_none()) || unplaced_shadow {
-                        let constants = self
-                            .bank_intern
-                            .pack(&port_gpu.port, executable)
+                let structured = port_gpu.port.module.structured;
+                if !structured {
+                    self.last_all_structured = false;
+                }
+                let (constants, constant_base) = if let Some(scene) = self.scene.as_deref_mut() {
+                    if structured {
+                        let mat_const_base = scene
+                            .intern_material_constants(&port_gpu.port, executable)
                             .map_err(GpuSubmitRefusal::ConstantPack)?;
-                        match self.arena.as_deref_mut() {
-                            Some(arena) => {
-                                (None, Some(arena.base_for(&constants, &texture_slots)), None)
-                            }
-                            None => (Some(constants), None, None),
-                        }
-                    } else if let Some(arena) = self.arena.as_deref_mut() {
-                        let (base, resident) = arena
-                            .append_hit(
-                                &port_gpu.port,
-                                executable,
-                                &texture_slots,
-                                PlacedConstants {
-                                    drawsurf_key: key,
-                                    execution_pass_index: pass_index as u32,
-                                    placement_domain: (u32::from(self.portal_view.unwrap_or(0))
-                                        << 16)
-                                        | u32::from(self.instance),
-                                    gpu_owner,
-                                },
-                            )
-                            .map_err(GpuSubmitRefusal::ConstantPack)?;
-                        (None, Some(base), resident)
+                        let mat_slot_base = scene.intern_material_slots(&texture_slots);
+                        let exec_frame = &self.extracted.frame.exec_frame;
+                        let instance = build_draw_instance(
+                            &kind,
+                            key,
+                            exec_frame.inv_image_height,
+                            !target.forward_z && exec_frame.viewmodel_clip_from_world.is_some(),
+                            if target.forward_z {
+                                0
+                            } else {
+                                exec_frame.primary_lights.len()
+                            },
+                            mat_const_base,
+                            mat_slot_base,
+                        );
+                        let draw_id = if self.static_draw_mode {
+                            scene.push_static_draw(instance)
+                        } else {
+                            scene.push_dynamic_draw(instance)
+                        };
+                        (None, Some(draw_id))
+                    } else if self.static_draw_mode {
+                        // Non-structured shader on a static row: caller tracks it as flat fallback
+                        // and re-packs it per frame on the dynamic path.
+                        (None, None)
                     } else {
-                        let packed = port_gpu
-                            .port
-                            .pack_hit(executable)
+                        let base = scene
+                            .push_dynamic_flat(&port_gpu.port, executable, &texture_slots)
                             .map_err(GpuSubmitRefusal::ConstantPack)?;
-                        (Some(Arc::new(packed)), None, None)
-                    };
+                        (None, Some(base))
+                    }
+                } else {
+                    let packed = port_gpu
+                        .port
+                        .pack_hit(executable)
+                        .map_err(GpuSubmitRefusal::ConstantPack)?;
+                    (Some(Arc::new(packed)), None)
+                };
                 let portal_tag = self
                     .portal_view
                     .unwrap_or_else(|| portal_draw_tag(&self.extracted.frame.exec_frame, &kind));
@@ -2113,7 +1987,6 @@ impl ExactPrepare<'_> {
                     port: executable.port,
                     constants,
                     constant_base,
-                    resident_constant,
                     texture_slots,
                     texture_chunk,
                     start,
@@ -2134,7 +2007,6 @@ impl ExactPrepare<'_> {
                     model_authored_bounds,
                     model_lod,
                     camera_lod_variants: None,
-                    arena_lane: 0,
                     portal_tag,
                 });
             }
@@ -2172,7 +2044,7 @@ pub(super) fn shared_material_layouts() -> &'static [crate::resources::pipeline:
     static LAYOUTS: std::sync::OnceLock<[crate::resources::pipeline::BindingLayout; 2]> =
         std::sync::OnceLock::new();
     LAYOUTS.get_or_init(|| {
-        let entries = asset_material::runtime::standard_pass_bind_entries();
+        let entries = asset_material::runtime::scene_pass_bind_entries();
         let (constants, textures): (Vec<_>, Vec<_>) =
             entries.into_iter().partition(|entry| entry.group == 0);
         [
@@ -2188,27 +2060,6 @@ fn texture_table_layout(
     (!pipeline.ports.is_empty()).then(|| &shared_material_layouts()[1])
 }
 
-fn prepare_constant_bases<'a>(
-    draws: &mut [PreparedExactDraw],
-    packed: &mut ArenaPack,
-    pipeline: &'a ExactColourPipeline,
-) -> Option<&'a crate::resources::pipeline::BindingLayout> {
-    for draw in draws.iter_mut() {
-        if draw.constant_base.is_none()
-            && let Some(ref constants) = draw.constants
-        {
-            draw.constant_base = Some(packed.base_for(constants, &draw.texture_slots));
-        }
-    }
-    // Upload may replace the backing buffer and invalidate an existing bind
-    // group. Supply its layout even when that group is valid before upload.
-    draws.iter().find_map(|draw| {
-        pipeline
-            .get(draw.port)
-            .map(|_| &shared_material_layouts()[0])
-    })
-}
-
 #[derive(Default)]
 struct ColourState {
     geometry: ExactColourGeometry,
@@ -2221,11 +2072,10 @@ struct ColourState {
     texture_table: SceneTextureTables,
     kicked: ExactPipelineKickCache,
     registry: ExactPipelineRegistry,
-    constant_arena: ExactConstantArena,
+    camera_scene: SceneGpuBuffers,
+    shadow_scene: SceneGpuBuffers,
     shadowmap: ShadowmapSunGpu,
     spotmap: ShadowmapSpotGpu,
-    shadow_arena: ShadowmapSunArena,
-    spot_arena: ShadowmapSpotArena,
     scratch: ColourSubmitScratch,
     shadow_scratch: ShadowSubmitScratch,
     cam: CameraPrepareState,

@@ -15,13 +15,12 @@ pub(super) struct ColourPassBindings<'w> {
     device: &'w NativeDevice,
     queue: &'w NativeQueue,
     binding_cache: &'w ExactColourBindingCache,
-    constant_arena: &'w ExactConstantArena,
+    camera_scene: &'w SceneGpuBuffers,
 }
 
 pub(super) struct ColourShadowRecorder<'w> {
     shadow_binding: &'w ExactShadowBindingCache,
-    shadow_arena: &'w ShadowmapSunArena,
-    spot_arena: &'w ShadowmapSpotArena,
+    shadow_scene: &'w SceneGpuBuffers,
     static_draws: &'w SunStaticPreparation,
     shadow_scratch: &'w mut ShadowSubmitScratch,
     shadow_table: &'w mut ShadowTextureTable,
@@ -85,9 +84,8 @@ impl ColourShadowRecorder<'_> {
                 context,
             },
             skinned,
-            &self.shadow_arena,
-            &self.spot_arena,
-            &self.static_draws,
+            self.shadow_scene,
+            self.static_draws,
             indirect,
         )
     }
@@ -161,7 +159,7 @@ impl ColourPassRecorder<'_> {
         let table_epoch_ok = scene_epoch.generation == extracted.world.generation
             && bindings.binding_cache.generation == extracted.world.generation
             && shadow.shadow_binding.generation == extracted.world.generation
-            && bindings.constant_arena.generation == extracted.world.generation
+            && bindings.camera_scene.generation == extracted.world.generation
             && shadow.shadow_table.epoch() == shadow_epoch
             && self
                 .texture_table
@@ -175,7 +173,7 @@ impl ColourPassRecorder<'_> {
                 extracted.world.generation,
                 bindings.binding_cache.generation,
                 shadow.shadow_binding.generation,
-                bindings.constant_arena.generation,
+                bindings.camera_scene.generation,
                 self.texture_table
                     .0
                     .each_ref()
@@ -206,11 +204,6 @@ impl ColourPassRecorder<'_> {
         let hiz_range = prepared
             .as_mut()
             .and_then(|rows| self.publish_camera(rows, portal, cull_clip, &bindings));
-        if prepared.as_ref().is_some_and(|rows| !rows.is_empty()) {
-            for arena in &bindings.constant_arena.gpu {
-                arena.encode_constant_patches(context.command_encoder());
-            }
-        }
         let camera_cull = prepared.as_ref().and_then(|rows| {
             let (args, clip) = self.indirect.buffer().zip(cull_clip)?;
             Some(super::gpu_cull::CameraCull {
@@ -308,6 +301,7 @@ impl ColourPassRecorder<'_> {
             let Some(effect_depth) = self.floatz.effect_view().cloned() else {
                 return;
             };
+            let camera_views = bindings.camera_scene.view_bind_groups();
             let colour_input = ColourPassInputs {
                 effect_depth: &effect_depth,
                 device: bindings.device.wgpu_device(),
@@ -317,11 +311,7 @@ impl ColourPassRecorder<'_> {
                 indirect_args: self.indirect.buffer(),
                 compacted: None,
                 registry: &bindings.registry,
-                constants: bindings
-                    .constant_arena
-                    .gpu
-                    .each_ref()
-                    .map(|arena| arena.bind_group.as_ref()),
+                views: &camera_views,
                 portal_level: None,
                 exit_clip: None,
                 scissor: None,
@@ -534,12 +524,11 @@ pub(super) fn draw_exact_colour(
         device: &gpu.device,
         queue: &gpu.queue,
         binding_cache: &state.binding_cache,
-        constant_arena: &state.constant_arena,
+        camera_scene: &state.camera_scene,
     };
     let shadow = ColourShadowRecorder {
         shadow_binding: &state.shadow_binding,
-        shadow_arena: &state.shadow_arena,
-        spot_arena: &state.spot_arena,
+        shadow_scene: &state.shadow_scene,
         static_draws: &state.static_draws,
         shadow_scratch: &mut state.shadow_scratch,
         shadow_table: &mut state.shadow_table,

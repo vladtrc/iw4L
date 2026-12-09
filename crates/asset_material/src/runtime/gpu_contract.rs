@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use asset_iw4::vertex_decl::D3dDeclType;
 use super::{PassProgramAbi, SamplerTextureDimension};
+use asset_iw4::vertex_decl::D3dDeclType;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WgpuVertexFormat {
@@ -132,7 +132,7 @@ pub enum WgpuLayoutRefusal {
     },
 }
 
-/// All material passes use the same two storage banks and bindless table.
+/// PostFX / 2D passes bind only the flat constant arena, material slots, and bindless table.
 pub fn standard_pass_bind_entries() -> Vec<WgpuBindLayoutEntry> {
     let mut bind_entries = Vec::new();
     bind_entries.push(WgpuBindLayoutEntry {
@@ -152,6 +152,28 @@ pub fn standard_pass_bind_entries() -> Vec<WgpuBindLayoutEntry> {
     });
     bind_entries.extend(texture_table_bind_entries());
 
+    bind_entries
+}
+
+/// 3D scene passes (structured + flat fallback + uber + dxbc) share one
+/// frequency-separated group 0 layout:
+///   0: sm3_constants (immutable material banks + dynamic flat-arena tail)
+///   1: sm3_material_slots (immutable texture/sampler slot indices)
+///   2: sm3_view (Sm3ViewGlobals per view/pass)
+///   3: sm3_draws (Sm3DrawInstance[] static resident + dynamic tail)
+///   4: sm3_lights (Sm3SceneLight[] per frame)
+pub fn scene_pass_bind_entries() -> Vec<WgpuBindLayoutEntry> {
+    let mut bind_entries = Vec::with_capacity(9);
+    for binding in 0u16..=4u16 {
+        bind_entries.push(WgpuBindLayoutEntry {
+            group: 0,
+            binding,
+            visibility: WgpuShaderVisibility::VertexFragment,
+            kind: WgpuBindingKind::ReadOnlyStorageBuffer,
+            register_packed: None,
+        });
+    }
+    bind_entries.extend(texture_table_bind_entries());
     bind_entries
 }
 

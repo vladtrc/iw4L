@@ -51,7 +51,7 @@ struct Group {
 fn same_group(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
     a.pipeline == b.pipeline
         && a.tess == b.tess
-        && a.arena_lane == b.arena_lane
+        && a.portal_tag == b.portal_tag
         && a.texture_chunk == b.texture_chunk
         && a.depth_min == b.depth_min
         && a.depth_max == b.depth_max

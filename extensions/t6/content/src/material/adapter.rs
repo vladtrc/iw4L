@@ -1,9 +1,9 @@
 use asset_core::FamilyId;
-use dxbc_sm5::wgsl::{PassAbi, Shader};
 use asset_material::runtime::{
     MATERIAL_ALPHA_TESTS, MaterialAdapter, PassAbiRefusal, PassProgramAbi, PreparedMaterialProgram,
     PreparedShaderProgram, ProgramAbiRefusal, ProgramLoweringError, ProgramPreparation,
 };
+use dxbc_sm5::wgsl::{PassAbi, Shader};
 
 pub struct T6MaterialAdapter;
 struct PreparedT6 {
@@ -110,6 +110,7 @@ impl PreparedT6 {
             vertex_constant_len: abi.vertex_constants.len(),
             pixel_constant_len: abi.pixel_constants.len(),
             sampler_count: abi.samplers.len(),
+            structured: false,
         })
     }
 }

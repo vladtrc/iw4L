@@ -3,7 +3,10 @@ use crate::runtime::{
     PreparedShaderProgram, ProgramAbiRefusal, ProgramLoweringError, ProgramPreparation,
     RuntimeShaderStage, Sm3ProgramIr,
 };
-use d3d9_sm3::{ConstantSlot, DeclType, PassLoweringAbi, SamplerSlot, VaryingLink, VertexInput};
+use d3d9_sm3::{
+    ConstantBindingKind, ConstantSlot, DeclType, PassLoweringAbi, SamplerSlot, VaryingLink,
+    VertexInput,
+};
 
 pub struct Sm3MaterialAdapter;
 struct PreparedSm3 {
@@ -74,7 +77,20 @@ fn known_decl_type(decl_type: DeclType) -> DeclType {
     }
 }
 
+fn constant_binding_kind(source: ConstantSource) -> ConstantBindingKind {
+    match source {
+        ConstantSource::ProgramDefined => ConstantBindingKind::ProgramDefined,
+        ConstantSource::Literal { words: Some(words) } => ConstantBindingKind::Literal(words),
+        ConstantSource::Literal { words: None } | ConstantSource::Material { .. } => {
+            ConstantBindingKind::Material
+        }
+        ConstantSource::Code { index, row } => ConstantBindingKind::Code { index, row },
+    }
+}
+
 pub fn pass_lowering_abi(abi: &PassProgramAbi) -> PassLoweringAbi {
+    let allow_structured =
+        abi.vertex_type != 0 && abi.vertex_type != asset_iw4::vertex_decl::POS_TEX_VERTEX_TYPE;
     PassLoweringAbi {
         vertex_inputs: abi
             .vertex_inputs
@@ -110,6 +126,7 @@ pub fn pass_lowering_abi(abi: &PassProgramAbi) -> PassLoweringAbi {
             .map(|binding| ConstantSlot {
                 register: binding.register,
                 program_defined: binding.source == ConstantSource::ProgramDefined,
+                binding: constant_binding_kind(binding.source),
             })
             .collect(),
         pixel_constants: abi
@@ -118,6 +135,7 @@ pub fn pass_lowering_abi(abi: &PassProgramAbi) -> PassLoweringAbi {
             .map(|binding| ConstantSlot {
                 register: binding.register,
                 program_defined: binding.source == ConstantSource::ProgramDefined,
+                binding: constant_binding_kind(binding.source),
             })
             .collect(),
         samplers: abi
@@ -131,13 +149,17 @@ pub fn pass_lowering_abi(abi: &PassProgramAbi) -> PassLoweringAbi {
             .collect(),
         alpha_tests: MATERIAL_ALPHA_TESTS.to_vec(),
         depth_to_colour: abi.depth_to_colour,
+        allow_structured,
     }
 }
 
 fn lowering_census(error: &d3d9_sm3::Sm3WgslError) -> String {
     use d3d9_sm3::Sm3WgslError as Error;
     match error {
-        Error::LoweringSurface(crate::runtime::Sm3LoweringRefusal::UnknownOpcode { opcode, .. }) => {
+        Error::LoweringSurface(crate::runtime::Sm3LoweringRefusal::UnknownOpcode {
+            opcode,
+            ..
+        }) => {
             format!("UnknownOpcode({opcode:#x})")
         }
         Error::UnsupportedInstructionControls {

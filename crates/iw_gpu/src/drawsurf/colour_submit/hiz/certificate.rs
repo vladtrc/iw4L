@@ -161,7 +161,14 @@ pub(super) fn matrix_only(port: &AdmittedExactPort) -> bool {
             } else if let Some(register) =
                 name.strip_prefix('c').and_then(|s| s.parse::<u16>().ok())
             {
-                if rhs == format!("sm3_constants.c[sm3_constant_base + {register}u]") {
+                if rhs == format!("sm3_constants.c[sm3_constant_base + {register}u]")
+                    || rhs.starts_with("sm3_wvp_t[")
+                    || rhs.starts_with("sm3_world0_t[")
+                    || rhs.starts_with("select(sm3_view.matrices[")
+                    || rhs.starts_with("sm3_view.")
+                    || rhs.starts_with("sm3_draw.")
+                    || rhs.starts_with("sm3_light.")
+                {
                     if let Some(ConstantSource::Code { index, row }) = port
                         .abi
                         .vertex_constants

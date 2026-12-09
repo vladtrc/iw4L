@@ -1,17 +1,17 @@
 use glam::{Mat4, Vec3};
 
+use crate::contracts::{
+    MaterialExecFrame, RetainedDrawItem, RetainedDrawKind, host_viewmodel_render_fx_flags,
+};
 use crate::drawsurf::backend::overlay::{
     OverlayCodeNeed, apply_shadowable_light, overlay_code_mesh_tess_code_constants,
     overlay_particle_cloud_tess_code_constants, overlay_smodel_tess_code_constants,
     overlay_viewmodel_depth_hack, overlay_world_matrix,
 };
-use crate::contracts::{
-    MaterialExecFrame, RetainedDrawItem, RetainedDrawKind, host_viewmodel_render_fx_flags,
-};
 use asset_material::runtime::{
-    LayeredCodeSources, MaterialDrawKey, MaterialExecution, MaterialRefusal,
-    PreparedMaterialTable, RuntimeCodeSources, RuntimeMaterialCatalog,
-    MaterialPassRows, TechType, prepared_material_rows,
+    LayeredCodeSources, MaterialDrawKey, MaterialExecution, MaterialPassRows, MaterialRefusal,
+    PreparedMaterialTable, RuntimeCodeSources, RuntimeMaterialCatalog, TechType,
+    prepared_material_rows,
 };
 
 #[derive(Clone, Copy)]
@@ -182,7 +182,11 @@ fn overlay_draw_execution(
     overlay_reflection_sh(runtime.frame, draw, scratch);
     overlay_smodel_lighting_sh(runtime.frame, draw, scratch);
     apply_shadowable_light(
-        scratch, draw.key, runtime.frame, runtime.catalog, runtime.view_origin,
+        scratch,
+        draw.key,
+        runtime.frame,
+        runtime.catalog,
+        runtime.view_origin,
     )?;
     match draw.kind {
         RetainedDrawKind::World {
@@ -276,59 +280,21 @@ fn overlay_draw_execution(
     Ok(())
 }
 
-/// Frame-dependent code sources belonging to one immutable camera owner.
-/// Material passes share these values; their own local banks remain separate.
-#[derive(Default)]
-pub(crate) struct StaticOwnerSources {
-    sources: RuntimeCodeSources,
-    refusal: Option<MaterialRefusal>,
-    shape: Vec<(u16, usize)>,
-    shape_revision: u64,
-}
-
-impl StaticOwnerSources {
-    pub(crate) fn constant_word(&self, base: &RuntimeCodeSources, index: u16, row: u16) -> Option<[u32; 4]> {
-        if self.refusal.is_some() { return None; }
-        if self.sources.has_constant(index) {
-            self.sources.constant_word(index, row)
-        } else { base.constant_word(index, row) }
-    }
-
-    pub(crate) fn texture_word(&self, base: &RuntimeCodeSources, index: u32) -> Option<(u8, Option<asset_material::runtime::RuntimeImageId>)> {
-        if self.refusal.is_some() { return None; }
-        if let Some(state) = self.sources.texture(index) {
-            Some((state, self.sources.texture_image(index)))
-        } else { Some((base.texture(index)?, base.texture_image(index))) }
-    }
-
-    pub(crate) fn shape_revision(&self) -> Option<u64> {
-        self.refusal.is_none().then_some(self.shape_revision)
-    }
-
-    pub(crate) fn has_overlay(&self, index: u16) -> bool {
-        self.sources.has_constant(index)
-    }
-
-    pub(crate) fn fill(&mut self, view: MaterialExecView<'_>, draw: &RetainedDrawItem, mask: u128) -> bool {
-        let was_refused = self.refusal.is_some();
-        self.refusal = validate_draw_light(view, draw)
-            .and_then(|_| overlay_draw_execution(view, draw, &mut self.sources, OverlayCodeNeed::from_mask(mask)))
-            .err();
-        let shape = self.sources.overlay_constant_indices().iter().filter_map(|&index| {
-            Some((index, self.sources.constant_len(index)?))
-        });
-        if self.shape.iter().copied().eq(shape.clone()) { return was_refused != self.refusal.is_some(); }
-        self.shape.clear();
-        self.shape.extend(shape);
-        self.shape_revision = self.shape_revision.wrapping_add(1);
-        true
-    }
-}
-
-fn validate_draw_light(view: MaterialExecView<'_>, draw: &RetainedDrawItem) -> Result<(), MaterialRefusal> {
+fn validate_draw_light(
+    view: MaterialExecView<'_>,
+    draw: &RetainedDrawItem,
+) -> Result<(), MaterialRefusal> {
     let scene_light = dpvs_iw4::GfxDrawSurf { packed: draw.key }.scene_light_index();
-    if scene_light != 0 && view.frame.primary_lights.get(usize::from(scene_light)).is_some() {
-        view.frame.local_light_bindings.get(usize::from(scene_light))
+    if scene_light != 0
+        && view
+            .frame
+            .primary_lights
+            .get(usize::from(scene_light))
+            .is_some()
+    {
+        view.frame
+            .local_light_bindings
+            .get(usize::from(scene_light))
             .ok_or(MaterialRefusal::MissingLightBindings { scene_light })?
             .validate_generation(view.catalog)?;
     }
@@ -355,7 +321,7 @@ impl MaterialDrawExecutor {
         draw: &RetainedDrawItem,
         tech_type: TechType,
     ) -> Result<(), MaterialRefusal> {
-        self.execute_admitted(view, draw, tech_type, None, None)
+        self.execute_admitted(view, draw, tech_type, None)
     }
 
     pub fn execute_admitted(
@@ -364,14 +330,12 @@ impl MaterialDrawExecutor {
         draw: &RetainedDrawItem,
         tech_type: TechType,
         admitted: Option<&Result<MaterialPassRows, MaterialRefusal>>,
-        owner: Option<&StaticOwnerSources>,
     ) -> Result<(), MaterialRefusal> {
-        if let Some(owner) = owner {
-            if let Some(ref cause) = owner.refusal { return Err(cause.clone()); }
-        } else {
-            validate_draw_light(view, draw)?;
-        }
-        let mut execution = self.execution.take().unwrap_or_else(MaterialExecution::vacant);
+        validate_draw_light(view, draw)?;
+        let mut execution = self
+            .execution
+            .take()
+            .unwrap_or_else(MaterialExecution::vacant);
         execution.release_code_rows();
         let resolved;
         let rows = match admitted {
@@ -379,24 +343,33 @@ impl MaterialDrawExecutor {
             Some(Err(cause)) => return Err(cause.clone()),
             None => {
                 resolved = prepared_material_rows(
-                    view.catalog, view.prepared, draw_material_key(draw), tech_type, draw.kind.material_vertex_type(),
+                    view.catalog,
+                    view.prepared,
+                    draw_material_key(draw),
+                    tech_type,
+                    draw.kind.material_vertex_type(),
                 )?;
                 &resolved
             }
         };
-        let overlay = if let Some(owner) = owner {
-            &owner.sources
-        } else {
-            overlay_draw_execution(view, draw, &mut self.scratch, OverlayCodeNeed::from_mask(rows.code_constant_mask))?;
-            &self.scratch
+        overlay_draw_execution(
+            view,
+            draw,
+            &mut self.scratch,
+            OverlayCodeNeed::from_mask(rows.code_constant_mask),
+        )?;
+        let sources = LayeredCodeSources {
+            base: view.code_sources,
+            overlay: &self.scratch,
         };
-        let sources = LayeredCodeSources { base: view.code_sources, overlay };
         execution.rebind_into(rows, view.catalog, &sources)?;
         self.execution = Some(execution);
         Ok(())
     }
 
     pub fn execution(&self) -> &MaterialExecution {
-        self.execution.as_ref().expect("execution() after a refused draw")
+        self.execution
+            .as_ref()
+            .expect("execution() after a refused draw")
     }
 }
