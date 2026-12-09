@@ -172,8 +172,10 @@ pub(crate) fn mix_draw_membership(id: &mut u64, item: &RetainedDrawItem) {
 pub(super) fn merge_presorted_retained(
     static_items: &[RetainedDrawItem],
     dynamic: &[RetainedDrawItem],
-) -> Vec<RetainedDrawItem> {
-    let mut out = Vec::with_capacity(static_items.len() + dynamic.len());
+    out: &mut Vec<RetainedDrawItem>,
+) {
+    out.clear();
+    out.reserve(static_items.len() + dynamic.len());
     let mut i = 0;
     let mut j = 0;
     while i < static_items.len() && j < dynamic.len() {
@@ -195,7 +197,6 @@ pub(super) fn merge_presorted_retained(
     }
     out.extend_from_slice(&static_items[i..]);
     out.extend_from_slice(&dynamic[j..]);
-    out
 }
 
 // The packed key holds only a 12-bit sort band; maps with more materials alias in it.

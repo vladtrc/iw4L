@@ -1,4 +1,4 @@
-use super::common::{retained_draw_order_tie, with_catalog};
+use super::common::{merge_presorted_retained, retained_draw_order_tie, with_catalog};
 use crate::assemble::drawsurf::tess::xmodel::{
     XMODEL_OBJECT_ID_VIEWMODEL, XModelDrawPlan, XModelProducers,
 };
@@ -14,7 +14,10 @@ pub struct XModelDrawLane {
     pub(crate) emissive: Vec<RetainedDrawItem>,
     pub(crate) distortion: Vec<RetainedDrawItem>,
 
-    resolved_materials: Vec<Option<(u32, bool)>>,
+    dynamic: LaneRows,
+    dynents: LaneRows,
+    dynent_key: Option<(u64, u64, render_gpu::contracts::SourceRevisions, u64, usize)>,
+    dynent_layout: u64,
 
     pub(crate) membership_revision: u64,
     membership_hash: u64,
@@ -27,6 +30,19 @@ pub struct XModelDrawLane {
     pub(crate) skipped_no_ordinal: u32,
     pub(crate) skipped_no_baked_key: u32,
     pub(crate) skipped_no_lighting: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+struct LaneRows {
+    colour: Vec<RetainedDrawItem>,
+    emissive: Vec<RetainedDrawItem>,
+    distortion: Vec<RetainedDrawItem>,
+    resolved_materials: Vec<Option<(u32, bool)>>,
+    sorted: u32,
+    object_id_standin: u32,
+    skipped_no_ordinal: u32,
+    skipped_no_baked_key: u32,
+    skipped_no_lighting: u32,
 }
 
 fn xmodel_camera_material(
@@ -53,14 +69,21 @@ fn xmodel_lane_layout_hash(
     catalog: &crate::assemble::drawsurf::material_runtime::RuntimeMaterialCatalog,
     thermal: &crate::assemble::drawsurf::thermal_body::ThermalBodySelection,
     resolved: &mut Vec<Option<(u32, bool)>>,
+    draws: &[crate::scene::XModelSurfaceDraw],
+    topology: u64,
+    hidden: Option<&std::collections::HashSet<u16>>,
 ) -> u64 {
     resolved.clear();
-    resolved.reserve(xmodel.draws.len());
+    resolved.reserve(draws.len());
     let mut id = crate::assemble::drawsurf::list::CONTENT_ID_SEED;
     crate::assemble::drawsurf::list::mix_content_id(&mut id, catalog.generation_id().get());
-    crate::assemble::drawsurf::list::mix_content_id(&mut id, xmodel.topology_revision);
-    crate::assemble::drawsurf::list::mix_content_id(&mut id, xmodel.draws.len() as u64);
-    for draw in &xmodel.draws {
+    crate::assemble::drawsurf::list::mix_content_id(&mut id, topology);
+    crate::assemble::drawsurf::list::mix_content_id(&mut id, draws.len() as u64);
+    for draw in draws {
+        if hidden.is_some_and(|h| h.contains(&draw.object_id)) {
+            resolved.push(None);
+            continue;
+        }
         crate::assemble::drawsurf::list::mix_content_id(&mut id, u64::from(draw.surface));
         crate::assemble::drawsurf::list::mix_content_id(&mut id, u64::from(draw.material));
         crate::assemble::drawsurf::list::mix_content_id(&mut id, u64::from(draw.object_id));
@@ -127,8 +150,7 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
         effects,
         &runtime.catalog,
     );
-    if let Some(name) = xmodel
-        .draws
+    if let Some(name) = xmodel.draws[anim.dyn_ent_draw_plan.draws().len()..]
         .iter()
         .find_map(|draw| match thermal.for_draw(draw) {
             Some(Err(name)) => Some(name),
@@ -141,26 +163,112 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
             name = name.clone()
         );
     }
-    let layout = xmodel_lane_layout_hash(
+    // Dynents occupy the first producer slot, so their material and surface
+    // indices remain valid across topology changes in every later producer.
+    let plan = &anim.dyn_ent_draw_plan;
+    let count = plan.draws().len();
+    let (dynent_draws, dynamic_draws) = xmodel.draws.split_at(count);
+    let key = (
+        plan.generation,
+        plan.revision,
+        plan.revisions,
+        runtime.catalog.generation_id().get(),
+        count,
+    );
+    if lane.dynent_key != Some(key) {
+        lane.dynent_layout = rebuild_rows(
+            &mut lane.dynents,
+            xmodel,
+            dynent_draws,
+            &runtime.catalog,
+            &thermal,
+            plan.revisions.topology,
+            Some(&anim.dyn_ent_draw_locals.camera_hidden_objects),
+        );
+        lane.dynent_key = Some(key);
+    }
+    let mut layout = rebuild_rows(
+        &mut lane.dynamic,
         xmodel,
+        dynamic_draws,
         &runtime.catalog,
         &thermal,
-        &mut lane.resolved_materials,
+        xmodel.topology_revision,
+        None,
     );
+    crate::assemble::drawsurf::list::mix_content_id(&mut layout, lane.dynent_layout);
     lane.merge_packed_n = xmodel.packed_vertex_count().map(|n| n as u32);
     lane.fx_object_id_exhausted = xmodel.fx_object_id_exhausted;
+    merge_presorted_retained(&lane.dynents.colour, &lane.dynamic.colour, &mut lane.colour);
+    merge_presorted_retained(
+        &lane.dynents.emissive,
+        &lane.dynamic.emissive,
+        &mut lane.emissive,
+    );
+    merge_presorted_retained(
+        &lane.dynents.distortion,
+        &lane.dynamic.distortion,
+        &mut lane.distortion,
+    );
+    lane.sorted = lane.dynents.sorted.saturating_add(lane.dynamic.sorted);
+    lane.object_id_standin = lane
+        .dynents
+        .object_id_standin
+        .saturating_add(lane.dynamic.object_id_standin);
+    lane.skipped_no_ordinal = lane
+        .dynents
+        .skipped_no_ordinal
+        .saturating_add(lane.dynamic.skipped_no_ordinal);
+    lane.skipped_no_baked_key = lane
+        .dynents
+        .skipped_no_baked_key
+        .saturating_add(lane.dynamic.skipped_no_baked_key);
+    lane.skipped_no_lighting = lane
+        .dynents
+        .skipped_no_lighting
+        .saturating_add(lane.dynamic.skipped_no_lighting);
+    if lane.membership_hash != layout {
+        lane.membership_hash = layout;
+        lane.membership_revision = lane.membership_revision.wrapping_add(1);
+    }
+    lane.payload_revision = xmodel.revision;
+    perf::counter!(
+        "xmodel_colour_no_lighting",
+        "iw4l.render",
+        f64::from(lane.skipped_no_lighting)
+    );
+}
+
+fn rebuild_rows(
+    lane: &mut LaneRows,
+    xmodel: &XModelDrawPlan,
+    draws: &[crate::scene::XModelSurfaceDraw],
+    catalog: &crate::assemble::drawsurf::RuntimeMaterialCatalog,
+    thermal: &crate::assemble::drawsurf::thermal_body::ThermalBodySelection,
+    topology: u64,
+    hidden: Option<&std::collections::HashSet<u16>>,
+) -> u64 {
+    let layout = xmodel_lane_layout_hash(
+        xmodel,
+        catalog,
+        thermal,
+        &mut lane.resolved_materials,
+        draws,
+        topology,
+        hidden,
+    );
     lane.colour.clear();
     lane.emissive.clear();
     lane.distortion.clear();
-    lane.merge_packed_n = xmodel.packed_vertex_count().map(|n| n as u32);
     lane.sorted = 0;
     lane.object_id_standin = 0;
-    lane.fx_object_id_exhausted = xmodel.fx_object_id_exhausted;
     lane.skipped_no_ordinal = 0;
     lane.skipped_no_baked_key = 0;
     lane.skipped_no_lighting = 0;
-
-    for (draw, &resolved) in xmodel.draws.iter().zip(lane.resolved_materials.iter()) {
+    for (draw, &resolved) in draws.iter().zip(lane.resolved_materials.iter()) {
+        if hidden.is_some_and(|h| h.contains(&draw.object_id)) {
+            continue;
+        }
         let Some((material_sorted_index, model_lighting_required)) = resolved else {
             lane.skipped_no_ordinal = lane.skipped_no_ordinal.saturating_add(1);
             continue;
@@ -169,8 +277,7 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
             lane.skipped_no_lighting = lane.skipped_no_lighting.saturating_add(1);
             continue;
         }
-        let Some(baked) = runtime
-            .catalog
+        let Some(baked) = catalog
             .material_for_sorted_ordinal(material_sorted_index)
             .and_then(|material| material.baked_draw_surf)
         else {
@@ -207,7 +314,7 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
                 )),
                 ..Default::default()
             },
-            &runtime.catalog,
+            catalog,
         );
         lane.distortion.push(item);
         match crate::assemble::drawsurf::frame_product_kind_for_camera_region(item.camera_region) {
@@ -227,14 +334,5 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
     sort_xmodel_lane(&mut lane.colour);
     sort_xmodel_lane(&mut lane.emissive);
     sort_xmodel_lane(&mut lane.distortion);
-    if lane.membership_hash != layout {
-        lane.membership_hash = layout;
-        lane.membership_revision = lane.membership_revision.wrapping_add(1);
-    }
-    lane.payload_revision = xmodel.revision;
-    perf::counter!(
-        "xmodel_colour_no_lighting",
-        "iw4l.render",
-        f64::from(lane.skipped_no_lighting)
-    );
+    layout
 }

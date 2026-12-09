@@ -1,15 +1,15 @@
 use crate::presentation_anim::geometry::{append_mesh, install_retained_packed};
-use asset_material::runtime::{RuntimeMaterialCatalog, SortedMaterialOrdinal};
 use crate::scene::{SmodelPassMaterial, WorldModelLightingAtlas};
+use asset_material::runtime::{RuntimeMaterialCatalog, SortedMaterialOrdinal};
 
 use crate::presentation_anim::anim::fpv_pose::PosedModelSurface;
 use crate::presentation_anim::anim::remote_body::RemoteBodySkinnedItem;
 use crate::presentation_anim::anim::xmodel_pose::PosedSmodelSurface;
 use crate::presentation_anim::draw::{
-    DynEntAssetDraw, DynEntDrawPlan, FPV_PACKED_EMPTY_PLAN,
-    FPV_PACKED_UNAVAILABLE, FpvDrawPlan, ItemDrawPlan, MergedModelRows, MissileDrawPlan,
-    RemoteBodyDrawPlan, RemoteBodySurfaceDraw, RigidModelDrawPlan, ScriptModelAssetDraw,
-    ScriptModelDrawPlan, stamp_plan_geometry, topology_fingerprint,
+    DynEntAssetDraw, DynEntDrawPlan, FPV_PACKED_EMPTY_PLAN, FPV_PACKED_UNAVAILABLE, FpvDrawPlan,
+    ItemDrawPlan, MergedModelRows, MissileDrawPlan, RemoteBodyDrawPlan, RemoteBodySurfaceDraw,
+    RigidModelDrawPlan, ScriptModelAssetDraw, ScriptModelDrawPlan, stamp_plan_geometry,
+    topology_fingerprint,
 };
 
 pub const XMODEL_PACKED_UNAVAILABLE: &str =
@@ -23,7 +23,10 @@ impl MergedModelRows {
         materials: &[Option<SmodelPassMaterial>],
     ) -> Vec<(u32, u32)> {
         let mut packed_ok = self.vertices.is_empty()
-            || matches!(self.packed_vertices, asset_world::PackedVertexPayload::Iw4(_));
+            || matches!(
+                self.packed_vertices,
+                asset_world::PackedVertexPayload::Iw4(_)
+            );
         let mut packed = match std::mem::take(&mut self.packed_vertices) {
             asset_world::PackedVertexPayload::Iw4(rows) => rows,
             asset_world::PackedVertexPayload::Unavailable { .. } => Vec::new(),
@@ -32,7 +35,8 @@ impl MergedModelRows {
         for (surface, material) in surfaces.iter().zip(materials) {
             let Some(material) = material else { continue };
             let before = self.vertices.len();
-            let Some(range) = append_mesh(&surface.mesh, &mut self.vertices, &mut self.indices) else {
+            let Some(range) = append_mesh(&surface.mesh, &mut self.vertices, &mut self.indices)
+            else {
                 continue;
             };
             if packed_ok && surface.packed_vertices.len() == self.vertices.len() - before {
@@ -41,7 +45,10 @@ impl MergedModelRows {
                 packed_ok = false;
                 packed.clear();
             }
-            rows.push((self.surface_ranges.len() as u32, self.materials.len() as u32));
+            rows.push((
+                self.surface_ranges.len() as u32,
+                self.materials.len() as u32,
+            ));
             self.surface_ranges.push(range);
             self.materials.push(material.clone());
         }
@@ -63,7 +70,12 @@ pub fn body_lit_pass_material(
 ) -> Option<SmodelPassMaterial> {
     let ordinal = catalog
         .material_for_key(material_key)
-        .and_then(|m| catalog.parts().sorted_materials.ordinal_for_asset_id(usize::from(m.asset_id.0)))
+        .and_then(|m| {
+            catalog
+                .parts()
+                .sorted_materials
+                .ordinal_for_asset_id(usize::from(m.asset_id.0))
+        })
         .map(SortedMaterialOrdinal::get)?;
     lit_xmodel_pass_material(lighting, ordinal)
 }
@@ -73,7 +85,10 @@ pub fn bound_lit_xmodel_pass_material(
     catalog: &RuntimeMaterialCatalog,
     material_index: assets::MaterialIndex,
 ) -> Option<SmodelPassMaterial> {
-    lit_xmodel_pass_material(lighting, catalog.ordinal_for_asset_id(material_index)?.get())
+    lit_xmodel_pass_material(
+        lighting,
+        catalog.ordinal_for_asset_id(material_index)?.get(),
+    )
 }
 
 pub fn authored_lit_xmodel_pass_material(
@@ -115,7 +130,12 @@ fn lit_xmodel_pass_material(
         cull_mode: None,
         env_map_parms: [0.0; 4],
         lighting_lookup_scale: [scale.u, scale.v, scale.w, scale.q],
-        atlas_lookup: [MODEL_LIGHTING_INV_ATLAS_WIDTH as f32, inv_h, MODEL_LIGHTING_VOLUME_W, 0.0],
+        atlas_lookup: [
+            MODEL_LIGHTING_INV_ATLAS_WIDTH as f32,
+            inv_h,
+            MODEL_LIGHTING_VOLUME_W,
+            0.0,
+        ],
         sort_key: 0,
         material_sorted_index: Some(material_sorted_index),
     })
@@ -133,7 +153,8 @@ pub fn append_remote_body_topology(
     }
     let (vert_base, index_base) = (plan.decoded_n as u32, plan.indices.len() as u32);
     plan.decoded_n = plan.decoded_n.saturating_add(decoded_n);
-    plan.indices.extend(indices.iter().map(|&index| vert_base + index));
+    plan.indices
+        .extend(indices.iter().map(|&index| vert_base + index));
     Some((vert_base, index_base))
 }
 
@@ -163,7 +184,8 @@ pub fn push_remote_body_cpu_draw(
 }
 
 pub fn finish_remote_body_draw_plan(plan: &mut RemoteBodyDrawPlan) {
-    plan.revisions.topology = topology_fingerprint(&plan.indices, &plan.surface_ranges, plan.decoded_n);
+    plan.revisions.topology =
+        topology_fingerprint(&plan.indices, &plan.surface_ranges, plan.decoded_n);
 }
 
 pub fn append_script_model_asset(
@@ -183,21 +205,35 @@ pub fn append_script_model_asset(
         let Some(material) = material else { continue };
         if surface.vert_n == 0
             || surface.indices.is_empty()
-            || surface.indices.iter().any(|&i| i as usize >= surface.vert_n)
+            || surface
+                .indices
+                .iter()
+                .any(|&i| i as usize >= surface.vert_n)
         {
             continue;
         }
-        assert_eq!(surface.packed_vertices.len(), surface.vert_n, "script packed vertex count");
+        assert_eq!(
+            surface.packed_vertices.len(),
+            surface.vert_n,
+            "script packed vertex count"
+        );
         let (first_vertex, first_index) = (packed.len() as u32, plan.rows.indices.len() as u32);
         packed.extend_from_slice(&surface.packed_vertices);
-        plan.rows.indices.extend(surface.indices.iter().map(|i| first_vertex + i));
+        plan.rows
+            .indices
+            .extend(surface.indices.iter().map(|i| first_vertex + i));
         gpu_surfaces.push(crate::presentation_anim::draw::ScriptGpuPlacement {
             source_surface,
             first_vertex,
             vertex_count: surface.vert_n as u32,
         });
-        rows.push((plan.rows.surface_ranges.len() as u32, plan.rows.materials.len() as u32));
-        plan.rows.surface_ranges.push((first_index, surface.indices.len() as u32));
+        rows.push((
+            plan.rows.surface_ranges.len() as u32,
+            plan.rows.materials.len() as u32,
+        ));
+        plan.rows
+            .surface_ranges
+            .push((first_index, surface.indices.len() as u32));
         plan.rows.materials.push(material.clone());
     }
     let packed_n = packed.len();
@@ -232,7 +268,9 @@ pub fn retain_script_model_assets(plan: &mut ScriptModelDrawPlan, keep: &[bool])
     };
     let mut next = ScriptModelDrawPlan::default();
     next.rows.indices.reserve(plan.rows.indices.len());
-    next.rows.surface_ranges.reserve(plan.rows.surface_ranges.len());
+    next.rows
+        .surface_ranges
+        .reserve(plan.rows.surface_ranges.len());
     next.rows.materials.reserve(plan.rows.materials.len());
     next.assets.reserve(plan.assets.len());
     let mut packed_dst = Vec::with_capacity(packed_src.map_or(0, <[_]>::len));
@@ -247,11 +285,19 @@ pub fn retain_script_model_assets(plan: &mut ScriptModelDrawPlan, keep: &[bool])
                 continue;
             };
             let start = index_start as usize;
-            let Some(slice) = plan.rows.indices.get(start..start.saturating_add(count as usize)) else {
+            let Some(slice) = plan
+                .rows
+                .indices
+                .get(start..start.saturating_add(count as usize))
+            else {
                 continue;
             };
             let placement = &asset.gpu_surfaces[placement_index];
-            let (vmin, vertex_count, vbase) = (placement.first_vertex, placement.vertex_count, packed_dst.len() as u32);
+            let (vmin, vertex_count, vbase) = (
+                placement.first_vertex,
+                placement.vertex_count,
+                packed_dst.len() as u32,
+            );
             if packed_ok && let Some(src) = packed_src {
                 if let Some(rows) = src.get(vmin as usize..vmin as usize + vertex_count as usize) {
                     packed_dst.extend_from_slice(rows);
@@ -261,15 +307,22 @@ pub fn retain_script_model_assets(plan: &mut ScriptModelDrawPlan, keep: &[bool])
                 }
             }
             let index_start_new = next.rows.indices.len() as u32;
-            next.rows.indices.extend(slice.iter().map(|i| vbase + (*i - vmin)));
+            next.rows
+                .indices
+                .extend(slice.iter().map(|i| vbase + (*i - vmin)));
             let surface_index = next.rows.surface_ranges.len() as u32;
             next.rows.surface_ranges.push((index_start_new, count));
-            let Some(material) = plan.rows.materials.get(mat_i as usize) else { continue };
+            let Some(material) = plan.rows.materials.get(mat_i as usize) else {
+                continue;
+            };
             let material_index = next.rows.materials.len() as u32;
             next.rows.materials.push(material.clone());
             new_surfaces.push((surface_index, material_index));
             gpu_surfaces.push(crate::presentation_anim::draw::ScriptGpuPlacement {
-                source_surface: asset.gpu_surfaces.get(placement_index).map_or(placement_index, |p| p.source_surface),
+                source_surface: asset
+                    .gpu_surfaces
+                    .get(placement_index)
+                    .map_or(placement_index, |p| p.source_surface),
                 first_vertex: vbase,
                 vertex_count,
             });
@@ -360,10 +413,13 @@ pub fn append_dynent_asset(
     camera_lod: Option<u8>,
     surfaces: &[PosedModelSurface],
     materials: &[Option<SmodelPassMaterial>],
-) -> Vec<(u32, u32)> {
+) {
     let asset_surfaces = plan.append_surfaces(surfaces, materials);
-    plan.assets.push(DynEntAssetDraw { key, camera_lod, surfaces: asset_surfaces.clone() });
-    asset_surfaces
+    plan.assets.push(DynEntAssetDraw {
+        key,
+        camera_lod,
+        surfaces: asset_surfaces,
+    });
 }
 
 fn stamp_fpv_geometry(plan: &mut FpvDrawPlan) {
@@ -380,11 +436,20 @@ pub fn install_prepared_fpv_plan(
 ) {
     geometry.write_indices(&mut plan.indices);
     plan.surface_ranges.clear();
-    plan.surface_ranges.extend_from_slice(&geometry.surface_ranges);
+    plan.surface_ranges
+        .extend_from_slice(&geometry.surface_ranges);
     plan.materials.clear();
-    plan.materials.extend(geometry.materials.iter().zip(&geometry.material_authored).map(
-        |(material, authored)| camo.and_then(|swaps| swaps.get(authored)).unwrap_or(material).clone(),
-    ));
+    plan.materials.extend(
+        geometry
+            .materials
+            .iter()
+            .zip(&geometry.material_authored)
+            .map(|(material, authored)| {
+                camo.and_then(|swaps| swaps.get(authored))
+                    .unwrap_or(material)
+                    .clone()
+            }),
+    );
     plan.draws.clear();
     plan.draws.extend_from_slice(&geometry.draws);
     plan.decoded_n = geometry.dest_n;
@@ -422,7 +487,9 @@ pub fn clear_fpv_draw_plan(plan: &mut FpvDrawPlan, lighting_handle: u32) {
     plan.materials.clear();
     plan.draws.clear();
     plan.decoded_n = 0;
-    plan.packed_vertices = asset_world::PackedVertexPayload::Unavailable { source_layout: FPV_PACKED_EMPTY_PLAN };
+    plan.packed_vertices = asset_world::PackedVertexPayload::Unavailable {
+        source_layout: FPV_PACKED_EMPTY_PLAN,
+    };
     plan.hands_plan_n = None;
     plan.gun_plan_n = None;
     plan.scope_plan_n = Some(0);

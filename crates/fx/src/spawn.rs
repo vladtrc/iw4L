@@ -3,9 +3,8 @@ use fx_iw4::{
     FX_ELEM_RUN_RELATIVE_TO_SPAWN, FX_ELEM_RUNNER_USES_RAND_ROT, FX_ELEM_TYPE_SPARK_CLOUD,
     FX_ELEM_TYPE_SPARK_FOUNTAIN, FX_ELEM_TYPE_TRAIL, FX_SPARK_CLOUD_HANDLE_NONE,
     FX_WARN_ELEM_LIMIT, FxElemType, FxRandomChannel, elem_random_seed, elem_run_mode,
-    looping_catchup_begin, looping_spawn_schedule, randomly_rotate_axis,
-    sample_life_span_msec, sample_oneshot_spawn_count, sample_u16, spawn_effect_status,
-    world_delta_to_local,
+    looping_catchup_begin, looping_spawn_schedule, randomly_rotate_axis, sample_life_span_msec,
+    sample_oneshot_spawn_count, sample_u16, spawn_effect_status, world_delta_to_local,
 };
 
 use crate::def::{FxEffectDefInfo, FxElemDefInfo};
@@ -178,6 +177,12 @@ pub fn spawn_looping_partial(
         .effect_at(effect_slot)
         .map(|e| e.msec_begin)
         .unwrap_or(msec_update_begin);
+    // A delayed update may cross the authored end of the looping emitter.
+    // Do not spawn the portion of that interval after the emitter stopped.
+    let spawn_end = msec_update_end.min(msec_when_played.saturating_add(def.msec_looping_life));
+    if spawn_end <= msec_update_begin {
+        return;
+    }
     for i in 0..looping {
         let Some(elem_def) = def.elems.get(i).copied() else {
             break;
@@ -195,9 +200,7 @@ pub fn spawn_looping_partial(
             .wrapping_add(elem_def.life_base)
             .wrapping_add(elem_def.life_amp);
         let begin = looping_catchup_begin(msec_update_begin, msec_update_end, duration);
-        for spawn in
-            looping_spawn_schedule(msec_when_played, begin, msec_update_end, interval, count)
-        {
+        for spawn in looping_spawn_schedule(msec_when_played, begin, spawn_end, interval, count) {
             let seq = spawn.sequence.min(u8::MAX as i32) as u8;
             spawn_elem(host, effect_slot, i as u8, elem_def, seq, spawn.msec);
         }
@@ -222,40 +225,15 @@ pub fn stop_pending_loop(host: &mut FxSystemHost, effect_slot: usize) {
 }
 
 pub fn stop_effect_non_recursive(host: &mut FxSystemHost, effect_slot: usize) {
-    use fx_iw4::{
-        FX_STATUS_REF_COUNT_MASK_IW4, begin_iterating_over_effects_exclusive,
-        end_iterating_over_effects, end_iterating_runs_gc, stop_effect_has_owned,
-        stop_effect_non_recursive_allows,
-    };
-    let (self_handle, status) = match host.effect_at(effect_slot) {
-        Some(e) => (e.own_handle, e.status),
-        None => return,
+    use fx_iw4::{FX_STATUS_REF_COUNT_MASK_IW4, stop_effect_non_recursive_allows};
+    let Some(status) = host.effect_at(effect_slot).map(|e| e.status) else {
+        return;
     };
     if !stop_effect_non_recursive_allows(status) {
         return;
     }
+    // Runner/impact/death children are independently released effects in this host.
     stop_pending_loop(host, effect_slot);
-    if stop_effect_has_owned(status) {
-        host.iterator_count = begin_iterating_over_effects_exclusive(host.iterator_count);
-        let mut cursor = host.first_active_effect;
-        let end = host.first_new_effect;
-        while cursor != end {
-            let handle = host.handle_at_ring(cursor as u32);
-            if handle != self_handle
-                && let Some(other) = host.slot_index_for_handle(handle)
-            {
-                let owner = host.effect_at(other).map(|e| e.own_handle);
-                if owner == Some(self_handle) {
-                    stop_effect_non_recursive(host, other);
-                }
-            }
-            cursor = cursor.wrapping_add(1);
-        }
-        host.iterator_count = end_iterating_over_effects(host.iterator_count);
-        if end_iterating_runs_gc(host.iterator_count, host.needs_garbage_collection) {
-            host.run_garbage_collection();
-        }
-    }
     let refs = host
         .effect_at(effect_slot)
         .map(|e| e.status & FX_STATUS_REF_COUNT_MASK_IW4)
@@ -350,15 +328,7 @@ fn spawn_elem(
     sequence: u8,
     spawn_msec: i32,
 ) {
-    let (
-        effect_origin,
-        effect_axis,
-        random_seed,
-        catalog_index,
-        bolt,
-        mark_entity,
-        products,
-    ) = {
+    let (effect_origin, effect_axis, random_seed, catalog_index, bolt, mark_entity, products) = {
         let e = match host.effect_at(effect_slot) {
             Some(e) if e.ring_resident => e,
             _ => return,
@@ -444,7 +414,9 @@ fn spawn_elem(
     let life = sample_life_span_msec(elem_def.life_base, elem_def.life_amp, life_rand);
 
     let life_end = msec_begin.wrapping_add(life);
-    if !elem_def.keep_alive_by_child() && host.msec_now >= life_end {
+    // Impact/emission children require motion while alive; an already expired
+    // catch-up element can only produce its death child.
+    if !elem_def.has_effect_on_death && host.msec_now >= life_end {
         return;
     }
 
@@ -671,5 +643,109 @@ fn free_elem_bulk(host: &mut FxSystemHost, handle: u16) {
     free_elem_slot_only(host, elem_slot);
     if let Some(effect) = host.effect_at_mut(effect_slot) {
         effect.status = effect.status.wrapping_sub(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delayed_loop_update_does_not_spawn_after_authored_end() {
+        let mut host = FxSystemHost::new();
+        let elems = [FxElemDefInfo {
+            spawn_a: 10,
+            spawn_b: 100,
+            life_base: 1000,
+            ..Default::default()
+        }];
+        let def = FxEffectDefInfo {
+            msec_looping_life: 25,
+            looping_count: 1,
+            one_shot_count: 0,
+            emission_count: 0,
+            elems: &elems,
+        };
+        let handle = host
+            .spawn_effect(
+                "loop",
+                crate::FxPlayPose {
+                    origin: [0.; 3],
+                    axis: fx_iw4::FxOrientFrame::IDENTITY.axis,
+                    msec: 0,
+                },
+                fx_iw4::FX_SPAWN_BOLT_NONE,
+                false,
+                0,
+            )
+            .unwrap();
+        start_new_effect(&mut host, handle, def);
+        let slot = host.slot_index_for_handle(handle).unwrap();
+        host.set_msec_now(100);
+        spawn_looping_partial(&mut host, slot, def, 0, 100);
+        assert_eq!(host.elem_live_count, 3);
+        assert!(
+            host.elems
+                .iter()
+                .filter(|e| e.occupied)
+                .all(|e| e.msec_begin <= 25)
+        );
+        spawn_looping_partial(&mut host, slot, def, 100, 200);
+        assert_eq!(host.elem_live_count, 3);
+    }
+
+    #[test]
+    fn expired_catchup_only_keeps_death_children() {
+        let mut host = FxSystemHost::new();
+        let pose = crate::FxPlayPose {
+            origin: [0.; 3],
+            axis: fx_iw4::FxOrientFrame::IDENTITY.axis,
+            msec: 0,
+        };
+        let handle = host
+            .spawn_effect("catchup", pose, fx_iw4::FX_SPAWN_BOLT_NONE, false, 0)
+            .unwrap();
+        let slot = host.slot_index_for_handle(handle).unwrap();
+        host.set_msec_now(100);
+        let def = FxElemDefInfo {
+            life_base: 10,
+            has_effect_on_impact: true,
+            has_effect_emitted: true,
+            ..Default::default()
+        };
+        spawn_elem(&mut host, slot, 0, def, 0, 0);
+        assert_eq!(host.elem_live_count, 0);
+        spawn_elem(
+            &mut host,
+            slot,
+            0,
+            FxElemDefInfo {
+                has_effect_on_death: true,
+                ..def
+            },
+            0,
+            0,
+        );
+        assert_eq!(host.elem_live_count, 1);
+    }
+
+    #[test]
+    fn garbage_collection_returns_spotlight_reservation() {
+        let mut host = FxSystemHost::new();
+        let pose = crate::FxPlayPose {
+            origin: [0.; 3],
+            axis: fx_iw4::FxOrientFrame::IDENTITY.axis,
+            msec: 0,
+        };
+        let handle = host
+            .spawn_effect("light", pose, fx_iw4::FX_SPAWN_BOLT_NONE, true, 0)
+            .unwrap();
+        host.play_release_ownership(handle);
+        host.run_garbage_collection();
+        assert_eq!(host.spotlight_count, 0);
+        assert!(
+            host.spawn_effect("next", pose, fx_iw4::FX_SPAWN_BOLT_NONE, true, 0)
+                .is_ok()
+        );
     }
 }

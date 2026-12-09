@@ -391,7 +391,7 @@ fn append_missile_draws(
         let object_id = XMODEL_OBJECT_ID_MISSILE_BASE.saturating_add(row.index as u16);
         locals.owners.push(MissileOwnerDraw {
             object_id,
-            model: row.name.clone(),
+            model: row.name.as_str().into(),
         });
         RigidDrawMeta {
             world_from_local: rigid_world_from_local(row.origin, row.angles),

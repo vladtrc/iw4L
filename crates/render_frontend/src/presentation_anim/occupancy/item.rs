@@ -578,7 +578,7 @@ pub fn run_append_item_draws(
         let object_id = XMODEL_OBJECT_ID_ITEM_BASE.saturating_add(row.index as u16);
         locals.owners.push(ItemOwnerDraw {
             object_id,
-            model: row.name.clone(),
+            model: row.name.as_str().into(),
         });
         let gfx_slot = rigid_scene_slot(&scene.host_gfx_scene.scene, row.entnum);
         if gfx_slot.hidden {

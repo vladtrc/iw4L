@@ -355,7 +355,7 @@ impl RootSunSelection {
             }
         }
         sort_sun_rows(&mut items);
-        self.items = std::sync::Arc::new(merge_presorted_retained(bsp, &items));
+        merge_presorted_retained(bsp, &items, std::sync::Arc::make_mut(&mut self.items));
         self.valid = true;
     }
 }

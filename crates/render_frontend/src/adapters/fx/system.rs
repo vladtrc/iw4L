@@ -352,13 +352,13 @@ fn boot_createfx_oneshots(
         as_fx_scene(&view),
     );
     for failure in &census.failed {
-        diag::warn!(World, "fx: CreateFX spawn_oriented failed — {failure}");
+        diag::warn!(World, "fx: CreateFX play_oriented failed — {failure}");
     }
     diag::info!(
         World,
-        "fx: CreateFX oneshots — named={} held={} miss_def={} (Billboard/Oriented sprites; Beam/Trail/… still gaps)",
+        "fx: CreateFX oneshots — named={} played={} miss_def={} (Billboard/Oriented sprites; Beam/Trail/… still gaps)",
         census.named,
-        census.held,
+        census.played,
         census.miss_def
     );
 }
@@ -558,6 +558,7 @@ pub(crate) fn generate_fx_transaction(
         cam_tf.translation.to_array(),
         &mut out,
         &mut fx.visibility_blocker_scratch,
+        &mut fx.sprite_names,
     );
     for def_index in &verts_gaps.lighting_frac_def_indices {
         diag::warn_once!(
@@ -1766,8 +1767,31 @@ pub(crate) struct ScriptFxRows(HashMap<u32, ScriptFxRow>);
 struct ScriptFxRow {
     effect: u8,
     start: Option<i32>,
+    repeat_ms: i32,
     held: Option<u16>,
     next_ms: i32,
+}
+
+impl ScriptFxRow {
+    fn sync_trigger(
+        &mut self,
+        host: &mut FxSystemHost,
+        start: Option<i32>,
+        repeat_ms: i32,
+    ) -> bool {
+        if self.start == start && self.repeat_ms == repeat_ms {
+            return false;
+        }
+        if let Some(handle) = self.held.take() {
+            host.stop_owned(handle);
+        }
+        self.start = start;
+        self.repeat_ms = repeat_ms;
+        if let Some(start) = start {
+            self.next_ms = start;
+        }
+        true
+    }
 }
 
 fn axis(forward: [f32; 3], up: [f32; 3]) -> [[f32; 3]; 3] {
@@ -1791,17 +1815,11 @@ fn sync_script_fx(
     };
     let local = net.local_present_client.0;
     let rows = &mut frontend.script_fx_rows.0;
-    let effects: Vec<&sim::ScriptEffect> = snap
-        .meta
-        .objectives
-        .effects
-        .iter()
-        .filter(|e| e.plays_for(local.0))
-        .collect();
+    let effects = &snap.meta.objectives.effects;
     rows.retain(|id, row| {
         let keep = effects
             .iter()
-            .any(|e| e.id == *id && e.effect == row.effect);
+            .any(|e| e.plays_for(local.0) && e.id == *id && e.effect == row.effect);
         if !keep && let Some(handle) = row.held {
             fx.host_fx_system.0.stop_owned(handle);
         }
@@ -1816,26 +1834,23 @@ fn sync_script_fx(
     fx.prepared_elem_infos.0.sync(&catalog.0);
     let scene_view = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
     let scene = as_fx_scene(&scene_view);
-    for effect in effects {
+    for effect in effects.iter().filter(|e| e.plays_for(local.0)) {
         let row = rows.entry(effect.id).or_insert_with(|| ScriptFxRow {
             effect: effect.effect,
             ..Default::default()
         });
+        let Some(start) = effect.start_ms else {
+            row.sync_trigger(&mut fx.host_fx_system.0, None, effect.repeat_ms);
+            continue;
+        };
         let Some(name) = net.last_adopted.effect_name(effect.effect) else {
             continue;
         };
         let name = catalog.0.map_fx_name(name);
         let axis = axis(effect.forward, effect.up);
-        let retriggered = row.start != effect.start_ms;
-        row.start = effect.start_ms;
-        let Some(start) = effect.start_ms else {
-            continue;
-        };
+        let retriggered = row.sync_trigger(&mut fx.host_fx_system.0, Some(start), effect.repeat_ms);
         if effect.repeat_ms <= 0 {
             if retriggered {
-                if let Some(handle) = row.held.take() {
-                    fx.host_fx_system.0.stop_owned(handle);
-                }
                 row.held = spawn_named_oriented_in_world(
                     &mut fx.host_fx_system.0,
                     &catalog.0,
@@ -1854,9 +1869,6 @@ fn sync_script_fx(
                 });
             }
             continue;
-        }
-        if retriggered {
-            row.next_ms = start;
         }
         let behind = server_now.saturating_sub(row.next_ms);
         if behind > effect.repeat_ms.saturating_mul(4) {
@@ -2183,4 +2195,49 @@ pub fn on_centity_retired(
     fx: &mut crate::presentation_fx::RenderFxState,
 ) {
     fx.host_fx_system.0.kill_bolted(u32::from(event.number));
+}
+
+#[cfg(test)]
+mod script_fx_tests {
+    use super::*;
+
+    #[test]
+    fn disabling_or_switching_repeat_mode_releases_held_loop() {
+        let mut host = FxSystemHost::new();
+        let def = fx::FxEffectDefInfo {
+            msec_looping_life: 1000,
+            looping_count: 0,
+            one_shot_count: 0,
+            emission_count: 0,
+            elems: &[],
+        };
+        for (next_start, repeat) in [(None, 0), (Some(0), 100)] {
+            let handle = fx::spawn_oriented(
+                &mut host,
+                fx::FxPlayRequest {
+                    def_name: "script_loop",
+                    pose: fx::FxPlayPose {
+                        origin: [0.; 3],
+                        axis: fx_iw4::FxOrientFrame::IDENTITY.axis,
+                        msec: 0,
+                    },
+                    wants_spotlight: false,
+                    def: Some(def),
+                    catalog_index: 0,
+                },
+            )
+            .handle()
+            .unwrap();
+            let mut row = ScriptFxRow {
+                start: Some(0),
+                held: Some(handle),
+                ..Default::default()
+            };
+            assert!(row.sync_trigger(&mut host, next_start, repeat));
+            assert!(row.held.is_none());
+            host.run_garbage_collection();
+            assert!(host.slot_for_handle(handle).is_none());
+            assert!(!row.sync_trigger(&mut host, next_start, repeat));
+        }
+    }
 }

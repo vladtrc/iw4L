@@ -2,11 +2,13 @@ use crate::presentation_fx::drawsurf::{FxCodeMeshPlan, FxParticleCloudPlan, GfxM
 use crate::presentation_fx::entity_marks::EntityMarks;
 use crate::presentation_fx::fire_occurrence::PresentedFireFx;
 use crate::presentation_fx::host::{
-    FxCameraOrigin, FxMarkDvars, FxWorldColorImages,
-    HostFxDlights, HostFxPostLights, HostFxSystem, LaserDvars, PreparedFxCatalog,
-    PreparedFxElemInfos, PreparedFxModels, PreparedImpactFx, PresentedVehicleFx,
+    FxCameraOrigin, FxMarkDvars, FxWorldColorImages, HostFxDlights, HostFxPostLights, HostFxSystem,
+    LaserDvars, PreparedFxCatalog, PreparedFxElemInfos, PreparedFxModels, PreparedImpactFx,
+    PresentedVehicleFx,
 };
-use crate::presentation_fx::model_draw::{FxModelDrawPlan, FxModelStaging, PreparedFxModelGeometry};
+use crate::presentation_fx::model_draw::{
+    FxModelDrawPlan, FxModelStaging, PreparedFxModelGeometry,
+};
 use crate::presentation_fx::tracer::{PreparedTracers, TracerDrawGate, TracerWorld};
 
 #[derive(Default)]
@@ -30,6 +32,8 @@ pub struct RenderFxState {
     pub verts_scratch: fx::FxGenerateVertsOut,
     pub sprite_batches: std::collections::HashMap<(usize, bool), Vec<usize>>,
     pub sprite_batch_spares: Vec<Vec<usize>>,
+    pub(crate) sprite_names:
+        std::collections::HashMap<(u16, u8), (std::sync::Arc<str>, std::sync::Arc<str>)>,
     pub visibility_blocker_scratch: crate::presentation_fx::present::VisibilityBlockerAdds,
 
     // Match-scoped (cleared on exit_match_scope)
@@ -70,6 +74,7 @@ impl RenderFxState {
 
     pub fn enter_match_scope(&mut self) {
         if let Some(catalog) = self.staged_catalog.take() {
+            self.sprite_names.clear();
             self.prepared_catalog = Some(catalog);
         }
         if let Some(models) = self.staged_models.take() {
@@ -113,6 +118,7 @@ impl RenderFxState {
         self.sprite_batches.clear();
         self.sprite_batch_spares.clear();
         self.visibility_blocker_scratch.clear();
+        self.sprite_names.clear();
     }
 
     pub fn exit_match_scope(&mut self, retiring: &mut frame::Retiring) {

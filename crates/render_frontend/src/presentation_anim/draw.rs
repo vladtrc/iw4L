@@ -1,6 +1,6 @@
+use crate::scene::{SmodelPassMaterial, XModelSurfaceDraw};
 use glam::prelude::*;
 use render_gpu::contracts::SmodelVertex;
-use crate::scene::{SmodelPassMaterial, XModelSurfaceDraw};
 
 pub use render_gpu::contracts::SourceRevisions;
 
@@ -59,11 +59,21 @@ pub struct RemoteBodyDrawPlan {
 }
 
 impl RemoteBodyDrawPlan {
-    pub fn decoded_n(&self) -> usize { self.decoded_n }
-    pub fn draws(&self) -> &[RemoteBodySurfaceDraw] { &self.draws }
-    pub fn materials(&self) -> &[SmodelPassMaterial] { &self.materials }
-    pub fn indices(&self) -> &[u32] { &self.indices }
-    pub fn surface_ranges(&self) -> &[(u32, u32)] { &self.surface_ranges }
+    pub fn decoded_n(&self) -> usize {
+        self.decoded_n
+    }
+    pub fn draws(&self) -> &[RemoteBodySurfaceDraw] {
+        &self.draws
+    }
+    pub fn materials(&self) -> &[SmodelPassMaterial] {
+        &self.materials
+    }
+    pub fn indices(&self) -> &[u32] {
+        &self.indices
+    }
+    pub fn surface_ranges(&self) -> &[(u32, u32)] {
+        &self.surface_ranges
+    }
 
     pub fn clear_geometry(&mut self) {
         let had_rows = !self.draws.is_empty() || self.decoded_n != 0;
@@ -95,11 +105,21 @@ pub struct MergedModelRows {
 }
 
 impl MergedModelRows {
-    pub fn vertices(&self) -> &[SmodelVertex] { &self.vertices }
-    pub fn indices(&self) -> &[u32] { &self.indices }
-    pub fn surface_ranges(&self) -> &[(u32, u32)] { &self.surface_ranges }
-    pub fn materials(&self) -> &[SmodelPassMaterial] { &self.materials }
-    pub fn packed_vertices(&self) -> &asset_world::PackedVertexPayload { &self.packed_vertices }
+    pub fn vertices(&self) -> &[SmodelVertex] {
+        &self.vertices
+    }
+    pub fn indices(&self) -> &[u32] {
+        &self.indices
+    }
+    pub fn surface_ranges(&self) -> &[(u32, u32)] {
+        &self.surface_ranges
+    }
+    pub fn materials(&self) -> &[SmodelPassMaterial] {
+        &self.materials
+    }
+    pub fn packed_vertices(&self) -> &asset_world::PackedVertexPayload {
+        &self.packed_vertices
+    }
 
     pub fn topology(&self) -> u64 {
         topology_fingerprint(&self.indices, &self.surface_ranges, self.vertices.len())
@@ -208,7 +228,9 @@ impl_plan_rows!(ScriptModelDrawPlan, XModelSurfaceDraw, rows);
 impl_owned_plan!(ScriptModelDrawPlan, ScriptModelOwnerDraw);
 
 impl ScriptModelDrawPlan {
-    pub fn vertex_count(&self) -> usize { self.rows.vertex_count() }
+    pub fn vertex_count(&self) -> usize {
+        self.rows.vertex_count()
+    }
 
     pub(crate) fn reset_geometry(&mut self) {
         let (revision, generation, revisions) = (self.revision, self.generation, self.revisions);
@@ -233,7 +255,7 @@ impl ScriptModelDrawPlan {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RigidModelOwnerDraw {
     pub object_id: u16,
-    pub model: String,
+    pub model: std::sync::Arc<str>,
 }
 
 pub type MissileOwnerDraw = RigidModelOwnerDraw;
@@ -305,17 +327,34 @@ pub type DynEntDrawPlan = RigidModelDrawPlan<DynEntAssetDraw>;
 impl_owned_plan!(RigidModelDrawPlan<A>, RigidModelOwnerDraw, <A>);
 
 impl<A> RigidModelDrawPlan<A> {
-    pub fn draws(&self) -> &[XModelSurfaceDraw] { &self.draws }
-    pub fn materials(&self) -> &[SmodelPassMaterial] { self.rows.materials() }
-    pub fn vertices(&self) -> &[SmodelVertex] { self.rows.vertices() }
-    pub fn indices(&self) -> &[u32] { self.rows.indices() }
-    pub fn surface_ranges(&self) -> &[(u32, u32)] { self.rows.surface_ranges() }
-    pub fn packed_vertices(&self) -> &asset_world::PackedVertexPayload { self.rows.packed_vertices() }
-    pub fn clear_rebuild(&mut self) { self.rows.clear(); }
+    pub fn draws(&self) -> &[XModelSurfaceDraw] {
+        &self.draws
+    }
+    pub fn materials(&self) -> &[SmodelPassMaterial] {
+        self.rows.materials()
+    }
+    pub fn vertices(&self) -> &[SmodelVertex] {
+        self.rows.vertices()
+    }
+    pub fn indices(&self) -> &[u32] {
+        self.rows.indices()
+    }
+    pub fn surface_ranges(&self) -> &[(u32, u32)] {
+        self.rows.surface_ranges()
+    }
+    pub fn packed_vertices(&self) -> &asset_world::PackedVertexPayload {
+        self.rows.packed_vertices()
+    }
+    pub fn clear_rebuild(&mut self) {
+        self.rows.clear();
+    }
 
     pub(crate) fn reset_keeping_revisions(&mut self, bump_admission: bool) {
         let (revision, generation) = if bump_admission {
-            (self.revision.wrapping_add(1), self.generation.wrapping_add(1))
+            (
+                self.revision.wrapping_add(1),
+                self.generation.wrapping_add(1),
+            )
         } else {
             (self.revision, self.generation)
         };
@@ -333,9 +372,12 @@ impl<A> RigidModelDrawPlan<A> {
         owners: &mut Vec<RigidModelOwnerDraw>,
     ) {
         let (rows, next) = (&mut self.rows, &mut staged.rows);
-        let mut geometry = render_gpu::contracts::publish_rows(&mut rows.indices, &mut next.indices);
-        geometry |= render_gpu::contracts::publish_rows(&mut rows.surface_ranges, &mut next.surface_ranges);
-        let materials = render_gpu::contracts::publish_rows(&mut rows.materials, &mut next.materials);
+        let mut geometry =
+            render_gpu::contracts::publish_rows(&mut rows.indices, &mut next.indices);
+        geometry |=
+            render_gpu::contracts::publish_rows(&mut rows.surface_ranges, &mut next.surface_ranges);
+        let materials =
+            render_gpu::contracts::publish_rows(&mut rows.materials, &mut next.materials);
         geometry |= materials || rows.vertices.len() != next.vertices.len();
         if materials {
             self.revisions.bump_materials();
@@ -362,8 +404,14 @@ impl<A> RigidModelDrawPlan<A> {
 }
 
 impl DynEntDrawPlan {
-    pub fn asset(&self, key: &asset_world::MapXModelAssetKey, camera_lod: Option<u8>) -> Option<&DynEntAssetDraw> {
-        self.assets.iter().find(|asset| &asset.key == key && asset.camera_lod == camera_lod)
+    pub fn asset(
+        &self,
+        key: &asset_world::MapXModelAssetKey,
+        camera_lod: Option<u8>,
+    ) -> Option<&DynEntAssetDraw> {
+        self.assets
+            .iter()
+            .find(|asset| &asset.key == key && asset.camera_lod == camera_lod)
     }
 }
 
@@ -406,7 +454,9 @@ impl FpvDrawPlan {
         self.visible && self.lighting_handle != 0 && self.drawgun != Some(0)
     }
 
-    pub fn decoded_n(&self) -> usize { self.decoded_n }
+    pub fn decoded_n(&self) -> usize {
+        self.decoded_n
+    }
 
     pub fn settle_visible(&mut self) {
         self.visible = self.geometry_ok && self.placement_ok && self.drawgun != Some(0);
@@ -414,10 +464,19 @@ impl FpvDrawPlan {
 
     pub fn finalize_lighting(&mut self, resolved: &crate::scene::ResolvedModelLightingTable) {
         use crate::scene::model_lighting::{ModelLightingOwner, ResolvedModelLighting};
-        let previous = (self.lighting_handle, self.scene_light_index, self.reflection_probe_index);
+        let previous = (
+            self.lighting_handle,
+            self.scene_light_index,
+            self.reflection_probe_index,
+        );
         let was_visible = self.visible;
         match resolved.get(ModelLightingOwner::Eye) {
-            Some(ResolvedModelLighting::Seated { handle, scene_light_index, reflection_probe_index, .. }) => {
+            Some(ResolvedModelLighting::Seated {
+                handle,
+                scene_light_index,
+                reflection_probe_index,
+                ..
+            }) => {
                 self.lighting_handle = handle;
                 self.scene_light_index = scene_light_index;
                 self.reflection_probe_index = reflection_probe_index;
@@ -436,7 +495,12 @@ impl FpvDrawPlan {
             self.revisions.bump_admission();
         }
         if was_visible != self.visible
-            || previous != (self.lighting_handle, self.scene_light_index, self.reflection_probe_index)
+            || previous
+                != (
+                    self.lighting_handle,
+                    self.scene_light_index,
+                    self.reflection_probe_index,
+                )
         {
             self.revisions.bump_draws();
         }
@@ -467,11 +531,27 @@ pub(crate) fn finalize_surface_draws_lighting(
     let mut failed = Vec::new();
     let mut changed = false;
     for draw in draws.iter_mut() {
-        let Some(request) = draw.pending_lighting.take() else { continue };
+        let Some(request) = draw.pending_lighting.take() else {
+            continue;
+        };
         match resolved.get(request.owner) {
-            Some(ResolvedModelLighting::Seated { handle, scene_light_index, reflection_probe_index, packed_lighting }) => {
-                changed |= (draw.lighting_handle, draw.scene_light_index, draw.reflection_probe_index, draw.packed_lighting)
-                    != (handle, scene_light_index, reflection_probe_index, packed_lighting);
+            Some(ResolvedModelLighting::Seated {
+                handle,
+                scene_light_index,
+                reflection_probe_index,
+                packed_lighting,
+            }) => {
+                changed |= (
+                    draw.lighting_handle,
+                    draw.scene_light_index,
+                    draw.reflection_probe_index,
+                    draw.packed_lighting,
+                ) != (
+                    handle,
+                    scene_light_index,
+                    reflection_probe_index,
+                    packed_lighting,
+                );
                 draw.lighting_handle = handle;
                 draw.scene_light_index = scene_light_index;
                 draw.reflection_probe_index = reflection_probe_index;

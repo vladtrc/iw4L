@@ -538,7 +538,8 @@ pub fn update_trail(
     let life_ms = sample_life_span_msec(elem_def.life_base, elem_def.life_amp, life_rand);
 
     let within_life = host.msec_now < life_ms.wrapping_add(msec_begin);
-    if !(elem_def.keep_alive_by_child() || within_life) {
+    // Trail samples do not dispatch death/emission children after expiration.
+    if !within_life {
         return false;
     }
 
@@ -827,7 +828,7 @@ pub fn apply_partial_last_trail_spawn_dist(
                         );
                         trail_elem_keep(msec_now, elem.msec_begin, life)
                     }
-                    None => true,
+                    None => false,
                 };
                 if !keep {
                     if still_prefix && prev != FX_TRAIL_HANDLE_NONE {

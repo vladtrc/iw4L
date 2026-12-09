@@ -47,7 +47,7 @@ pub struct FxDrawCull<'a> {
 #[derive(Debug, Default, Clone)]
 pub struct FxCreateFxBoot {
     pub named: u32,
-    pub held: u32,
+    pub played: u32,
     pub miss_def: u32,
     pub failed: Vec<String>,
 }
@@ -314,11 +314,13 @@ pub fn boot_createfx_effects(
             axis: axis_from_angles_deg(shot.angles_deg),
             msec: msec_now.wrapping_add((shot.delay * 1000.0) as i32),
         };
-        let result = spawn_oriented(host, make_play_request(catalog, effect, &elem_infos, pose));
+        // CreateFX boot has no retained handle; release the caller reference
+        // so one-shots and finite loops can be collected when they finish.
+        let result = play_oriented(host, make_play_request(catalog, effect, &elem_infos, pose));
         match stamp_play_lighting(host, catalog, world, result) {
-            PlayResult::Held { .. } => census.held = census.held.saturating_add(1),
+            PlayResult::PlayedReleased { .. } => census.played = census.played.saturating_add(1),
             PlayResult::Failed(e) => census.failed.push(format!("{}: {e:?}", effect.name)),
-            PlayResult::PlayedReleased { .. } => {}
+            PlayResult::Held { .. } => {}
         }
     }
     drain_spawn_side_effects(host, catalog, cache, world);
@@ -691,7 +693,8 @@ fn run_collide_jobs(
     catalog: &FxDefinitions,
     clip_world: Option<&CollisionScene>,
     jobs: &[PendingCollide],
-) -> (HashMap<u16, Option<FxElemMotionResult>>, Vec<u8>) {
+    map: &mut HashMap<u16, Option<FxElemMotionResult>>,
+) -> Vec<u8> {
     let workers = collide_worker_count(jobs.len());
     let eval_slice = |slice: &[PendingCollide]| {
         let mut trace = clip_world.map(FxWorldTrace::new);
@@ -700,24 +703,29 @@ fn run_collide_jobs(
             .map(|job| eval_pending_collide(catalog, trace.as_mut(), job))
             .collect::<Vec<_>>()
     };
-    let outs = if workers <= 1 || jobs.len() == 1 {
-        eval_slice(jobs)
-    } else {
-        let chunk_len = jobs.len().div_ceil(workers);
-        frame::workers::compute_map(jobs.chunks(chunk_len).collect(), eval_slice)
-            .into_iter()
-            .flatten()
-            .collect()
-    };
-    let mut map = HashMap::with_capacity(outs.len());
+    map.reserve(jobs.len());
     let mut gaps = Vec::new();
-    for out in outs {
+    let mut consume = |out: CollideJobOut| {
         if let Some(def_index) = out.gap {
             gaps.push(def_index);
         }
         map.insert(out.handle, out.result);
+    };
+    if workers <= 1 {
+        let mut trace = clip_world.map(FxWorldTrace::new);
+        for job in jobs {
+            consume(eval_pending_collide(catalog, trace.as_mut(), job));
+        }
+    } else {
+        let chunk_len = jobs.len().div_ceil(workers);
+        for out in frame::workers::compute_map(jobs.chunks(chunk_len).collect(), eval_slice)
+            .into_iter()
+            .flatten()
+        {
+            consume(out);
+        }
     }
-    (map, gaps)
+    gaps
 }
 
 pub fn tick_fx_non_dependent(
@@ -948,14 +956,19 @@ fn tick_fx_pass(
             collide_gap_indices: &collide_gap_indices,
             emit_rand_gap_indices: &mut emit_rand_gap_indices,
         };
-        fx_update(host, non_bolted_only, camera_origin, &mut hooks, |jobs| {
-            if jobs.is_empty() {
-                return HashMap::new();
-            }
-            let (map, mut gaps) = run_collide_jobs(catalog, clip_world, jobs);
-            collide_gap_indices.borrow_mut().append(&mut gaps);
-            map
-        });
+        fx_update(
+            host,
+            non_bolted_only,
+            camera_origin,
+            &mut hooks,
+            |jobs, map| {
+                if jobs.is_empty() {
+                    return;
+                }
+                let mut gaps = run_collide_jobs(catalog, clip_world, jobs, map);
+                collide_gap_indices.borrow_mut().append(&mut gaps);
+            },
+        );
     }
     for def_index in collide_gap_indices.into_inner() {
         diag::warn_once!(
@@ -1278,13 +1291,14 @@ pub fn build_fx_verts(
     camera: [f32; 3],
     out: &mut FxGenerateVertsOut,
     visibility_blockers: &mut VisibilityBlockerAdds,
+    sprite_names: &mut HashMap<(u16, u8), (Arc<str>, Arc<str>)>,
 ) -> FxVertsGaps {
     let mut resolver = CatalogDrawResolver {
         catalog,
         cull,
         gaps: FxVertsGaps::default(),
         vis_blocker_adds: RefCell::new(std::mem::take(visibility_blockers)),
-        sprite_names: HashMap::new(),
+        sprite_names: std::mem::take(sprite_names),
     };
     generate_verts_with_trails_into(host, &mut resolver, camera, out);
     for (flags, origin, size0, alpha, fade) in resolver.vis_blocker_adds.get_mut().drain(..) {
@@ -1292,6 +1306,7 @@ pub fn build_fx_verts(
             .add_prepared(flags, origin, size0, alpha, fade, camera);
     }
     *visibility_blockers = resolver.vis_blocker_adds.into_inner();
+    *sprite_names = resolver.sprite_names;
     resolver.gaps
 }
 

@@ -59,12 +59,6 @@ pub struct FxElemDefInfo {
     pub angular_velocity: [[f32; 2]; 3],
 }
 
-impl FxElemDefInfo {
-    pub fn keep_alive_by_child(self) -> bool {
-        self.has_effect_on_impact || self.has_effect_on_death || self.has_effect_emitted
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct FxEffectDefInfo<'a> {
     pub msec_looping_life: i32,

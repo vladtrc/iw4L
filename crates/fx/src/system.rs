@@ -68,7 +68,7 @@ pub struct FxEffectSlot {
 
     pub random_seed: u64,
 
-    pub own_handle: u16,
+    pub wants_spotlight: bool,
 
     pub packed_lighting: [u8; 3],
 
@@ -119,7 +119,7 @@ impl Default for FxEffectSlot {
             first_sorted_elem_handle: FX_ELEM_HANDLE_NONE,
             first_trail_handle: FX_ELEM_HANDLE_NONE,
             random_seed: 0,
-            own_handle: 0,
+            wants_spotlight: false,
             packed_lighting: [0xff; 3],
             packed_lighting_src: FxPackedLightingSrc::White,
             bolt: 0xff,
@@ -232,6 +232,10 @@ pub struct FxSystemHost {
     effects: Vec<FxEffectSlot>,
 
     pub(crate) elems: Vec<FxElemSlot>,
+    pub(crate) pending_apply: Vec<(usize, i32, i32)>,
+    pub(crate) collide_jobs: Vec<crate::update::PendingCollide>,
+    pub(crate) collide_cache:
+        std::collections::HashMap<u16, Option<crate::update::FxElemMotionResult>>,
     pub(crate) sort_distances: Vec<(u32, f32)>,
     pub(crate) sort_epoch: u32,
 
@@ -247,19 +251,16 @@ pub struct FxSystemHost {
 
     pub trail_live_count: u32,
 
-
     pub(crate) trail_elems: Vec<FxTrailElemSlot>,
 
     pub(crate) trail_elem_first_free: Option<usize>,
 
     pub trail_elem_live_count: u32,
 
-
     pub(crate) spark_clouds: Vec<crate::spark::FxSparkCloudHistorySlot>,
 
     pub(crate) spark_first_free: Option<usize>,
     pub spark_live_count: u32,
-
 
     pub(crate) spark_fountains: Vec<crate::spark_fountain::FxSparkFountainClusterSlot>,
 
@@ -282,7 +283,6 @@ pub struct FxSystemHost {
     pub first_new_effect: i32,
     pub first_free_effect: i32,
     pub spotlight_count: i32,
-
 
     pub bolt_first_free: i32,
 
@@ -438,6 +438,9 @@ impl FxSystemHost {
                 .map(|_| FxEffectSlot::default())
                 .collect(),
             elems,
+            pending_apply: Vec::new(),
+            collide_jobs: Vec::new(),
+            collide_cache: Default::default(),
             sort_distances: vec![(0, 0.0); FX_ELEM_POOL_CAPACITY as usize],
             sort_epoch: 0,
             elem_first_free: Some(0),
@@ -751,7 +754,7 @@ impl FxSystemHost {
             first_trail_handle: FX_ELEM_HANDLE_NONE,
 
             random_seed: effect_random_key(u64::from(alloc as u32), msec),
-            own_handle: handle,
+            wants_spotlight,
             packed_lighting: [0xff; 3],
             packed_lighting_src: FxPackedLightingSrc::White,
             bolt: bolt_index,
@@ -835,6 +838,9 @@ impl FxSystemHost {
                 let bolt = self.effects[slot].bolt;
                 if bolt != 0xff {
                     self.free_bolt_record(bolt);
+                }
+                if self.effects[slot].wants_spotlight {
+                    self.spotlight_count = self.spotlight_count.saturating_sub(1);
                 }
                 self.effects[slot] = FxEffectSlot::default();
             }

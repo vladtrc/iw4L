@@ -82,9 +82,12 @@ pub struct XModelDrawPlan {
     pub packed_share: Option<Arc<PackedVertexLayout>>,
     published_packed: Option<PackedContentKey>,
     rigid_shape: Option<Arc<PackedSkinShape>>,
+    rigid_shape_base: usize,
+    dynent_skin: Option<PackedSkinJob>,
+    dynent_skin_key: Option<(u64, u64, usize)>,
     pub index_share: Option<Arc<Vec<u32>>>,
     pub range_share: Option<Arc<Vec<(u32, u32)>>>,
-    skin_coverage: [Vec<std::ops::Range<usize>>; 3],
+    skin_coverage: [Vec<std::ops::Range<usize>>; 4],
     index_banks: super::ShareBanks<u32>,
     range_banks: super::ShareBanks<(u32, u32)>,
     last_input: Option<XModelMergeStamp>,
@@ -191,7 +194,8 @@ impl XModelDrawPlan {
                 self.packed_share = prev;
                 return;
             }
-            self.rigid_shape = rigid_skin_shape(&packed);
+            self.rigid_shape_base = packed.spans.first().map_or(0, |(base, _)| *base);
+            self.rigid_shape = rigid_skin_shape(&packed, self.rigid_shape_base);
             self.revision = self.revision.wrapping_add(1);
             self.packed_share = Some(Arc::new(PackedVertexLayout {
                 vertex_count: packed.vertex_count,
@@ -208,7 +212,7 @@ impl XModelDrawPlan {
     }
 }
 
-fn rigid_skin_shape(packed: &PackedVertexAssembly) -> Option<Arc<PackedSkinShape>> {
+fn rigid_skin_shape(packed: &PackedVertexAssembly, base: usize) -> Option<Arc<PackedSkinShape>> {
     if packed.spans.is_empty() {
         return None;
     }
@@ -217,11 +221,11 @@ fn rigid_skin_shape(packed: &PackedVertexAssembly) -> Option<Arc<PackedSkinShape
             bones: [u32::MAX; 4],
             ..Default::default()
         };
-        packed.vertex_count
+        packed.vertex_count - base
     ];
     for (destination, source) in &packed.spans {
         for (offset, row) in packed.rows[source.clone()].iter().enumerate() {
-            let vertex = &mut vertices[*destination + offset];
+            let vertex = &mut vertices[*destination + offset - base];
             for (word, bytes) in vertex.packed.iter_mut().zip(row.as_chunks::<4>().0) {
                 *word = u32::from_le_bytes(*bytes);
             }
@@ -382,13 +386,13 @@ impl<'a> XModelProducers<'a> {
             ),
         };
         [
+            producer_slot!(ADMIT_DYNENT, self.dynents, self.dynents.vertices().len()),
             producer_slot!(ADMIT_BODY, self.bodies, self.bodies.decoded_n(), None),
             producer_slot!(ADMIT_FPV, self.fpv, self.fpv.decoded_n()),
             producer_slot!(ADMIT_SCRIPT, self.scripts, self.scripts.vertex_count()),
             producer_slot!(ADMIT_MISSILE, self.missiles, self.missiles.vertices().len()),
             producer_slot!(ADMIT_ITEM, self.items, self.items.vertices().len()),
             producer_slot!(ADMIT_FX, self.fx_models, self.fx_models.vertices().len()),
-            producer_slot!(ADMIT_DYNENT, self.dynents, self.dynents.vertices().len()),
             sky_slot,
         ]
     }
@@ -442,6 +446,7 @@ impl<'a> XModelProducers<'a> {
         self,
         scene: Option<&crate::GfxScene>,
         sky: SkyInput<'_>,
+        include_dynents: bool,
     ) -> ([Vec<XModelSurfaceDraw>; PRODUCER_COUNT], u32) {
         let mut next_body_object = XMODEL_OBJECT_ID_BODY_BASE;
         let body_draws = self
@@ -494,6 +499,11 @@ impl<'a> XModelProducers<'a> {
         );
         (
             [
+                if include_dynents {
+                    self.dynents.draws().to_vec()
+                } else {
+                    Vec::new()
+                },
                 body_draws,
                 fpv_draws,
                 self.scripts
@@ -515,7 +525,6 @@ impl<'a> XModelProducers<'a> {
                     .filter(|d| scene_ent_admitted(scene, d.scene_entnum))
                     .collect(),
                 fx_draws,
-                self.dynents.draws().to_vec(),
                 sky.map(|(s, eye, view)| s.draws_at(eye, view).collect())
                     .unwrap_or_default(),
             ],
@@ -531,7 +540,7 @@ impl<'a> XModelProducers<'a> {
     ) {
         let slots = self.slots(sky.map(|(s, _, _)| s));
         let stamp = self.merge_stamp(&slots, scene, sky);
-        let mut coverage: [Vec<std::ops::Range<usize>>; 3] = Default::default();
+        let mut coverage: [Vec<std::ops::Range<usize>>; 4] = Default::default();
         for (i, jobs) in [
             self.bodies.skin_jobs.as_slice(),
             self.fpv.skin_jobs.as_slice(),
@@ -540,13 +549,71 @@ impl<'a> XModelProducers<'a> {
         .into_iter()
         .enumerate()
         {
-            skin_output_ranges(jobs, slots[i].geom.decoded_n, &mut coverage[i]);
+            skin_output_ranges(jobs, slots[i + 1].geom.decoded_n, &mut coverage[i + 1]);
+        }
+        let dynent = slots[0];
+        let dynent_key = (
+            dynent.generation,
+            dynent.revisions.vertices,
+            dynent.geom.decoded_n,
+        );
+        if merged.dynent_skin_key != Some(dynent_key) {
+            merged.dynent_skin_key = Some(dynent_key);
+            merged.dynent_skin = dynent
+                .geom
+                .packed_rows
+                .filter(|rows| !rows.is_empty() && rows.len() == dynent.geom.decoded_n)
+                .map(|rows| {
+                    let vertices = rows
+                        .iter()
+                        .map(|row| {
+                            let mut vertex = PackedSkinVertex {
+                                bones: [u32::MAX; 4],
+                                ..Default::default()
+                            };
+                            for (word, bytes) in
+                                vertex.packed.iter_mut().zip(row.as_chunks::<4>().0)
+                            {
+                                *word = u32::from_le_bytes(*bytes);
+                            }
+                            vertex
+                        })
+                        .collect();
+                    PackedSkinJob {
+                        shape: PackedSkinShape::new(vertices),
+                        bones: Arc::from([Mat4::IDENTITY.to_cols_array_2d()]),
+                        ranges: Arc::from([SkinVertexRange {
+                            start: 0,
+                            count: rows.len() as u32,
+                            rigid: true,
+                        }]),
+                        destination: 0,
+                        offset: [0.0; 3],
+                    }
+                });
+        }
+        if merged.dynent_skin.is_some() {
+            coverage[0].push(0..dynent.geom.decoded_n);
         }
         let coverage_changed = merged.skin_coverage != coverage;
         if merged.last_input == Some(stamp) && !coverage_changed {
-            publish_skin_jobs(merged, self.fpv, self.bodies, self.scripts);
+            publish_skin_jobs(
+                merged,
+                self.fpv,
+                self.bodies,
+                self.scripts,
+                self.dynents.vertices().len(),
+            );
             return;
         }
+        let retain_dynents = merged.last_input.is_some_and(|p| {
+            p.topology.generation[0] == stamp.topology.generation[0]
+                && p.topology.topology[0] == stamp.topology.topology[0]
+                && p.topology.admission[0] == stamp.topology.admission[0]
+                && p.draws[0] == stamp.draws[0]
+                && p.materials[0] == stamp.materials[0]
+                && p.producer_revision[0] == stamp.producer_revision[0]
+        }) && merged.last_admitted & ADMIT_DYNENT != 0;
         if merged.last_topology == Some(stamp.topology) {
             let prev = merged.last_input;
             if coverage_changed || prev.is_none_or(|p| p.vertices != stamp.vertices) {
@@ -572,10 +639,17 @@ impl<'a> XModelProducers<'a> {
                 merged.publish_packed(prev_packed, packed_ok, packed, &stamp, coverage_changed);
             }
             if prev.is_none_or(|p| p.concat_draws_changed(&stamp)) {
-                merged.draws.clear();
-                merged.materials.clear();
+                merged.revision = merged.revision.wrapping_add(1);
                 let mut range_base = 0u32;
-                let (slot_draws, fx_exhausted) = self.collect_draws(scene, sky);
+                if retain_dynents {
+                    merged.draws.truncate(self.dynents.draws().len());
+                    merged.materials.truncate(slots[0].geom.materials.len());
+                    range_base = slots[0].geom.surface_ranges.len() as u32;
+                } else {
+                    merged.draws.clear();
+                    merged.materials.clear();
+                }
+                let (slot_draws, fx_exhausted) = self.collect_draws(scene, sky, !retain_dynents);
                 merged.fx_object_id_exhausted = fx_exhausted;
                 for (slot, draws) in slots.iter().zip(slot_draws) {
                     if draws.is_empty() {
@@ -593,7 +667,13 @@ impl<'a> XModelProducers<'a> {
             }
             merged.last_input = Some(stamp);
             merged.skin_coverage = coverage;
-            publish_skin_jobs(merged, self.fpv, self.bodies, self.scripts);
+            publish_skin_jobs(
+                merged,
+                self.fpv,
+                self.bodies,
+                self.scripts,
+                self.dynents.vertices().len(),
+            );
             return;
         }
 
@@ -604,7 +684,19 @@ impl<'a> XModelProducers<'a> {
         packed.clear();
         let indices = merged.index_banks.take_write();
         let ranges = merged.range_banks.take_write();
+        let retained = retain_dynents.then(|| {
+            merged.draws.truncate(self.dynents.draws().len());
+            merged.materials.truncate(slots[0].geom.materials.len());
+            (
+                std::mem::take(&mut merged.draws),
+                std::mem::take(&mut merged.materials),
+            )
+        });
         merged.clear();
+        if let Some((draws, materials)) = retained {
+            merged.draws = draws;
+            merged.materials = materials;
+        }
         merged.indices = indices;
         merged.surface_ranges = ranges;
         merged.indices.clear();
@@ -612,7 +704,7 @@ impl<'a> XModelProducers<'a> {
 
         let mut packed_ok = true;
         let mut admitted = 0u8;
-        let (slot_draws, fx_exhausted) = self.collect_draws(scene, sky);
+        let (slot_draws, fx_exhausted) = self.collect_draws(scene, sky, !retain_dynents);
         merged.fx_object_id_exhausted = fx_exhausted;
         for (i, (slot, draws)) in slots.iter().zip(slot_draws).enumerate() {
             if slot.geom.append(
@@ -621,6 +713,7 @@ impl<'a> XModelProducers<'a> {
                 &mut packed_ok,
                 draws,
                 coverage.get(i).map_or(&[][..], Vec::as_slice),
+                i == 0 && retain_dynents,
             ) {
                 admitted |= slot.admit;
             }
@@ -631,7 +724,13 @@ impl<'a> XModelProducers<'a> {
         merged.last_input = Some(stamp);
         merged.last_topology = Some(stamp.topology);
         merged.skin_coverage = coverage;
-        publish_skin_jobs(merged, self.fpv, self.bodies, self.scripts);
+        publish_skin_jobs(
+            merged,
+            self.fpv,
+            self.bodies,
+            self.scripts,
+            self.dynents.vertices().len(),
+        );
     }
 }
 
@@ -640,9 +739,19 @@ fn publish_skin_jobs(
     fpv: &FpvDrawPlan,
     bodies: &RemoteBodyDrawPlan,
     scripts: &ScriptModelDrawPlan,
+    dynent_vertices: usize,
 ) {
     merged.skin_jobs.clear();
-    let mut base = 0usize;
+    if merged.last_admitted & ADMIT_DYNENT != 0
+        && let Some(job) = &merged.dynent_skin
+    {
+        merged.skin_jobs.push(job.clone());
+    }
+    let mut base = if merged.last_admitted & ADMIT_DYNENT != 0 {
+        dynent_vertices
+    } else {
+        0
+    };
     for (admit, count, jobs) in [
         (ADMIT_BODY, bodies.decoded_n(), bodies.skin_jobs.as_slice()),
         (ADMIT_FPV, fpv.decoded_n(), fpv.skin_jobs.as_slice()),
@@ -673,26 +782,26 @@ fn publish_skin_jobs(
     let mut covered = Vec::new();
     skin_output_ranges(&merged.skin_jobs, merged.decoded_n, &mut covered);
     let mut ranges = Vec::new();
-    let mut cursor = 0_usize;
+    let mut cursor = merged.rigid_shape_base;
     for range in covered
         .into_iter()
         .chain(std::iter::once(merged.decoded_n..merged.decoded_n))
     {
         if cursor < range.start {
             ranges.push(SkinVertexRange {
-                start: cursor as u32,
+                start: (cursor - merged.rigid_shape_base) as u32,
                 count: (range.start - cursor) as u32,
                 rigid: true,
             });
         }
-        cursor = range.end;
+        cursor = cursor.max(range.end);
     }
     if !ranges.is_empty() {
         merged.skin_jobs.push(PackedSkinJob {
             shape,
             bones: Arc::from([glam::Mat4::IDENTITY.to_cols_array_2d()]),
             ranges: ranges.into(),
-            destination: 0,
+            destination: merged.rigid_shape_base as u32,
             offset: [0.0; 3],
         });
     }
@@ -822,8 +931,9 @@ impl XModelGeometrySource<'_> {
         packed_ok: &mut bool,
         draws: Vec<XModelSurfaceDraw>,
         skin: &[std::ops::Range<usize>],
+        retained: bool,
     ) -> bool {
-        if draws.is_empty() {
+        if draws.is_empty() && !retained {
             return false;
         }
         let vert_base = merged.decoded_n as u32;
@@ -840,7 +950,9 @@ impl XModelGeometrySource<'_> {
                 .iter()
                 .map(|&(s, c)| (s.saturating_add(index_base), c)),
         );
-        merged.materials.extend_from_slice(self.materials);
+        if !retained {
+            merged.materials.extend_from_slice(self.materials);
+        }
         for mut d in draws {
             d.surface = d.surface.saturating_add(range_base);
             d.material = d.material.saturating_add(mat_base);
@@ -877,4 +989,128 @@ pub fn apply_resolved_fx_model_lighting(
 ) {
     fx.model_draw_plan
         .finalize_lighting(&scene_state.resolved_model_lighting);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(count: u32) -> PackedSkinJob {
+        PackedSkinJob {
+            shape: PackedSkinShape::new(vec![PackedSkinVertex::default(); count as usize]),
+            bones: Arc::from([Mat4::IDENTITY.to_cols_array_2d()]),
+            ranges: Arc::from([SkinVertexRange {
+                start: 0,
+                count,
+                rigid: true,
+            }]),
+            destination: 0,
+            offset: [0.; 3],
+        }
+    }
+
+    #[test]
+    fn dynent_prefix_stays_fixed_and_skin_destinations_match_merged_indices() {
+        let mut dynents = DynEntDrawPlan::default();
+        let mut bodies = RemoteBodyDrawPlan::default();
+        let mut fpv = FpvDrawPlan::default();
+        let mut scripts = ScriptModelDrawPlan::default();
+        let missiles = MissileDrawPlan::default();
+        let items = ItemDrawPlan::default();
+        let fx_models = FxModelDrawPlan::default();
+        let draw = skinned_surface_draw(0, 0, Mat4::IDENTITY, 1, 0x600, 0, 0, false, None, None);
+        let row = [0u8; asset_iw4::size::GFX_PACKED_VERTEX];
+        dynents.rows.vertices = vec![
+            render_gpu::contracts::SmodelVertex {
+                position: [0.; 3],
+                normal: [0.; 3],
+                color: [0.; 4],
+                uv0: [0.; 2]
+            };
+            3
+        ];
+        dynents.rows.packed_vertices = asset_world::PackedVertexPayload::Iw4(vec![row; 3]);
+        dynents.rows.indices = vec![0, 1, 2];
+        dynents.rows.surface_ranges = vec![(0, 3)];
+        dynents.draws.push(draw);
+        fpv.visible = true;
+        fpv.lighting_handle = 1;
+        fpv.decoded_n = 2;
+        fpv.indices = vec![0, 1];
+        fpv.surface_ranges = vec![(0, 2)];
+        fpv.draws.push(crate::presentation_anim::FpvSurfaceDraw {
+            surface: 0,
+            material: 0,
+            is_scope: false,
+        });
+        fpv.skin_jobs.push(job(2));
+        scripts.rows.packed_vertices = asset_world::PackedVertexPayload::Iw4(vec![row; 4]);
+        scripts.rows.indices = vec![0, 3];
+        scripts.rows.surface_ranges = vec![(0, 2)];
+        scripts.draws.push(draw);
+        scripts.skin_jobs.push(job(4));
+        let mut scene = crate::GfxScene::default();
+        scene.clear();
+        scene.scene_dobj_index[crate::SCENE_VIEWMODEL_ENTNUM as usize] = 0;
+        let mut merged = XModelDrawPlan::default();
+        let mut dynent_shape = None;
+        for body_n in [2, 5] {
+            bodies.decoded_n = body_n;
+            bodies.indices = vec![0, body_n as u32 - 1];
+            bodies.surface_ranges = vec![(0, 2)];
+            bodies.draws = vec![crate::presentation_anim::RemoteBodySurfaceDraw {
+                surface: 0,
+                material: 0,
+                world_from_local: Mat4::IDENTITY,
+                lighting_handle: 1,
+                scene_light_index: 0,
+                reflection_probe_index: 0,
+                scene_entnum: None,
+            }];
+            bodies.skin_jobs = vec![job(body_n as u32)];
+            bodies
+                .revisions
+                .set_topology_from(&bodies.indices, &bodies.surface_ranges, body_n);
+            XModelProducers {
+                fpv: &fpv,
+                bodies: &bodies,
+                scripts: &scripts,
+                missiles: &missiles,
+                items: &items,
+                fx_models: &fx_models,
+                dynents: &dynents,
+            }
+            .merge_into(&mut merged, Some(&scene), None);
+            assert_eq!(
+                merged.index_rows(),
+                &[
+                    0,
+                    1,
+                    2,
+                    3,
+                    3 + body_n as u32 - 1,
+                    3 + body_n as u32,
+                    4 + body_n as u32,
+                    5 + body_n as u32,
+                    8 + body_n as u32
+                ]
+            );
+            assert_eq!(
+                merged
+                    .skin_jobs
+                    .iter()
+                    .map(|j| j.destination)
+                    .collect::<Vec<_>>(),
+                vec![0, 3, 3 + body_n as u32, 5 + body_n as u32]
+            );
+            let shape = merged.skin_jobs[0].shape.id();
+            assert_eq!(*dynent_shape.get_or_insert(shape), shape);
+            assert!(
+                merged
+                    .exact_packed_vertices()
+                    .unwrap()
+                    .covers_indexed_vertices(merged.index_rows(), &merged.skin_jobs)
+            );
+        }
+    }
 }
