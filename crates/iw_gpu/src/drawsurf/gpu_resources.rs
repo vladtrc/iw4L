@@ -1,12 +1,12 @@
-use d3d9_sm3::state::{
-    AddressMode as D3dAddressMode, DecodedSamplerState, SamplerDecodeError, TextureFilter,
-};
+use crate::contracts::NativeDevice;
 use crate::contracts::{SurfaceLightmapId, SurfaceReflectionProbeId, SurfaceSamplerInputs};
 use asset_material::runtime::{
     ExecutablePassView, MaterialGenerationId, RuntimeImageId, SamplerSource,
     SamplerTextureDimension,
 };
-use crate::contracts::NativeDevice;
+use d3d9_sm3::state::{
+    AddressMode as D3dAddressMode, DecodedSamplerState, SamplerDecodeError, TextureFilter,
+};
 use wgpu::TextureView;
 use wgpu::{AddressMode, FilterMode, MipmapFilterMode, SamplerDescriptor, TextureViewDimension};
 
@@ -41,7 +41,9 @@ pub struct WorldPipelineWarmup {
     pub ready: u32,
 }
 
-pub use crate::resources::{UPLOAD_GRANULE, padded_upload_len, write_buffer_padded, write_buffer_range};
+pub use crate::resources::{
+    UPLOAD_GRANULE, padded_upload_len, write_buffer_padded, write_buffer_range,
+};
 
 pub fn require_image_generation(
     expected: MaterialGenerationId,
@@ -656,102 +658,126 @@ impl<'a> TextureImageTables<'a> {
         if !port.accepts_pass(pass) {
             return Err(TextureBindRefusal::ExecutablePairMismatch);
         }
-        port.abi()
-            .samplers
-            .iter()
-            .map(|binding| {
-                let (view, sampler_state, identity) = match binding.source {
-                    SamplerSource::MaterialTexture { name_hash } => {
-                        return self.resolve_material_texture(
-                            pass,
-                            binding.register,
-                            name_hash,
-                            binding.dimension,
-                            samplers,
-                        );
+        let mut resolved = Vec::with_capacity(port.abi().samplers.len());
+        let mut first_unavailable = None;
+        for binding in &port.abi().samplers {
+            let result = match binding.source {
+                SamplerSource::MaterialTexture { name_hash } => self.resolve_material_texture(
+                    pass,
+                    binding.register,
+                    name_hash,
+                    binding.dimension,
+                    samplers,
+                ),
+                SamplerSource::CodeTexture { index } => (|| {
+                    let lane = packed_code_texture(pass, binding.register, index)?;
+                    if !is_runtime_render_target_code_image(index) {
+                        let _ = code_image(images, index, binding.register, lane.image)?;
                     }
-                    SamplerSource::CodeTexture { index } => {
-                        let lane = packed_code_texture(pass, binding.register, index)?;
-                        if !is_runtime_render_target_code_image(index) {
-                            let _ = code_image(images, index, binding.register, lane.image)?;
-                        }
-                        let (view, identity) = take_uploaded_code_image(
-                            uploaded,
-                            index,
-                            binding.register,
-                            lane.image,
-                            spot_shadow_select,
-                        )?;
-                        (view, lane.sampler_state, identity)
-                    }
-                    SamplerSource::SurfaceReflectionProbe => {
-                        let id = surface.reflection_probe.ok_or(
-                            TextureBindRefusal::SurfaceReflectionProbeMissing {
-                                register: binding.register,
-                            },
-                        )?;
-                        (
-                            take_uploaded_probe(uploaded, id, binding.register)?,
-                            0x72,
-                            UploadedTextureIdentity::ReflectionProbe(id),
-                        )
-                    }
-                    SamplerSource::SurfacePrimaryLightmap => {
-                        let id = surface.primary_lightmap.ok_or(
-                            TextureBindRefusal::SurfacePrimaryLightmapMissing {
-                                register: binding.register,
-                            },
-                        )?;
-                        (
-                            take_uploaded_lightmap(uploaded, id, true, binding.register)?,
-                            0x62,
-                            UploadedTextureIdentity::PrimaryLightmap(id),
-                        )
-                    }
-                    SamplerSource::SurfaceSecondaryBLightmap => {
-                        let id = surface.secondary_lightmap.ok_or(
-                            TextureBindRefusal::SurfaceSecondaryLightmapMissing {
-                                register: binding.register,
-                            },
-                        )?;
-                        let page = uploaded
-                            .lightmaps
-                            .get(usize::from(id.0))
-                            .and_then(Option::as_ref)
-                            .ok_or(TextureBindRefusal::LightmapUnavailable {
-                                register: binding.register,
-                                id,
-                            })?;
-                        let view = page.secondary_b.clone().map_err(|cause| {
-                            TextureBindRefusal::UploadedView {
-                                register: binding.register,
-                                cause,
-                            }
+                    let (view, identity) = take_uploaded_code_image(
+                        uploaded,
+                        index,
+                        binding.register,
+                        lane.image,
+                        spot_shadow_select,
+                    )?;
+                    Ok(UploadedTextureBind {
+                        register: binding.register,
+                        dimension: binding.dimension,
+                        identity,
+                        view,
+                        sampler: samplers.decode(lane.sampler_state)?,
+                    })
+                })(),
+                SamplerSource::SurfaceReflectionProbe => (|| {
+                    let id = surface.reflection_probe.ok_or(
+                        TextureBindRefusal::SurfaceReflectionProbeMissing {
+                            register: binding.register,
+                        },
+                    )?;
+                    Ok(UploadedTextureBind {
+                        register: binding.register,
+                        dimension: binding.dimension,
+                        identity: UploadedTextureIdentity::ReflectionProbe(id),
+                        view: take_uploaded_probe(uploaded, id, binding.register)?,
+                        sampler: samplers.decode(0x72)?,
+                    })
+                })(),
+                SamplerSource::SurfacePrimaryLightmap => (|| {
+                    let id = surface.primary_lightmap.ok_or(
+                        TextureBindRefusal::SurfacePrimaryLightmapMissing {
+                            register: binding.register,
+                        },
+                    )?;
+                    Ok(UploadedTextureBind {
+                        register: binding.register,
+                        dimension: binding.dimension,
+                        identity: UploadedTextureIdentity::PrimaryLightmap(id),
+                        view: take_uploaded_lightmap(uploaded, id, true, binding.register)?,
+                        sampler: samplers.decode(0x62)?,
+                    })
+                })(),
+                SamplerSource::SurfaceSecondaryBLightmap => (|| {
+                    let id = surface.secondary_lightmap.ok_or(
+                        TextureBindRefusal::SurfaceSecondaryLightmapMissing {
+                            register: binding.register,
+                        },
+                    )?;
+                    let page = uploaded
+                        .lightmaps
+                        .get(usize::from(id.0))
+                        .and_then(Option::as_ref)
+                        .ok_or(TextureBindRefusal::LightmapUnavailable {
+                            register: binding.register,
+                            id,
                         })?;
-                        (view, 0x62, UploadedTextureIdentity::SecondaryBLightmap(id))
+                    let view = page.secondary_b.clone().map_err(|cause| {
+                        TextureBindRefusal::UploadedView {
+                            register: binding.register,
+                            cause,
+                        }
+                    })?;
+                    Ok(UploadedTextureBind {
+                        register: binding.register,
+                        dimension: binding.dimension,
+                        identity: UploadedTextureIdentity::SecondaryBLightmap(id),
+                        view,
+                        sampler: samplers.decode(0x62)?,
+                    })
+                })(),
+                SamplerSource::SurfaceSecondaryLightmap => (|| {
+                    let id = surface.secondary_lightmap.ok_or(
+                        TextureBindRefusal::SurfaceSecondaryLightmapMissing {
+                            register: binding.register,
+                        },
+                    )?;
+                    Ok(UploadedTextureBind {
+                        register: binding.register,
+                        dimension: binding.dimension,
+                        identity: UploadedTextureIdentity::SecondaryLightmap(id),
+                        view: take_uploaded_lightmap(uploaded, id, false, binding.register)?,
+                        sampler: samplers.decode(0x62)?,
+                    })
+                })(),
+            };
+            match result {
+                Ok(bind) if first_unavailable.is_none() => resolved.push(bind),
+                Ok(_) => {}
+                Err(err @ TextureBindRefusal::MaterialImageUnavailable { .. }) => {
+                    // Continue scanning so every deferred texture on this
+                    // material is queued in the same frame instead of stalling
+                    // one texture per frame.
+                    if first_unavailable.is_none() {
+                        first_unavailable = Some(err);
                     }
-                    SamplerSource::SurfaceSecondaryLightmap => {
-                        let id = surface.secondary_lightmap.ok_or(
-                            TextureBindRefusal::SurfaceSecondaryLightmapMissing {
-                                register: binding.register,
-                            },
-                        )?;
-                        (
-                            take_uploaded_lightmap(uploaded, id, false, binding.register)?,
-                            0x62,
-                            UploadedTextureIdentity::SecondaryLightmap(id),
-                        )
-                    }
-                };
-                Ok(UploadedTextureBind {
-                    register: binding.register,
-                    dimension: binding.dimension,
-                    identity,
-                    view,
-                    sampler: samplers.decode(sampler_state)?,
-                })
-            })
-            .collect()
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        if let Some(err) = first_unavailable {
+            return Err(err);
+        }
+        Ok(resolved)
     }
 }
 

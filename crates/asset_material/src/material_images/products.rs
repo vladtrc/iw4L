@@ -1,7 +1,7 @@
 use super::decode::{DecodedCubemap, DecodedMips, MipStorage, decode_iwi_cubemap, decode_iwi_mips};
 use asset_iw4::{IWI_V8_HEADER_LEN, IwiHeader};
-use std::io::Write;
 use asset_transport::cooked_bundle::MappedCache;
+use std::io::Write;
 use std::sync::{Arc, OnceLock};
 
 const MIP_CACHE_FORMAT: u32 = 3;
@@ -67,20 +67,28 @@ fn decode_mapped_mips(bytes: MappedCache, max_dim: u32, key: &str) -> Option<Dec
     if count == 0 || count > 32 || count > bytes.len().saturating_sub(28) / 4 {
         return None;
     }
-    let sizes = (0..count).map(|i| word(28 + 4 * i)).collect::<Option<Vec<_>>>()?;
+    let sizes = (0..count)
+        .map(|i| word(28 + 4 * i))
+        .collect::<Option<Vec<_>>>()?;
     let start_level = if max_dim == 0 || width <= max_dim && height <= max_dim || count <= 1 {
         0
     } else {
-        (0..count).find(|&lvl| (width >> lvl).max(1) <= max_dim && (height >> lvl).max(1) <= max_dim)
+        (0..count)
+            .find(|&lvl| (width >> lvl).max(1) <= max_dim && (height >> lvl).max(1) <= max_dim)
             .unwrap_or(count - 1)
     };
     let payload_offset = 28 + 4 * count;
-    let skip = sizes[..start_level].iter().try_fold(0usize, |n, &s| n.checked_add(s as usize))?;
+    let skip = sizes[..start_level]
+        .iter()
+        .try_fold(0usize, |n, &s| n.checked_add(s as usize))?;
     let offset = payload_offset.checked_add(skip)?;
     let packed = crate::SharedTexels::from_mapped(bytes, offset)?;
     let mut mips = DecodedMips::from_packed(
-        (width >> start_level).max(1), (height >> start_level).max(1),
-        storage, packed, sizes[start_level..].to_vec(),
+        (width >> start_level).max(1),
+        (height >> start_level).max(1),
+        storage,
+        packed,
+        sizes[start_level..].to_vec(),
     )?;
     if start_level > 0 {
         mips.set_high_mip_cache_key(Arc::from(key));
@@ -105,7 +113,8 @@ fn record_cooked_tail(key: &str, full: &MappedCache) {
     }
     let _flight = crate::cache_flight("mip_tail", key);
     if MappedCache::open_optional("mip_tail", key).is_none()
-        && let Err(error) = asset_transport::cache_put_with("mip_tail", key, |file| encode_cache(&tail, file))
+        && let Err(error) =
+            asset_transport::cache_put_with("mip_tail", key, |file| encode_cache(&tail, file))
     {
         diag::warn!(Zone, "mip tail store {key}: {error}");
     }
@@ -118,8 +127,14 @@ fn read_tail_product(key: &str) -> Option<DecodedMips> {
 }
 
 pub(super) fn read_cached_mips_tail(key: &str, max_dim: u32) -> Option<DecodedMips> {
+    // Only trust `mip_tail` directly when reading from an immutable iwpack that
+    // also contains the full `mips` chain. In loose-cache mode, cache sweeping
+    // can evict `mips/<key>` while leaving an older/newer `mip_tail/<key>`
+    // behind, which would leave `high_mip_cache_key` dangling and skip IWD
+    // re-decode.
     if max_dim == COOKED_TAIL_DIM
-        && !asset_transport::iwpack::recording()
+        && asset_transport::iwpack::selected_pack_active()
+        && asset_transport::iwpack::selected_contains("mips", key)
         && let Some(tail) = read_tail_product(key)
     {
         return Some(tail);
@@ -130,6 +145,7 @@ pub(super) fn read_cached_mips_tail(key: &str, max_dim: u32) -> Option<DecodedMi
     // serialized snapshot ranges remain small and promotion is still possible.
     record_cooked_tail(key, &bytes);
     if max_dim == COOKED_TAIL_DIM
+        && asset_transport::iwpack::recording()
         && let Some(tail) = read_tail_product(key)
     {
         return Some(tail);
@@ -158,13 +174,13 @@ fn cached_rejection(key: &str) -> Option<String> {
     Some(std::str::from_utf8(&bytes).ok()?.to_owned())
 }
 
-fn load_or_decode_mips(
-    candidate: &asset_transport::IwdFile,
-) -> Result<DecodedMips, String> {
+fn load_or_decode_mips(candidate: &asset_transport::IwdFile) -> Result<DecodedMips, String> {
     let key = mip_cache_key(candidate.crc32(), candidate.size(), candidate.entry());
     let max_dim = tail_mip_max_dim();
     let cached = || {
-        read_cached_mips_tail(&key, max_dim).map(Ok).or_else(|| cached_rejection(&key).map(Err))
+        read_cached_mips_tail(&key, max_dim)
+            .map(Ok)
+            .or_else(|| cached_rejection(&key).map(Err))
     };
     if let Some(result) = cached() {
         return result;
@@ -180,19 +196,22 @@ fn load_or_decode_mips(
     let mips = match decode_iwi_mips(&bytes) {
         Ok(mips) => mips,
         Err(error) => {
-            if let Err(store_error) = asset_transport::cache_put("mip_reject", &key, error.as_bytes()) {
+            if let Err(store_error) =
+                asset_transport::cache_put("mip_reject", &key, error.as_bytes())
+            {
                 diag::warn!(Zone, "mip rejection store {key}: {store_error}");
             }
             return Err(error);
         }
     };
-    let stored_ok = match asset_transport::cache_put_with("mips", &key, |file| encode_cache(&mips, file)) {
-        Ok(()) => true,
-        Err(error) => {
-            diag::warn!(Zone, "mip cache store {key}: {error}");
-            false
-        }
-    };
+    let stored_ok =
+        match asset_transport::cache_put_with("mips", &key, |file| encode_cache(&mips, file)) {
+            Ok(()) => true,
+            Err(error) => {
+                diag::warn!(Zone, "mip cache store {key}: {error}");
+                false
+            }
+        };
     if stored_ok {
         Ok(read_cached_mips_tail(&key, max_dim)
             .unwrap_or_else(|| mips.slice_tail(max_dim, Arc::from(key))))
@@ -223,7 +242,9 @@ fn cached_cube(key: &str) -> Option<CubeOutcome> {
     match kind {
         0 if size == 0 && bytes.len() == 16 => Some(CubeOutcome::NotCube),
         1 if size != 0 => {
-            let expected = (size as usize).checked_mul(size as usize)?.checked_mul(24)?;
+            let expected = (size as usize)
+                .checked_mul(size as usize)?
+                .checked_mul(24)?;
             if bytes.len().checked_sub(16)? != expected {
                 return None;
             }
@@ -232,7 +253,9 @@ fn cached_cube(key: &str) -> Option<CubeOutcome> {
                 texels: crate::SharedTexels::from_mapped(bytes, 16)?,
             }))
         }
-        2 if size == 0 => Some(CubeOutcome::Rejected(std::str::from_utf8(bytes.get(16..)?).ok()?.to_owned())),
+        2 if size == 0 => Some(CubeOutcome::Rejected(
+            std::str::from_utf8(bytes.get(16..)?).ok()?.to_owned(),
+        )),
         _ => None,
     }
 }
@@ -249,10 +272,16 @@ fn encode_cube(outcome: &CubeOutcome, file: &mut std::fs::File) -> std::io::Resu
     file.write_all(payload)
 }
 
-fn load_or_decode_cube(candidate: &asset_transport::IwdFile, forced: bool) -> Result<CubeOutcome, String> {
+fn load_or_decode_cube(
+    candidate: &asset_transport::IwdFile,
+    forced: bool,
+) -> Result<CubeOutcome, String> {
     let key = format!(
         "{CUBE_FORMAT:08x}-{:08x}-{:x}-{:016x}-{}",
-        candidate.crc32(), candidate.size(), crate::fnv1a64(candidate.entry().as_bytes()), u8::from(forced),
+        candidate.crc32(),
+        candidate.size(),
+        crate::fnv1a64(candidate.entry().as_bytes()),
+        u8::from(forced),
     );
     if let Some(outcome) = cached_cube(&key) {
         return Ok(outcome);
@@ -286,10 +315,15 @@ fn load_or_decode_cube(candidate: &asset_transport::IwdFile, forced: bool) -> Re
 // Candidate order is archive precedence. All consumers (catalog, UI and
 // queued plans) resolve through the same cooked product readers.
 pub(super) fn cached_2d(index: &asset_transport::IwdIndex, name: &str) -> Option<DecodedMips> {
-    index.image_candidates(name)?.find_map(|candidate| try_load_cached_mips(&candidate))
+    index
+        .image_candidates(name)?
+        .find_map(|candidate| try_load_cached_mips(&candidate))
 }
 
-pub(super) fn decode_2d(index: &asset_transport::IwdIndex, name: &str) -> Option<Result<DecodedMips, String>> {
+pub(super) fn decode_2d(
+    index: &asset_transport::IwdIndex,
+    name: &str,
+) -> Option<Result<DecodedMips, String>> {
     let mut first_error = None;
     for candidate in index.image_candidates(name)? {
         match load_or_decode_mips(&candidate) {
@@ -298,12 +332,16 @@ pub(super) fn decode_2d(index: &asset_transport::IwdIndex, name: &str) -> Option
             Err(_) => {}
         }
     }
-    Some(Err(first_error.unwrap_or_else(|| "empty IWD candidate list".into())))
+    Some(Err(
+        first_error.unwrap_or_else(|| "empty IWD candidate list".into())
+    ))
 }
 
-pub(super) fn decode_cube_if_skybox(index: &asset_transport::IwdIndex, name: &str, map_type: u8)
-    -> Option<Result<DecodedCubemap, String>>
-{
+pub(super) fn decode_cube_if_skybox(
+    index: &asset_transport::IwdIndex,
+    name: &str,
+    map_type: u8,
+) -> Option<Result<DecodedCubemap, String>> {
     let mut saw_skybox = false;
     let mut first_error = None;
     for candidate in index.image_candidates(name)? {
@@ -314,7 +352,9 @@ pub(super) fn decode_cube_if_skybox(index: &asset_transport::IwdIndex, name: &st
                 saw_skybox = true;
                 first_error.get_or_insert(error);
             }
-            Err(error) => { first_error.get_or_insert(error); }
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
         }
     }
     saw_skybox.then(|| Err(first_error.unwrap_or_else(|| "empty IWD candidate list".into())))

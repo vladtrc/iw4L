@@ -28,8 +28,24 @@ pub fn cache_open(kind: &str, key: &str) -> Option<fs::File> {
     Some(file)
 }
 
+fn pinned_paths() -> &'static Mutex<HashSet<PathBuf>> {
+    static PINNED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    PINNED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn pin_path(path: PathBuf) {
+    pinned_paths()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(path);
+}
+
 pub(crate) fn open_loose(kind: &str, key: &str) -> Option<fs::File> {
-    fs::File::open(cache_path(kind, key).ok()?).ok()
+    let path = cache_path(kind, key).ok()?;
+    // Pin before opening so an in-progress cache sweep cannot unlink a file
+    // that this process is about to rely on for deferred mip promotion.
+    pin_path(path.clone());
+    fs::File::open(path).ok()
 }
 
 pub fn cache_put(kind: &str, key: &str, bytes: &[u8]) -> Result<(), String> {
@@ -57,7 +73,9 @@ impl ProductWrite {
 
 impl Drop for ProductWrite {
     fn drop(&mut self) {
-        WRITING.with(|rows| { rows.borrow_mut().pop(); });
+        WRITING.with(|rows| {
+            rows.borrow_mut().pop();
+        });
     }
 }
 
@@ -85,15 +103,21 @@ pub fn cache_put_with(
 
     let published = match temporary.replace(&path) {
         Ok(()) => file,
-        Err(_) if path.exists() => {
-            fs::File::open(&path).map_err(|error| format!("cache open {}: {error}", path.display()))?
-        }
+        Err(_) if path.exists() => fs::File::open(&path)
+            .map_err(|error| format!("cache open {}: {error}", path.display()))?,
         Err(error) => {
-            return Err(format!("cache rename {} -> {}: {error}", temporary.path().display(), path.display()));
+            return Err(format!(
+                "cache rename {} -> {}: {error}",
+                temporary.path().display(),
+                path.display()
+            ));
         }
     };
+    pin_path(path);
     crate::iwpack::record_product_publication(kind, key, &published);
-    if !crate::iwpack::recording() { request_sweep(); }
+    if !crate::iwpack::recording() {
+        request_sweep();
+    }
     Ok(())
 }
 
@@ -156,7 +180,8 @@ pub(crate) fn kind_ok(kind: &str) -> bool {
 
 pub(crate) fn key_ok(key: &str) -> bool {
     !key.is_empty()
-        && key != "." && key != ".."
+        && key != "."
+        && key != ".."
         && key.len() < 200
         && key
             .bytes()
@@ -214,7 +239,13 @@ fn sweep(cache: &Path, budget: u64) {
         if total - freed <= budget {
             break;
         }
-        if fs::remove_file(&path).is_ok() {
+        let removed = {
+            let pinned = pinned_paths()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            !pinned.contains(&path) && fs::remove_file(&path).is_ok()
+        };
+        if removed {
             freed += len;
             dropped += 1;
         }

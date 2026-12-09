@@ -1,5 +1,5 @@
-use crate::resources::texture::TextureHandle;
 use crate::contracts::{NativeDevice, NativeQueue};
+use crate::resources::texture::TextureHandle;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -14,7 +14,6 @@ type TessImageSlices<'a> = (
     &'a [Option<RuntimeLightmapHandles>],
     &'a [Option<TextureHandle>],
 );
-
 
 fn image_bytes(image: &TextureData) -> u64 {
     image
@@ -78,13 +77,9 @@ struct HighMipSource {
     common_owned: bool,
 }
 
-enum DeferredExactPayload {
-    CacheKey(HighMipSource),
-    Inline(Arc<TextureData>),
-}
-
 struct DeferredExactImage {
-    payload: DeferredExactPayload,
+    image: Arc<TextureData>,
+    high_mip: Option<HighMipSource>,
     variant: Option<asset_material::ImageVariantId>,
     common_owned: bool,
 }
@@ -126,7 +121,9 @@ pub struct WorldImagePlan {
     pub lightmaps: Vec<Option<WorldLightmap>>,
 }
 
-fn spawn_pack_load<T: Send + 'static>(future: impl std::future::Future<Output = T> + Send + 'static) -> async_task::Task<T> {
+fn spawn_pack_load<T: Send + 'static>(
+    future: impl std::future::Future<Output = T> + Send + 'static,
+) -> async_task::Task<T> {
     frame::workers::spawn_load(asset_transport::iwpack::with_load_lease(future))
 }
 
@@ -176,7 +173,10 @@ pub struct WorldImageUpload {
     deferred_exact: std::collections::HashMap<u32, DeferredExactImage>,
     uploaded_by_variant: std::collections::HashMap<asset_material::ImageVariantId, TextureHandle>,
     uploaded_by_identity: std::collections::HashMap<usize, TextureHandle>,
-    bg_task: Option<(async_task::Task<BackgroundUploadResult>, BackgroundUploadProgress)>,
+    bg_task: Option<(
+        async_task::Task<BackgroundUploadResult>,
+        BackgroundUploadProgress,
+    )>,
 }
 
 impl WorldImageUpload {
@@ -212,14 +212,18 @@ impl WorldImageUpload {
         self.upload_stage.take()
     }
 
-    pub fn arm(
-        &mut self,
-        plan: WorldImagePlan,
-        progress: Option<&asset_transport::LoadProgress>,
-    ) {
+    pub fn arm(&mut self, plan: WorldImagePlan, progress: Option<&asset_transport::LoadProgress>) {
         let WorldImagePlan {
-            pipeline_world_materials, pipeline_smodel_materials, exact_images, exact_common,
-            exact_variants, common_profile_id, reachable_exact, priority_exact, probes, lightmaps,
+            pipeline_world_materials,
+            pipeline_smodel_materials,
+            exact_images,
+            exact_common,
+            exact_variants,
+            common_profile_id,
+            reachable_exact,
+            priority_exact,
+            probes,
+            lightmaps,
         } = plan;
         // A plan is a dense slot domain. Retain one owner of its payloads.
         self.pipeline_world_materials = pipeline_world_materials;
@@ -248,7 +252,8 @@ impl WorldImageUpload {
         self.lightmap_handles = vec![None; self.lightmaps.len()];
         self.total = (self.exact_images.len()
             + self.probes.len()
-            + self.lightmaps.iter().filter(|page| page.is_some()).count()) as u32;
+            + self.lightmaps.iter().filter(|page| page.is_some()).count())
+            as u32;
         self.done = 0;
         self.skipped = 0;
         self.reused_common_handles = 0;
@@ -394,23 +399,21 @@ impl WorldImageUpload {
                     let variant = exact_variants[slot_idx];
                     let common_owned = exact_common[slot_idx];
 
-                    let high_mip_source = image.high_mip_cache_key.as_ref().map(|key| HighMipSource {
-                        cache_key: Arc::clone(key),
-                        format: image.texture_descriptor.format,
-                        sampler: image.sampler.clone(),
-                        variant,
-                        common_owned,
-                    });
+                    let high_mip_source =
+                        image.high_mip_cache_key.as_ref().map(|key| HighMipSource {
+                            cache_key: Arc::clone(key),
+                            format: image.texture_descriptor.format,
+                            sampler: image.sampler.clone(),
+                            variant,
+                            common_owned,
+                        });
 
                     if !eager_all && !priority_exact.contains(&slot) {
-                        let payload = match high_mip_source {
-                            Some(src) => DeferredExactPayload::CacheKey(src),
-                            None => DeferredExactPayload::Inline(image),
-                        };
                         deferred_exact.insert(
                             slot,
                             DeferredExactImage {
-                                payload,
+                                image,
+                                high_mip: high_mip_source,
                                 variant,
                                 common_owned,
                             },
@@ -672,6 +675,7 @@ impl WorldImageUpload {
         if !to_spawn_high_mip.is_empty() {
             self.high_mip_task = Some(spawn_pack_load(async move {
                 let mut out = Vec::with_capacity(to_spawn_high_mip.len());
+                let mut missed = 0u32;
                 for (slot, src) in to_spawn_high_mip {
                     if let Some(tex) = asset_material::load_high_mip_texture(
                         &src.cache_key,
@@ -679,7 +683,15 @@ impl WorldImageUpload {
                         src.sampler.clone(),
                     ) {
                         out.push((slot, src, tex));
+                    } else {
+                        missed = missed.saturating_add(1);
                     }
+                }
+                if missed > 0 {
+                    diag::warn!(
+                        World,
+                        "world_images: high-mip promotion missed {missed} cache entries; retaining tail mip"
+                    );
                 }
                 out
             }));
@@ -710,59 +722,61 @@ impl WorldImageUpload {
             let Some(def) = self.deferred_exact.remove(&slot) else {
                 continue;
             };
-            let handle = match def.payload {
-                DeferredExactPayload::CacheKey(src) => {
-                    if let Some(v) = src.variant
-                        && let Some(h) = get_live_variant(&mut common.by_variant, v, device)
-                    {
-                        Some(h)
-                    } else if let Some(tex) = asset_material::load_high_mip_texture(
-                        &src.cache_key,
-                        src.format,
-                        src.sampler,
-                    ) {
-                        bytes = bytes.saturating_add(image_bytes(&tex));
-                        Some(upload_native_image(&mut uploader, tex))
+            let identity = Arc::as_ptr(&def.image) as usize;
+            let mut is_tail_fallback = false;
+            let handle = if let Some(v) = def.variant
+                && let Some(h) = self.uploaded_by_variant.get(&v).cloned()
+            {
+                h
+            } else if def.common_owned
+                && self.common_profile_id != 0
+                && let Some(v) = def.variant
+                && let Some(h) = get_live_variant(&mut common.by_variant, v, device)
+            {
+                h
+            } else if let Some(src) = def.high_mip {
+                if let Some(tex) =
+                    asset_material::load_high_mip_texture(&src.cache_key, src.format, src.sampler)
+                {
+                    bytes = bytes.saturating_add(image_bytes(&tex));
+                    upload_native_image(&mut uploader, tex)
+                } else {
+                    diag::warn!(
+                        World,
+                        "world_images: missing high-mip cache entry {} for deferred slot {}; falling back to tail image",
+                        src.cache_key,
+                        slot,
+                    );
+                    is_tail_fallback = true;
+                    if let Some(h) = self.uploaded_by_identity.get(&identity).cloned() {
+                        h
                     } else {
-                        None
+                        bytes = bytes.saturating_add(image_bytes(&def.image));
+                        let h = upload_shared_image(&mut uploader, def.image);
+                        self.uploaded_by_identity.insert(identity, h.clone());
+                        h
                     }
                 }
-                DeferredExactPayload::Inline(image) => {
-                    let identity = Arc::as_ptr(&image) as usize;
-                    let h = if let Some(h) = self.uploaded_by_identity.get(&identity).cloned() {
-                        h
-                    } else if let Some(v) = def.variant
-                        && let Some(h) = self.uploaded_by_variant.get(&v).cloned()
-                    {
-                        h
-                    } else if def.common_owned
-                        && self.common_profile_id != 0
-                        && let Some(v) = def.variant
-                        && let Some(h) = get_live_variant(&mut common.by_variant, v, device)
-                    {
-                        h
-                    } else {
-                        bytes = bytes.saturating_add(image_bytes(&image));
-                        upload_shared_image(&mut uploader, image)
-                    };
-                    self.uploaded_by_identity.insert(identity, h.clone());
-                    Some(h)
-                }
+            } else if let Some(h) = self.uploaded_by_identity.get(&identity).cloned() {
+                h
+            } else {
+                bytes = bytes.saturating_add(image_bytes(&def.image));
+                let h = upload_shared_image(&mut uploader, def.image);
+                self.uploaded_by_identity.insert(identity, h.clone());
+                h
             };
-            if let Some(handle) = handle {
-                if let Some(v) = def.variant {
-                    self.uploaded_by_variant.insert(v, handle.clone());
-                    if def.common_owned && self.common_profile_id != 0 {
-                        common.by_variant.insert(v, handle.clone());
-                    }
+            if !is_tail_fallback && let Some(v) = def.variant {
+                self.uploaded_by_variant.insert(v, handle.clone());
+                if def.common_owned && self.common_profile_id != 0 {
+                    common.by_variant.insert(v, handle.clone());
                 }
-                self.exact_handles[slot_idx] = Some(handle);
-                if slot_idx < self.exact_tail_only.len() {
-                    self.exact_tail_only[slot_idx] = false;
-                }
-                deferred_count = deferred_count.saturating_add(1);
-                uploaded_any = true;
             }
+            self.exact_handles[slot_idx] = Some(handle);
+            if slot_idx < self.exact_tail_only.len() {
+                self.exact_tail_only[slot_idx] = false;
+            }
+            deferred_count = deferred_count.saturating_add(1);
+            uploaded_any = true;
         }
 
         for (slot, src, tex) in ready_high_mips {

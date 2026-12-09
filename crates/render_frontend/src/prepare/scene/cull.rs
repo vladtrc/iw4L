@@ -494,7 +494,7 @@ pub fn apply_dpvs_cull(
         });
     let camera_dpvs = dpvs_for_world(dpvs, &cull.atlas_layers, camera_world);
     let cell_count = camera_dpvs.cell_count;
-    let words = vec![
+    let mut words = vec![
         0u32;
         words_for_bits(if shared {
             dpvs.cell_count.max(1)
@@ -502,6 +502,39 @@ pub fn apply_dpvs_cull(
             cell_count.max(1)
         })
     ];
+    // Static world/smodel draws stay 100% GPU-culled, while dynamic entities
+    // (DynEnt, remote bodies, script models, brushes) consume `published_cell_vis`
+    // to avoid posing, lighting, and submitting objects occluded behind walls.
+    let vis_all = if !portaled && !shared && cell_count > 0 {
+        let eye_cell = DpvsPlanes {
+            planes: &camera_dpvs.planes,
+            nodes: &camera_dpvs.nodes,
+            cell_count: cell_count as u32,
+        }
+        .cell_for_point(eye);
+        if let Some(cell) = eye_cell {
+            let mut vis = VisBits::new(&mut words);
+            portal_cull.scratch.walk.visit_cells(
+                camera_dpvs,
+                dpvs_iw4::PortalWalkView {
+                    camera_cell: cell,
+                    eye,
+                    view_plane: dpvs_iw4::dpvs_view_plane(forward.to_array(), eye),
+                    clip_planes: &pvs.frustum_planes,
+                    bevels: pvs.portal_bevels.as_ref(),
+                },
+                0,
+                &mut vis,
+                None,
+                None,
+            );
+            false
+        } else {
+            true
+        }
+    } else {
+        true
+    };
 
     cull.smodel_vis.clear();
     cull.smodel_vis.resize(cull.static_model_present.len(), 0);
@@ -517,7 +550,6 @@ pub fn apply_dpvs_cull(
         stats.g0_world_n = held.g0_world_n;
         stats.submitted_batches = submitted_batches;
         publish_smodel_vis(stats, &cull.smodel_vis);
-        let vis_all = true;
         publish_cell_vis(
             stats,
             cull,
@@ -626,10 +658,6 @@ pub fn apply_dpvs_cull(
             }
         }
     }
-    // Root-sized bitsets cannot index the cells of another world.
-    // GPU-retained static draws do not consume this bitset; dynents/audio
-    // get a conservative vis_all rather than a CPU portal walk.
-    let vis_all = true;
     let views = vec![crate::scene::PublishedCellView {
         view: 0,
         world: camera_world,

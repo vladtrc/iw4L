@@ -61,51 +61,89 @@ impl TextureTableLimits {
             TEXTURE_TABLE_CUBE_CAPACITY,
             TEXTURE_TABLE_3D_CAPACITY,
         ];
+        // Binding arrays (entries with `count: Some(_)`) are validated by wgpu
+        // strictly against `max_binding_array_elements_per_shader_stage` and
+        // `max_binding_array_sampler_elements_per_shader_stage`, not the
+        // non-array `max_sampled_textures_per_shader_stage` limit.
+        // Slot 0 in every array holds a placeholder view/sampler, so each
+        // dimension needs at least 2 slots to admit real resources.
         let array_budget = limits.max_binding_array_elements_per_shader_stage;
+        let sampler_budget = limits.max_binding_array_sampler_elements_per_shader_stage;
         assert!(
-            array_budget >= 4
-                && limits.max_sampled_textures_per_shader_stage >= 3
-                && limits.max_samplers_per_shader_stage >= 1
-                && limits.max_binding_array_sampler_elements_per_shader_stage >= 1,
-            "retained renderer requires three texture slots and one sampler per descriptor chunk"
+            array_budget >= 8 && sampler_budget >= 2,
+            "retained renderer requires at least 8 binding-array elements and 2 sampler-array elements per chunk"
         );
-        let texture_budget = limits
-            .max_sampled_textures_per_shader_stage
-            .min(array_budget - 1);
-        let mut textures = [1; 3];
-        let extra = texture_budget.saturating_sub(3);
-        let weight: u64 = MAX_TEXTURES
-            .iter()
-            .map(|capacity| u64::from(*capacity - 1))
-            .sum();
-        for (slot, maximum) in textures.iter_mut().zip(MAX_TEXTURES) {
-            let share = (u64::from(extra) * u64::from(maximum - 1) / weight) as u32;
-            *slot = (*slot + share).min(maximum);
-        }
-        let mut remaining = texture_budget.saturating_sub(textures.iter().sum());
-        let mut lane = 0;
-        while remaining > 0 {
-            if textures[lane] < MAX_TEXTURES[lane] {
-                textures[lane] += 1;
-                remaining -= 1;
-            } else if textures
-                .iter()
-                .zip(MAX_TEXTURES)
-                .all(|(have, max)| have == &max)
-            {
-                break;
-            }
-            lane = (lane + 1) % textures.len();
-        }
         let samplers = TEXTURE_TABLE_SAMPLER_CAPACITY
-            .min(limits.max_samplers_per_shader_stage)
-            .min(limits.max_binding_array_sampler_elements_per_shader_stage)
-            .min(array_budget - textures.iter().sum::<u32>());
+            .min(sampler_budget)
+            .min(array_budget - 6);
+        let texture_budget = array_budget - samplers;
+        let max_texture_sum: u32 = MAX_TEXTURES.iter().sum();
+        let textures = if texture_budget >= max_texture_sum {
+            MAX_TEXTURES
+        } else {
+            let mut textures = [2; 3];
+            let extra = texture_budget.saturating_sub(6);
+            let weight: u64 = MAX_TEXTURES
+                .iter()
+                .map(|capacity| u64::from(*capacity - 2))
+                .sum();
+            for (slot, maximum) in textures.iter_mut().zip(MAX_TEXTURES) {
+                let share = (u64::from(extra) * u64::from(maximum - 2) / weight) as u32;
+                *slot = (*slot + share).min(maximum);
+            }
+            let mut remaining = texture_budget.saturating_sub(textures.iter().sum());
+            let mut lane = 0;
+            while remaining > 0 {
+                if textures[lane] < MAX_TEXTURES[lane] {
+                    textures[lane] += 1;
+                    remaining -= 1;
+                } else if textures
+                    .iter()
+                    .zip(MAX_TEXTURES)
+                    .all(|(have, max)| have == &max)
+                {
+                    break;
+                }
+                lane = (lane + 1) % textures.len();
+            }
+            textures
+        };
         Self { textures, samplers }
     }
 
     fn texture(self, dimension: SamplerTextureDimension) -> u32 {
         self.textures[dimension_lane(dimension)]
+    }
+
+    fn check_single_draw(
+        self,
+        textures: &[UploadedTextureBind],
+    ) -> Result<(), TextureTableRefusal> {
+        let mut unique_views: [Vec<wgpu::TextureView>; 3] = Default::default();
+        let mut unique_samplers = Vec::<SamplerKey>::new();
+        for lane in textures {
+            let lane_i = dimension_lane(lane.dimension);
+            if !unique_views[lane_i].contains(&lane.view) {
+                let cap = self.texture(lane.dimension);
+                if 1 + unique_views[lane_i].len() >= cap as usize {
+                    return Err(TextureTableRefusal::TexturesFull {
+                        dimension: lane.dimension,
+                        capacity: cap,
+                    });
+                }
+                unique_views[lane_i].push(lane.view.clone());
+            }
+            let key = SamplerKey::from(&lane.sampler);
+            if !unique_samplers.contains(&key) {
+                if 1 + unique_samplers.len() >= self.samplers as usize {
+                    return Err(TextureTableRefusal::SamplersFull {
+                        capacity: self.samplers,
+                    });
+                }
+                unique_samplers.push(key);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -510,6 +548,7 @@ impl TextureTableChunks {
     ) -> Result<BoundTextureSlots, TextureTableRefusal> {
         self.open_epoch(self.epoch);
         let limits = TextureTableLimits::from_wgpu(&device.wgpu_device().limits());
+        limits.check_single_draw(textures)?;
         if let Some(chunk) = self
             .tables
             .iter()
@@ -577,4 +616,48 @@ impl TextureTableChunks {
 
 pub(super) fn array_count(count: u32) -> NonZeroU32 {
     NonZeroU32::new(count).expect("texture table capacities are non-zero")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_bindless_ignores_small_non_array_sampled_texture_limit() {
+        // Intel ANV / Vulkan reports a small non-bindless sampled texture cap
+        // alongside a large binding-array limit; binding arrays only count
+        // against the binding-array limits.
+        let limits = wgpu::Limits {
+            max_sampled_textures_per_shader_stage: 64,
+            max_samplers_per_shader_stage: 16,
+            max_binding_array_elements_per_shader_stage: 500_000,
+            max_binding_array_sampler_elements_per_shader_stage: 2048,
+            ..wgpu::Limits::default()
+        };
+        let table = TextureTableLimits::from_wgpu(&limits);
+        assert_eq!(
+            table.textures,
+            [
+                TEXTURE_TABLE_2D_CAPACITY,
+                TEXTURE_TABLE_CUBE_CAPACITY,
+                TEXTURE_TABLE_3D_CAPACITY,
+            ]
+        );
+        assert_eq!(table.samplers, TEXTURE_TABLE_SAMPLER_CAPACITY);
+    }
+
+    #[test]
+    fn conservative_limits_keep_real_slots_past_placeholders_in_all_dimensions() {
+        let limits = crate::resources::device::retained_renderer_limits();
+        let table = TextureTableLimits::from_wgpu(&limits);
+        assert!(table.textures[0] >= 2);
+        assert!(table.textures[1] >= 2);
+        assert!(table.textures[2] >= 2);
+        assert!(table.samplers >= 2);
+        assert!(
+            table.textures.iter().sum::<u32>() + table.samplers
+                <= limits.max_binding_array_elements_per_shader_stage
+        );
+        assert!(table.samplers <= limits.max_binding_array_sampler_elements_per_shader_stage);
+    }
 }

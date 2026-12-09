@@ -154,93 +154,131 @@ impl WorldModelLightingCache {
         } = request;
         let dims = atlas.dims;
         let base = dims.smodel_entry_limit;
-        let current = self.body_handles.get(&key).copied().unwrap_or(0);
-        let current =
-            if lighting_iw4::model_lighting_cache_slot(base, current).is_some_and(|slot| {
-                self.slot_hero_lighting.get(slot as usize).copied() != Some(hero_lighting)
-            }) {
-                // Changed mode requires a new tile even when the origin is unchanged.
+        // Dedicate the final dynamic slot to `ModelLightingOwner::Eye` so
+        // world dynents/glass can never starve the player's FPV weapon or
+        // break `viewer_fallback`.
+        let reserved_eye_slot =
+            (dims.xmodel_entry_limit >= 2).then_some(dims.xmodel_entry_limit - 1);
+        let (handle, need_sample, slot) = if let Some(eye_slot) =
+            reserved_eye_slot.filter(|_| key == ModelLightingOwner::Eye)
+        {
+            let Some(handle) = lighting_iw4::model_lighting_cache_handle(base, eye_slot) else {
                 self.body_handles.remove(&key);
-                0
-            } else {
-                current
+                return 0;
             };
-        // Rewriting a held slot in place relies on its tile write reaching the GPU
-        // after every earlier frame's draws.
-        let owned = lighting_iw4::model_lighting_cache_slot(base, current)
-            .and_then(|slot| self.slot_owner.get(slot as usize))
-            .is_some_and(|owner| *owner == Some(key));
-        let i = dyn_pixel_free_bits_index(self.mod_frame_count, 0);
-        let p = dyn_pixel_free_bits_index(self.mod_frame_count, 1);
-        let pp = dyn_pixel_free_bits_index(self.mod_frame_count, 2);
-        let mut curr = std::mem::take(&mut self.pixel_free_bits[i]);
-        let cadence = less_frequent_lighting.then_some(self.cadence);
-        let glob_alloc = {
-            let Self {
-                rover,
-                alloc_fail,
-                origins,
-                lighting_info,
-                pixel_free_bits,
-                ..
-            } = self;
-            match ModelLightingCacheGlob::new(
-                base,
-                dims.xmodel_entry_limit,
-                rover,
-                alloc_fail,
-                origins,
-                lighting_info,
-                lighting_iw4::ModelLightingFreeFrames {
-                    prev_prev: &pixel_free_bits[pp],
-                    prev: &pixel_free_bits[p],
-                    curr: &mut curr,
-                },
-            ) {
-                Ok(mut glob) => {
-                    Some(glob.alloc(current, origin, allow_moved_reuse || owned, cadence))
-                }
-                Err(_) => None,
-            }
-        };
-        self.pixel_free_bits[i] = curr;
-        let Some(alloc) = glob_alloc else {
-            self.body_handles.remove(&key);
-            return 0;
-        };
-
-        let (handle, need_sample, slot) = match alloc {
-            ModelLightingCacheAlloc::Reused { handle, .. } => {
+            let idx = eye_slot as usize;
+            let same = self.slot_owner.get(idx).copied().flatten() == Some(key)
+                && self.slot_hero_lighting.get(idx).copied() == Some(hero_lighting)
+                && self.origins.get(idx).copied() == Some(origin);
+            self.body_handles.insert(key, handle);
+            if same {
                 self.frame_reused = self.frame_reused.saturating_add(1);
-                self.frame_cadence_reused += u32::from(less_frequent_lighting);
-                self.body_handles.insert(key, handle);
                 (handle, false, None)
-            }
-            ModelLightingCacheAlloc::Assigned { handle, slot } => {
+            } else {
                 self.frame_assigned = self.frame_assigned.saturating_add(1);
-                self.frame_cadence_assigned += u32::from(less_frequent_lighting);
-                self.body_handles.insert(key, handle);
-                if let Some(owner) = self.slot_owner.get_mut(slot as usize) {
+                if let Some(slot_origin) = self.origins.get_mut(idx) {
+                    *slot_origin = origin;
+                }
+                if let Some(owner) = self.slot_owner.get_mut(idx) {
                     *owner = Some(key);
-                    self.slot_hero_lighting[slot as usize] = hero_lighting;
                 }
-                (handle, true, Some(slot))
+                if let Some(hero) = self.slot_hero_lighting.get_mut(idx) {
+                    *hero = hero_lighting;
+                }
+                (handle, true, Some(eye_slot))
             }
-            ModelLightingCacheAlloc::Failed => {
-                self.frame_failed = self.frame_failed.saturating_add(1);
-                if !self.warned_fail {
-                    diag::info!(
-                        World,
-                        "model light cache full (warn {}): {key:?} lit from the viewer's sample this frame \
-                         ({} assigned, {} reused so far)",
-                        ModelLightingCacheGlob::warn_index_on_fail(),
-                        self.frame_assigned,
-                        self.frame_reused
-                    );
-                    self.warned_fail = true;
+        } else {
+            let pool_limit = reserved_eye_slot.unwrap_or(dims.xmodel_entry_limit);
+            let current = self.body_handles.get(&key).copied().unwrap_or(0);
+            let current =
+                if lighting_iw4::model_lighting_cache_slot(base, current).is_some_and(|slot| {
+                    slot >= pool_limit
+                        || self.slot_hero_lighting.get(slot as usize).copied()
+                            != Some(hero_lighting)
+                }) {
+                    // Changed mode requires a new tile even when the origin is unchanged.
+                    self.body_handles.remove(&key);
+                    0
+                } else {
+                    current
+                };
+            // Rewriting a held slot in place relies on its tile write reaching the GPU
+            // after every earlier frame's draws.
+            let owned = lighting_iw4::model_lighting_cache_slot(base, current)
+                .and_then(|slot| self.slot_owner.get(slot as usize))
+                .is_some_and(|owner| *owner == Some(key));
+            let i = dyn_pixel_free_bits_index(self.mod_frame_count, 0);
+            let p = dyn_pixel_free_bits_index(self.mod_frame_count, 1);
+            let pp = dyn_pixel_free_bits_index(self.mod_frame_count, 2);
+            let mut curr = std::mem::take(&mut self.pixel_free_bits[i]);
+            let cadence = less_frequent_lighting.then_some(self.cadence);
+            let glob_alloc = {
+                let Self {
+                    rover,
+                    alloc_fail,
+                    origins,
+                    lighting_info,
+                    pixel_free_bits,
+                    ..
+                } = self;
+                match ModelLightingCacheGlob::new(
+                    base,
+                    pool_limit,
+                    rover,
+                    alloc_fail,
+                    origins,
+                    lighting_info,
+                    lighting_iw4::ModelLightingFreeFrames {
+                        prev_prev: &pixel_free_bits[pp],
+                        prev: &pixel_free_bits[p],
+                        curr: &mut curr,
+                    },
+                ) {
+                    Ok(mut glob) => {
+                        Some(glob.alloc(current, origin, allow_moved_reuse || owned, cadence))
+                    }
+                    Err(_) => None,
                 }
+            };
+            self.pixel_free_bits[i] = curr;
+            let Some(alloc) = glob_alloc else {
                 self.body_handles.remove(&key);
-                return self.viewer_fallback(key);
+                return 0;
+            };
+
+            match alloc {
+                ModelLightingCacheAlloc::Reused { handle, .. } => {
+                    self.frame_reused = self.frame_reused.saturating_add(1);
+                    self.frame_cadence_reused += u32::from(less_frequent_lighting);
+                    self.body_handles.insert(key, handle);
+                    (handle, false, None)
+                }
+                ModelLightingCacheAlloc::Assigned { handle, slot } => {
+                    self.frame_assigned = self.frame_assigned.saturating_add(1);
+                    self.frame_cadence_assigned += u32::from(less_frequent_lighting);
+                    self.body_handles.insert(key, handle);
+                    if let Some(owner) = self.slot_owner.get_mut(slot as usize) {
+                        *owner = Some(key);
+                        self.slot_hero_lighting[slot as usize] = hero_lighting;
+                    }
+                    (handle, true, Some(slot))
+                }
+                ModelLightingCacheAlloc::Failed => {
+                    self.frame_failed = self.frame_failed.saturating_add(1);
+                    if !self.warned_fail {
+                        diag::info!(
+                            World,
+                            "model light cache full (warn {}): {key:?} lit from the viewer's sample this frame \
+                             ({} assigned, {} reused so far)",
+                            ModelLightingCacheGlob::warn_index_on_fail(),
+                            self.frame_assigned,
+                            self.frame_reused
+                        );
+                        self.warned_fail = true;
+                    }
+                    self.body_handles.remove(&key);
+                    return self.viewer_fallback(key);
+                }
             }
         };
 
