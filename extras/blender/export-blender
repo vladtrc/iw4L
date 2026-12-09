@@ -13,8 +13,8 @@ import sys
 import tempfile
 import tomllib
 
-ROOT = Path(__file__).resolve().parents[1]
-HELPERS = ROOT / "scripts/blender"
+ROOT = Path(__file__).resolve().parents[2]
+HELPERS = Path(__file__).resolve().parent / "scripts"
 sys.path.insert(0, str(HELPERS))
 
 
@@ -102,13 +102,13 @@ def capture(work, demo, fps, executable, env):
     return native
 
 
-def prepare_world(work, zone, index, executable, env, wanted):
+def prepare_world(work, zone, index, exporter, env, wanted):
     name = zone.split(":")[-1]
     library = work / f"material-library-world-{index}"
     library.mkdir()
     (library / "wanted.json").write_text(json.dumps(sorted(wanted)))
     run(
-        [executable, "export-gltf", zone],
+        [exporter, zone],
         env=dict(env, IW4L_FILM_MATERIALS=str(library)),
         log=work / f"map-{index}.log",
     )
@@ -215,6 +215,8 @@ def export(args):
             "play",
             "-p",
             "launcher",
+            "--features",
+            "film-capture",
             "--bin",
             "iw4l",
             "--message-format=json-render-diagnostics",
@@ -227,6 +229,28 @@ def export(args):
         for line in build.splitlines()
         if (message := json.loads(line)).get("executable")
         and message["target"]["name"] == "iw4l"
+    )
+    exporter_build = subprocess.check_output(
+        [
+            "cargo",
+            "build",
+            "--quiet",
+            "--profile",
+            "play",
+            "-p",
+            "iw4l-gltf-export",
+            "--bin",
+            "iw4l-gltf-export",
+            "--message-format=json-render-diagnostics",
+        ],
+        cwd=ROOT,
+        text=True,
+    )
+    exporter = next(
+        Path(message["executable"])
+        for line in exporter_build.splitlines()
+        if (message := json.loads(line)).get("executable")
+        and message["target"]["name"] == "iw4l-gltf-export"
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=f".{output.name}-", dir=output.parent))
@@ -263,13 +287,13 @@ def export(args):
         maps.mkdir(exist_ok=True)
         (maps / f"{zone}.json").write_text(json.dumps(recipe))
     native = capture(work, demo, args.fps, binary, env)
-    deliver = assemble(args, work, native, recipe, zones, binary, env, encoder)
+    deliver = assemble(args, work, native, recipe, zones, exporter, env, encoder)
     deliver.rename(output)
     shutil.rmtree(work)
     print(f"Blender: {output / 'scene.blend'}\nVideo:   {output / 'movie.mp4'}")
 
 
-def assemble(args, work, native, recipe, zones, binary, env, encoder):
+def assemble(args, work, native, recipe, zones, exporter, env, encoder):
     from film_output import composite_movie
 
     reference = work / "poses.mp4"
@@ -297,7 +321,7 @@ def assemble(args, work, native, recipe, zones, binary, env, encoder):
             x for x in json.loads(path.read_bytes()).get("materials", []) if x
         )
     worlds = [
-        prepare_world(work, zone, index, binary, env, wanted)
+        prepare_world(work, zone, index, exporter, env, wanted)
         for index, zone in enumerate(zones)
     ]
     if recipe and recipe.get("space") != "shared":

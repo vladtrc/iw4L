@@ -13,6 +13,7 @@ pub struct RenderAnimAssets<'a> {
 pub struct RenderAnimState {
     // App-scoped
     pub pending_film_output: crate::presentation_anim::PendingFilmOutputFrame,
+    #[cfg(feature = "film-capture")]
     pub(crate) film_capture_state: crate::presentation_anim::occupancy::film_capture::State,
 
     // Timeline-scoped (cleared on exit_timeline_scope and exit_match_scope)

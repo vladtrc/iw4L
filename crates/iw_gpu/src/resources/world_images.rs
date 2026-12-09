@@ -818,9 +818,15 @@ impl WorldImageUpload {
     }
 }
 
+#[cfg(feature = "film-capture")]
 fn film_capture_retain_cpu() -> bool {
     static RETAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *RETAIN.get_or_init(|| std::env::var_os("IW4L_FILM_CAPTURE").is_some())
+}
+
+#[cfg(not(feature = "film-capture"))]
+fn film_capture_retain_cpu() -> bool {
+    false
 }
 
 fn upload_native_image(

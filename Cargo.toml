@@ -76,6 +76,8 @@ members = [
     "extensions/t6",
     "extensions/iw5/fastfile",
     "extensions/iw5",
+    "extras/1v1rustai/brains",
+    "extras/blender/gltf-export",
     "xtask",
 ]
 
@@ -152,6 +154,7 @@ hud = { path = "crates/hud" }
 hud_iw4 = { path = "crates/hud_iw4" }
 input_iw4 = { path = "crates/input_iw4" }
 ext_iw5 = { path = "extensions/iw5" }
+iw4l-arena-brains = { path = "extras/1v1rustai/brains" }
 lighting_iw4 = { path = "crates/lighting_iw4" }
 lzokay-native = "0.1"
 master_protocol = { path = "crates/master_protocol" }

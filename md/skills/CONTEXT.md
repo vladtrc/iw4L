@@ -38,7 +38,7 @@ and agent clones stay here. No sibling repo is needed to read these rules.
 |---|---|
 | [CONTEXT](CONTEXT.md) | layout; tracked instructions versus local working memory |
 | [ARTIFACTS](ARTIFACTS.md) | artifact folders, iterations, suffixes, journal, handover, final renders |
-| [CLIP-REALISM](clip-realism/SKILL.md) | staging and verifying believable IW4L gameplay clips, actor inputs, HUD and final killcams |
+| [CLIP-REALISM](../../extras/blender/clip-realism/SKILL.md) | staging and verifying believable IW4L gameplay clips, actor inputs, HUD and final killcams |
 | [EVIDENCE](EVIDENCE.md) | evidence versus reference; RE base and externals |
 | [REINTERPRETATION](reinterpretation/SKILL.md) | decompilation versus reinterpretation; reproducing game behavior through IW4L's native architecture |
 | [THE-ALGORITHM](the-algorithm/SKILL.md) | question requirements → delete → simplify → accelerate → automate; necessity review per innovation |

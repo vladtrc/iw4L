@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Retained draw construction, visibility, and scene occupancy."
 
+[features]
+default = []
+film-capture = []
+
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 serde.workspace = true

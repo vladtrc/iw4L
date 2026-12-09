@@ -641,6 +641,7 @@ dependencies = [
  "gilrs",
  "glam",
  "hud",
+ "iw4l-arena-brains",
  "iw_cook",
  "iw_gpu",
  "iw_sim",
@@ -678,6 +679,7 @@ dependencies = [
  "math_iw4",
  "movement_iw4",
  "net",
+ "perf",
  "playerstate_iw4",
  "weapon_iw4",
 ]
@@ -2378,6 +2380,40 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
+
+[[package]]
+name = "iw4l-arena-brains"
+version = "0.1.0"
+dependencies = [
+ "bots",
+ "iw_sim",
+ "math_iw4",
+ "playerstate_iw4",
+]
+
+[[package]]
+name = "iw4l-gltf-export"
+version = "0.1.0"
+dependencies = [
+ "asset_core",
+ "asset_material",
+ "asset_model",
+ "asset_transport",
+ "asset_world",
+ "desktop",
+ "diag",
+ "ext_iw5",
+ "ext_t5",
+ "ext_t6",
+ "frame",
+ "futures-lite",
+ "game_family",
+ "glam",
+ "iw_cook",
+ "net",
+ "png",
+ "serde_json",
+]
 
 [[package]]
 name = "iw4l-master"

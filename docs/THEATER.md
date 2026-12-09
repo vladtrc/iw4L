@@ -56,7 +56,7 @@ controls and cameras. Sharing, voting, party Theater and CODcast/PIP are not imp
 From a source checkout, pass the ID printed by the in-game `clip` command:
 
 ```sh
-scripts/export-blender <clip-id>
+extras/blender/export-blender <clip-id>
 ```
 
 The same command accepts a clip directory or an `.iw4ldemo` file. Keep a portal

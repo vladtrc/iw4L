@@ -42,6 +42,8 @@ pub fn initialize_runtime() {
         ])
         .expect("install game families");
         frame::install_showcase_classes(showcase::SHOWCASE).expect("install showcase classes");
+        #[cfg(feature = "arena-brains")]
+        iw4l_arena_brains::register_all();
         asset_transport::install_games_provider(desktop::DesktopGamesProvider)
             .expect("install desktop games provider");
     });

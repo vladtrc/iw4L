@@ -137,6 +137,23 @@ pub fn check_workspace(root: &Path, args: &[String]) -> Res<()> {
                         ));
                     }
                 }
+                let extras = root.join("extras");
+                if resolved.starts_with(&extras) {
+                    if manifest.starts_with(&extensions) {
+                        return Err(format!(
+                            "extension depends on extras/: {name} -> {}",
+                            resolved.display()
+                        ));
+                    }
+                    if manifest.starts_with(root.join("apps"))
+                        && dep["optional"].as_bool() != Some(true)
+                    {
+                        return Err(format!(
+                            "app depends unconditionally on extras/: {name} -> {} (must be optional)",
+                            resolved.display()
+                        ));
+                    }
+                }
             }
             let dependency = dep["name"].as_str().unwrap_or("");
             if dependency.starts_with("ext_") {

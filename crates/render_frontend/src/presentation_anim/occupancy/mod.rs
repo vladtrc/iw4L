@@ -1,5 +1,6 @@
 pub mod dyn_ent;
 pub mod dyn_ent_phys;
+#[cfg(feature = "film-capture")]
 pub(crate) mod film_capture;
 pub mod fpv_present;
 pub mod held_sync;
@@ -22,6 +23,7 @@ pub use missile::MissileEffectsStore;
 pub use remote_body::{RemoteBodies, RemoteBodyEntry, RemoteFxBolts, RemotePlayer};
 pub use view_kick::{GunOffset, PendingViewHurt, sync_camera_from_presented};
 
+#[cfg(feature = "film-capture")]
 pub fn capture_film_frame(
     scene: &crate::scene::RenderSceneState,
     net: &net::NetState,
@@ -30,4 +32,12 @@ pub fn capture_film_frame(
     if std::env::var_os("IW4L_FILM_CAPTURE").is_some() {
         film_capture::capture(scene, net, anim);
     }
+}
+
+#[cfg(not(feature = "film-capture"))]
+pub fn capture_film_frame(
+    _scene: &crate::scene::RenderSceneState,
+    _net: &net::NetState,
+    _anim: &mut crate::presentation_anim::RenderAnimState,
+) {
 }

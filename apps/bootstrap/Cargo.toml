@@ -11,6 +11,8 @@ all-games = ["t5", "t6", "iw5"]
 t5 = ["dep:ext_t5"]
 t6 = ["dep:ext_t6"]
 iw5 = ["dep:ext_iw5"]
+arena-brains = ["dep:iw4l-arena-brains"]
+film-capture = ["render_frontend/film-capture", "render_gpu/film-capture"]
 
 [dependencies]
 glam.workspace = true
@@ -46,6 +48,7 @@ sha2.workspace = true
 ext_iw5 = { workspace = true, optional = true }
 ext_t5 = { workspace = true, optional = true }
 ext_t6 = { workspace = true, optional = true }
+iw4l-arena-brains = { workspace = true, optional = true }
 desktop.workspace = true
 serde_json.workspace = true
 
