@@ -6,8 +6,9 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use crate::abi::{
-    ALPHA_REF_SCALE, AlphaTest, CompareFunc, ConstantBindingKind, DRAW_FLAG_VIEWMODEL, DeclType,
-    PassLoweringAbi, SamplerTextureDimension, is_structured_code_supported, missing_vertex_element,
+    ALPHA_REF_SCALE, AlphaTest, CompareFunc, ConstantBindingKind, DRAW_FLAG_SRGB_DECODE,
+    DRAW_FLAG_SRGB_ENCODE, DRAW_FLAG_VIEWMODEL, DeclType, PassLoweringAbi, SamplerTextureDimension,
+    is_structured_code_supported, missing_vertex_element,
 };
 use crate::bytecode::ShaderStage;
 use crate::ir::{
@@ -15,6 +16,33 @@ use crate::ir::{
     Sm3RegisterFile, Sm3Source, Sm3SourceModifier, TEXLD_PROJECT,
     validate_supported_opcode_surface,
 };
+
+/// Shared output conversion for structured exact and uber colour shaders.
+pub fn srgb_output_wgsl() -> String {
+    format!(
+        r#"
+fn sm3_linear_to_srgb(rgb: vec3<f32>) -> vec3<f32> {{
+    let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055,
+                  12.92 * c, c <= vec3<f32>(0.0031308));
+}}
+fn sm3_srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {{
+    let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)),
+                  c / 12.92, c <= vec3<f32>(0.04045));
+}}
+fn sm3_colour_output(colour: vec4<f32>, flags: u32) -> vec4<f32> {{
+    if (flags & {DRAW_FLAG_SRGB_ENCODE}u) != 0u {{
+        return vec4<f32>(sm3_linear_to_srgb(colour.rgb), colour.a);
+    }}
+    if (flags & {DRAW_FLAG_SRGB_DECODE}u) != 0u {{
+        return vec4<f32>(sm3_srgb_to_linear(colour.rgb), colour.a);
+    }}
+    return colour;
+}}
+"#
+    )
+}
 
 pub const PASS_VERTEX_ENTRY: &str = "sm3_vertex_main";
 pub const PASS_FRAGMENT_ENTRY: &str = "sm3_fragment_main";
@@ -619,6 +647,9 @@ pub fn lower_pass_to_wgsl_with_exit_clip(
     source.push_str("@group(0) @binding(0) var<storage, read> sm3_constants: Sm3ConstantArena;\n@group(0) @binding(1) var<storage, read> sm3_material_slots: array<u32>;\n");
     if structured {
         source.push_str(STRUCTURED_SCENE_WGSL_DECLS);
+        if !abi.depth_to_colour {
+            source.push_str(&srgb_output_wgsl());
+        }
         if needs_inv_mat4 {
             source.push_str(SM3_INV_MAT4_FN);
         }
@@ -923,6 +954,11 @@ pub fn lower_pass_to_wgsl_with_exit_clip(
             }
             let colour = if abi.depth_to_colour {
                 String::from("vec4<f32>(varyings.position.z)")
+            } else if structured {
+                format!(
+                    "sm3_colour_output({}, sm3_draws[varyings.sm3_constant_base].flags)",
+                    register_name(colour_output)
+                )
             } else {
                 register_name(colour_output)
             };
@@ -2334,6 +2370,127 @@ fn component_name(component: u8) -> char {
 mod tests {
     use super::*;
     use crate::abi::{SamplerSlot, VaryingLink};
+
+    #[test]
+    fn structured_colour_wrappers_convert_rgb_but_not_depth_or_alpha() {
+        use crate::ir::{Sm3Destination, Sm3Source};
+        let shader = |stage, output_file| {
+            let register = |file| Sm3Register { file, index: 0 };
+            let destination = |file| Sm3Destination {
+                register: register(file),
+                write_mask: 15,
+                saturate: false,
+                partial_precision: false,
+                centroid: false,
+                unknown_modifier_bits: 0,
+                relative: None,
+            };
+            Sm3ProgramIr {
+                stage,
+                instructions: vec![
+                    Sm3Instruction {
+                        at_word: 1,
+                        opcode: Sm3Opcode::Def,
+                        controls: 0,
+                        predicated: false,
+                        coissue: false,
+                        body: Sm3InstructionBody::FloatDefinition {
+                            destination: destination(Sm3RegisterFile::FloatConstant),
+                            values: [1.0f32.to_bits(); 4],
+                        },
+                    },
+                    Sm3Instruction {
+                        at_word: 2,
+                        opcode: Sm3Opcode::Mov,
+                        controls: 0,
+                        predicated: false,
+                        coissue: false,
+                        body: Sm3InstructionBody::Operation {
+                            destination: Some(destination(output_file)),
+                            sources: vec![Sm3Source {
+                                register: register(Sm3RegisterFile::FloatConstant),
+                                swizzle: [0, 1, 2, 3],
+                                modifier: Sm3SourceModifier::None,
+                                relative: None,
+                            }],
+                        },
+                    },
+                ],
+            }
+        };
+        let vertex = shader(ShaderStage::Vertex, Sm3RegisterFile::Output);
+        let pixel = shader(ShaderStage::Pixel, Sm3RegisterFile::ColourOutput);
+        let mut abi = PassLoweringAbi {
+            vertex_inputs: vec![],
+            position: VaryingLink {
+                semantic: crate::Semantic::position(0),
+                vertex_register: Sm3Register {
+                    file: Sm3RegisterFile::Output,
+                    index: 0,
+                },
+                pixel_register: None,
+                location: 0,
+            },
+            varyings: vec![],
+            vertex_constants: vec![],
+            pixel_constants: vec![],
+            samplers: vec![],
+            alpha_tests: vec![],
+            depth_to_colour: false,
+            allow_structured: true,
+        };
+        let colour = lower_pass_to_wgsl(&abi, &vertex, &pixel).unwrap();
+        assert!(colour.structured);
+        assert!(colour.source.contains("flags & 2u"));
+        assert!(colour.source.contains("flags & 4u"));
+        assert!(
+            colour
+                .source
+                .contains("sm3_linear_to_srgb(colour.rgb), colour.a")
+        );
+        assert!(
+            colour
+                .source
+                .contains("sm3_srgb_to_linear(colour.rgb), colour.a")
+        );
+        assert_eq!(
+            colour
+                .source
+                .matches("sm3_draws[varyings.sm3_constant_base].flags")
+                .count(),
+            2
+        );
+        abi.depth_to_colour = true;
+        let shadow = lower_pass_to_wgsl(&abi, &vertex, &pixel).unwrap();
+        assert!(shadow.structured);
+        assert!(!shadow.source.contains("sm3_colour_output"));
+        abi.depth_to_colour = false;
+        abi.allow_structured = false;
+        let flat = lower_pass_to_wgsl(&abi, &vertex, &pixel).unwrap();
+        assert!(!flat.source.contains("sm3_colour_output"));
+    }
+
+    #[test]
+    fn wgsl_srgb_transfer_constants_round_trip_unorm8() {
+        let wgsl = srgb_output_wgsl();
+        for constant in ["0.04045", "12.92", "0.055", "1.055", "2.4", "0.0031308"] {
+            assert!(wgsl.contains(constant));
+        }
+        for byte in 0..=255 {
+            let c = byte as f32 / 255.0;
+            let linear = if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            };
+            let encoded = if linear <= 0.0031308 {
+                12.92 * linear
+            } else {
+                1.055 * linear.powf(1.0 / 2.4) - 0.055
+            };
+            assert_eq!((encoded * 255.0).round() as u8, byte);
+        }
+    }
 
     #[test]
     fn structured_spot_sampler_uses_light_texture_and_material_sampler() {

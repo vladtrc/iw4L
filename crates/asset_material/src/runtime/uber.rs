@@ -324,9 +324,9 @@ fn uber_entrypoints() -> String {
                 "\n@fragment\nfn sm3_fragment_main{name}{suffix}(in: Sm3Varyings) -> @location(0) vec4<f32> {{\n"
             ));
             match cond {
-                None => out.push_str("    return uber_shade(in);\n}\n"),
+                None => out.push_str("    return sm3_colour_output(uber_shade(in), sm3_draws[in.sm3_constant_base].flags);\n}\n"),
                 Some(c) => out.push_str(&format!(
-                    "    let c = uber_shade(in);\n    if ({c}) {{ discard; }}\n    return c;\n}}\n"
+                    "    let c = uber_shade(in);\n    if ({c}) {{ discard; }}\n    return sm3_colour_output(c, sm3_draws[in.sm3_constant_base].flags);\n}}\n"
                 )),
             }
         }
@@ -517,8 +517,9 @@ fn uber_shade(in: Sm3Varyings) -> vec4<f32> {{
 
 fn build_uber_wgsl(class: UberClass) -> String {
     format!(
-        "{UBER_HEADER_TOP}{}{UBER_HEADER_REST}{}{}{}",
+        "{UBER_HEADER_TOP}{}{UBER_HEADER_REST}{}{}{}{}",
         d3d9_sm3::STRUCTURED_SCENE_WGSL_DECLS,
+        d3d9_sm3::srgb_output_wgsl(),
         build_uber_vertex(class.vertex_kind()),
         build_uber_shade(class),
         uber_entrypoints()

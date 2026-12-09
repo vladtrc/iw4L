@@ -689,7 +689,6 @@ pub(super) struct PortalScene<'a, 'input> {
     pub(super) binds: Vec<&'a BindGroup>,
     pub(super) draws: &'a [PreparedExactDraw],
     pub(super) retained_runs: &'a super::encode::RetainedPassRuns,
-    pub(super) retained_revision: Option<u64>,
     pub(super) samples: u32,
     pub(super) diagnostics: Option<&'a DiagnosticsRecorder>,
 }
@@ -705,7 +704,6 @@ impl PortalScene<'_, '_> {
             let span = self.diagnostics.time_span(encoder, "portal_v0_opaque");
             let mut out = self.retained_runs.record(
                 false,
-                self.retained_revision,
                 self.input,
                 encoder,
                 self.target,
@@ -724,7 +722,6 @@ impl PortalScene<'_, '_> {
                         .time_span(encoder, crate::diag::render_frame_diag::GPU_SPAN_EMISSIVE);
                     out.add(self.retained_runs.record(
                         true,
-                        self.retained_revision,
                         self.input,
                         encoder,
                         self.target,

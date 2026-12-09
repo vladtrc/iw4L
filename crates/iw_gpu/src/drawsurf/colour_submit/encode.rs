@@ -86,13 +86,12 @@ struct RetainedPassRun {
 }
 
 impl RetainedPassRuns {
-    pub(super) fn rebuild(&mut self, draws: &[PreparedExactDraw], distinct_srgb: bool) {
-        self.rebuild_rows(draws.iter().map(|draw| {
-            (
-                draw.after_scene_resolve,
-                distinct_srgb && draw.state.srgb_write_enable(),
-            )
-        }));
+    pub(super) fn rebuild(&mut self, draws: &[PreparedExactDraw]) {
+        self.rebuild_rows(
+            draws
+                .iter()
+                .map(|draw| (draw.after_scene_resolve, draw.pass_srgb)),
+        );
     }
 
     fn rebuild_rows(&mut self, rows: impl IntoIterator<Item = (bool, bool)>) {
@@ -119,7 +118,6 @@ impl RetainedPassRuns {
     pub(super) fn record(
         &self,
         late: bool,
-        revision: Option<u64>,
         input: &ColourPassInputs<'_>,
         encoder: &mut CommandEncoder,
         target: &ColourSurface<'_>,
@@ -128,11 +126,10 @@ impl RetainedPassRuns {
         label: &'static str,
     ) -> ColourRecordResult {
         let mut result = ColourRecordResult::default();
-        for (group, run) in self.phases[usize::from(late)].iter().enumerate() {
+        for run in &self.phases[usize::from(late)] {
             if run.rows.is_empty() {
                 continue;
             }
-            let identity = revision.map(|revision| (revision, late, group));
             result.add(record_colour_group(
                 input,
                 encoder,
@@ -141,7 +138,6 @@ impl RetainedPassRuns {
                 run.srgb,
                 run.rows.iter().map(|&row| &draws[row]),
                 label,
-                identity,
             ));
         }
         result
@@ -160,26 +156,38 @@ pub(super) fn record_colour_pass<'a>(
     if draws.peek().is_none() {
         return ColourRecordResult::default();
     }
-    let distinct_srgb =
-        target.main_texture_format().add_srgb_suffix() != target.main_texture_format();
     let mut result = ColourRecordResult::default();
     while let Some(first) = draws.peek() {
-        let srgb_write = distinct_srgb && first.state.srgb_write_enable();
+        let srgb_write = first.pass_srgb;
         result.add(record_colour_group(
             input,
             encoder,
             target,
             textures_bind,
             srgb_write,
-            std::iter::from_fn(|| {
-                draws
-                    .next_if(|draw| (distinct_srgb && draw.state.srgb_write_enable()) == srgb_write)
-            }),
+            std::iter::from_fn(|| draws.next_if(|draw| draw.pass_srgb == srgb_write)),
             label,
-            None,
         ));
     }
     result
+}
+
+fn srgb_to_linear(c: f64) -> f64 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_clear_color(color: wgpu::Color) -> wgpu::Color {
+    wgpu::Color {
+        r: srgb_to_linear(color.r),
+        g: srgb_to_linear(color.g),
+        b: srgb_to_linear(color.b),
+        a: color.a,
+    }
 }
 
 fn record_colour_group<'a>(
@@ -190,27 +198,10 @@ fn record_colour_group<'a>(
     srgb_write: bool,
     draws: impl IntoIterator<Item = &'a PreparedExactDraw>,
     label: &'static str,
-    retained: Option<(u64, bool, usize)>,
 ) -> ColourRecordResult {
     let mut ops = target.next_ops();
-    if srgb_write && matches!(ops.load, LoadOp::Clear(_)) {
-        let (view, resolve_target) = target.attachment_views(false);
-        let clear_attachments = [Some(RenderPassColorAttachment {
-            view,
-            resolve_target,
-            ops,
-            depth_slice: None,
-        })];
-        let clear_pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("iw4_exact_colour_raw_clear"),
-            color_attachments: &clear_attachments,
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        drop(clear_pass);
-        ops.load = LoadOp::Load;
+    if srgb_write && let LoadOp::Clear(color) = ops.load {
+        ops.load = LoadOp::Clear(linear_clear_color(color));
     }
     let (view, resolve_target) = target.attachment_views(srgb_write);
     let attachment = RenderPassColorAttachment {
@@ -219,7 +210,6 @@ fn record_colour_group<'a>(
         ops,
         depth_slice: None,
     };
-    let _ = retained;
     record_colour_run(input, encoder, attachment, textures_bind, draws, label)
 }
 
@@ -409,4 +399,81 @@ fn issue_indirect<'a>(
         indirect::ExactIndirectDraws::byte_offset(batch.first()),
         batch.count(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drawsurf::colour_submit::{
+        exact_colour_target_format, scene_buffers::srgb_output_flags,
+    };
+    use crate::drawsurf::state::GfxPassState;
+    use wgpu::TextureFormat;
+
+    #[test]
+    fn raw_clear_round_trips_every_unorm8_value() {
+        for byte in 0..=255 {
+            let c = f64::from(byte) / 255.0;
+            let original = wgpu::Color {
+                r: c,
+                g: c,
+                b: c,
+                a: c,
+            };
+            let linear = linear_clear_color(original);
+            assert_eq!(linear.a, original.a);
+            for channel in [linear.r, linear.g, linear.b] {
+                let encoded = if channel <= 0.0031308 {
+                    channel * 12.92
+                } else {
+                    1.055 * channel.powf(1.0 / 2.4) - 0.055
+                };
+                assert_eq!((encoded * 255.0).round() as u8, byte);
+            }
+        }
+    }
+
+    #[test]
+    fn retained_runs_coalesce_opaque_but_preserve_blended_attachment() {
+        let raw = TextureFormat::Rgba8Unorm;
+        let format = |word, samples, structured| {
+            let state = GfxPassState::from_prepared(
+                asset_material::runtime::state::compile_packed_state([word, 0], None, 0),
+            )
+            .apply_change_state_0_host(false);
+            exact_colour_target_format(raw, state, samples, structured)
+        };
+        let opaque_raw = format(0, 1, true);
+        let opaque_srgb = format(0x4000_0000, 1, true);
+        let blended_raw = format(0x165, 1, true);
+        let blended_srgb = format(0x4000_0165, 1, true);
+        assert_eq!(opaque_raw, TextureFormat::Rgba8UnormSrgb);
+        assert_eq!(opaque_srgb, opaque_raw);
+        assert_eq!(blended_raw, raw);
+        assert_eq!(blended_srgb, opaque_raw);
+        assert_eq!(format(0, 1, false), raw);
+        assert_eq!(format(0, 4, true), raw);
+        assert_eq!(
+            srgb_output_flags(raw, opaque_raw, false),
+            d3d9_sm3::DRAW_FLAG_SRGB_DECODE
+        );
+        assert_eq!(srgb_output_flags(raw, opaque_srgb, true), 0);
+        assert_eq!(srgb_output_flags(raw, blended_raw, false), 0);
+        assert_eq!(srgb_output_flags(raw, blended_srgb, true), 0);
+        let mut runs = RetainedPassRuns::default();
+        runs.rebuild_rows([
+            (false, opaque_srgb != raw),
+            (false, opaque_raw != raw),
+            (false, blended_srgb != raw),
+            (false, blended_raw != raw),
+            (true, opaque_raw != raw),
+        ]);
+        assert_eq!(runs.phases[0].len(), 2);
+        assert!(runs.phases[0][0].srgb);
+        assert_eq!(runs.phases[0][0].rows, [0, 1, 2]);
+        assert!(!runs.phases[0][1].srgb);
+        assert_eq!(runs.phases[0][1].rows, [3]);
+        assert_eq!(runs.phases[1].len(), 1);
+        assert!(runs.phases[1][0].srgb);
+    }
 }

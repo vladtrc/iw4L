@@ -128,6 +128,22 @@ fn draw_light_index(draw_key: u64, primary_light_count: usize) -> u32 {
     }
 }
 
+/// Only dual-view targets may require shader-side conversion.
+pub(super) fn srgb_output_flags(
+    raw_format: wgpu::TextureFormat,
+    pass_format: wgpu::TextureFormat,
+    srgb_write: bool,
+) -> u32 {
+    if raw_format.add_srgb_suffix() == raw_format {
+        return 0;
+    }
+    match (srgb_write, pass_format != raw_format) {
+        (true, false) => d3d9_sm3::DRAW_FLAG_SRGB_ENCODE,
+        (false, true) => d3d9_sm3::DRAW_FLAG_SRGB_DECODE,
+        _ => 0,
+    }
+}
+
 pub(super) fn build_draw_instance(
     kind: &RetainedDrawKind,
     draw_key: u64,

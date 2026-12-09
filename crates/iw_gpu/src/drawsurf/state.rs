@@ -11,6 +11,10 @@ pub use asset_material::runtime::state::{
 pub struct DrawBlend(asset_material::runtime::state::DrawBlend);
 
 impl DrawBlend {
+    pub(super) fn is_opaque(self) -> bool {
+        self.0 == asset_material::runtime::state::DrawBlend::Opaque
+    }
+
     pub fn blend_state(self) -> Option<BlendState> {
         let (color, alpha) = match self.0 {
             asset_material::runtime::state::DrawBlend::Opaque => return None,

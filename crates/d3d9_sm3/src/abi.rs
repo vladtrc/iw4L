@@ -55,6 +55,10 @@ pub enum ConstantBindingKind {
 /// Bit flag in `Sm3DrawInstance.flags`: draw uses `viewmodel_clip_from_world`,
 /// `viewmodel_view_proj_rows`, and `DEPTH_FROM_CLIP = (0, 0, 0, -1)`.
 pub const DRAW_FLAG_VIEWMODEL: u32 = 1 << 0;
+/// Encode linear fragment RGB for a raw UNORM attachment.
+pub const DRAW_FLAG_SRGB_ENCODE: u32 = 1 << 1;
+/// Decode raw fragment RGB for an sRGB attachment.
+pub const DRAW_FLAG_SRGB_DECODE: u32 = 1 << 2;
 
 /// Returns whether a code constant `(index, row)` can be served directly from
 /// `Sm3ViewGlobals`, `Sm3DrawInstance`, or `Sm3SceneLight` without flat-arena packing.

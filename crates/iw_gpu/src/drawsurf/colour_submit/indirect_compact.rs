@@ -48,7 +48,7 @@ struct Group {
     count: u32,
 }
 
-fn same_group(a: &PreparedExactDraw, b: &PreparedExactDraw, distinct_srgb: bool) -> bool {
+fn same_group(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
     a.pipeline == b.pipeline
         && a.tess == b.tess
         && a.portal_tag == b.portal_tag
@@ -56,11 +56,11 @@ fn same_group(a: &PreparedExactDraw, b: &PreparedExactDraw, distinct_srgb: bool)
         && a.depth_min == b.depth_min
         && a.depth_max == b.depth_max
         && a.after_scene_resolve == b.after_scene_resolve
-        && (!distinct_srgb || a.state.srgb_write_enable() == b.state.srgb_write_enable())
+        && a.pass_srgb == b.pass_srgb
         && a.slice_clip.as_deref() == b.slice_clip.as_deref()
 }
 
-fn groups(draws: &[PreparedExactDraw], distinct_srgb: bool, rows: &mut Vec<Group>) {
+fn groups(draws: &[PreparedExactDraw], rows: &mut Vec<Group>) {
     rows.clear();
     let mut previous: Option<&PreparedExactDraw> = None;
     for draw in draws {
@@ -69,7 +69,7 @@ fn groups(draws: &[PreparedExactDraw], distinct_srgb: bool, rows: &mut Vec<Group
             continue;
         };
         if let Some(group) = rows.last_mut()
-            && previous.is_some_and(|prev| same_group(prev, draw, distinct_srgb))
+            && previous.is_some_and(|prev| same_group(prev, draw))
             && group.first + group.count == slot
         {
             group.count += 1;
@@ -209,7 +209,6 @@ impl GpuIndirectCompactor {
         &mut self,
         draws: &[PreparedExactDraw],
         revision: u64,
-        distinct_srgb: bool,
         source: &Buffer,
         clip: Mat4,
         device: &NativeDevice,
@@ -231,7 +230,7 @@ impl GpuIndirectCompactor {
         let dev = device.wgpu_device();
         let mut groups_changed = false;
         if self.revision != Some(revision) {
-            groups(draws, distinct_srgb, &mut self.group_scratch);
+            groups(draws, &mut self.group_scratch);
             groups_changed = self.group_rows != self.group_scratch;
             if groups_changed {
                 std::mem::swap(&mut self.group_rows, &mut self.group_scratch);

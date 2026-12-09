@@ -11,9 +11,10 @@ pub mod state;
 pub mod wgsl;
 
 pub use abi::{
-    AlphaTest, CompareFunc, ConstantBindingKind, ConstantSlot, DRAW_FLAG_VIEWMODEL, DeclType,
-    PassLoweringAbi, SamplerSlot, SamplerTextureDimension, Semantic, VaryingLink, VertexInput,
-    is_structured_code_supported, missing_vertex_element,
+    AlphaTest, CompareFunc, ConstantBindingKind, ConstantSlot, DRAW_FLAG_SRGB_DECODE,
+    DRAW_FLAG_SRGB_ENCODE, DRAW_FLAG_VIEWMODEL, DeclType, PassLoweringAbi, SamplerSlot,
+    SamplerTextureDimension, Semantic, VaryingLink, VertexInput, is_structured_code_supported,
+    missing_vertex_element,
 };
 pub use bytecode::{Opcode, ShaderStage, TokenError, TokenStream};
 pub use ir::{
@@ -27,6 +28,6 @@ pub use wgsl::{
     SCENE_LIGHTS_BINDING, SCENE_VIEW_BINDING, STRUCTURED_SCENE_WGSL_DECLS, Sm3WgslError,
     TEXTURE_TABLE_BINDING_2D, TEXTURE_TABLE_BINDING_3D, TEXTURE_TABLE_BINDING_CUBE,
     TEXTURE_TABLE_BINDING_SAMPLERS, TEXTURE_TABLE_GROUP, lower_pass_to_wgsl,
-    lower_pass_to_wgsl_with_exit_clip, pass_fragment_alpha_test_entry, texture_slot_rows,
-    texture_slot_word,
+    lower_pass_to_wgsl_with_exit_clip, pass_fragment_alpha_test_entry, srgb_output_wgsl,
+    texture_slot_rows, texture_slot_word,
 };

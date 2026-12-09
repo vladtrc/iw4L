@@ -243,8 +243,20 @@ pub(super) struct ExactColourPipelineKey {
     pub(super) exit_clip: Option<d3d9_sm3::ExitClipMode>,
 }
 
-fn exact_colour_target_format(target: TextureFormat, srgb_write: bool) -> TextureFormat {
-    if srgb_write {
+/// Canonicalize single-sample opaque structured camera colour to sRGB.
+/// Blended, flat, depth-colour, and MSAA draws retain native attachment semantics.
+fn exact_colour_target_format(
+    target: TextureFormat,
+    state: ChangeState0Host,
+    samples: u32,
+    structured_colour: bool,
+) -> TextureFormat {
+    if state.srgb_write
+        || (target == TextureFormat::Rgba8Unorm
+            && samples == 1
+            && structured_colour
+            && state.blend.is_opaque())
+    {
         target.add_srgb_suffix()
     } else {
         target
@@ -817,6 +829,7 @@ struct PreparedExactDraw {
     tess: ExactTessBind,
 
     after_scene_resolve: bool,
+    pub(super) pass_srgb: bool,
 
     depth_min: f32,
     depth_max: f32,
@@ -866,6 +879,7 @@ impl PreparedExactDraw {
             && self.count == other.count
             && self.tess == other.tess
             && self.after_scene_resolve == other.after_scene_resolve
+            && self.pass_srgb == other.pass_srgb
             && self.depth_min == other.depth_min
             && self.depth_max == other.depth_max
             && self.ring_epoch == other.ring_epoch
@@ -1803,7 +1817,15 @@ impl ExactPrepare<'_> {
                 let host_state = GfxPassState::from_prepared(executable.state);
                 let state0 = host_state.apply_change_state_0_host(false);
                 let state1 = host_state.apply_change_state_1_host();
-                let color = exact_colour_target_format(target.color, state0.srgb_write);
+                let port_gpu = &pipeline_res.ports[port_index];
+                let structured = port_gpu.port.module.structured;
+                let color = exact_colour_target_format(
+                    target.color,
+                    state0,
+                    target.samples,
+                    structured && !target.forward_z && !port_gpu.port.abi().depth_to_colour,
+                );
+                let pass_srgb = color != target.color;
                 let pipeline_key = ExactColourPipelineKey {
                     target: color,
                     depth_format: target.depth,
@@ -1825,13 +1847,11 @@ impl ExactPrepare<'_> {
                     );
                     return Err(GpuSubmitRefusal::PipelineMissing);
                 };
-                let port_gpu = &pipeline_res.ports[port_index];
                 let bound_textures = self.bind_hit_textures(executable, surface)?;
                 let BoundTextureSlots {
                     chunk: texture_chunk,
                     words: mut texture_slots,
                 } = bound_textures;
-                let structured = port_gpu.port.module.structured;
                 if !structured {
                     self.last_all_structured = false;
                 }
@@ -1842,7 +1862,7 @@ impl ExactPrepare<'_> {
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
                     let mat_slot_base = self.scene.intern_material_slots(&texture_slots);
                     let exec_frame = &self.extracted.frame.exec_frame;
-                    let instance = build_draw_instance(
+                    let mut instance = build_draw_instance(
                         &kind,
                         key,
                         exec_frame.inv_image_height,
@@ -1855,6 +1875,8 @@ impl ExactPrepare<'_> {
                         mat_const_base,
                         mat_slot_base,
                     );
+                    instance.flags |=
+                        scene_buffers::srgb_output_flags(target.color, color, state0.srgb_write);
                     let draw_id = if self.static_draw_mode {
                         self.scene.push_static_draw(instance)
                     } else {
@@ -1892,6 +1914,7 @@ impl ExactPrepare<'_> {
                     portal_slice: (plane.is_some() || aperture.is_some())
                         .then(|| Arc::new(PortalDrawSlice { plane, aperture })),
                     after_scene_resolve,
+                    pass_srgb,
                     pipeline,
                     port: executable.port,
                     constant_base,

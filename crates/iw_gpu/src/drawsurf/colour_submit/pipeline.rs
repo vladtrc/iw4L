@@ -233,15 +233,20 @@ impl ExactPipelineKickCache {
                         super::super::state::GfxPassState::from_prepared(prepared_pass.state);
                     let state0 = state.apply_change_state_0_host(false);
                     let state1 = state.apply_change_state_1_host();
-                    let target = exact_colour_target_format(
-                        if shadow {
-                            SHADOWMAP_SUN_COLOR_FORMAT
-                        } else {
-                            main_format
-                        },
-                        state0.srgb_write,
-                    );
                     for port in prepared_pass.port.iter().flatten() {
+                        let target = exact_colour_target_format(
+                            if shadow {
+                                SHADOWMAP_SUN_COLOR_FORMAT
+                            } else {
+                                main_format
+                            },
+                            state0,
+                            samples,
+                            !shadow
+                                && pipeline.get(*port).is_some_and(|port| {
+                                    port.port.module.structured && !port.port.abi().depth_to_colour
+                                }),
+                        );
                         use asset_iw4::vertex_decl::{
                             PACKED_VERTEX_TYPE, STATICMODELCACHE_VERTEX_TYPE,
                         };
