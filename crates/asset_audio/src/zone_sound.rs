@@ -258,8 +258,12 @@ fn ensure_zone_sound_inner(
 #[doc(hidden)]
 #[macro_export]
 macro_rules! zone_sound_capture {
-    ($sound:ident, (iw4)) => { $sound.iw4() };
-    ($sound:ident, (native, $capture:ty)) => { $sound.native_mut::<$capture>() };
+    ($sound:ident, (iw4)) => {
+        $sound.iw4()
+    };
+    ($sound:ident, (native, $capture:ty)) => {
+        $sound.native_mut::<$capture>()
+    };
 }
 
 /// Forward native asset callbacks into the shared optional sound collector.

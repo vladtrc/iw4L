@@ -178,16 +178,17 @@ pub(crate) fn install_sound_bank(
         );
     }
 
-    if !map_sound.as_ref().is_some_and(|arrived| arrived.match_key == pending.match_key) {
+    if !map_sound
+        .as_ref()
+        .is_some_and(|arrived| arrived.match_key == pending.match_key)
+    {
         let progress = process
             .and_then(|state| state.process.as_ref())
             .filter(|process| process.match_key == pending.match_key)
             .map(|process| &process.progress);
-        if let Some(elapsed) = SoundBankWait::update(
-            &mut pending.wait,
-            std::time::Instant::now(),
-            progress,
-        ) {
+        if let Some(elapsed) =
+            SoundBankWait::update(&mut pending.wait, std::time::Instant::now(), progress)
+        {
             diag::warn!(
                 Audio,
                 "audio: waiting for prepared sound bank for `{}` with no preparation progress for {:.0}s",
@@ -197,13 +198,20 @@ pub(crate) fn install_sound_bank(
         }
         return;
     }
-    let pending = audio.pending_sound_bank.take().expect("pending sound bank present");
+    let pending = audio
+        .pending_sound_bank
+        .take()
+        .expect("pending sound bank present");
     let arrived = map_sound.take().expect("prepared bank present");
     let namespace = arrived.namespace;
     let common_profile_id = arrived.common_profile_id;
     let loaded = arrived.sound;
     match loaded {
-        Ok(assets::PreparedSoundBank { catalog: bank, iwd, gaps }) => {
+        Ok(assets::PreparedSoundBank {
+            catalog: bank,
+            iwd,
+            gaps,
+        }) => {
             audio.loading_audio.status = LoadingAudioStatus::Ready;
             if iwd.is_empty() {
                 diag::warn!(

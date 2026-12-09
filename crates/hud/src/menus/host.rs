@@ -357,7 +357,9 @@ impl ExprHost for MenuHost<'_> {
         if !field.eq_ignore_ascii_case("score") {
             return Err(ExprError::Host("side team field"));
         }
-        Ok(Operand::Int(self.world.team_scores[if allies { 2 } else { 1 }]))
+        Ok(Operand::Int(
+            self.world.team_scores[if allies { 2 } else { 1 }],
+        ))
     }
     fn gametype_name(&self) -> Result<Operand, ExprError> {
         self.gametype_text(1)

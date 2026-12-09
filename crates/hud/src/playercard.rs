@@ -9,8 +9,8 @@ use hud_iw4::{
 use net::PresentedSnapshot;
 
 use crate::chrome::{
-    ChromeAssets, ChromeFrame, ChromeMenuAnim, execute_chrome_menu_with_anim,
-    missing_image_reason, tessellate_with_catalog, warn_script_leftover, warn_vis_errors,
+    ChromeAssets, ChromeFrame, ChromeMenuAnim, execute_chrome_menu_with_anim, missing_image_reason,
+    tessellate_with_catalog, warn_script_leftover, warn_vis_errors,
 };
 use crate::expr_host::{
     HudExprContext, delegate_expr_base, delegate_expr_methods, match_game_ended,

@@ -124,7 +124,10 @@ impl DecodedMips {
         self.high_mip_cache_key.clone()
     }
     pub(super) fn slice_tail(self, max_dim: u32, key: std::sync::Arc<str>) -> Self {
-        if max_dim == 0 || (self.width <= max_dim && self.height <= max_dim) || self.level_sizes.len() <= 1 {
+        if max_dim == 0
+            || (self.width <= max_dim && self.height <= max_dim)
+            || self.level_sizes.len() <= 1
+        {
             return self;
         }
         let start_level = (0..self.level_sizes.len())
@@ -785,5 +788,8 @@ pub(super) fn decode_iwi_cubemap(bytes: &[u8]) -> Result<DecodedCubemap, String>
         )?;
         pixels.extend_from_slice(&rgba);
     }
-    Ok(DecodedCubemap { size: header.width, texels: pixels.into() })
+    Ok(DecodedCubemap {
+        size: header.width,
+        texels: pixels.into(),
+    })
 }

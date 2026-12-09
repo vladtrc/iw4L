@@ -296,14 +296,28 @@ impl<'de> serde::Deserialize<'de> for WorldVertexPayload {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(serde::Deserialize)]
         enum Row {
-            Captured { family: asset_core::FamilyId, rows: asset_transport::cooked_bundle::CookedRows<[u8; asset_iw4::size::GFX_WORLD_VERTEX]> },
-            Unavailable { source_layout: String },
+            Captured {
+                family: asset_core::FamilyId,
+                rows: asset_transport::cooked_bundle::CookedRows<
+                    [u8; asset_iw4::size::GFX_WORLD_VERTEX],
+                >,
+            },
+            Unavailable {
+                source_layout: String,
+            },
         }
         match Row::deserialize(d)? {
             Row::Captured { family, rows } => Ok(Self::Captured { family, rows }),
-            Row::Unavailable { source_layout } if source_layout == "world vertex payload not installed" =>
-                Ok(Self::Unavailable { source_layout: "world vertex payload not installed" }),
-            Row::Unavailable { .. } => Err(serde::de::Error::custom("unknown world vertex payload")),
+            Row::Unavailable { source_layout }
+                if source_layout == "world vertex payload not installed" =>
+            {
+                Ok(Self::Unavailable {
+                    source_layout: "world vertex payload not installed",
+                })
+            }
+            Row::Unavailable { .. } => {
+                Err(serde::de::Error::custom("unknown world vertex payload"))
+            }
         }
     }
 }
@@ -325,7 +339,6 @@ impl WorldVertexPayload {
             Self::Unavailable { source_layout } => Err(*source_layout),
         }
     }
-
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -740,8 +753,11 @@ impl DpvsWorldData {
         use bincode::Options;
         let metadata = bundle.section(11)?;
         let meta: CookedDpvsMeta<'_> = bincode::DefaultOptions::new()
-            .with_fixint_encoding().with_limit(metadata.len() as u64)
-            .reject_trailing_bytes().deserialize(metadata).ok()?;
+            .with_fixint_encoding()
+            .with_limit(metadata.len() as u64)
+            .reject_trailing_bytes()
+            .deserialize(metadata)
+            .ok()?;
         let data = Self {
             generated_surfaces: meta.generated_surfaces.into_owned(),
             planes: meta.planes.into_owned(),
@@ -771,7 +787,9 @@ impl DpvsWorldData {
             || data.aabb_trees.len() != data.cell_count
             || data.aabb_smodel_indices.len() != data.cell_count
             || data.portals_per_cell.iter().flatten().any(|portal| {
-                portal.vert_start.checked_add(portal.vert_count)
+                portal
+                    .vert_start
+                    .checked_add(portal.vert_count)
                     .is_none_or(|end| end > data.portal_verts.len())
             })
         {
@@ -783,22 +801,25 @@ impl DpvsWorldData {
     fn cooked_meta(&self) -> Option<Vec<u8>> {
         use bincode::Options;
         use std::borrow::Cow::Borrowed;
-        bincode::DefaultOptions::new().with_fixint_encoding().serialize(&CookedDpvsMeta {
-            generated_surfaces: Borrowed(&self.generated_surfaces),
-            planes: Borrowed(&self.planes),
-            cell_count: self.cell_count,
-            aabb_trees: Borrowed(&self.aabb_trees),
-            aabb_smodel_indices: Borrowed(&self.aabb_smodel_indices),
-            static_surface_count: self.static_surface_count,
-            static_surface_count_no_decal: self.static_surface_count_no_decal,
-            portals_per_cell: Borrowed(&self.portals_per_cell),
-            cell_reflection_probes: Borrowed(&self.cell_reflection_probes),
-            lit_opaque_begin: self.lit_opaque_begin,
-            lit_opaque_end: self.lit_opaque_end,
-            camera_ranges: Borrowed(&self.camera_ranges),
-            emissive_surfs_begin: self.emissive_surfs_begin,
-            emissive_surfs_end: self.emissive_surfs_end,
-        }).ok()
+        bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .serialize(&CookedDpvsMeta {
+                generated_surfaces: Borrowed(&self.generated_surfaces),
+                planes: Borrowed(&self.planes),
+                cell_count: self.cell_count,
+                aabb_trees: Borrowed(&self.aabb_trees),
+                aabb_smodel_indices: Borrowed(&self.aabb_smodel_indices),
+                static_surface_count: self.static_surface_count,
+                static_surface_count_no_decal: self.static_surface_count_no_decal,
+                portals_per_cell: Borrowed(&self.portals_per_cell),
+                cell_reflection_probes: Borrowed(&self.cell_reflection_probes),
+                lit_opaque_begin: self.lit_opaque_begin,
+                lit_opaque_end: self.lit_opaque_end,
+                camera_ranges: Borrowed(&self.camera_ranges),
+                emissive_surfs_begin: self.emissive_surfs_begin,
+                emissive_surfs_end: self.emissive_surfs_end,
+            })
+            .ok()
     }
 }
 
@@ -823,28 +844,38 @@ fn cooked_lightmap_image(
     format: TextureFormat,
 ) -> Option<TextureData> {
     let rows = CookedRows::<u8>::from_section(bundle, id)?;
-    let count = (size.x as usize).checked_mul(size.y as usize)?
+    let count = (size.x as usize)
+        .checked_mul(size.y as usize)?
         .checked_mul(format.block_copy_size(None)? as usize)?;
     if count != rows.len() || count == 0 {
         return None;
     }
     let mut image = TextureData::new_uninit(
-        Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
-        TextureDimension::D2, format, true,
+        Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        format,
+        true,
     );
     image.data = Some(asset_material::SharedTexels::from_cooked(rows));
     image.sampler = Some(asset_material::linear_sampler());
     Some(image)
 }
 
-fn open_cooked_lightmaps(bundle: &CookedBundle)
-    -> Option<Result<Vec<Option<WorldLightmap>>, WorldLightmapGap>>
-{
+fn open_cooked_lightmaps(
+    bundle: &CookedBundle,
+) -> Option<Result<Vec<Option<WorldLightmap>>, WorldLightmapGap>> {
     use bincode::Options;
     let metadata = bundle.section(19)?;
     let meta: CookedLightmapMeta = bincode::DefaultOptions::new()
-        .with_fixint_encoding().with_limit(metadata.len() as u64)
-        .reject_trailing_bytes().deserialize(metadata).ok()?;
+        .with_fixint_encoding()
+        .with_limit(metadata.len() as u64)
+        .reject_trailing_bytes()
+        .deserialize(metadata)
+        .ok()?;
     let pages = match meta {
         Ok(pages) => pages,
         Err(gap) => return Some(Err(gap)),
@@ -858,11 +889,19 @@ fn open_cooked_lightmaps(bundle: &CookedBundle)
             out.push(None);
             continue;
         };
-        let primary_image = cooked_lightmap_image(bundle, lightmap_section(index, 0),
-            page.sun_mask_size, TextureFormat::R8Unorm)?;
+        let primary_image = cooked_lightmap_image(
+            bundle,
+            lightmap_section(index, 0),
+            page.sun_mask_size,
+            TextureFormat::R8Unorm,
+        )?;
         let secondary_size = UVec2::new(page.ambient_size.x, page.ambient_size.y.checked_mul(2)?);
-        let secondary_image = cooked_lightmap_image(bundle, lightmap_section(index, 1),
-            secondary_size, TextureFormat::Rgba8Unorm)?;
+        let secondary_image = cooked_lightmap_image(
+            bundle,
+            lightmap_section(index, 1),
+            secondary_size,
+            TextureFormat::Rgba8Unorm,
+        )?;
         out.push(Some(WorldLightmap {
             primary_image: Some(primary_image),
             secondary_image: Some(secondary_image),
@@ -876,20 +915,28 @@ fn open_cooked_lightmaps(bundle: &CookedBundle)
     Some(Ok(out))
 }
 
-fn cooked_lightmap_meta(lightmaps: &Result<Vec<Option<WorldLightmap>>, WorldLightmapGap>)
-    -> Option<Vec<u8>>
-{
+fn cooked_lightmap_meta(
+    lightmaps: &Result<Vec<Option<WorldLightmap>>, WorldLightmapGap>,
+) -> Option<Vec<u8>> {
     use bincode::Options;
     let meta: CookedLightmapMeta = match lightmaps {
-        Ok(pages) => Ok(pages.iter().map(|page| page.as_ref().map(|page| CookedLightmapPage {
-            ambient_source_name: page.ambient_source_name.clone(),
-            sun_mask_source_name: page.sun_mask_source_name.clone(),
-            ambient_size: page.ambient_size,
-            sun_mask_size: page.sun_mask_size,
-        })).collect()),
+        Ok(pages) => Ok(pages
+            .iter()
+            .map(|page| {
+                page.as_ref().map(|page| CookedLightmapPage {
+                    ambient_source_name: page.ambient_source_name.clone(),
+                    sun_mask_source_name: page.sun_mask_source_name.clone(),
+                    ambient_size: page.ambient_size,
+                    sun_mask_size: page.sun_mask_size,
+                })
+            })
+            .collect()),
         Err(gap) => Err(gap.clone()),
     };
-    bincode::DefaultOptions::new().with_fixint_encoding().serialize(&meta).ok()
+    bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .serialize(&meta)
+        .ok()
 }
 
 struct CookedWorldMesh {
@@ -924,13 +971,26 @@ impl CookedWorldMesh {
             dpvs: DpvsWorldData::open_cooked(&bundle)?,
             lightmap: open_cooked_lightmaps(&bundle)?,
         };
-        if mesh.vertices.len() != vertex_count || mesh.ranges.len() != surface_count
-            || [mesh.positions.len(),mesh.normals.len(),mesh.tangents.len(),mesh.colors.len(),mesh.texture_uvs.len(),mesh.lightmap_uvs.len()].into_iter().any(|n| n != vertex_count) {
+        if mesh.vertices.len() != vertex_count
+            || mesh.ranges.len() != surface_count
+            || [
+                mesh.positions.len(),
+                mesh.normals.len(),
+                mesh.tangents.len(),
+                mesh.colors.len(),
+                mesh.texture_uvs.len(),
+                mesh.lightmap_uvs.len(),
+            ]
+            .into_iter()
+            .any(|n| n != vertex_count)
+        {
             return None;
         }
         let mut end = 0u32;
         for &[start, count] in mesh.ranges.iter() {
-            if start != end || count % 3 != 0 { return None; }
+            if start != end || count % 3 != 0 {
+                return None;
+            }
             end = end.checked_add(count)?;
         }
         (end as usize == mesh.indices.len()).then_some(mesh)
@@ -953,18 +1013,33 @@ impl CookedWorldMesh {
             (11, dpvs_meta.as_slice()),
             (12, bytemuck::cast_slice(self.dpvs.nodes.as_slice())),
             (13, bytemuck::cast_slice(self.dpvs.cell_roots.as_slice())),
-            (14, bytemuck::cast_slice(self.dpvs.sorted_surf_index.as_slice())),
-            (15, bytemuck::cast_slice(self.dpvs.surface_bounds.as_slice())),
+            (
+                14,
+                bytemuck::cast_slice(self.dpvs.sorted_surf_index.as_slice()),
+            ),
+            (
+                15,
+                bytemuck::cast_slice(self.dpvs.surface_bounds.as_slice()),
+            ),
             (16, bytemuck::cast_slice(self.dpvs.smodel_bounds.as_slice())),
             (17, bytemuck::cast_slice(self.dpvs.portal_verts.as_slice())),
-            (18, bytemuck::cast_slice(self.dpvs.sky_start_surfs.as_slice())),
+            (
+                18,
+                bytemuck::cast_slice(self.dpvs.sky_start_surfs.as_slice()),
+            ),
             (19, lightmap_meta.as_slice()),
         ];
         if let Ok(pages) = &self.lightmap {
             for (index, page) in pages.iter().enumerate() {
                 if let Some(page) = page {
-                    sections.push((lightmap_section(index, 0), page.primary_image.as_ref()?.data.as_ref()?.as_ref()));
-                    sections.push((lightmap_section(index, 1), page.secondary_image.as_ref()?.data.as_ref()?.as_ref()));
+                    sections.push((
+                        lightmap_section(index, 0),
+                        page.primary_image.as_ref()?.data.as_ref()?.as_ref(),
+                    ));
+                    sections.push((
+                        lightmap_section(index, 1),
+                        page.secondary_image.as_ref()?.data.as_ref()?.as_ref(),
+                    ));
                 }
             }
         }
@@ -993,20 +1068,32 @@ pub fn build_world_draw_region_cached(
         let surface = surfaces.at(i * s.layout(sz::GFX_SURFACE, 32));
         let material = materials.material_index(surface.at(sz::gfx_surface::MATERIAL));
         let authored = material.and_then(|id| materials.materials.get(id.get()));
-        admission = asset_transport::fnv1a64_more(admission, &[u8::from(surface_pass(authored).shadow_only)]);
+        admission = asset_transport::fnv1a64_more(
+            admission,
+            &[u8::from(surface_pass(authored).shadow_only)],
+        );
     }
     let key = source.filter(|_| region.is_none()).and_then(|path| {
         let meta = std::fs::metadata(path).ok()?;
-        let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-        Some(asset_transport::artifact_cache::cooked_key("world_geometry", &[
-            path.to_string_lossy().as_bytes(), &meta.len().to_le_bytes(),
-            &modified.as_nanos().to_le_bytes(), &admission.to_le_bytes(),
-            &[u8::from(std::env::var_os("IW4L_LIGHTMAP_FLAT").is_some())],
-        ]))
+        let modified = meta
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        Some(asset_transport::artifact_cache::cooked_key(
+            "world_geometry",
+            &[
+                path.to_string_lossy().as_bytes(),
+                &meta.len().to_le_bytes(),
+                &modified.as_nanos().to_le_bytes(),
+                &admission.to_le_bytes(),
+                &[u8::from(std::env::var_os("IW4L_LIGHTMAP_FLAT").is_some())],
+            ],
+        ))
     });
-    let cached_geometry = key.as_ref().and_then(|key| CookedWorldMesh::open(
-        key, geometry.vertex_count, geometry.surface_count,
-    ));
+    let cached_geometry = key
+        .as_ref()
+        .and_then(|key| CookedWorldMesh::open(key, geometry.vertex_count, geometry.surface_count));
     let triangle_mask = region
         .map(|region| region.triangles(s, geometry))
         .transpose()?;
@@ -1047,8 +1134,16 @@ pub fn build_world_draw_region_cached(
         }
     }
     let selected_vertex_count = used_vertices.iter().filter(|v| **v).count();
-    let mut vertex_remap = if cached_geometry.is_some() { Vec::new() } else { vec![0u32; geometry.vertex_count] };
-    let capacity = if cached_geometry.is_some() { 0 } else { selected_vertex_count };
+    let mut vertex_remap = if cached_geometry.is_some() {
+        Vec::new()
+    } else {
+        vec![0u32; geometry.vertex_count]
+    };
+    let capacity = if cached_geometry.is_some() {
+        0
+    } else {
+        selected_vertex_count
+    };
     let mut packed_vertices = Vec::with_capacity(capacity);
     let mut positions = Vec::with_capacity(capacity);
     let mut normals = Vec::with_capacity(capacity);
@@ -1060,33 +1155,33 @@ pub fn build_world_draw_region_cached(
     let mut max = [f32::NEG_INFINITY; 3];
 
     if cached_geometry.is_none() {
-    for i in 0..geometry.vertex_count {
-        if !used_vertices[i] {
-            continue;
-        }
-        vertex_remap[i] = positions.len() as u32;
-        let v = vertices.at(i * sz::GFX_WORLD_VERTEX);
-        let mut packed = [0u8; sz::GFX_WORLD_VERTEX];
-        for (offset, byte) in packed.iter_mut().enumerate() {
-            *byte = s.u8_at(v, offset)?;
-        }
-        packed_vertices.push(packed);
-        let float = |at: usize| f32::from_le_bytes(packed[at..at + 4].try_into().unwrap());
-        let word = |at: usize| u32::from_le_bytes(packed[at..at + 4].try_into().unwrap());
-        let xyz = [float(0), float(4), float(8)];
-        for axis in 0..3 {
-            min[axis] = min[axis].min(xyz[axis]);
-            max[axis] = max[axis].max(xyz[axis]);
-        }
-        positions.push(xyz);
-        normals.push(normalize_or_up(unpack_unit_vec(word(36))));
+        for i in 0..geometry.vertex_count {
+            if !used_vertices[i] {
+                continue;
+            }
+            vertex_remap[i] = positions.len() as u32;
+            let v = vertices.at(i * sz::GFX_WORLD_VERTEX);
+            let mut packed = [0u8; sz::GFX_WORLD_VERTEX];
+            for (offset, byte) in packed.iter_mut().enumerate() {
+                *byte = s.u8_at(v, offset)?;
+            }
+            packed_vertices.push(packed);
+            let float = |at: usize| f32::from_le_bytes(packed[at..at + 4].try_into().unwrap());
+            let word = |at: usize| u32::from_le_bytes(packed[at..at + 4].try_into().unwrap());
+            let xyz = [float(0), float(4), float(8)];
+            for axis in 0..3 {
+                min[axis] = min[axis].min(xyz[axis]);
+                max[axis] = max[axis].max(xyz[axis]);
+            }
+            positions.push(xyz);
+            normals.push(normalize_or_up(unpack_unit_vec(word(36))));
 
-        let tangent = normalize_or_up(unpack_unit_vec(word(40)));
-        tangents.push([tangent[0], tangent[1], tangent[2], float(12)]);
-        colors.push(unpack_color(word(16)));
-        texture_uvs.push([float(20), float(24)]);
-        lightmap_uvs.push([float(28), float(32)]);
-    }
+            let tangent = normalize_or_up(unpack_unit_vec(word(40)));
+            tangents.push([tangent[0], tangent[1], tangent[2], float(12)]);
+            colors.push(unpack_color(word(16)));
+            texture_uvs.push([float(20), float(24)]);
+            lightmap_uvs.push([float(28), float(32)]);
+        }
     }
 
     let mut packed_indices: Vec<u32> = Vec::new();
@@ -1130,8 +1225,12 @@ pub fn build_world_draw_region_cached(
         surface_reflection_probes.push(s.u8_at(surface, s.layout(21, 25))?);
         surface_draw_fields.push(SurfaceDrawFields {
             first_vertex: if cached_geometry.is_some() {
-                (first_vertex < geometry.vertex_count).then_some(first_vertex as u32).unwrap_or(0)
-            } else { vertex_remap.get(first_vertex).copied().unwrap_or(0) },
+                (first_vertex < geometry.vertex_count)
+                    .then_some(first_vertex as u32)
+                    .unwrap_or(0)
+            } else {
+                vertex_remap.get(first_vertex).copied().unwrap_or(0)
+            },
             tri_count: tri_count as u16,
             base_index: base_index as u32,
             lightmap_index: lightmap_index.min(255) as u8,
@@ -1146,7 +1245,8 @@ pub fn build_world_draw_region_cached(
         if surface_casts_sun_shadow_bit(custom_index, flags_bit0) {
             surface_casts_sun_shadow.set(i);
         }
-        let range_start = cached_geometry.as_ref()
+        let range_start = cached_geometry
+            .as_ref()
             .map_or(packed_indices.len() as u32, |cached| cached.ranges[i][0]);
 
         let count = if is_shadowcaster || !keep {
@@ -1210,7 +1310,11 @@ pub fn build_world_draw_region_cached(
         let mesh = CookedWorldMesh {
             vertices: packed_vertices.into(),
             indices: packed_indices.into(),
-            ranges: surface_index_ranges.iter().map(|&(start, count)| [start, count]).collect::<Vec<_>>().into(),
+            ranges: surface_index_ranges
+                .iter()
+                .map(|&(start, count)| [start, count])
+                .collect::<Vec<_>>()
+                .into(),
             positions: positions.into(),
             normals: normals.into(),
             tangents: tangents.into(),
@@ -1221,15 +1325,27 @@ pub fn build_world_draw_region_cached(
             dpvs: extract_dpvs(s, geometry)?,
             lightmap: decode_lightmaps(s, geometry, region.map(|_| &needed_lightmaps)),
         };
-        key.as_ref().and_then(|key| mesh.persist(key)).unwrap_or(mesh)
+        key.as_ref()
+            .and_then(|key| mesh.persist(key))
+            .unwrap_or(mesh)
     };
     let CookedWorldMesh {
-        vertices: packed_vertices, indices: packed_indices,
-        ranges: _, bounds, positions, normals, tangents, colors, texture_uvs, lightmap_uvs, dpvs, lightmap,
+        vertices: packed_vertices,
+        indices: packed_indices,
+        ranges: _,
+        bounds,
+        positions,
+        normals,
+        tangents,
+        colors,
+        texture_uvs,
+        lightmap_uvs,
+        dpvs,
+        lightmap,
     } = mesh;
-    let [min_x,min_y,min_z,max_x,max_y,max_z] = bounds;
-    let min = [min_x,min_y,min_z];
-    let max = [max_x,max_y,max_z];
+    let [min_x, min_y, min_z, max_x, max_y, max_z] = bounds;
+    let min = [min_x, min_y, min_z];
+    let max = [max_x, max_y, max_z];
 
     let stats = WorldMeshStats {
         vertices: positions.len(),
@@ -1358,7 +1474,9 @@ fn group_material_batches(
     let mut batches = Vec::new();
     let mut index_counts: Vec<u32> = Vec::new();
     let mut ranges = Vec::with_capacity(surfaces.index_ranges.len());
-    let all_valid = packed_indices.iter().all(|&index| (index as usize) < vertex_count);
+    let all_valid = packed_indices
+        .iter()
+        .all(|&index| (index as usize) < vertex_count);
     for (i, &(start, count)) in surfaces.index_ranges.iter().enumerate() {
         if count == 0 && !include_empty {
             ranges.push((0, 0, 0));
@@ -1369,22 +1487,38 @@ fn group_material_batches(
         let lightmap_index = surfaces.lightmap_indices.get(i).copied().unwrap_or(0);
         let primary_light_index = surfaces.primary_lights.get(i).copied().unwrap_or(0);
         let reflection_probe_index = surfaces.reflection_probes.get(i).copied().unwrap_or(0);
-        let key = (material, lightmapped, lightmap_index, primary_light_index, reflection_probe_index);
+        let key = (
+            material,
+            lightmapped,
+            lightmap_index,
+            primary_light_index,
+            reflection_probe_index,
+        );
         let batch = *batch_by_key.entry(key).or_insert_with(|| {
             let index = batches.len();
             batches.push(WorldBatch {
-                material, lightmapped, lightmap_index, primary_light_index, reflection_probe_index,
+                material,
+                lightmapped,
+                lightmap_index,
+                primary_light_index,
+                reflection_probe_index,
             });
             index_counts.push(0);
             index
         });
         let local_start = index_counts[batch];
-        let count = start.checked_add(count)
+        let count = start
+            .checked_add(count)
             .and_then(|end| packed_indices.get(start as usize..end as usize))
-            .map_or(0, |indices| if all_valid {
-                indices.len() as u32
-            } else {
-                indices.iter().filter(|&&index| (index as usize) < vertex_count).count() as u32
+            .map_or(0, |indices| {
+                if all_valid {
+                    indices.len() as u32
+                } else {
+                    indices
+                        .iter()
+                        .filter(|&&index| (index as usize) < vertex_count)
+                        .count() as u32
+                }
             });
         index_counts[batch] = local_start.saturating_add(count);
         ranges.push((batch, local_start, count));
@@ -1591,10 +1725,13 @@ pub fn secondary_page_payload(
     page_height: usize,
 ) -> Result<Vec<u8>, WorldLightmapGap> {
     let needed = row_bytes * page_height * 2;
-    let mut rgba = source.get(..needed).ok_or(WorldLightmapGap::Truncated {
-        needed,
-        have: source.len(),
-    })?.to_vec();
+    let mut rgba = source
+        .get(..needed)
+        .ok_or(WorldLightmapGap::Truncated {
+            needed,
+            have: source.len(),
+        })?
+        .to_vec();
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
@@ -2054,22 +2191,35 @@ fn extract_dpvs(s: &ZoneStream<'_>, g: GfxWorldGeometry) -> Result<DpvsWorldData
         [g.lit_opaque_surfs_begin, g.lit_opaque_surfs_end],
         [g.emissive_surfs_begin, g.emissive_surfs_end],
         vec![
-            CameraSurfRange { kind: CameraRangeKind::LitTrans, begin: g.lit_trans_surfs_begin, end: g.lit_trans_surfs_end },
-            CameraSurfRange { kind: CameraRangeKind::Emissive, begin: g.emissive_surfs_begin, end: g.emissive_surfs_end },
+            CameraSurfRange {
+                kind: CameraRangeKind::LitTrans,
+                begin: g.lit_trans_surfs_begin,
+                end: g.lit_trans_surfs_end,
+            },
+            CameraSurfRange {
+                kind: CameraRangeKind::Emissive,
+                begin: g.emissive_surfs_begin,
+                end: g.emissive_surfs_end,
+            },
         ],
         g.cell_count,
         [g.static_surface_count, g.static_surface_count_no_decal],
     );
 
     crate::native_world::capture_bsp(
-        &mut out, g.planes, g.nodes, g.plane_count, g.node_count,
+        &mut out,
+        g.planes,
+        g.nodes,
+        g.plane_count,
+        g.node_count,
         |ptr, row, off| Ok(s.f32_at(ptr.at(row), off)?),
         |ptr, row, off| Ok(s.u8_at(ptr.at(row), off)?),
         |ptr, off| Ok(s.u16_at(ptr, off)?),
     )?;
     if let Some(sorted) = g.sorted_surf_index {
         crate::native_world::capture_sorted_surfaces(
-            &mut out, g.static_surface_count + g.static_surface_count_no_decal,
+            &mut out,
+            g.static_surface_count + g.static_surface_count_no_decal,
             |off| Ok(s.u16_at(sorted, off)?),
         )?;
     }
@@ -2117,11 +2267,20 @@ fn extract_dpvs(s: &ZoneStream<'_>, g: GfxWorldGeometry) -> Result<DpvsWorldData
                 _ => continue,
             };
             crate::native_world::capture_aabb_tree(
-                &mut out, i, count, s.layout(sz::GFX_AABB_TREE, 56), 34, false, true,
+                &mut out,
+                i,
+                count,
+                s.layout(sz::GFX_AABB_TREE, 56),
+                34,
+                false,
+                true,
                 |row, off| Ok(s.u16_at(tree.at(row), off)?),
-                |row| Ok(match s.ptr_at(tree.at(row), s.layout(36, 40))? {
-                    ZonePtr::Offset(indices) => Some(indices), _ => None,
-                }),
+                |row| {
+                    Ok(match s.ptr_at(tree.at(row), s.layout(36, 40))? {
+                        ZonePtr::Offset(indices) => Some(indices),
+                        _ => None,
+                    })
+                },
                 |indices, off| Ok(s.u16_at(indices, off)?),
                 |row| read_bounds(s, tree.at(row)),
                 |row| aabb_children_offset(s, tree.at(row)),
@@ -2147,16 +2306,21 @@ fn extract_dpvs(s: &ZoneStream<'_>, g: GfxWorldGeometry) -> Result<DpvsWorldData
         i32: &|p, off| Ok(s.i32_at(p, off)?),
         u8: &|p, off| Ok(s.u8_at(p, off)?),
         f32: &|p, off| Ok(s.f32_at(p, off)?),
-        pointer: &|p, off| Ok(match s.ptr_at(p, off)? {
-            ZonePtr::Offset(ptr) => Some(ptr), _ => None,
-        }),
+        pointer: &|p, off| {
+            Ok(match s.ptr_at(p, off)? {
+                ZonePtr::Offset(ptr) => Some(ptr),
+                _ => None,
+            })
+        },
     };
     if let Some(cells_ptr) = g.cells {
         out.portals_per_cell = Vec::with_capacity(g.cell_count);
         out.cell_reflection_probes = Vec::with_capacity(g.cell_count);
         for i in 0..g.cell_count {
             let cell = cells_ptr.at(i * s.layout(sz::GFX_CELL, 56));
-            crate::native_world::capture_cell_portals(&mut out, cell, layout, &reader, |portal| Ok(s.u16_at(portal, s.layout(32, 48))?))?;
+            crate::native_world::capture_cell_portals(&mut out, cell, layout, &reader, |portal| {
+                Ok(s.u16_at(portal, s.layout(32, 48))?)
+            })?;
         }
     }
 

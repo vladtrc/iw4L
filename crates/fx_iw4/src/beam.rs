@@ -10,12 +10,7 @@ pub const FX_BEAM_CLIP_PLANE_Z1: f32 = -1.0;
 
 pub const FX_BEAM_CLIP_T_MAX: f32 = f32::MAX;
 
-
 pub const FX_BEAM_FLAT_DELTA_MIN_LEN_SQ: f32 = 2e-6;
-
-
-
-
 
 pub const FX_BEAM_ADD_CAP: usize = 0x30;
 

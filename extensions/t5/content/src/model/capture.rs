@@ -50,8 +50,13 @@ fn capture_model_skel_t5(
         let vertices = resolve_offset_ptr(stream, surface, 32)?;
         let triangles = resolve_offset_ptr(stream, surface, 12)?;
         let mut part_bits = [0u32; 6];
-        for (i, entry) in part_bits[..t5sz::XSURFACE_PART_BITS_WORDS].iter_mut().enumerate() {
-            *entry = stream.u32_at(surface, t5sz::XSURFACE_PART_BITS_OFF + i * 4).ok()?;
+        for (i, entry) in part_bits[..t5sz::XSURFACE_PART_BITS_WORDS]
+            .iter_mut()
+            .enumerate()
+        {
+            *entry = stream
+                .u32_at(surface, t5sz::XSURFACE_PART_BITS_OFF + i * 4)
+                .ok()?;
         }
         let surface_skins = decode_surface_skin_stream(
             stream,
@@ -148,7 +153,9 @@ fn capture_movement_brushes_t5(
                 plane_surface_flags.push(stream.u32_at(brush, 60 + (side * 3 + axis) * 4).ok()?);
             }
         }
-        let side_count = stream.u32_at(brush, t5sz::BRUSH_WRAPPER_NUMSIDES_OFF).ok()? as usize;
+        let side_count = stream
+            .u32_at(brush, t5sz::BRUSH_WRAPPER_NUMSIDES_OFF)
+            .ok()? as usize;
         if side_count != 0 {
             let sides = resolve_offset_ptr(stream, brush, t5sz::BRUSH_WRAPPER_SIDES_OFF)?;
             for j in 0..side_count {
@@ -175,7 +182,10 @@ fn capture_movement_brushes_t5(
 fn capture_collision_t5(
     stream: &ZoneStream<'_>,
     geometry: XModelGeometry,
-) -> Option<(Vec<Option<BoneCollision>>, Vec<xmodel_runtime::CollSurfCollision>)> {
+) -> Option<(
+    Vec<Option<BoneCollision>>,
+    Vec<xmodel_runtime::CollSurfCollision>,
+)> {
     let bounds = |row: Ptr, off| {
         let mut midpoint = [0.0; 3];
         let mut half_size = [0.0; 3];

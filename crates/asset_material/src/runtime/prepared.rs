@@ -368,7 +368,10 @@ impl PreparedMaterialTable {
     ) -> Self {
         use rayon::prelude::*;
         let raw = &catalog.parts().materials;
-        let chunk_len = raw.len().div_ceil((rayon::current_num_threads() * 4).max(1)).max(64);
+        let chunk_len = raw
+            .len()
+            .div_ceil((rayon::current_num_threads() * 4).max(1))
+            .max(64);
         let materials: Vec<PreparedMaterial> = raw
             .par_chunks(chunk_len)
             .flat_map(|chunk| {
@@ -431,7 +434,8 @@ impl PreparedMaterialTable {
             .iter()
             .enumerate()
             .filter_map(move |(index, material)| {
-                material.technique(tech)
+                material
+                    .technique(tech)
                     .map(|technique| (MaterialAssetId(index as u16), technique))
             })
             .flat_map(|(id, technique)| technique.passes.iter().map(move |pass| (id, pass)))
@@ -444,7 +448,6 @@ impl PreparedMaterialTable {
     pub fn is_empty(&self) -> bool {
         self.materials.is_empty()
     }
-
 }
 
 type BankRow = [Option<Arc<PackedLocalBanks>>; VERTEX_TYPE_COUNT];
@@ -471,7 +474,10 @@ impl SharedPacks {
     }
 
     fn local_bank(
-        &mut self, belts: &Arc<PreparedArgBelts>, vertex_len: usize, pixel_len: usize,
+        &mut self,
+        belts: &Arc<PreparedArgBelts>,
+        vertex_len: usize,
+        pixel_len: usize,
     ) -> Option<Arc<PackedLocalBanks>> {
         let key = (Arc::as_ptr(belts) as usize, vertex_len, pixel_len);
         if let Some(hit) = self.belt_banks.get(&key) {
@@ -585,7 +591,8 @@ fn prepare_one_material(
                     }
                 }
             }
-            let belts = PreparedArgBelts::from_pass(material, pass).map(|belts| shared.belts(belts));
+            let belts =
+                PreparedArgBelts::from_pass(material, pass).map(|belts| shared.belts(belts));
             let mut local_banks = [const { None }; VERTEX_TYPE_COUNT];
             if let Some(belts) = belts.as_ref() {
                 for (vertex_type, lens) in bank_lens.iter().copied().enumerate() {
@@ -595,9 +602,7 @@ fn prepare_one_material(
                     local_banks[vertex_type] = shared.local_bank(belts, vertex_len, pixel_len);
                 }
             }
-            let local_samplers = belts
-                .as_ref()
-                .map(|belts| shared.local_samplers(belts));
+            let local_samplers = belts.as_ref().map(|belts| shared.local_samplers(belts));
             passes.push(PreparedPass {
                 port: shared.ports(port),
                 shader_pair: pass.shader_pair,
@@ -616,34 +621,46 @@ fn prepare_one_material(
                 0
             } else {
                 passes.iter().fold(u16::MAX, |mask, pass| {
-                    if pass.shader_pair.is_none() || pass.belts.is_none() || pass.state.unsupported_host_fields().is_some() {
+                    if pass.shader_pair.is_none()
+                        || pass.belts.is_none()
+                        || pass.state.unsupported_host_fields().is_some()
+                    {
                         return 0;
                     }
-                    mask & pass.port.iter().enumerate().fold(0u16, |row, (vertex, port)| {
-                        row | (u16::from(port.is_some()) << vertex)
-                    })
+                    mask & pass
+                        .port
+                        .iter()
+                        .enumerate()
+                        .fold(0u16, |row, (vertex, port)| {
+                            row | (u16::from(port.is_some()) << vertex)
+                        })
                 })
             };
             let authored_world_vertex_type = asset_iw4::vertex_decl::world_vert_decl_type(
-                technique.flags, set.world_vert_format,
+                technique.flags,
+                set.world_vert_format,
             );
-            let world_vertex_type = if authored_world_vertex_type == asset_iw4::vertex_decl::WORLD_VERTEX_TYPE
+            let world_vertex_type = if authored_world_vertex_type
+                == asset_iw4::vertex_decl::WORLD_VERTEX_TYPE
                 && crate::runtime::execute::technique_routes_optional_source(catalog, technique)
             {
                 authored_world_vertex_type.saturating_add(1)
             } else {
                 authored_world_vertex_type
             };
-            prepared.tech.insert(slot, PreparedTechnique {
-                source_selection: technique.source_selection,
-                flags: technique.flags,
-                passes: passes.into(),
-                code_sampler_mask,
-                code_constant_mask,
-                admitted_vertices,
-                world_vertex_type,
-                authored_world_vertex_type,
-            });
+            prepared.tech.insert(
+                slot,
+                PreparedTechnique {
+                    source_selection: technique.source_selection,
+                    flags: technique.flags,
+                    passes: passes.into(),
+                    code_sampler_mask,
+                    code_constant_mask,
+                    admitted_vertices,
+                    world_vertex_type,
+                    authored_world_vertex_type,
+                },
+            );
         }
     }
     prepared
@@ -654,11 +671,7 @@ struct HashWalk {
     kst: usize,
 }
 
-fn hashed_lookup<T: Copy>(
-    table: &[(u32, T)],
-    cursor: &mut usize,
-    name_hash: u32,
-) -> Option<T> {
+fn hashed_lookup<T: Copy>(table: &[(u32, T)], cursor: &mut usize, name_hash: u32) -> Option<T> {
     // Remapped code samplers can request hashes outside the authored walk order.
     if table.get(*cursor).is_none_or(|(hash, _)| *hash > name_hash) {
         *cursor = 0;
@@ -682,8 +695,7 @@ fn bind_material_texture_cursor(
     destination: u16,
     name_hash: u32,
 ) -> Option<ExecutableArgumentBinding> {
-    let texture =
-        hashed_lookup(&material.textures, &mut walk.tex, name_hash).flatten()?;
+    let texture = hashed_lookup(&material.textures, &mut walk.tex, name_hash).flatten()?;
     Some(ExecutableArgumentBinding::MaterialTexture {
         destination,
         name_hash,
@@ -743,10 +755,7 @@ fn prebind_local_slice(
 ) -> Vec<Option<ExecutableArgumentBinding>> {
     let n = args.len();
     let mut local = vec![None; n];
-    let mut walk = HashWalk {
-        tex: 0,
-        kst: 0,
-    };
+    let mut walk = HashWalk { tex: 0, kst: 0 };
     let mut i = 0usize;
     let mut take_type = |ty: u16, walk: &mut HashWalk, i: &mut usize| {
         while *i < n && args[*i].mtl_arg_type() == ty {
@@ -819,7 +828,9 @@ fn code_masks_from_passes(passes: &[PreparedPass]) -> (u64, u128) {
             for arg in &slice.code {
                 match *arg {
                     PackedCodeArg::Sampler { index, .. } if index < 64 => samplers |= 1u64 << index,
-                    PackedCodeArg::Constant { index, .. } if index < 128 => constants |= 1u128 << index,
+                    PackedCodeArg::Constant { index, .. } if index < 128 => {
+                        constants |= 1u128 << index
+                    }
                     _ => {}
                 }
             }

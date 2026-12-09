@@ -1,5 +1,5 @@
-use frame::window::{CompositeAlphaMode, NativeWindowId, PresentMode, WindowRuntime};
 use crate::resources::{surface::SurfaceSettings, wgpu};
+use frame::window::{CompositeAlphaMode, NativeWindowId, PresentMode, WindowRuntime};
 
 pub struct WindowFrame {
     pub id: NativeWindowId,

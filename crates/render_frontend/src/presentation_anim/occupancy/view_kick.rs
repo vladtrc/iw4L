@@ -1,3 +1,4 @@
+use crate::scene::camera_state::Projection;
 use asset_game::{WeaponFpvFacts, WeaponKickFacts};
 use frame::pose::LocalPose;
 use glam::prelude::*;
@@ -8,7 +9,6 @@ use hud_iw4::{
 use math_iw4::{add_lean_to_position, angle_vectors};
 use net::{ClientActionInput, PresentedSnapshot};
 use playerstate_iw4::{ENTITYNUM_NONE, PlayerState, eflags, pm_flags};
-use crate::scene::camera_state::Projection;
 use weapon_iw4::{
     VIEW_DAMAGE_UNDIRECTED, VIEW_ORG_BOB_Z_MIN_OFS, ViewAngleBobInputs, ViewOrgBobInputs,
     crash_land_fall_height, crash_land_view_dip, damage_feedback_kick, get_viewmodel_weapon_index,
@@ -16,7 +16,9 @@ use weapon_iw4::{
     viewweapon_land_origin_z,
 };
 
-use crate::presentation_anim::anim::view_kick_state::{KickParams, ViewKickState, add_kick_to_viewangles};
+use crate::presentation_anim::anim::view_kick_state::{
+    KickParams, ViewKickState, add_kick_to_viewangles,
+};
 use crate::presentation_anim::anim::view_sway::ViewSwayState;
 use crate::presentation_anim::occupancy::third_person::{
     linked_weapon_camera, presented_is_third_person, third_person_camera,
@@ -775,7 +777,9 @@ pub(crate) fn iw_view_placement_to_bevy_camera_local(
     let translation = Vec3::new(right, up, -fwd);
     frame::pose::LocalPose {
         translation,
-        rotation: crate::presentation_anim::anim::fpv_pose::placement_angles_to_bevy_camera_quat(angles_deg),
+        rotation: crate::presentation_anim::anim::fpv_pose::placement_angles_to_bevy_camera_quat(
+            angles_deg,
+        ),
         ..Default::default()
     }
 }

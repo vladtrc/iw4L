@@ -1,7 +1,6 @@
 use crate::contracts::{WgpuBindLayoutEntry, WgpuPassLayout};
 use asset_material::runtime::{
-    ConstantBinding, ConstantSource, PackedCodeConstantLane,
-    RuntimeShaderStage,
+    ConstantBinding, ConstantSource, PackedCodeConstantLane, RuntimeShaderStage,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,8 +40,11 @@ pub(super) struct ConstantPatchSite {
 impl ConstantPatchSite {
     pub fn from_lane(lane: &PackedCodeConstantLane) -> Self {
         Self {
-            stage: lane.stage, destination: lane.destination, source_index: lane.index,
-            source_row: lane.first_row, row_count: lane.row_count,
+            stage: lane.stage,
+            destination: lane.destination,
+            source_index: lane.index,
+            source_row: lane.first_row,
+            row_count: lane.row_count,
         }
     }
 
@@ -65,10 +67,16 @@ pub(super) fn visit_constant_patches(
             RuntimeShaderStage::Vertex => vertex_len,
             RuntimeShaderStage::Pixel => pixel_len,
         };
-        let rows = site.source_rows(lane).ok_or(ConstantPackRefusal::MissingConstantRegister {
-            stage: site.stage, register: site.destination,
-            source: ConstantSource::Code { index: site.source_index, row: site.source_row },
-        })?;
+        let rows = site
+            .source_rows(lane)
+            .ok_or(ConstantPackRefusal::MissingConstantRegister {
+                stage: site.stage,
+                register: site.destination,
+                source: ConstantSource::Code {
+                    index: site.source_index,
+                    row: site.source_row,
+                },
+            })?;
         let end = usize::from(site.destination) + rows.len();
         if end > bank_len || end > u16::MAX as usize + 1 {
             return Err(ConstantPackRefusal::DestinationPastConstantBlock {
@@ -84,7 +92,10 @@ pub(super) fn visit_constant_patches(
 }
 
 pub(super) fn overlay_packed_code_in_bytes(
-    lanes: &[PackedCodeConstantLane], span: &mut [u8], vertex_len: usize, pixel_len: usize,
+    lanes: &[PackedCodeConstantLane],
+    span: &mut [u8],
+    vertex_len: usize,
+    pixel_len: usize,
 ) -> Result<(), ConstantPackRefusal> {
     visit_constant_patches(lanes, vertex_len, pixel_len, |site, rows| {
         let bank_off = match site.stage {
@@ -94,7 +105,8 @@ pub(super) fn overlay_packed_code_in_bytes(
         let at = (bank_off + usize::from(site.destination)) * 16;
         let bytes: &[u8] = bytemuck::cast_slice(rows);
         span[at..at + bytes.len()].copy_from_slice(bytes);
-    }).map(|_| ())
+    })
+    .map(|_| ())
 }
 
 pub(super) fn require_abi_rows_with_lanes(
@@ -121,9 +133,11 @@ pub(super) fn require_abi_rows_with_lanes(
         let covered = if index < 256 {
             covered[index / 64] & (1u64 << (index % 64)) != 0
         } else {
-            lanes.iter().any(|lane| lane.stage == stage
-                && usize::from(lane.destination) <= index
-                && index < usize::from(lane.destination) + usize::from(lane.row_count))
+            lanes.iter().any(|lane| {
+                lane.stage == stage
+                    && usize::from(lane.destination) <= index
+                    && index < usize::from(lane.destination) + usize::from(lane.row_count)
+            })
         };
         if !covered {
             return Err(ConstantPackRefusal::MissingConstantRegister {

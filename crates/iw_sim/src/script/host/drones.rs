@@ -52,7 +52,10 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
             .ok_or("new drone has no entity number")?;
         let errors = {
             let runtime = &mut world.round_script;
-            runtime.vm.objects.insert(child, copied.into_iter().collect());
+            runtime
+                .vm
+                .objects
+                .insert(child, copied.into_iter().collect());
             runtime.set_object_field(child, "activator", Value::Undefined);
             runtime.set_object_field(child, "targetname", targetname);
             let flags = match runtime.object_field(child, "spawnflags") {
@@ -81,7 +84,8 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         let origin = {
             let runtime = &mut world.round_script;
             if let Some(((site, message), _)) = runtime
-                .vm.errors
+                .vm
+                .errors
                 .iter()
                 .find(|(key, hits)| errors.get(*key) != Some(*hits))
             {

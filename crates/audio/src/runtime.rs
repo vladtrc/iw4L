@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-
 use crate::admission::{AdmissionFailure, AdmissionPolicy, Occupant};
 use crate::clip_store::MediaService;
 use crate::control::{AudioInbox, CueCommand};
@@ -778,7 +777,8 @@ impl AudioControl {
                     }
                 }
             }
-            instances.retain(|logical| logical.request.instance.status() != InstanceStatus::Retired);
+            instances
+                .retain(|logical| logical.request.instance.status() != InstanceStatus::Retired);
 
             let waiting = pending_cues.len().min(CONTROL_BATCH);
             for _ in 0..waiting {

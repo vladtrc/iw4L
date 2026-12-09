@@ -1,7 +1,7 @@
 use frame::window::Window;
 use frame::window::WindowPlugin;
-use render_gpu::resources::colour::Rgba;
 use render_frontend::scene::camera_state::ClearColor;
+use render_gpu::resources::colour::Rgba;
 use std::path::PathBuf;
 
 use asset_audio::load_mp_sound_bank;
@@ -284,17 +284,8 @@ pub fn launch(
         LaunchMode::Menu => {
             run_menu(games, artifacts, cheats, &steam);
         }
-        LaunchMode::Map(zone) => run_map(
-            games,
-            artifacts,
-            zone,
-            Role::Listen,
-            None,
-            cheats,
-        ),
-        LaunchMode::Serve(zone) => {
-            run_map(games, artifacts, zone, Role::Dedicated, None, cheats)
-        }
+        LaunchMode::Map(zone) => run_map(games, artifacts, zone, Role::Listen, None, cheats),
+        LaunchMode::Serve(zone) => run_map(games, artifacts, zone, Role::Dedicated, None, cheats),
         LaunchMode::Play {
             name,
             zone_override,
@@ -475,7 +466,10 @@ fn run_menu(
         for line in lines {
             diag::info!(Launch, "menu: {line}");
         }
-        let clips = audio::ClipStore::start(std::sync::Arc::clone(&bank), Some(std::sync::Arc::new(menu_iwd)));
+        let clips = audio::ClipStore::start(
+            std::sync::Arc::clone(&bank),
+            Some(std::sync::Arc::new(menu_iwd)),
+        );
         state.audio.frontend_audio = Some(audio::FrontendAudio { bank, clips });
     }
     state.frame.launch_identity = Some(frame::Tracked::new(launch_identity(&config)));

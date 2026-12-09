@@ -127,7 +127,9 @@ impl SourceManifest {
     fn observe(&mut self, tag: SourceTag, key: PathId, value: SourceValue) {
         let mutable_roots = tag == SourceTag::Roots;
         match self.records.entry((tag, key)) {
-            std::collections::btree_map::Entry::Vacant(entry) => { entry.insert(value); }
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(value);
+            }
             std::collections::btree_map::Entry::Occupied(mut entry) => {
                 if mutable_roots {
                     // Configured roots may be initialized after startup.
@@ -159,7 +161,9 @@ impl SourceManifest {
         if self.changed {
             return Err("source inventory or revision changed during pack recording".into());
         }
-        let records = self.records.iter()
+        let records = self
+            .records
+            .iter()
             .map(|(&(tag, key), value)| Ok((tag, key, value.encode()?)))
             .collect::<Result<Vec<_>, String>>()?;
         let header = Header {
@@ -247,7 +251,9 @@ impl ManifestView {
     }
 
     pub fn revision(&self, kind: SourceKind, key: PathId) -> Option<u64> {
-        Some(u64::from_le_bytes(self.value(kind.tag(), key)?.try_into().ok()?))
+        Some(u64::from_le_bytes(
+            self.value(kind.tag(), key)?.try_into().ok()?,
+        ))
     }
 
     pub fn entry(&self, key: PathId) -> Option<Result<SourceEntry, String>> {
@@ -265,10 +271,18 @@ impl ManifestView {
     /// Offline verification checks every leaf in addition to the directory.
     pub fn verify_all(&self) -> bool {
         self.rows().iter().all(|row| {
-            let Some(tag) = SourceTag::parse(row.tag) else { return false; };
-            let Some(start) = number(row.start) else { return false; };
-            let Some(end) = number(row.len).and_then(|len| start.checked_add(len)) else { return false; };
-            let Some(bytes) = self.map.get(start..end) else { return false; };
+            let Some(tag) = SourceTag::parse(row.tag) else {
+                return false;
+            };
+            let Some(start) = number(row.start) else {
+                return false;
+            };
+            let Some(end) = number(row.len).and_then(|len| start.checked_add(len)) else {
+                return false;
+            };
+            let Some(bytes) = self.map.get(start..end) else {
+                return false;
+            };
             match tag {
                 SourceTag::File | SourceTag::Installation => bytes.len() == 8,
                 SourceTag::Entry => decode_value::<Result<SourceEntry, String>>(bytes).is_some(),

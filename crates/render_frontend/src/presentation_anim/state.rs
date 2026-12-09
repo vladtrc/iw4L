@@ -32,7 +32,8 @@ pub struct RenderAnimState {
 
     // Match-scoped (cleared on exit_match_scope)
     pub anim_dobj_scene_skels: crate::presentation_anim::anim::scene_submission::AnimDObjSceneSkels,
-    pub scene_submissions: Vec<crate::presentation_anim::anim::scene_submission::AnimDObjSceneSubmission>,
+    pub scene_submissions:
+        Vec<crate::presentation_anim::anim::scene_submission::AnimDObjSceneSubmission>,
     pub fpv_bolt_targets: crate::presentation_anim::anim::fpv_host::FpvBoltTargets,
     pub fpv_pose_product: crate::presentation_anim::anim::fpv_host::FpvPoseProduct,
     pub fpv_draw_plan: crate::presentation_anim::draw::FpvDrawPlan,
@@ -42,55 +43,74 @@ pub struct RenderAnimState {
     pub dyn_ent_draw_plan: crate::presentation_anim::draw::DynEntDrawPlan,
     pub fpv_placement_root: crate::presentation_anim::occupancy::fpv_present::FpvPlacementRoot,
     pub prepared_fpv: crate::presentation_anim::anim::fpv_prepared::PreparedFpv,
-    pub prepared_model_materials: crate::presentation_anim::anim::model_materials::PreparedModelMaterials,
+    pub prepared_model_materials:
+        crate::presentation_anim::anim::model_materials::PreparedModelMaterials,
     pub gun_offset: crate::presentation_anim::occupancy::view_kick::GunOffset,
-    pub fpv_status_gap: frame::Tracked<crate::presentation_anim::occupancy::fpv_present::FpvStatusGap>,
+    pub fpv_status_gap:
+        frame::Tracked<crate::presentation_anim::occupancy::fpv_present::FpvStatusGap>,
     pub(crate) fpv_status_last_rev: u64,
     pub(crate) held_sync_life_ended_cursor: frame::JournalCursor,
     pub(crate) held_sync_life_started_cursor: frame::JournalCursor,
     pub(crate) view_kick_life_started_cursor: frame::JournalCursor,
 
     pub remote_body_draw_plan: crate::presentation_anim::draw::RemoteBodyDrawPlan,
-    pub(crate) remote_geometry_revision: crate::presentation_anim::anim::remote_body::RemoteGeometryRevision,
-    pub(crate) remote_body_skinned_queue: crate::presentation_anim::anim::remote_body::RemoteBodySkinnedQueue,
-    pub(crate) remote_body_lighting_binds: crate::presentation_anim::occupancy::remote_body::RemoteBodyLightingBinds,
+    pub(crate) remote_geometry_revision:
+        crate::presentation_anim::anim::remote_body::RemoteGeometryRevision,
+    pub(crate) remote_body_skinned_queue:
+        crate::presentation_anim::anim::remote_body::RemoteBodySkinnedQueue,
+    pub(crate) remote_body_lighting_binds:
+        crate::presentation_anim::occupancy::remote_body::RemoteBodyLightingBinds,
     pub(crate) body_skin_shapes: crate::presentation_anim::occupancy::remote_body::BodySkinShapes,
-    pub(crate) prepared_remote_kits: crate::presentation_anim::anim::remote_body::PreparedRemoteKits,
-    pub(crate) remote_body_last_catalog: Option<Arc<asset_material::runtime::RuntimeMaterialCatalog>>,
+    pub(crate) prepared_remote_kits:
+        crate::presentation_anim::anim::remote_body::PreparedRemoteKits,
+    pub(crate) remote_body_last_catalog:
+        Option<Arc<asset_material::runtime::RuntimeMaterialCatalog>>,
     pub host_dobj_pose_frame: crate::presentation_anim::anim::dobj_pose::HostDObjPoseFrame,
     pub posed_player_frame: crate::presentation_anim::anim::dobj_pose::PosedPlayerFrame,
 
-    pub(crate) script_model_dobjs: crate::presentation_anim::occupancy::script_model::ScriptModelDobjs,
+    pub(crate) script_model_dobjs:
+        crate::presentation_anim::occupancy::script_model::ScriptModelDobjs,
     pub script_model_dobj_frame: crate::presentation_anim::anim::dobj_pose::ScriptModelDObjFrame,
     pub script_model_bolt_demand: crate::presentation_anim::anim::dobj_pose::ScriptModelBoltDemand,
-    pub(crate) script_model_pose_product: crate::presentation_anim::occupancy::script_model::ScriptModelPoseProduct,
-    pub(crate) script_model_gpu_skin_cache: crate::presentation_anim::occupancy::script_model::gpu_skin::Cache,
-    pub(crate) script_model_pose_locals: crate::presentation_anim::occupancy::script_model::ScriptModelPoseLocals,
-    pub(crate) script_model_tess_locals: crate::presentation_anim::occupancy::script_model::ScriptModelTessLocals,
+    pub(crate) script_model_pose_product:
+        crate::presentation_anim::occupancy::script_model::ScriptModelPoseProduct,
+    pub(crate) script_model_gpu_skin_cache:
+        crate::presentation_anim::occupancy::script_model::gpu_skin::Cache,
+    pub(crate) script_model_pose_locals:
+        crate::presentation_anim::occupancy::script_model::ScriptModelPoseLocals,
+    pub(crate) script_model_tess_locals:
+        crate::presentation_anim::occupancy::script_model::ScriptModelTessLocals,
     pub(crate) script_model_undrawable: HashSet<String>,
 
     pub missile_occupancy: crate::presentation_anim::occupancy::missile::MissileOccupancy,
-    pub(crate) missile_pose_product: crate::presentation_anim::occupancy::missile::MissilePoseProduct,
+    pub(crate) missile_pose_product:
+        crate::presentation_anim::occupancy::missile::MissilePoseProduct,
     pub(crate) missile_draw_locals: crate::presentation_anim::occupancy::missile::MissileDrawLocals,
 
     pub(crate) item_occupancy: crate::presentation_anim::occupancy::item::ItemOccupancy,
-    pub(crate) prepared_item_compositions: crate::presentation_anim::anim::world_weapon::PreparedItemCompositions,
+    pub(crate) prepared_item_compositions:
+        crate::presentation_anim::anim::world_weapon::PreparedItemCompositions,
     pub(crate) item_pose_product: crate::presentation_anim::occupancy::item::ItemPoseProduct,
     pub(crate) item_draw_locals: crate::presentation_anim::occupancy::item::ItemDrawLocals,
 
     pub dyn_ent_cell_bits: crate::presentation_anim::occupancy::dyn_ent::DynEntCellBits,
-    pub dyn_ent_primary_light_vis: crate::presentation_anim::occupancy::dyn_ent::DynEntPrimaryLightVis,
-    pub(crate) dyn_ent_pose_product: crate::presentation_anim::occupancy::dyn_ent::DynEntPoseProduct,
+    pub dyn_ent_primary_light_vis:
+        crate::presentation_anim::occupancy::dyn_ent::DynEntPrimaryLightVis,
+    pub(crate) dyn_ent_pose_product:
+        crate::presentation_anim::occupancy::dyn_ent::DynEntPoseProduct,
     pub(crate) dyn_ent_draw_locals: crate::presentation_anim::occupancy::dyn_ent::DynEntDrawLocals,
 
     // Staged match resources
     pub dyn_ent_phys_clip: crate::presentation_anim::occupancy::dyn_ent_phys::DynEntPhysClip,
-    pub staged_dyn_ent_phys_clip: Option<crate::presentation_anim::occupancy::dyn_ent_phys::DynEntPhysClip>,
+    pub staged_dyn_ent_phys_clip:
+        Option<crate::presentation_anim::occupancy::dyn_ent_phys::DynEntPhysClip>,
     pub dyn_ent_phys_world: crate::presentation_anim::occupancy::dyn_ent_phys::DynEntPhysWorld,
-    pub staged_dyn_ent_phys_world: Option<crate::presentation_anim::occupancy::dyn_ent_phys::DynEntPhysWorld>,
+    pub staged_dyn_ent_phys_world:
+        Option<crate::presentation_anim::occupancy::dyn_ent_phys::DynEntPhysWorld>,
     pub atlas_clips: Option<crate::presentation_anim::occupancy::killcam::AtlasClips>,
     pub staged_atlas_clips: Option<crate::presentation_anim::occupancy::killcam::AtlasClips>,
-    pub dyn_ent_phys_impulses: Vec<crate::presentation_anim::occupancy::dyn_ent_phys::DynEntPhysImpulse>,
+    pub dyn_ent_phys_impulses:
+        Vec<crate::presentation_anim::occupancy::dyn_ent_phys::DynEntPhysImpulse>,
 }
 
 impl RenderAnimState {
@@ -107,7 +127,10 @@ impl RenderAnimState {
         self.staged_dyn_ent_phys_world = Some(world);
     }
 
-    pub fn stage_atlas_clips(&mut self, clips: crate::presentation_anim::occupancy::killcam::AtlasClips) {
+    pub fn stage_atlas_clips(
+        &mut self,
+        clips: crate::presentation_anim::occupancy::killcam::AtlasClips,
+    ) {
         self.staged_atlas_clips = Some(clips);
     }
 

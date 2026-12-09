@@ -1,5 +1,5 @@
-use asset_core::FamilyId;
 use crate::runtime::PassColorSpace;
+use asset_core::FamilyId;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MaterialDrawInputs {

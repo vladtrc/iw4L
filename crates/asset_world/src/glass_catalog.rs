@@ -1,4 +1,3 @@
-
 use asset_iw4::size as sz;
 use asset_material::MaterialDefinitions;
 use fastfile_iw4::{Ptr, ZonePtr, ZoneStream};
@@ -9,7 +8,6 @@ use fx_iw4::{
 };
 
 use crate::ClipCollision;
-
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FxGlassReset {
@@ -310,7 +308,6 @@ fn copy_rows_with_stride<const N: usize>(
     Some(out)
 }
 
-
 fn cstr_field(s: &ZoneStream<'_>, parent: Ptr, field: usize) -> Option<String> {
     match s.ptr_at(parent, field).ok()? {
         ZonePtr::Offset(name) => s
@@ -322,15 +319,23 @@ fn cstr_field(s: &ZoneStream<'_>, parent: Ptr, field: usize) -> Option<String> {
     }
 }
 
-
 mod glass_rows {
     use asset_transport::cooked_bundle::{BorrowedCookedRows, CookedRows};
-    pub fn serialize<S: serde::Serializer, const N: usize>(rows: &Vec<[u8; N]>, s: S) -> Result<S::Ok, S::Error>
-    where [u8; N]: bytemuck::Pod {
+    pub fn serialize<S: serde::Serializer, const N: usize>(
+        rows: &Vec<[u8; N]>,
+        s: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        [u8; N]: bytemuck::Pod,
+    {
         serde::Serialize::serialize(&BorrowedCookedRows(rows), s)
     }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>, const N: usize>(d: D) -> Result<Vec<[u8; N]>, D::Error>
-    where [u8; N]: bytemuck::Pod {
+    pub fn deserialize<'de, D: serde::Deserializer<'de>, const N: usize>(
+        d: D,
+    ) -> Result<Vec<[u8; N]>, D::Error>
+    where
+        [u8; N]: bytemuck::Pod,
+    {
         Ok(<CookedRows<[u8; N]> as serde::Deserialize>::deserialize(d)?.to_vec())
     }
 }

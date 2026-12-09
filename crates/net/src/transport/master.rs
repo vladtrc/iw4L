@@ -2901,7 +2901,11 @@ impl MasterControlSession {
                 {
                     return Ok(());
                 }
-                return Err(TransportFault::new("admission", self.role, reason.to_string()));
+                return Err(TransportFault::new(
+                    "admission",
+                    self.role,
+                    reason.to_string(),
+                ));
             }
             master_protocol::PeerEvent::EnterMatch {
                 member_id,

@@ -2010,16 +2010,23 @@ pub fn publish_presented(frame: &FrameState, net: &mut NetState) {
         }
         let (ps, provenance) = match net.remote_proxy.0.interpolate_at(*id, render_time_ms) {
             ProxySample::Pose { ps, provenance } => (ps, provenance),
-            ProxySample::Starved { held: Some(ps), provenance } => (ps, provenance),
+            ProxySample::Starved {
+                held: Some(ps),
+                provenance,
+            } => (ps, provenance),
             ProxySample::Starved { held: None, .. } => continue,
         };
         let sample_time = match provenance.outcome {
             crate::PresentationSampleOutcome::Exact { snapshot }
-            | crate::PresentationSampleOutcome::Starved { held_snapshot: Some(snapshot), .. } =>
-                snapshot.0 as i32 * AUTHORITY_MS,
+            | crate::PresentationSampleOutcome::Starved {
+                held_snapshot: Some(snapshot),
+                ..
+            } => snapshot.0 as i32 * AUTHORITY_MS,
             crate::PresentationSampleOutcome::Interpolated { .. } => provenance.effective_time.0,
-            crate::PresentationSampleOutcome::Starved { held_snapshot: None, .. } =>
-                unreachable!("a timeline.proxy pose always has a source snapshot"),
+            crate::PresentationSampleOutcome::Starved {
+                held_snapshot: None,
+                ..
+            } => unreachable!("a timeline.proxy pose always has a source snapshot"),
         };
         remote_poses.insert(*id, (ps, sample_time));
     }
@@ -2053,8 +2060,12 @@ pub fn publish_presented(frame: &FrameState, net: &mut NetState) {
             .predicted_error()
             .offset_for_pm_type(predicted.pm_type)
     };
-    net.presented
-        .publish_proxied(snap_arc, local, predicted, remote_poses.into_iter().map(|(id, (ps, _))| (id, ps)));
+    net.presented.publish_proxied(
+        snap_arc,
+        local,
+        predicted,
+        remote_poses.into_iter().map(|(id, (ps, _))| (id, ps)),
+    );
     net.presented.set_view_offset(view_offset);
     net.presented.set_snapshot_interpolation(
         interpolation_previous,

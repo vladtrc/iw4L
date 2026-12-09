@@ -24,130 +24,130 @@ fn refresh_hint(
     weapons: Option<&PreparedWeapons>,
     strings: Option<&assets::SessionPresentation>,
 ) -> bool {
-        let result = (|| {
-            if ps.cursor_hint <= 0 {
-                return Ok(None);
-            }
-            let bind = input
-                .use_key
-                .as_deref()
-                .or_else(|| {
-                    strings
-                        .map(|state| &state.strings)?
-                        .0
-                        .text(hud_iw4::KEY_UNBOUND)
-                })
-                .ok_or_else(|| "KEY_UNBOUND localization missing".to_owned())?;
-            if ps.cursor_hint <= 4 {
-                if ps.cursor_hint_string < 0 {
-                    return Ok(None);
-                }
-                let strings = strings
-                    .map(|state| &state.strings)
-                    .ok_or_else(|| "localized strings missing".to_owned())?;
-                let raw =
-                    sim::hud_string_in_occupied(&snapshot.meta.hud_strings, ps.cursor_hint_string)
-                        .ok_or_else(|| {
-                            format!("hint string {} not published", ps.cursor_hint_string)
-                        })?;
-                let (template, item) = raw
-                    .split_once(sim::HUD_PRINT_ARG_SEPARATOR)
-                    .map_or((raw, None), |(key, item)| (key, Some(item)));
-                let localized = crate::hudelem::resolve_hud_text(strings, template)
-                    .ok_or_else(|| format!("missing {raw}"))?;
-                let unbound = strings
+    let result = (|| {
+        if ps.cursor_hint <= 0 {
+            return Ok(None);
+        }
+        let bind = input
+            .use_key
+            .as_deref()
+            .or_else(|| {
+                strings
+                    .map(|state| &state.strings)?
                     .0
                     .text(hud_iw4::KEY_UNBOUND)
-                    .ok_or_else(|| "KEY_UNBOUND localization missing".to_owned())?;
-                let mut hint = hud_iw4::replace_directive(&localized, |cmd| {
-                    if matches!(cmd, "+activate" | "+usereload") {
-                        bind.to_owned()
-                    } else {
-                        hud_iw4::unbound_directive(unbound, cmd)
-                    }
-                })
-                .replace("&&1", bind);
-                if let Some(name) = item.and_then(|key| strings.0.text(key)) {
-                    hint.push(' ');
-                    hint.push_str(name);
-                }
-                return Ok(Some((hint, raw.to_owned(), None)));
+            })
+            .ok_or_else(|| "KEY_UNBOUND localization missing".to_owned())?;
+        if ps.cursor_hint <= 4 {
+            if ps.cursor_hint_string < 0 {
+                return Ok(None);
             }
-            let weapon = (ps.cursor_hint - 4) as u32;
-            let weapons = weapons.ok_or_else(|| "weapon catalog missing".to_owned())?;
-            let bound = weapons
-                .snapshot_weapon(weapon)
-                .map_err(|refusal| format!("weapon binding refused: {refusal:?}"))?;
             let strings = strings
                 .map(|state| &state.strings)
                 .ok_or_else(|| "localized strings missing".to_owned())?;
-            let primary_count = ps
-                .weapons
-                .iter()
-                .filter(|&&w| {
-                    w > 0
-                        && weapons
-                            .snapshot_weapon(w as u32)
-                            .ok()
-                            .and_then(|weapon| weapon.hud_facts())
-                            .is_some_and(|f| f.is_primary())
-                })
-                .count();
-            let offhand = bound.hud_facts().is_some_and(|f| f.offhand_class != 0);
-            let key = if offhand || primary_count < 2 {
-                "PLATFORM_PICKUPNEWWEAPON"
-            } else {
-                "PLATFORM_SWAPWEAPONS"
-            };
-            let template = strings
+            let raw =
+                sim::hud_string_in_occupied(&snapshot.meta.hud_strings, ps.cursor_hint_string)
+                    .ok_or_else(|| {
+                        format!("hint string {} not published", ps.cursor_hint_string)
+                    })?;
+            let (template, item) = raw
+                .split_once(sim::HUD_PRINT_ARG_SEPARATOR)
+                .map_or((raw, None), |(key, item)| (key, Some(item)));
+            let localized = crate::hudelem::resolve_hud_text(strings, template)
+                .ok_or_else(|| format!("missing {raw}"))?;
+            let unbound = strings
                 .0
-                .text(key)
-                .ok_or_else(|| format!("missing {key}"))?;
-            let name_key = weapons
-                .registry()
-                .display_name_key_of(weapon)
-                .ok_or_else(|| format!("weapon {weapon}: display name missing"))?;
-            let name = weapons
-                .registry()
-                .identity_namespace_of(weapon)
-                .map_or_else(
-                    || strings.0.text(name_key),
-                    |ns| strings.0.text_in(ns, name_key),
-                )
-                .ok_or_else(|| format!("missing {name_key}"))?;
-            let text = format!("{} {}", template.replace("&&1", bind), name);
-            let (image, ratio) = weapons
-                .registry()
-                .pickup_icon_of(weapon)
-                .ok_or_else(|| format!("weapon {weapon}: pickup/hud icon unresolved"))?;
-            let namespace = weapons
-                .registry()
-                .hud_icon_namespace_of(weapon)
-                .ok_or_else(|| format!("weapon {weapon}: namespace missing"))?;
-            Ok::<_, String>(Some((
-                text,
-                key.to_owned(),
-                Some((
-                    namespace,
-                    image.to_owned(),
-                    ratio,
-                    ps.cursor_hint_dual_wield != 0,
-                )),
-            )))
-        })();
-        match result {
-            Ok(Some(caption)) => {
-                memory.caption = Some(caption);
-                memory.last_seen = now_secs;
+                .text(hud_iw4::KEY_UNBOUND)
+                .ok_or_else(|| "KEY_UNBOUND localization missing".to_owned())?;
+            let mut hint = hud_iw4::replace_directive(&localized, |cmd| {
+                if matches!(cmd, "+activate" | "+usereload") {
+                    bind.to_owned()
+                } else {
+                    hud_iw4::unbound_directive(unbound, cmd)
+                }
+            })
+            .replace("&&1", bind);
+            if let Some(name) = item.and_then(|key| strings.0.text(key)) {
+                hint.push(' ');
+                hint.push_str(name);
             }
-            Ok(None) => {}
-            Err(reason) => {
-                diag::warn_once!(Ui, "cursor hint: {reason}");
-                memory.caption = None;
-                return false;
-            }
+            return Ok(Some((hint, raw.to_owned(), None)));
         }
-        true
+        let weapon = (ps.cursor_hint - 4) as u32;
+        let weapons = weapons.ok_or_else(|| "weapon catalog missing".to_owned())?;
+        let bound = weapons
+            .snapshot_weapon(weapon)
+            .map_err(|refusal| format!("weapon binding refused: {refusal:?}"))?;
+        let strings = strings
+            .map(|state| &state.strings)
+            .ok_or_else(|| "localized strings missing".to_owned())?;
+        let primary_count = ps
+            .weapons
+            .iter()
+            .filter(|&&w| {
+                w > 0
+                    && weapons
+                        .snapshot_weapon(w as u32)
+                        .ok()
+                        .and_then(|weapon| weapon.hud_facts())
+                        .is_some_and(|f| f.is_primary())
+            })
+            .count();
+        let offhand = bound.hud_facts().is_some_and(|f| f.offhand_class != 0);
+        let key = if offhand || primary_count < 2 {
+            "PLATFORM_PICKUPNEWWEAPON"
+        } else {
+            "PLATFORM_SWAPWEAPONS"
+        };
+        let template = strings
+            .0
+            .text(key)
+            .ok_or_else(|| format!("missing {key}"))?;
+        let name_key = weapons
+            .registry()
+            .display_name_key_of(weapon)
+            .ok_or_else(|| format!("weapon {weapon}: display name missing"))?;
+        let name = weapons
+            .registry()
+            .identity_namespace_of(weapon)
+            .map_or_else(
+                || strings.0.text(name_key),
+                |ns| strings.0.text_in(ns, name_key),
+            )
+            .ok_or_else(|| format!("missing {name_key}"))?;
+        let text = format!("{} {}", template.replace("&&1", bind), name);
+        let (image, ratio) = weapons
+            .registry()
+            .pickup_icon_of(weapon)
+            .ok_or_else(|| format!("weapon {weapon}: pickup/hud icon unresolved"))?;
+        let namespace = weapons
+            .registry()
+            .hud_icon_namespace_of(weapon)
+            .ok_or_else(|| format!("weapon {weapon}: namespace missing"))?;
+        Ok::<_, String>(Some((
+            text,
+            key.to_owned(),
+            Some((
+                namespace,
+                image.to_owned(),
+                ratio,
+                ps.cursor_hint_dual_wield != 0,
+            )),
+        )))
+    })();
+    match result {
+        Ok(Some(caption)) => {
+            memory.caption = Some(caption);
+            memory.last_seen = now_secs;
+        }
+        Ok(None) => {}
+        Err(reason) => {
+            diag::warn_once!(Ui, "cursor hint: {reason}");
+            memory.caption = None;
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn update(
@@ -191,7 +191,8 @@ pub(crate) fn update(
         return;
     }
     let alpha = (1.0 - (now_secs - hud.use_hint_memory.last_seen) / 0.1).clamp(0.0, 1.0) as f32;
-    let Some((text, key, icon)) = hud.use_hint_memory.caption.as_ref().filter(|_| alpha > 0.0) else {
+    let Some((text, key, icon)) = hud.use_hint_memory.caption.as_ref().filter(|_| alpha > 0.0)
+    else {
         return;
     };
     let Some(catalog) = assets.frontend.map(|content| &content.menus) else {

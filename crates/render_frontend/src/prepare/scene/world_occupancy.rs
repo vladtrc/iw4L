@@ -1,9 +1,9 @@
-use frame::pose::LocalPose;
-use glam::prelude::*;
 use crate::scene::NativeMsaa;
 use crate::scene::TextureHandle;
 use crate::scene::camera_state::SceneVisibility;
 use crate::scene::camera_state::{Camera3d, PerspectiveProjection, Projection};
+use frame::pose::LocalPose;
+use glam::prelude::*;
 
 use crate::assemble::drawsurf::RuntimeLightmapHandles;
 use crate::prepare::scene::camera::{FlyCamera, transform_from_iw_view};
@@ -39,9 +39,10 @@ pub fn place(
     let script_model_instances = std::mem::take(&mut scene.script_model_instances);
     let dyn_ent_instances = std::mem::take(&mut scene.dyn_ent_instances);
     let dyn_ent_brush_n = scene.dyn_ent_brush_n;
-    let mut atlas_dims = scene.light_grid.as_ref().and_then(|_| {
-        lighting_iw4::model_lighting_atlas_dims(SMODEL_LIGHTING_MAX_CLIENT_VIEWS, 0)
-    });
+    let mut atlas_dims = scene
+        .light_grid
+        .as_ref()
+        .and_then(|_| lighting_iw4::model_lighting_atlas_dims(SMODEL_LIGHTING_MAX_CLIENT_VIEWS, 0));
     let mut atlas_data = None;
     if !scene.static_model_meshes.is_empty() {
         for model in &scene.static_model_meshes {
@@ -66,7 +67,8 @@ pub fn place(
         let slot_count = static_model_instances.len();
         let mut smodel_lighting = atlas_dims.and_then(|_| {
             crate::prepare::scene::smodel_lighting::prepare_smodel_lighting(
-                &scene.smodel_lighting_samples, slot_count,
+                &scene.smodel_lighting_samples,
+                slot_count,
             )
         });
 
@@ -122,10 +124,14 @@ pub fn place(
 
         if let Some(mut lighting) = smodel_lighting {
             let dims = lighting_iw4::model_lighting_atlas_dims(
-                SMODEL_LIGHTING_MAX_CLIENT_VIEWS, lit_slots as u32,
-            ).expect("resident model lighting handle capacity");
-            assert!(dims.image_height <= device.wgpu_device().limits().max_texture_dimension_3d,
-                "resident model lighting atlas exceeds device limit");
+                SMODEL_LIGHTING_MAX_CLIENT_VIEWS,
+                lit_slots as u32,
+            )
+            .expect("resident model lighting handle capacity");
+            assert!(
+                dims.image_height <= device.wgpu_device().limits().max_texture_dimension_3d,
+                "resident model lighting atlas exceeds device limit"
+            );
             atlas_dims = Some(dims);
             atlas_data = Some(lighting.bake_atlas(dims, &scene.smodel_lighting_samples));
             diag::info!(
@@ -222,7 +228,10 @@ pub fn place(
     )));
     if let Some(dims) = atlas_dims {
         let atlas = crate::prepare::scene::WorldModelLightingAtlas::new(
-            device.wgpu_device(), queue, dims, atlas_data,
+            device.wgpu_device(),
+            queue,
+            dims,
+            atlas_data,
         );
         let cache =
             crate::prepare::scene::model_lighting_cache::WorldModelLightingCache::new(atlas.dims);

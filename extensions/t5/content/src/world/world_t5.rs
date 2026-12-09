@@ -7,8 +7,8 @@ use wgpu_types::TextureFormat;
 use asset_material::MaterialCatalog;
 use asset_world::native_world;
 use asset_world::world_draw::{
-    CameraRangeKind, CameraSurfRange, DpvsWorldData, WorldDraw,
-    WorldLightmap, WorldLightmapGap, WorldPrimaryLight, WorldReflectionProbe,
+    CameraRangeKind, CameraSurfRange, DpvsWorldData, WorldDraw, WorldLightmap, WorldLightmapGap,
+    WorldPrimaryLight, WorldReflectionProbe,
 };
 use asset_world::world_mesh::WorldMeshError;
 
@@ -206,7 +206,8 @@ pub fn build_t5_world_draw(
     if let Some(ptr) = geometry.sky_start_surfs {
         dpvs.sky_start_surfs = (0..geometry.sky_surf_count)
             .map(|i| s.u32_at(ptr, i * 4).map_err(no_geometry))
-            .collect::<Result<Vec<_>, _>>()?.into();
+            .collect::<Result<Vec<_>, _>>()?
+            .into();
     }
     let primary_lights = extract_t5_primary_lights(s, geometry.sun_primary_light_index)?;
     let reflection_probes = extract_t5_reflection_probes(s, geometry, &materials)?;
@@ -369,8 +370,16 @@ fn extract_t5_dpvs(
         [g.lit_surfs_begin, g.lit_surfs_end],
         [g.emissive_surfs_begin, g.emissive_surfs_end],
         vec![
-            CameraSurfRange { kind: CameraRangeKind::Decal, begin: g.decal_surfs_begin, end: g.decal_surfs_end },
-            CameraSurfRange { kind: CameraRangeKind::Emissive, begin: g.emissive_surfs_begin, end: g.emissive_surfs_end },
+            CameraSurfRange {
+                kind: CameraRangeKind::Decal,
+                begin: g.decal_surfs_begin,
+                end: g.decal_surfs_end,
+            },
+            CameraSurfRange {
+                kind: CameraRangeKind::Emissive,
+                begin: g.emissive_surfs_begin,
+                end: g.emissive_surfs_end,
+            },
         ],
         g.cell_count,
         [g.static_surface_count, 0],
@@ -433,9 +442,12 @@ fn extract_t5_dpvs(
         i32: &|p, off| s.i32_at(p, off).map_err(no_geometry),
         u8: &|p, off| s.u8_at(p, off).map_err(no_geometry),
         f32: &|p, off| s.f32_at(p, off).map_err(no_geometry),
-        pointer: &|p, off| Ok(match s.ptr_at(p, off).map_err(no_geometry)? {
-            ZonePtr::Offset(ptr) => Some(ptr), _ => None,
-        }),
+        pointer: &|p, off| {
+            Ok(match s.ptr_at(p, off).map_err(no_geometry)? {
+                ZonePtr::Offset(ptr) => Some(ptr),
+                _ => None,
+            })
+        },
     };
     for i in 0..g.cell_count {
         let cell = cells_ptr.at(i * T5_GFX_CELL);
@@ -483,14 +495,24 @@ fn extract_t5_dpvs(
             )?;
         }
 
-        native_world::capture_cell_portals(&mut out, cell, layout, &reader, |portal| Ok(match s.ptr_at(portal, T5_PORTAL_CELL).map_err(no_geometry)? {
-                ZonePtr::Offset(neighbor_cell)
-                    if neighbor_cell.block == cells_ptr.block && neighbor_cell.offset >= cells_ptr.offset => {
-                    let delta = (neighbor_cell.offset - cells_ptr.offset) as usize;
-                    if delta.is_multiple_of(T5_GFX_CELL) { (delta / T5_GFX_CELL) as u16 } else { u16::MAX }
-                }
-                _ => u16::MAX,
-            }))?;
+        native_world::capture_cell_portals(&mut out, cell, layout, &reader, |portal| {
+            Ok(
+                match s.ptr_at(portal, T5_PORTAL_CELL).map_err(no_geometry)? {
+                    ZonePtr::Offset(neighbor_cell)
+                        if neighbor_cell.block == cells_ptr.block
+                            && neighbor_cell.offset >= cells_ptr.offset =>
+                    {
+                        let delta = (neighbor_cell.offset - cells_ptr.offset) as usize;
+                        if delta.is_multiple_of(T5_GFX_CELL) {
+                            (delta / T5_GFX_CELL) as u16
+                        } else {
+                            u16::MAX
+                        }
+                    }
+                    _ => u16::MAX,
+                },
+            )
+        })?;
     }
 
     out.checked()

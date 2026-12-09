@@ -302,7 +302,8 @@ fn collision_turrets(
         .filter_map(|(&object, turret)| {
             let presence = runtime.entities.get(&object)?.presence?;
             let base = match runtime
-                .vm.objects
+                .vm
+                .objects
                 .get(&object)
                 .and_then(|fields| fields.get(&angles))
             {

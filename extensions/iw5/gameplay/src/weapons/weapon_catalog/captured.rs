@@ -49,7 +49,9 @@ pub struct CapturedWeapon {
 }
 impl WeaponCaptureData for CapturedWeapon {
     fn encode_cooked(&self) -> Result<(asset_core::FamilyId, Vec<u8>), String> {
-        bincode::serialize(self).map(|bytes| (crate::ID, bytes)).map_err(|e| e.to_string())
+        bincode::serialize(self)
+            .map(|bytes| (crate::ID, bytes))
+            .map_err(|e| e.to_string())
     }
     fn clone_box(&self) -> Box<dyn WeaponCaptureData> {
         Box::new(self.clone())
@@ -70,7 +72,13 @@ impl WeaponCaptureData for CapturedWeapon {
                 $(if self.$field.is_empty() { self.$field = donor.$field; })*
             };
         }
-        fill!(reload_overrides, anim_overrides, fx_overrides, notetrack_overrides, sound_overrides);
+        fill!(
+            reload_overrides,
+            anim_overrides,
+            fx_overrides,
+            notetrack_overrides,
+            sound_overrides
+        );
     }
 }
 impl CapturedWeapon {
@@ -306,7 +314,8 @@ pub(super) fn remap_iw5_sz_xanims(iw5: &[Option<String>]) -> [Option<String>; WE
     out
 }
 
-
 pub fn decode_cooked(bytes: &[u8]) -> Result<Box<dyn WeaponCaptureData>, String> {
-    bincode::deserialize::<CapturedWeapon>(bytes).map(|row| Box::new(row) as Box<dyn WeaponCaptureData>).map_err(|e| e.to_string())
+    bincode::deserialize::<CapturedWeapon>(bytes)
+        .map(|row| Box::new(row) as Box<dyn WeaponCaptureData>)
+        .map_err(|e| e.to_string())
 }

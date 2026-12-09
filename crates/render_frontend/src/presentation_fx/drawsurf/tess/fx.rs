@@ -1,13 +1,13 @@
-use frame::pose::LocalPose;
 use crate::scene::TextureHandle;
+use frame::pose::LocalPose;
 use std::sync::Arc;
 
 use asset_iw4::size::GFX_PACKED_VERTEX;
-use glam::prelude::*;
 use fx_iw4::{
     FX_SPRITE_QUAD_LOCAL_XY, FxSpriteAtlasUv, pack_code_mesh_vertex, sprite_quad_indices,
     trail_pack_normal, trail_pack_texcoord,
 };
+use glam::prelude::*;
 
 use render_gpu::contracts::{
     GfxMeshData, reserve_code_mesh, reserve_code_mesh_indices, reserve_code_mesh_verts,

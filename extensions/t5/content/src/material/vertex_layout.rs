@@ -1,7 +1,7 @@
 use asset_core::FamilyId;
 use asset_iw4::vertex_decl as iw4;
-use ext_t5_fastfile::vertex_decl as native;
 use asset_material::runtime::vertex_layout::{VertexLayout, layout_rows};
+use ext_t5_fastfile::vertex_decl as native;
 const VERTEX_COUNT: usize = native::SOURCE_LAYOUT_TABLE.len();
 pub use asset_material::runtime::WORLD_LAYER_HOST_STRIDE;
 const fn sources() -> [[Option<iw4::StreamSourceLayout>; 10]; VERTEX_COUNT] {

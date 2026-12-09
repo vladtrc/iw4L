@@ -1,9 +1,9 @@
 use super::compiler::MaterialCompiler;
-use crate::{MaterialDefinitions, OwnedTechnique};
 use crate::runtime::{
     RuntimeArgumentBinding, RuntimePass, RuntimeShaderPair, RuntimeShaderProgramId,
     RuntimeShaderStage, RuntimeTechnique, sort_pass_args,
 };
+use crate::{MaterialDefinitions, OwnedTechnique};
 
 pub(super) fn compile_technique(
     compiler: &dyn MaterialCompiler,
@@ -29,7 +29,10 @@ pub(super) fn compile_technique(
                 .vertex_decl
                 .and_then(|id| u32::try_from(id).ok())
                 .unwrap_or(u32::MAX);
-            if pass.vertex_decl.is_some_and(|index| source.vertex_decls.get(index).is_some()) {
+            if pass
+                .vertex_decl
+                .is_some_and(|index| source.vertex_decls.get(index).is_some())
+            {
                 vertex_decls.insert(vertex_decl_slot);
             }
             let shader_pair = shader(&pass.vertex_shader)

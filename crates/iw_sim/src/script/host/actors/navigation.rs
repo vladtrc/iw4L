@@ -108,9 +108,7 @@ fn supported_target_settled(
     if !bad_places::allows_segment(world, id, origin, target) {
         return None;
     }
-    let mask = world.round_script.actors[&id]
-        .motion
-        .trace_mask;
+    let mask = world.round_script.actors[&id].motion.trace_mask;
     let (mins, maxs) = spatial::ACTOR_BOUNDS.abs_bounds([0.0; 3]);
     preview::supported(origin, target, mins, maxs, mask, |input| {
         super::super::trace::capsule_settled(world, input, &[id])
@@ -177,7 +175,8 @@ fn visible(world: &mut World, id: u64, a: [f32; 3], b: [f32; 3]) -> bool {
 
 pub(crate) fn nearest(world: &mut World, id: u64, position: [f32; 3]) -> Option<u16> {
     let mut candidates: Vec<_> = world
-        .round_script.path_nodes
+        .round_script
+        .path_nodes
         .nodes()
         .iter()
         .enumerate()
@@ -244,11 +243,8 @@ pub(super) fn prepare(world: &mut World, id: u64, at_goal: bool) -> Result<(), S
         )
     };
     if valid && !world.round_script.bad_places.is_empty() {
-        let path = world.round_script.actors[&id]
-            .navigation
-            .clone();
-        let ignore_suppression =
-            grenades::movement_goal(&world.round_script.actors[&id]).is_some();
+        let path = world.round_script.actors[&id].navigation.clone();
+        let ignore_suppression = grenades::movement_goal(&world.round_script.actors[&id]).is_some();
         // The retained route was collision-checked by its planner. A bad place
         // can invalidate its segments, but does not change their floor support.
         // Keep checking hazards along the whole route; the steering preview below
@@ -265,21 +261,13 @@ pub(super) fn prepare(world: &mut World, id: u64, at_goal: bool) -> Result<(), S
         });
     }
     if at_goal {
-        world
-            .round_script.actors
-            .get_mut(&id)
-            .unwrap()
-            .navigation = Navigation {
+        world.round_script.actors.get_mut(&id).unwrap().navigation = Navigation {
             goal: Some(goal),
             ..Default::default()
         };
     } else if !valid {
         let path = plan(world, id, origin, &goal);
-        world
-            .round_script.actors
-            .get_mut(&id)
-            .unwrap()
-            .navigation = path;
+        world.round_script.actors.get_mut(&id).unwrap().navigation = path;
     }
     let boundary = {
         let r = &world.round_script;
@@ -355,7 +343,8 @@ pub(super) fn prepare(world: &mut World, id: u64, at_goal: bool) -> Result<(), S
         }
     }
     world
-        .round_script.actors
+        .round_script
+        .actors
         .get_mut(&id)
         .unwrap()
         .navigation

@@ -8,7 +8,9 @@ pub const SUPPORTED_OPCODE_SURFACE: &[u16] = &[
     0x51, 0x58, 0x5a, 0x5b, 0x5c, 0x5d, 0x5f,
 ];
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
 pub enum Sm3RegisterFile {
     Temporary,
     Input,
@@ -32,7 +34,9 @@ pub enum Sm3RegisterFile {
     Unknown(u8),
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
 pub struct Sm3Register {
     pub file: Sm3RegisterFile,
     pub index: u16,

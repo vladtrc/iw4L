@@ -136,7 +136,8 @@ fn queue_match_clips(
         .is_some_and(|v| v != "0" && v != "false");
     if prefetch_all_weapons {
         for weapon in 1..=weapons.registry().len() as u32 {
-            aliases += request_weapon_aliases(clips, &bank.0, weapons.registry(), weapon, &mut bg_set);
+            aliases +=
+                request_weapon_aliases(clips, &bank.0, weapons.registry(), weapon, &mut bg_set);
         }
     }
     for alias in movement_prepare_names() {

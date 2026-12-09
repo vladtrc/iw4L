@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
 use crate::scene::SmodelPassMaterial;
+use glam::{Mat4, Vec3};
 
 use crate::presentation_anim::anim::fpv_pose::{
     FpvBoltFrame, FpvBoltTags, PosedClip, tag_camera_lens_local, tag_view_to_bevy_camera,
@@ -729,7 +729,9 @@ impl PreparedFpvRig {
             return Err("no active clips for requested hand".into());
         }
         let mut bound = Vec::with_capacity(anims.len() + left.len());
-        for (source, anim) in anims.iter().map(|anim| (hand, anim))
+        for (source, anim) in anims
+            .iter()
+            .map(|anim| (hand, anim))
             .chain(left.iter().map(|anim| (1, anim)))
         {
             if !self.owns_clip(source, anim.node, anim.clip) {
@@ -738,8 +740,7 @@ impl PreparedFpvRig {
                     anim.node, anim.clip.name
                 ));
             }
-            let Some(tracks) = self.tracks[source].get(anim.node).and_then(Option::as_ref)
-            else {
+            let Some(tracks) = self.tracks[source].get(anim.node).and_then(Option::as_ref) else {
                 continue;
             };
             bound.push((anim, unpack_tracks(tracks), source));
@@ -879,7 +880,12 @@ impl PreparedFpvRig {
                     .collect()
             };
             let shape = model.skin_shape.get_or_init(|| {
-                crate::presentation_anim::anim::xmodel_pose::packed_skin_shape(skel, 0, &model.layout, |_| false)
+                crate::presentation_anim::anim::xmodel_pose::packed_skin_shape(
+                    skel,
+                    0,
+                    &model.layout,
+                    |_| false,
+                )
             });
             if shape.required_bones() > bone_count {
                 return None;

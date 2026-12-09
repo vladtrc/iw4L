@@ -5,15 +5,16 @@ use fastfile_iw4::{AssetLinkSink, AssetType, GfxImageGeometry, Ptr, Result, Zone
 
 mod definitions;
 mod zone_link;
+pub(crate) use definitions::TechsetLookup;
 pub use definitions::{
     AssetPointerIdentity, AuthoredImage, AuthoredMaterial, AuthoredShader, AuthoredVertexDecl,
     CrossGameReason, CrossGameTechsetResolution, ImageVariantId, MaterialConstant,
-    MaterialDefinitions, MaterialTechniqueFlags, MaterialImageMemory, MaterialLinkAddress, MaterialTextureBinding,
-    OwnedMaterialPass, OwnedShaderArgument, OwnedShaderRef, OwnedTechnique, OwnedTechniqueGraph,
-    StandInTextures, TS_2D, TS_COLOR_MAP, TS_NORMAL_MAP, TS_SPECULAR_MAP, TS_WATER_MAP,
-    TechniqueSetFacts, TechniqueTable, TechsetKey, TechsetResolve, alternate_techset_name,
+    MaterialDefinitions, MaterialImageMemory, MaterialLinkAddress, MaterialTechniqueFlags,
+    MaterialTextureBinding, OwnedMaterialPass, OwnedShaderArgument, OwnedShaderRef, OwnedTechnique,
+    OwnedTechniqueGraph, StandInTextures, TS_2D, TS_COLOR_MAP, TS_NORMAL_MAP, TS_SPECULAR_MAP,
+    TS_WATER_MAP, TechniqueSetFacts, TechniqueTable, TechsetKey, TechsetResolve,
+    alternate_techset_name,
 };
-pub(crate) use definitions::TechsetLookup;
 pub use zone_link::{LinkKind, ZoneLinkState};
 
 /// Build-local first-row indexes. Direct mutations through the public
@@ -27,7 +28,10 @@ struct LinkIndex<K> {
 
 impl<K> Default for LinkIndex<K> {
     fn default() -> Self {
-        Self { names: Default::default(), indexed: 0 }
+        Self {
+            names: Default::default(),
+            indexed: 0,
+        }
     }
 }
 
@@ -41,7 +45,11 @@ impl<K: Eq + std::hash::Hash> LinkIndex<K> {
     ) -> Option<usize> {
         for (index, row) in rows.iter().enumerate().skip(self.indexed) {
             let (key, name) = row_key(row);
-            self.names.entry(key).or_default().entry(name.as_str().to_owned()).or_insert(index);
+            self.names
+                .entry(key)
+                .or_default()
+                .entry(name.as_str().to_owned())
+                .or_insert(index);
         }
         self.indexed = rows.len();
         self.names.get(&key)?.get(name).copied()
@@ -184,8 +192,12 @@ impl MaterialCatalog {
     }
 
     pub fn link_image(&mut self, mut incoming: AuthoredImage) -> usize {
-        if let Some(index) = self.names.images.lookup(&self.defs.images, incoming.namespace, incoming.name.as_str(),
-            |owned| (owned.namespace, &owned.name)) {
+        if let Some(index) = self.names.images.lookup(
+            &self.defs.images,
+            incoming.namespace,
+            incoming.name.as_str(),
+            |owned| (owned.namespace, &owned.name),
+        ) {
             let existing = &self.defs.images[index];
             if existing.name.is_real()
                 && incoming.name.is_real()
@@ -196,8 +208,10 @@ impl MaterialCatalog {
                 return index;
             }
             self.defs.link_reused_images = self.defs.link_reused_images.saturating_add(1);
-            let take_body = AssetRef::incoming_owns_slot(&self.defs.images[index].name, &incoming.name)
-                && !(incoming.payload.is_empty() && !self.defs.images[index].payload.is_empty());
+            let take_body =
+                AssetRef::incoming_owns_slot(&self.defs.images[index].name, &incoming.name)
+                    && !(incoming.payload.is_empty()
+                        && !self.defs.images[index].payload.is_empty());
             if take_body {
                 let mut owned = incoming;
                 if owned.decoded.is_none() && owned.accepts_decoded_from(&self.defs.images[index]) {
@@ -229,8 +243,12 @@ impl MaterialCatalog {
     }
 
     fn linkable_material_index(&mut self, incoming: &AuthoredMaterial) -> Option<usize> {
-        self.names.materials.lookup(&self.defs.materials, incoming.namespace, incoming.name.as_str(),
-            |owned| (owned.namespace, &owned.name))
+        self.names.materials.lookup(
+            &self.defs.materials,
+            incoming.namespace,
+            incoming.name.as_str(),
+            |owned| (owned.namespace, &owned.name),
+        )
     }
 
     pub fn link_material(&mut self, incoming: AuthoredMaterial) -> usize {
@@ -269,10 +287,16 @@ impl MaterialCatalog {
     }
 
     pub fn link_shader(&mut self, incoming: AuthoredShader) -> usize {
-        if let Some(index) = self.names.shaders.lookup(&self.defs.shaders, (incoming.namespace, incoming.kind),
-            incoming.name.as_str(), |owned| ((owned.namespace, owned.kind), &owned.name)) {
-            let take_body = AssetRef::incoming_owns_slot(&self.defs.shaders[index].name, &incoming.name)
-                && !(incoming.program.is_empty() && !self.defs.shaders[index].program.is_empty());
+        if let Some(index) = self.names.shaders.lookup(
+            &self.defs.shaders,
+            (incoming.namespace, incoming.kind),
+            incoming.name.as_str(),
+            |owned| ((owned.namespace, owned.kind), &owned.name),
+        ) {
+            let take_body =
+                AssetRef::incoming_owns_slot(&self.defs.shaders[index].name, &incoming.name)
+                    && !(incoming.program.is_empty()
+                        && !self.defs.shaders[index].program.is_empty());
             if take_body {
                 self.defs.shaders[index] = incoming;
             }
@@ -305,7 +329,8 @@ impl MaterialCatalog {
         }) {
             let take_body =
                 AssetRef::incoming_owns_slot(&self.defs.vertex_decls[index].name, &incoming.name)
-                    && !(incoming.stream_count == 0 && self.defs.vertex_decls[index].stream_count != 0);
+                    && !(incoming.stream_count == 0
+                        && self.defs.vertex_decls[index].stream_count != 0);
             if take_body {
                 self.defs.vertex_decls[index] = incoming;
             }
@@ -335,9 +360,12 @@ impl MaterialCatalog {
     }
 
     pub fn link_techset(&mut self, mut facts: TechniqueSetFacts) -> usize {
-        if let Some(index) = self.names.techsets.lookup(&self.defs.techsets, facts.namespace, facts.name.as_str(),
-            |owned| (owned.namespace, &owned.name))
-        {
+        if let Some(index) = self.names.techsets.lookup(
+            &self.defs.techsets,
+            facts.namespace,
+            facts.name.as_str(),
+            |owned| (owned.namespace, &owned.name),
+        ) {
             let has_source_techniques =
                 facts.has_source_techniques || self.defs.techsets[index].has_source_techniques;
             if let Some(mut incoming) = facts.table.take() {
@@ -425,7 +453,8 @@ impl MaterialCatalog {
             self.defs.techsets.push(facts);
             index
         };
-        self.link.select_techset(self.defs.techsets.get(index).cloned());
+        self.link
+            .select_techset(self.defs.techsets.get(index).cloned());
         index
     }
 
@@ -442,7 +471,10 @@ impl MaterialCatalog {
                 material.technique_set_edge = crate::AssetEdge::Absent;
                 continue;
             }
-            material.technique_set_edge = match lookup.resolve(TechsetKey::new(material.namespace, material.technique_set.as_str())) {
+            material.technique_set_edge = match lookup.resolve(TechsetKey::new(
+                material.namespace,
+                material.technique_set.as_str(),
+            )) {
                 TechsetResolve::Hit { index, .. } | TechsetResolve::GraphMissing { index } => {
                     crate::AssetEdge::bind_order(index, techsets[index].zone)
                 }
@@ -901,9 +933,11 @@ impl MaterialCatalog {
     }
 
     fn capture_image(&mut self, s: &ZoneStream<'_>, geometry: GfxImageGeometry) -> Option<usize> {
-        self.capture_native_image(geometry, |p| s.cstr(p).ok(), |offset, len| {
-            s.source_slice(offset, len).ok()
-        })
+        self.capture_native_image(
+            geometry,
+            |p| s.cstr(p).ok(),
+            |offset, len| s.source_slice(offset, len).ok(),
+        )
     }
 
     /// Image metadata is shared by the native zone formats; only the backing

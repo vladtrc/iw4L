@@ -79,7 +79,6 @@ pub(crate) fn run_frame(
     Ok(output.expect("simulation frame did not publish a snapshot"))
 }
 
-
 fn apply_script_signals_system(world: &mut World) {
     let signals = crate::script::take_signals(world);
     if signals.is_empty() {

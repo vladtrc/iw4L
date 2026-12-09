@@ -7,7 +7,6 @@ use crate::authority::inbox::AUTHORITY_MS;
 
 pub const ARCHIVE_TICK_MS: i32 = AUTHORITY_MS;
 
-
 pub const ARCHIVE_MAX_TICKS: usize = 0x4b0;
 
 pub const ARCHIVE_BYTE_BUDGET: usize = 32 * 1024 * 1024;
@@ -40,7 +39,6 @@ impl ArchiveBudget {
             .map_or_else(Self::default, |mb| Self(mb * 1024 * 1024))
     }
 }
-
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArchivedFrame {

@@ -131,7 +131,10 @@ impl<'z> T6Model<'z> {
 
     pub fn surface_ptr(&self, index: usize) -> Option<Ptr> {
         (index < self.surface_count())
-            .then(|| self.h_ptr(off::SURFS).map(|p| p.at(index as u32 * XSURFACE)))
+            .then(|| {
+                self.h_ptr(off::SURFS)
+                    .map(|p| p.at(index as u32 * XSURFACE))
+            })
             .flatten()
     }
 
@@ -197,7 +200,11 @@ pub fn capture_model_skel_t6(
         let vertices = r.ptr(surface.at(32))??;
         let triangles = r.ptr(surface.at(12))??;
         let mut part_bits = [0u32; 6];
-        for (i, bits) in part_bits.iter_mut().enumerate().take(XSURFACE_PART_BITS_WORDS) {
+        for (i, bits) in part_bits
+            .iter_mut()
+            .enumerate()
+            .take(XSURFACE_PART_BITS_WORDS)
+        {
             *bits = r.u32(surface.at(XSURFACE_PART_BITS + 4 * i as u32))?;
         }
         let skins = capture_surface_skin(
@@ -217,7 +224,9 @@ pub fn capture_model_skel_t6(
             |vertex_index| {
                 let vertex = vertices.at(vertex_index as u32 * GFX_PACKED_VERTEX);
                 let packed = repack_vertex_t6(
-                    r.bytes(vertex, GFX_PACKED_VERTEX as usize)?.try_into().ok()?,
+                    r.bytes(vertex, GFX_PACKED_VERTEX as usize)?
+                        .try_into()
+                        .ok()?,
                 );
                 let pos = [r.f32(vertex)?, r.f32(vertex.at(4))?, r.f32(vertex.at(8))?];
                 Some((pos, packed))
@@ -232,7 +241,8 @@ pub fn capture_model_skel_t6(
         let record = off::LOD_INFO + lod as u32 * off::LOD_INFO_STRIDE;
         (model.h_u16(record + 6), model.h_u16(record + 4))
     });
-    let lod_dist = core::array::from_fn(|lod| model.h_f32(off::LOD_INFO + lod as u32 * off::LOD_INFO_STRIDE));
+    let lod_dist =
+        core::array::from_fn(|lod| model.h_f32(off::LOD_INFO + lod as u32 * off::LOD_INFO_STRIDE));
 
     let bone_part_classification = match model.h_ptr(off::PART_CLASSIFICATION) {
         Some(classes) => (0..num_bones as u32)

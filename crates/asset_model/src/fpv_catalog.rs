@@ -55,10 +55,15 @@ impl FpvHands {
             if let Some(name) = kit.arms.as_deref()
                 && catalog.contains(map_ns, name)
             {
-                return Self::FromKit { namespace: map_ns, name: name.to_owned() };
+                return Self::FromKit {
+                    namespace: map_ns,
+                    name: name.to_owned(),
+                };
             }
-            let arm_names: Vec<&str> =
-                catalog.names_in(map_ns).filter(|n| crate::is_arms_model(n)).collect();
+            let arm_names: Vec<&str> = catalog
+                .names_in(map_ns)
+                .filter(|n| crate::is_arms_model(n))
+                .collect();
             let fallback = kit
                 .body
                 .starts_with("body_")
@@ -73,14 +78,20 @@ impl FpvHands {
             if let Some(name) = crate::arms_for_body(&kit.body, &arm_names).or(fallback)
                 && catalog.contains(map_ns, &name)
             {
-                return Self::FromKit { namespace: map_ns, name };
+                return Self::FromKit {
+                    namespace: map_ns,
+                    name,
+                };
             }
         }
         if let Some(name) = weapon_hand
             && weapon_ns == map_ns
             && catalog.contains(weapon_ns, name)
         {
-            return Self::FromWeaponDef { namespace: weapon_ns, name: name.to_owned() };
+            return Self::FromWeaponDef {
+                namespace: weapon_ns,
+                name: name.to_owned(),
+            };
         }
         Self::Unresolved
     }
@@ -118,28 +129,51 @@ impl Deref for FpvMeshBuild {
 impl FpvMeshBuild {
     pub fn publish(mut self) -> FpvMeshCatalog {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-        self.catalog.inner.bump_identity(&NEXT_ID, "fpv product revision exhausted");
+        self.catalog
+            .inner
+            .bump_identity(&NEXT_ID, "fpv product revision exhausted");
         self.catalog
     }
-    pub fn set_strings(&mut self, strings: ScriptStrings) { self.strings = strings; }
-    pub fn set_capture_ns(&mut self, ns: FamilyId) { self.capture_ns = Some(ns); }
-    pub fn set_capture_zone(&mut self, zone: ZoneOwner) { self.capture_zone = zone; }
-    pub fn set_map_namespace(&mut self, ns: Option<FamilyId>) { self.catalog.map_namespace = ns; }
+    pub fn set_strings(&mut self, strings: ScriptStrings) {
+        self.strings = strings;
+    }
+    pub fn set_capture_ns(&mut self, ns: FamilyId) {
+        self.capture_ns = Some(ns);
+    }
+    pub fn set_capture_zone(&mut self, zone: ZoneOwner) {
+        self.capture_zone = zone;
+    }
+    pub fn set_map_namespace(&mut self, ns: Option<FamilyId>) {
+        self.catalog.map_namespace = ns;
+    }
     pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
         self.catalog.inner.resolve_materials(materials);
     }
 
     pub fn capture(&mut self, stream: &ZoneStream<'_>, materials: &MaterialCatalog) {
-        let Some(geometry) = stream.xmodel() else { return };
-        let Some(name_ptr) = geometry.name else { return };
-        let Ok(name) = stream.cstr(name_ptr) else { return };
-        if model_kind(name) != Some(ModelKind::Fpv) { return; }
+        let Some(geometry) = stream.xmodel() else {
+            return;
+        };
+        let Some(name_ptr) = geometry.name else {
+            return;
+        };
+        let Ok(name) = stream.cstr(name_ptr) else {
+            return;
+        };
+        if model_kind(name) != Some(ModelKind::Fpv) {
+            return;
+        }
         if let Some(skel) = capture_fpv_skel(stream, &self.strings, geometry, Some(materials)) {
             self.insert_captured(skel, Some(materials));
         }
     }
 
-    pub fn capture_shared(&mut self, ns: Option<FamilyId>, skel: &Arc<FpvSkel>, materials: &MaterialCatalog) {
+    pub fn capture_shared(
+        &mut self,
+        ns: Option<FamilyId>,
+        skel: &Arc<FpvSkel>,
+        materials: &MaterialCatalog,
+    ) {
         let ns = require_ns(ns.or(self.capture_ns));
         if crate::classify_model(ns, &skel.name) == Some(ModelKind::Fpv) {
             self.insert_in(ns, skel.clone(), Some(materials));
@@ -150,18 +184,29 @@ impl FpvMeshBuild {
         self.insert_in(require_ns(self.capture_ns), skel, materials);
     }
 
-    pub fn insert_in(&mut self, ns: FamilyId, skel: impl Into<Arc<FpvSkel>>, materials: Option<&MaterialCatalog>) {
+    pub fn insert_in(
+        &mut self,
+        ns: FamilyId,
+        skel: impl Into<Arc<FpvSkel>>,
+        materials: Option<&MaterialCatalog>,
+    ) {
         let entry = FpvMeshEntry::from_skel(ns, skel.into(), materials);
-        self.catalog.inner.insert_entry(entry.key(), entry, self.capture_zone, true);
+        self.catalog
+            .inner
+            .insert_entry(entry.key(), entry, self.capture_zone, true);
     }
 
     pub fn absorb(&mut self, mut other: Self) -> usize {
-        self.catalog.inner.merge_from(&mut other.catalog.inner, other.capture_zone, true)
+        self.catalog
+            .inner
+            .merge_from(&mut other.catalog.inner, other.capture_zone, true)
     }
 }
 
 impl FpvMeshCatalog {
-    pub fn hands(&self) -> Option<&FpvMeshEntry> { self.hands_in(FamilyId::IW4) }
+    pub fn hands(&self) -> Option<&FpvMeshEntry> {
+        self.hands_in(FamilyId::IW4)
+    }
     pub fn hands_in(&self, ns: FamilyId) -> Option<&FpvMeshEntry> {
         self.get_hands(&FpvHands::game_default(ns))
     }
@@ -170,19 +215,32 @@ impl FpvMeshCatalog {
         self.get(ns, name)
     }
     pub fn tag_view_count(&self) -> usize {
-        self.inner.iter().filter(|(_, e)| e.skel.tag_view.is_some()).count()
+        self.inner
+            .iter()
+            .filter(|(_, e)| e.skel.tag_view.is_some())
+            .count()
     }
     pub fn family_mesh(&self, index: FpvMeshIndex, family: FamilyId) -> Option<FpvMeshHandle> {
         crate::model_family(family)?;
         (self.identity() != 0 && self.get_at(index.order())?.namespace == family).then_some(
-            FpvMeshHandle { index, owner: self.identity(), family },
+            FpvMeshHandle {
+                index,
+                owner: self.identity(),
+                family,
+            },
         )
     }
 }
 
 const SCOPE_ATTACH_TAGS: &[&str] = &[
-    "tag_scope", "tag_acog", "tag_red_dot", "tag_reflex", "tag_hybrid", "tag_thermal",
-    "tag_thermal_scope", "tag_eotech",
+    "tag_scope",
+    "tag_acog",
+    "tag_red_dot",
+    "tag_reflex",
+    "tag_hybrid",
+    "tag_thermal",
+    "tag_thermal_scope",
+    "tag_eotech",
 ];
 
 #[derive(Clone, Debug)]
@@ -214,10 +272,12 @@ impl FpvMountPlan {
         &mut self,
         catalog: &FpvMeshCatalog,
     ) -> Result<(), FpvMountError> {
-        let entry = catalog.get_at(self.gun.order()).ok_or_else(|| FpvMountError {
-            model: format!("#{}", self.gun.order()),
-            detail: "gun missing from FPV catalog",
-        })?;
+        let entry = catalog
+            .get_at(self.gun.order())
+            .ok_or_else(|| FpvMountError {
+                model: format!("#{}", self.gun.order()),
+                detail: "gun missing from FPV catalog",
+            })?;
         let valid = entry.skel.pose.as_ref().is_some_and(|pose| {
             let count = entry.skel.bone_names.len();
             pose.num_bones == count
@@ -228,7 +288,13 @@ impl FpvMountPlan {
                 && (pose.num_root_bones..count).all(|bone| entry.skel.parent_of(bone).is_some())
                 && entry.skel.vert_skin.iter().all(|skin| {
                     (0..4)
-                        .filter(|&i| if i == 0 { !skin.primary_is_zero() } else { skin.has_extra_weight(i) })
+                        .filter(|&i| {
+                            if i == 0 {
+                                !skin.primary_is_zero()
+                            } else {
+                                skin.has_extra_weight(i)
+                            }
+                        })
                         .all(|i| usize::from(skin.bones[i]) < count)
                 })
         });
@@ -249,7 +315,13 @@ impl FpvMountPlan {
                     skin.bones
                         .iter()
                         .enumerate()
-                        .filter(|&(i, _)| if i == 0 { !skin.primary_is_zero() } else { skin.has_extra_weight(i) })
+                        .filter(|&(i, _)| {
+                            if i == 0 {
+                                !skin.primary_is_zero()
+                            } else {
+                                skin.has_extra_weight(i)
+                            }
+                        })
                         .any(|(_, bound)| {
                             let mut current = Some(usize::from(*bound));
                             while let Some(index) = current {
@@ -293,7 +365,10 @@ pub struct FpvMountError {
 
 impl FpvMountError {
     fn new(model: impl Into<String>, detail: &'static str) -> Self {
-        Self { model: model.into(), detail }
+        Self {
+            model: model.into(),
+            detail,
+        }
     }
 }
 
@@ -305,12 +380,16 @@ impl core::fmt::Display for FpvMountError {
 
 fn scope_attach_tag_name<'a>(gun_bones: &'a [String], scope_bones: &[String]) -> Option<&'a str> {
     if let Some(root) = scope_bones.first()
-        && let Some(hit) = gun_bones.iter().find(|name| name.eq_ignore_ascii_case(root))
+        && let Some(hit) = gun_bones
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(root))
     {
         return Some(hit.as_str());
     }
     for tag in SCOPE_ATTACH_TAGS {
-        if scope_bones.iter().any(|name| name.eq_ignore_ascii_case(tag))
+        if scope_bones
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(tag))
             && let Some(hit) = gun_bones.iter().find(|name| name.eq_ignore_ascii_case(tag))
         {
             return Some(hit.as_str());
@@ -359,16 +438,24 @@ pub fn plan_fpv_mounts(
         });
         let on_gun =
             || scope_attach_tag_name(&gun_skel.bone_names, &skel.bone_names).map(|tag| (1, tag));
-        let root_on_gun = skel
-            .bone_names
-            .first()
-            .is_some_and(|root| gun_skel.bone_names.iter().any(|n| n.eq_ignore_ascii_case(root)));
+        let root_on_gun = skel.bone_names.first().is_some_and(|root| {
+            gun_skel
+                .bone_names
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(root))
+        });
         let gun_root = || {
             let tag = skel.mount_tag.as_deref().and_then(|tag| {
-                gun_skel.bone_names.iter().find(|name| name.eq_ignore_ascii_case(tag))
+                gun_skel
+                    .bone_names
+                    .iter()
+                    .find(|name| name.eq_ignore_ascii_case(tag))
             });
             on_gun_root
-                .then(|| tag.or(gun_skel.bone_names.first()).map(|bone| (1, bone.as_str())))
+                .then(|| {
+                    tag.or(gun_skel.bone_names.first())
+                        .map(|bone| (1, bone.as_str()))
+                })
                 .flatten()
         };
         let joint = if on_gun_root {
@@ -378,9 +465,17 @@ pub fn plan_fpv_mounts(
         } else {
             on_attachment.or_else(on_gun)
         };
-        let (parent_model, tag) = joint
-            .ok_or_else(|| FpvMountError::new(&skel.name, "no compatible mount on gun or earlier attachment"))?;
-        selected.push(FpvMount { model, parent_model, tag: tag.to_owned() });
+        let (parent_model, tag) = joint.ok_or_else(|| {
+            FpvMountError::new(
+                &skel.name,
+                "no compatible mount on gun or earlier attachment",
+            )
+        })?;
+        selected.push(FpvMount {
+            model,
+            parent_model,
+            tag: tag.to_owned(),
+        });
     }
     let rocket = rocket
         .map(|model| {
@@ -389,15 +484,25 @@ pub fn plan_fpv_mounts(
                 .bone_names
                 .iter()
                 .find(|name| name.eq_ignore_ascii_case("tag_clip"))
-                .ok_or_else(|| FpvMountError::new(&skel.name, "gun has no tag_clip rocket mount"))?;
-            Ok(FpvMount { model, parent_model: 1, tag: tag.clone() })
+                .ok_or_else(|| {
+                    FpvMountError::new(&skel.name, "gun has no tag_clip rocket mount")
+                })?;
+            Ok(FpvMount {
+                model,
+                parent_model: 1,
+                tag: tag.clone(),
+            })
         })
         .transpose()?;
     Ok(FpvMountPlan {
         gun,
         secondary_gun: None,
         attachments: selected,
-        ammunition: if rocket.is_some() { AmmunitionVisualMode::Mounted } else { AmmunitionVisualMode::Absent },
+        ammunition: if rocket.is_some() {
+            AmmunitionVisualMode::Mounted
+        } else {
+            AmmunitionVisualMode::Absent
+        },
         rocket,
         ads_swaps: Vec::new(),
     })
@@ -410,7 +515,13 @@ pub struct FpvMeshHandle {
     family: FamilyId,
 }
 impl FpvMeshHandle {
-    pub fn index(self) -> FpvMeshIndex { self.index }
-    pub fn owner(self) -> u64 { self.owner }
-    pub fn family(self) -> FamilyId { self.family }
+    pub fn index(self) -> FpvMeshIndex {
+        self.index
+    }
+    pub fn owner(self) -> u64 {
+        self.owner
+    }
+    pub fn family(self) -> FamilyId {
+        self.family
+    }
 }

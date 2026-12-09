@@ -101,7 +101,9 @@ impl ShotSampleProvenance {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum AuthorityModelOwner {
     ScriptModel(ScriptModelId),
 }
@@ -1185,17 +1187,54 @@ impl<'de> serde::Deserialize<'de> for HistorySampleVerdict {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(serde::Deserialize)]
         enum Row {
-            CurrentAuthority { tick: Tick, reason: CurrentAuthorityReason },
-            Exact { requested: Tick, frame: Tick, phase: HistoryPhase },
-            Clamped { requested: Tick, used: Tick, frame: Tick, phase: HistoryPhase, reason: HistoryClampReason },
-            Refused { requested: Tick, reason: String },
+            CurrentAuthority {
+                tick: Tick,
+                reason: CurrentAuthorityReason,
+            },
+            Exact {
+                requested: Tick,
+                frame: Tick,
+                phase: HistoryPhase,
+            },
+            Clamped {
+                requested: Tick,
+                used: Tick,
+                frame: Tick,
+                phase: HistoryPhase,
+                reason: HistoryClampReason,
+            },
+            Refused {
+                requested: Tick,
+                reason: String,
+            },
         }
         Ok(match Row::deserialize(d)? {
             Row::CurrentAuthority { tick, reason } => Self::CurrentAuthority { tick, reason },
-            Row::Exact { requested, frame, phase } => Self::Exact { requested, frame, phase },
-            Row::Clamped { requested, used, frame, phase, reason } => Self::Clamped { requested, used, frame, phase, reason },
+            Row::Exact {
+                requested,
+                frame,
+                phase,
+            } => Self::Exact {
+                requested,
+                frame,
+                phase,
+            },
+            Row::Clamped {
+                requested,
+                used,
+                frame,
+                phase,
+                reason,
+            } => Self::Clamped {
+                requested,
+                used,
+                frame,
+                phase,
+                reason,
+            },
             Row::Refused { requested, reason } => Self::Refused {
-                requested, reason: match reason.as_str() {
+                requested,
+                reason: match reason.as_str() {
                     "history sample after shot" => "history sample after shot",
                     "malformed history sample" => "malformed history sample",
                     "missing history frame" => "missing history frame",
@@ -2624,7 +2663,10 @@ fn collider_hit_kind(collider: ColliderId, startsolid: bool) -> (i32, u16) {
         ColliderId::World { glass_encoded, .. } if !startsolid => {
             clipmap_iw4::trace::brush_sweep_hit_kind(glass_encoded)
         }
-        ColliderId::World { .. } => (clipmap_iw4::trace::HITTYPE_ENTITY, clipmap_iw4::trace::ENTITYNUM_WORLD),
+        ColliderId::World { .. } => (
+            clipmap_iw4::trace::HITTYPE_ENTITY,
+            clipmap_iw4::trace::ENTITYNUM_WORLD,
+        ),
         ColliderId::Player { .. }
         | ColliderId::EntityDObjBone { .. }
         | ColliderId::EntityLinkedBrush { .. }

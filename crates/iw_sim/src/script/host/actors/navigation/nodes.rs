@@ -31,9 +31,7 @@ fn near(world: &mut World, id: u64, index: u16, require_angle: bool) -> Result<b
 pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "nearnode", |world, receiver, args| {
         let id = actor_id(world, receiver)?;
-        let index = world
-            .round_script.path_nodes
-            .index(arg(args, 0)?)?;
+        let index = world.round_script.path_nodes.index(arg(args, 0)?)?;
         Ok(Value::Int(i32::from(near(world, id, index, false)?)))
     });
     for (name, require_angle) in [("nearclaimnode", false), ("nearclaimnodeandangle", true)] {

@@ -48,15 +48,34 @@ pub enum FilmVisionParseError {
 impl<'de> serde::Deserialize<'de> for FilmVisionParseError {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(serde::Deserialize)]
-        enum ErrorRow { Decode, InvalidScalar(String), InvalidVector(String), MissingField(String) }
+        enum ErrorRow {
+            Decode,
+            InvalidScalar(String),
+            InvalidVector(String),
+            MissingField(String),
+        }
         fn field<E: serde::de::Error>(name: &str) -> Result<&'static str, E> {
             const FIELDS: &[&str] = &[
-                "r_filmEnable", "r_filmContrast", "r_filmBrightness", "r_filmDesaturation",
-                "r_filmDesaturationDark", "r_filmInvert", "r_filmLightTint", "r_filmMediumTint",
-                "r_filmDarkTint", "r_glow", "r_glowRadius0", "r_glowBloomCutoff",
-                "r_glowBloomDesaturation", "r_glowBloomIntensity0",
+                "r_filmEnable",
+                "r_filmContrast",
+                "r_filmBrightness",
+                "r_filmDesaturation",
+                "r_filmDesaturationDark",
+                "r_filmInvert",
+                "r_filmLightTint",
+                "r_filmMediumTint",
+                "r_filmDarkTint",
+                "r_glow",
+                "r_glowRadius0",
+                "r_glowBloomCutoff",
+                "r_glowBloomDesaturation",
+                "r_glowBloomIntensity0",
             ];
-            FIELDS.iter().copied().find(|&field| field == name).ok_or_else(|| E::custom("unknown vision field"))
+            FIELDS
+                .iter()
+                .copied()
+                .find(|&field| field == name)
+                .ok_or_else(|| E::custom("unknown vision field"))
         }
         Ok(match ErrorRow::deserialize(d)? {
             ErrorRow::Decode => Self::Decode,

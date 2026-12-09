@@ -3,7 +3,9 @@ use playerstate_iw4::UserCmd;
 use crate::identities::MatchPhase;
 use crate::world::ClientId;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct ClassId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq)]

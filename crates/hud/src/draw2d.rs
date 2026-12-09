@@ -324,10 +324,7 @@ thread_local! {
     static CMD_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-pub fn tessellate_fonts(
-    list: &Draw2dList,
-    fonts: &HashMap<String, &FontDef>,
-) -> Vec<Draw2dQuad> {
+pub fn tessellate_fonts(list: &Draw2dList, fonts: &HashMap<String, &FontDef>) -> Vec<Draw2dQuad> {
     let mut raw = CMD_BUF.with(|buf| std::mem::take(&mut *buf.borrow_mut()));
     raw.resize(hud_iw4::GFX_RENDER_CMD_BUF_SIZE as usize, 0);
     let (out, used) = tessellate_fonts_in(list, fonts, &mut raw);
@@ -410,7 +407,7 @@ fn tessellate_fonts_in(
                         });
                         slots.push(CmdSlot::Buf);
                     }
-                    hud_iw4::AddDrawTextCmd::Refused => {},
+                    hud_iw4::AddDrawTextCmd::Refused => {}
                     hud_iw4::AddDrawTextCmd::Empty => {}
                 }
             }
@@ -443,7 +440,7 @@ fn tessellate_fonts_in(
                         });
                         slots.push(CmdSlot::Buf);
                     }
-                    hud_iw4::AddStretchPicCmd::Refused => {},
+                    hud_iw4::AddStretchPicCmd::Refused => {}
                 }
             }
             Draw2dOp::RotateSt { .. } => {
@@ -531,7 +528,7 @@ fn tessellate_fonts_in(
                             false,
                         ));
                     }
-                    _ => {},
+                    _ => {}
                 }
             }
         }

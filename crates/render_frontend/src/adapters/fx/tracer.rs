@@ -1,9 +1,9 @@
+use crate::presentation_fx::TracerWorld;
 use frame::pose::LocalPose;
 use fx_iw4::{
     FX_TRAIL_TANGENT_PACKED, FxBeamVert, beam_color_rgba, beam_generate_verts, beam_index_count,
     beam_vert_count, create_clip_matrix, trail_pack_normal, trail_pack_texcoord,
 };
-use crate::presentation_fx::TracerWorld;
 
 use crate::adapters::fx::system::{FxCodeMeshBind, FxPresentSkip};
 use crate::assemble::drawsurf::tess::fx::FxCodeMeshPlan;
@@ -26,11 +26,7 @@ pub(crate) fn present_tracer_beams(
             None
         }
     });
-    let created_inv = created.map(|c| {
-        glam::Mat4::from_cols_array(&c)
-            .inverse()
-            .to_cols_array()
-    });
+    let created_inv = created.map(|c| glam::Mat4::from_cols_array(&c).inverse().to_cols_array());
     let inv_clip = clip_from_world.map(|c| {
         let m = glam::Mat4::from_cols_array(&c);
         m.inverse().to_cols_array()

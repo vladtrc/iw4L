@@ -14,10 +14,7 @@ use asset_transport::progress::{LoadProgress, StageId};
 use assets::PreparedWorld;
 use assets::{CommonCensus, LoadedWorld, ZoneLane};
 use assets::{LaneStatus, PreparedCapability};
-use assets::{
-    decode_reflection_probes,
-    smodel_lighting_samples,
-};
+use assets::{decode_reflection_probes, smodel_lighting_samples};
 
 fn load_characters(
     path: &Path,
@@ -189,7 +186,7 @@ impl ZoneLane for T5Lane {
                     }
                 }
                 Ok(None) => {}
-                Err(_) => {},
+                Err(_) => {}
             }
         }
         sink.seed_materials(material_seed);
@@ -206,9 +203,7 @@ impl ZoneLane for T5Lane {
                     .attach_t5_clip_models(&stream, geometry, &mut clip)?;
                 Ok(clip)
             }) {
-                Ok(clip) => {
-                    Some(clip)
-                }
+                Ok(clip) => Some(clip),
                 Err(_) => None,
             }
         } else {
@@ -236,7 +231,12 @@ impl ZoneLane for T5Lane {
         let fpv_meshes = std::mem::take(&mut sink.fpv_meshes);
         let mut trees = asset_transport::NamespaceTrees::default();
         trees.adopt_zone(path);
-        let _ = decode_material_color_maps(&trees, &mut materials, &stage, assets::session_load::load_pool());
+        let _ = decode_material_color_maps(
+            &trees,
+            &mut materials,
+            &stage,
+            assets::session_load::load_pool(),
+        );
         stage.done();
         let stage = progress.begin_scoped(StageId::MapAssets, "geometry", None);
         let Some(geometry) = stream.gfx_world() else {
@@ -301,26 +301,20 @@ impl ZoneLane for T5Lane {
                 let north_yaw = crate::world::entities::worldspawn_north_yaw_t5(&stream);
                 let dm_spawns = dm_spawn_points_t5(&stream);
 
-
-                let reflection_probe_images =
-                    decode_reflection_probes(&draw, &map_materials);
+                let reflection_probe_images = decode_reflection_probes(&draw, &map_materials);
 
                 let light_grid =
                     crate::model::lighting::capture_light_grid(&stream, geometry.light_grid);
                 let smodel_lighting_samples = match &light_grid {
-                    Some(grid) => {
-                        smodel_lighting_samples(
-                            grid,
-                            crate::model::lighting::collect_t5_smodel_lighting_origins(
-                                &stream, geometry,
-                            ),
-                            &static_model_instances,
-                            clip.as_ref(),
-                        )
-                    }
-                    None => {
-                        Vec::new()
-                    }
+                    Some(grid) => smodel_lighting_samples(
+                        grid,
+                        crate::model::lighting::collect_t5_smodel_lighting_origins(
+                            &stream, geometry,
+                        ),
+                        &static_model_instances,
+                        clip.as_ref(),
+                    ),
+                    None => Vec::new(),
                 };
                 let min = draw.stats.min;
                 let max = draw.stats.max;

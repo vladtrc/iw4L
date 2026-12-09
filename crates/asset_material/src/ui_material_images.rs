@@ -187,7 +187,6 @@ impl UiImagePublication {
     }
 }
 
-
 impl serde::Serialize for UiImagePublication {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         serde::Serialize::serialize(&self.0.build, s)
@@ -197,7 +196,9 @@ impl<'de> serde::Deserialize<'de> for UiImagePublication {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let mut build = <UiImageBuild as serde::Deserialize>::deserialize(d)?;
         let games = asset_transport::games_root().map_err(serde::de::Error::custom)?;
-        build.retain_archives(&games).map_err(serde::de::Error::custom)?;
+        build
+            .retain_archives(&games)
+            .map_err(serde::de::Error::custom)?;
         Ok(build.publish())
     }
 }

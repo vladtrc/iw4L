@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
-use fx::FxSystemHost;
 use dpvs_iw4::marks::{FxAllocMarkRequest, MarkFragmentsAgainst, impact_mark_material};
+use fx::FxSystemHost;
 
 use crate::prepare::scene::world::WorldScene;
 use crate::presentation_fx::EntityMarks;
@@ -67,7 +67,8 @@ impl MarkClipScratch {
         let point_n = dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_POINTS as usize;
         if self.tris.len() != tri_n {
             self.tris.clear();
-            self.tris.resize(tri_n, dpvs_iw4::marks::FxMarkStagingTri::ZERO);
+            self.tris
+                .resize(tri_n, dpvs_iw4::marks::FxMarkStagingTri::ZERO);
         }
         if self.points.len() != point_n {
             self.points.clear();
@@ -202,11 +203,7 @@ fn mark_cell_trees(
         .collect()
 }
 
-fn run_mark_box_surfaces(
-    scene: &WorldScene,
-    origin: [f32; 3],
-    radius: f32,
-) -> Option<()> {
+fn run_mark_box_surfaces(scene: &WorldScene, origin: [f32; 3], radius: f32) -> Option<()> {
     let cull = scene.cull.as_ref()?;
     let dpvs = &cull.dpvs;
     if dpvs.nodes.is_empty() || dpvs.cell_count == 0 || dpvs.surface_bounds.is_empty() {
@@ -279,7 +276,8 @@ fn fill_world_filter(scene: &WorldScene, pose: &WorldMarkPose<'_>) -> Option<Wor
             let mut allow = dpvs_iw4::marks::MarkWorldAllowCensus::default();
             let mut unknown_receiver_material = None;
             for bit in dpvs_iw4::msb_iter(&bits.surf_bits, list_n) {
-                let Some(surf) = dpvs_iw4::marks::mark_sorted_bit_surf(&dpvs.sorted_surf_index, bit)
+                let Some(surf) =
+                    dpvs_iw4::marks::mark_sorted_bit_surf(&dpvs.sorted_surf_index, bit)
                 else {
                     continue;
                 };
@@ -300,7 +298,9 @@ fn fill_world_filter(scene: &WorldScene, pose: &WorldMarkPose<'_>) -> Option<Wor
                 let decision = dpvs_iw4::marks::mark_allow(flags, recv_bits, mark_bits);
                 match decision {
                     dpvs_iw4::marks::FxMarkAllow::Keep => allow.keep = allow.keep.saturating_add(1),
-                    dpvs_iw4::marks::FxMarkAllow::Reject => allow.reject = allow.reject.saturating_add(1),
+                    dpvs_iw4::marks::FxMarkAllow::Reject => {
+                        allow.reject = allow.reject.saturating_add(1)
+                    }
                     dpvs_iw4::marks::FxMarkAllow::Unknown => {
                         allow.unknown = allow.unknown.saturating_add(1)
                     }
@@ -639,13 +639,15 @@ fn complete_glass_marks(host: &mut FxSystemHost, scene: &WorldScene) {
                 .def_materials
                 .get(def_index)
                 .map(|(name, _)| name.as_str());
-            runtime_material_for_mark(scene, receiver_asset, receiver_name).is_some_and(|receiver| {
-                dpvs_iw4::marks::mark_include_in_world_clip(dpvs_iw4::marks::mark_allow(
-                    Some(receiver.info_game_flags),
-                    receiver.surface_type_bits,
-                    mark_bits,
-                ))
-            })
+            runtime_material_for_mark(scene, receiver_asset, receiver_name).is_some_and(
+                |receiver| {
+                    dpvs_iw4::marks::mark_include_in_world_clip(dpvs_iw4::marks::mark_allow(
+                        Some(receiver.info_game_flags),
+                        receiver.surface_type_bits,
+                        mark_bits,
+                    ))
+                },
+            )
         });
         if !allows {
             continue;
@@ -694,8 +696,13 @@ fn complete_glass_marks(host: &mut FxSystemHost, scene: &WorldScene) {
             if dpvs_iw4::marks::mark_is_triangle_rejected(normal, v0, v1, v2) {
                 continue;
             }
-            let count =
-                dpvs_iw4::marks::mark_chop_world_triangle_points(&planes, v0, v1, v2, &mut fragment);
+            let count = dpvs_iw4::marks::mark_chop_world_triangle_points(
+                &planes,
+                v0,
+                v1,
+                v2,
+                &mut fragment,
+            );
             if count < 3 {
                 continue;
             }
@@ -971,7 +978,8 @@ fn stage_one_smodel(
         instance.scale,
     )?;
     clip.ensure_stage_bufs();
-    let planes = dpvs_iw4::marks::mark_fragment_clip_planes(projection.origin, axis, projection.radius);
+    let planes =
+        dpvs_iw4::marks::mark_fragment_clip_planes(projection.origin, axis, projection.radius);
     let mark_dir = axis[0];
     let mut fragment = [dpvs_iw4::marks::FxWorldMarkPoint {
         xyz: [0.0; 3],
@@ -1038,8 +1046,13 @@ fn stage_one_smodel(
             if dpvs_iw4::marks::mark_is_triangle_rejected(mark_dir, v0, v1, v2) {
                 return true;
             }
-            let pts =
-                dpvs_iw4::marks::mark_chop_world_triangle_points(&planes, v0, v1, v2, &mut fragment);
+            let pts = dpvs_iw4::marks::mark_chop_world_triangle_points(
+                &planes,
+                v0,
+                v1,
+                v2,
+                &mut fragment,
+            );
             if pts < 3 {
                 return true;
             }

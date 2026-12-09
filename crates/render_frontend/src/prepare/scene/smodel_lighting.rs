@@ -1,5 +1,8 @@
-use lighting_iw4::{ModelLightingAtlasDims, ModelLightingTileIndex, MODEL_LIGHTING_ATLAS_WIDTH, MODEL_LIGHTING_ATLAS_DEPTH, MODEL_LIGHTING_TILE_DIM};
 use crate::prepare::scene::world::WorldSmodelLightingSample;
+use lighting_iw4::{
+    MODEL_LIGHTING_ATLAS_DEPTH, MODEL_LIGHTING_ATLAS_WIDTH, MODEL_LIGHTING_TILE_DIM,
+    ModelLightingAtlasDims, ModelLightingTileIndex,
+};
 
 fn smodel_lighting_enabled() -> bool {
     !matches!(
@@ -23,12 +26,18 @@ impl WorldSmodelLighting {
                 *slot = Some(sample.packed_lighting);
             }
         }
-        Self { packed_lighting, handles: vec![0; slot_count], lit_slots: vec![false; slot_count] }
+        Self {
+            packed_lighting,
+            handles: vec![0; slot_count],
+            lit_slots: vec![false; slot_count],
+        }
     }
 
-    pub(crate) fn bake_atlas(&mut self, dims: ModelLightingAtlasDims,
-        samples: &[WorldSmodelLightingSample]) -> Vec<u8>
-    {
+    pub(crate) fn bake_atlas(
+        &mut self,
+        dims: ModelLightingAtlasDims,
+        samples: &[WorldSmodelLightingSample],
+    ) -> Vec<u8> {
         let width = MODEL_LIGHTING_ATLAS_WIDTH as usize;
         let height = dims.image_height as usize;
         let depth = MODEL_LIGHTING_ATLAS_DEPTH as usize;
@@ -37,17 +46,28 @@ impl WorldSmodelLighting {
         let mut next = 1u16; // preserve entry zero for the host fallback
         for sample in samples {
             let slot = sample.authored_slot;
-            if !self.lit_slots.get(slot).copied().unwrap_or(false) { continue; }
+            if !self.lit_slots.get(slot).copied().unwrap_or(false) {
+                continue;
+            }
             let handle = if self.handles[slot] == 0 {
                 let entry = next;
-                assert!(u32::from(entry) < dims.smodel_entry_limit, "resident static lighting atlas exhausted");
-                next = next.checked_add(1).expect("static lighting handle overflow");
+                assert!(
+                    u32::from(entry) < dims.smodel_entry_limit,
+                    "resident static lighting atlas exhausted"
+                );
+                next = next
+                    .checked_add(1)
+                    .expect("static lighting handle overflow");
                 self.handles[slot] = next;
                 next
-            } else { self.handles[slot] };
+            } else {
+                self.handles[slot]
+            };
             let entry = ModelLightingTileIndex::from_handle(handle).expect("resident tile");
             let (x, y) = entry.texel_origin();
-            let tile = render_gpu::contracts::model_lighting_atlas::model_lighting_tile_texels(&sample.tile_rgba);
+            let tile = render_gpu::contracts::model_lighting_atlas::model_lighting_tile_texels(
+                &sample.tile_rgba,
+            );
             for z in 0..depth {
                 for row in 0..tile_dim {
                     let src = (z * tile_dim + row) * tile_dim * 4;
@@ -69,7 +89,9 @@ pub(crate) fn prepare_smodel_lighting(
     samples: &[WorldSmodelLightingSample],
     slot_count: usize,
 ) -> Option<WorldSmodelLighting> {
-    if !smodel_lighting_enabled() || samples.is_empty() { return None; }
+    if !smodel_lighting_enabled() || samples.is_empty() {
+        return None;
+    }
     Some(WorldSmodelLighting::new(slot_count, samples))
 }
 

@@ -1,5 +1,3 @@
-
-
 pub const GFX_SPOT_SHADOW_RT_LARGE: u8 = 10;
 
 pub const GFX_SPOT_SHADOW_RT_SMALL: u8 = 11;
@@ -63,7 +61,6 @@ pub fn spot_shadow_slot_plan(fast: bool, slot_index: u32, rand_zero: bool) -> Sp
         }
     }
 }
-
 
 #[must_use]
 pub fn spot_shadow_scene_dobj_vis(vis: &[u8], slot: u32, scene_index: u32) -> bool {
@@ -257,7 +254,6 @@ impl SpotShadowViewAxis {
     }
 }
 
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpotShadowViewParms {
     pub axis: SpotShadowViewAxis,
@@ -412,7 +408,6 @@ pub const SPOT_SHADOW_SCENE_MODEL_VIS_STRIDE: usize = 0x400;
 pub const SPOT_SHADOW_CFG_INDEX_ENTS: u32 = 0x800;
 
 pub const SPOT_SHADOW_ENT_MARK_LEN: usize = 0x1000;
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpotShadowCasterKind {
@@ -627,7 +622,6 @@ pub fn spot_shadow_dyn_brush_tess_admits(walks_primary: bool, vis_bit: bool) -> 
 }
 
 pub const SPOT_SHADOW_LINK_ENTITY_PAD: f32 = 16.0;
-
 
 pub const SPOT_SHADOW_ENTITY_ORIGIN_TRACK_ENTS: u32 = 0x800;
 

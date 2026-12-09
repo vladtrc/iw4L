@@ -1,16 +1,16 @@
-use xmodel_runtime::ModelPoseSrc;
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     sync::{Arc, Weak},
 };
+use xmodel_runtime::ModelPoseSrc;
 
 use asset_iw4::size as sz;
 use fastfile_iw4::{Ptr, ScriptStrings, XModelGeometry, ZonePtr, ZoneStream};
 
 use crate::{
-    ModelKind, fpv_catalog::TagViewBind, model_kind, normalize_or_up,
-    unpack_color, unpack_packed_tex_coords, unpack_unit_vec,
+    ModelKind, fpv_catalog::TagViewBind, model_kind, normalize_or_up, unpack_color,
+    unpack_packed_tex_coords, unpack_unit_vec,
 };
 use asset_material::MaterialCatalog;
 use asset_transport::cooked_bundle::CookedRows;
@@ -175,7 +175,17 @@ impl ModelSkel {
 
 pub type FpvSkel = ModelSkel;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    bytemuck::Pod,
+    bytemuck::Zeroable,
+)]
 #[repr(C)]
 pub struct VertSkin {
     pub bones: [u8; 4],
@@ -266,8 +276,7 @@ impl From<BoneBind> for TagViewBind {
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct SharedXModelSurfaces(
     pub std::collections::BTreeMap<String, (std::sync::Arc<ModelSkel>, usize)>,
-    #[serde(skip)]
-    HashMap<u64, Vec<Weak<ModelSkel>>>,
+    #[serde(skip)] HashMap<u64, Vec<Weak<ModelSkel>>>,
 );
 
 impl SharedXModelSurfaces {
@@ -276,7 +285,10 @@ impl SharedXModelSurfaces {
         for (skel, _) in self.0.values() {
             let mut hash = DefaultHasher::new();
             skel.packed_vertices.as_ref().as_flattened().hash(&mut hash);
-            self.1.entry(hash.finish()).or_default().push(Arc::downgrade(skel));
+            self.1
+                .entry(hash.finish())
+                .or_default()
+                .push(Arc::downgrade(skel));
         }
     }
 
@@ -407,18 +419,26 @@ fn capture_model_skel_iw4(
     let bone_names = geometry.bone_names?;
     let base_mat = geometry.base_mat?;
 
-    let crate::CapturedBones { bones, bone_name_strs, tag_view, tag_weapon } =
-        crate::capture_bones(
-            geometry.num_bones,
-            sz::DOBJ_ANIM_MAT,
-            |off| stream.u16_at(bone_names, off).ok(),
-            |id| strings.get(stream, id).unwrap_or("").to_owned(),
-            |off| stream.f32_at(base_mat, off).ok(),
-        )?;
+    let crate::CapturedBones {
+        bones,
+        bone_name_strs,
+        tag_view,
+        tag_weapon,
+    } = crate::capture_bones(
+        geometry.num_bones,
+        sz::DOBJ_ANIM_MAT,
+        |off| stream.u16_at(bone_names, off).ok(),
+        |id| strings.get(stream, id).unwrap_or("").to_owned(),
+        |off| stream.f32_at(base_mat, off).ok(),
+    )?;
 
     let pose = crate::capture_model_pose(
         crate::PoseCaptureGeometry {
-            name: geometry.name.and_then(|p| stream.cstr(p).ok()).unwrap_or("").to_owned(),
+            name: geometry
+                .name
+                .and_then(|p| stream.cstr(p).ok())
+                .unwrap_or("")
+                .to_owned(),
             num_bones: geometry.num_bones,
             num_root_bones: geometry.num_root_bones,
             scale: geometry.scale,
@@ -775,7 +795,11 @@ fn decode_surface_skin(
         vertex_count,
         vert_list_count,
         num_bones,
-        [stream.layout(36, 56), stream.layout(16, 24), stream.layout(sz::XRIGID_VERT_LIST, 16)],
+        [
+            stream.layout(36, 56),
+            stream.layout(16, 24),
+            stream.layout(sz::XRIGID_VERT_LIST, 16),
+        ],
         false,
         |off| match stream.ptr_at(surface, off).ok()? {
             ZonePtr::Offset(p) => Some(Some(stream.resolve_alias(p))),

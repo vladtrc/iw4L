@@ -29,7 +29,12 @@ struct Queries<'w> {
 }
 
 impl Queries<'_> {
-    fn world_sweep(&self, start: [f32; 3], end: [f32; 3], radius: f32) -> clipmap_iw4::trace::Trace {
+    fn world_sweep(
+        &self,
+        start: [f32; 3],
+        end: [f32; 3],
+        radius: f32,
+    ) -> clipmap_iw4::trace::Trace {
         self.frame.trace_world_hull_except(
             movement_iw4::GroundTraceInput {
                 start,

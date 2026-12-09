@@ -2,15 +2,13 @@
 //! only publishes a view of the texture to the current camera implementation.
 use frame::FrameState;
 use glam::prelude::*;
-use render_gpu::resources::colour::Rgba;
-use render_gpu::resources::wgpu as rr;
-use render_gpu::resources::{scaled_target::create_scaled_target, texture::TextureHandle};
 use render_frontend::scene::camera_state::{
     CameraOutputMode, ClearColorConfig, ManualTextureViewHandle, RenderTarget,
 };
-use render_frontend::scene::{
-    NativeTextureView, OverlayCameraSlot, RenderSceneState,
-};
+use render_frontend::scene::{NativeTextureView, OverlayCameraSlot, RenderSceneState};
+use render_gpu::resources::colour::Rgba;
+use render_gpu::resources::wgpu as rr;
+use render_gpu::resources::{scaled_target::create_scaled_target, texture::TextureHandle};
 
 use crate::composition::RenderState;
 

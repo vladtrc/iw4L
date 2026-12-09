@@ -1,4 +1,3 @@
-
 pub const FX_ELEM_FLAG_CULL_DRAW_5_PLANES: i32 = 0x400;
 
 #[inline]

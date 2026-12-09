@@ -1,6 +1,6 @@
 use super::{LocalLightProducer, PreparedMaterialBindings, StaleMaterialBindings};
-use glam::Vec3;
 use crate::runtime::{CompiledConstantOverlay, RuntimeMaterialCatalog, compile_constant_overlay};
+use glam::Vec3;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MaterialLocalLightInputs {

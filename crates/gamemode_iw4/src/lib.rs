@@ -37,17 +37,15 @@ pub use animated_models::{
 };
 
 pub use damage_feedback::{DAMAGE_FEEDBACK_SHADER, HIT_ALERT_ALIAS};
-pub use ffa::{GAMETYPE_DIALOG_LINE};
-pub use gamelogic::{USE_START_SPAWNS_AT_START};
+pub use ffa::GAMETYPE_DIALOG_LINE;
+pub use gamelogic::USE_START_SPAWNS_AT_START;
 
 pub use kind::GameModeKind;
 
 pub use parse_scores::{PARSE_SCORES_CAP, ParsedScores, parse_scores};
 pub use perks::copycat_weapnext_bind_active;
 pub use phase::Team;
-pub use playerlogic::{
-    MP_CONNECTED, MP_GLOBAL_INTERMISSION, RespawnRules, RespawnStatus,
-    };
+pub use playerlogic::{MP_CONNECTED, MP_GLOBAL_INTERMISSION, RespawnRules, RespawnStatus};
 pub use prematch::{
     DEFAULT_ALLIES_CHARSET, DEFAULT_AXIS_CHARSET, FACTION_ICON_COL, FACTION_TABLE,
     FACTION_VOICE_PREFIX_COL, MATCH_START_MS, PrematchStep,

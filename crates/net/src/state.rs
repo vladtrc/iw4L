@@ -2,15 +2,13 @@ use frame::{EventJournal, JournalCursor, RuntimeRole, Tracked};
 
 use crate::authority::inbox::{AuthorityClock, ClientActionInbox, ClientCommandInbox};
 use crate::authority::runtime::{
-    AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples,
-    LastAuthorityRoster, NetDiagnostics, PendingAcks, PendingAuthorityInput,
-    PendingConnectionFaults, PendingStepResult, ServerTick,
+    AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples, LastAuthorityRoster,
+    NetDiagnostics, PendingAcks, PendingAuthorityInput, PendingConnectionFaults, PendingStepResult,
+    ServerTick,
 };
 use crate::client::frame_clock::{FrameClock, GameActive};
 use crate::client::input::{ClientActionInput, LookState};
-use crate::client::presentation::entities::{
-    CEntityRetired, CEntitySlots, SelectedEntityTick,
-};
+use crate::client::presentation::entities::{CEntityRetired, CEntitySlots, SelectedEntityTick};
 use crate::client::presentation::entity_event_dispatch::{
     AppliedEntityEventWalk, EntityBulletHit, EntityEjectBrass, EntityEventCursor, EntityEventSound,
     EntityExplosion, EntityGrenadeContact, EntityMeleeBlood, EntityMovementSound, EntityObituary,

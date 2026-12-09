@@ -2,8 +2,6 @@ extern crate alloc;
 
 use alloc::string::String;
 
-
-
 pub const GAME_MSG_WIN0_LINE_COUNT: usize = 4;
 
 pub const GAME_MSG_WIN0_MSG_TIME_MS: i32 = 5000;
@@ -11,14 +9,9 @@ pub const GAME_MSG_WIN0_SCROLL_TIME_MS: i32 = 250;
 pub const GAME_MSG_WIN0_FADE_IN_TIME_MS: i32 = 250;
 pub const GAME_MSG_WIN0_FADE_OUT_TIME_MS: i32 = 500;
 
-
-
-
-
 pub const GAME_MSG_WIN0_TEXT_SCALE: f32 = 0.375;
 
 pub const GAME_MSG_WIN0_TEXT_STYLE: i32 = 3;
-
 
 pub const KILLICON_BASE_SIZE: f32 = f32::from_bits(0x3fb33333);
 
@@ -58,8 +51,6 @@ pub const MOD_MELEE: i32 = 8;
 pub const MOD_HEAD_SHOT: i32 = 9;
 
 pub const MOD_SUICIDE: i32 = 0xc;
-
-
 
 pub const EXE_LEFTGAME: &str = "EXE_LEFTGAME";
 

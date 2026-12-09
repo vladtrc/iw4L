@@ -1,22 +1,20 @@
 use frame::collections::HashSet;
 
-use glam::prelude::*;
+use crate::prepare::scene::cell_frustum_cmds::{CELL_VISIT_FIRST, CELL_VISIT_FRUSTUM, PendingDobj};
 use dpvs_iw4::{
     Bounds, DpvsPlanes, GFX_CFG_ENT_COUNT, dyn_brush_scene_list_admits, dyn_ent_in_cell,
     filter_bmodel_into_cells, filter_dyn_ent_into_cells, msb_iter, scene_ent_cell_bits_len,
     scene_ent_cell_row, scene_ent_cell_row_second_pass, scene_ent_cell_walk_bits,
     scene_ent_inner_planes, write_dyn_brush_vis,
 };
+use glam::prelude::*;
 use render_frontend::{SCENE_INDEX_EMPTY, scene_info_entnum};
-use crate::prepare::scene::cell_frustum_cmds::{PendingDobj, CELL_VISIT_FIRST, CELL_VISIT_FRUSTUM};
 
 use crate::adapters::anim::dyn_ent::{
     DynEntBrushPrimaryLightVis, DynEntCellBits, ensure_primary_light_words,
     relink_dyn_ent_primary_lights,
 };
-use crate::prepare::scene::cull::{
-    append_bmodel_colour_span, refresh_draw_items_id,
-};
+use crate::prepare::scene::cull::{append_bmodel_colour_span, refresh_draw_items_id};
 
 #[derive(Clone, Debug, Default)]
 pub struct DynEntBrushCellBits {
@@ -557,8 +555,7 @@ pub(crate) fn exec_cell_scene_ent_cmds(
                 .map(|(_, c)| c.as_slice()),
         }
         .unwrap_or(planes);
-        let sphere_planes =
-            scene_ent_inner_planes(cell_planes, cmd.plane_begin, cmd.plane_count);
+        let sphere_planes = scene_ent_inner_planes(cell_planes, cmd.plane_begin, cmd.plane_count);
         for (second_pass, row) in [(false, row0), (true, row1)] {
             for entnum in msb_iter(row, bit_count) {
                 let id = entnum as u32;
@@ -589,53 +586,53 @@ pub(crate) fn exec_cell_scene_ent_cmds(
                             scene_dobj: u32::from(slot),
                             cell: u16::try_from(cmd.cell).unwrap_or(u16::MAX),
                         });
-                            continue;
-                        };
-                        if dpvs_iw4::scene_ent_sphere_hides(dobj.origin, radius, sphere_planes) {
-                            continue;
-                        }
-                        if dpvs_iw4::scene_ent_frustum_hides(bounds, cell_planes) {
-                            continue;
-                        }
-                        if dpvs_iw4::scene_ent_needs_bound_worker(dobj.cull_gate) {
-                            pending.push(PendingDobj {
-                                scene_dobj: u32::from(slot),
-                                cell: u16::try_from(cmd.cell).unwrap_or(u16::MAX),
-                            });
-                            continue;
-                        }
-
-                        if dobj.cull_gate != dpvs_iw4::SCENE_DOBJ_GATE_FAILED {
-                            if !reaches_cell(dpvs.as_ref(), bounds, cell) {
-                                continue;
-                            }
-                            skin_scene_ent_and_mark(scene, inputs, cache, id);
-                        }
+                        continue;
+                    };
+                    if dpvs_iw4::scene_ent_sphere_hides(dobj.origin, radius, sphere_planes) {
                         continue;
                     }
-                    let model_slot = scene
-                        .scene_model_index
-                        .get(entnum)
-                        .copied()
-                        .filter(|slot| *slot != SCENE_INDEX_EMPTY);
-                    let Some(slot) = model_slot else {
+                    if dpvs_iw4::scene_ent_frustum_hides(bounds, cell_planes) {
                         continue;
-                    };
-                    let Some(model) = scene.scene_models.get(usize::from(slot)) else {
-                        continue;
-                    };
-                    let origin = model.origin;
-                    let radius = model.radius.unwrap_or(0.0);
-                    if model.radius.is_some()
-                        && dpvs_iw4::scene_ent_sphere_hides(origin, radius, sphere_planes)
-                    {
+                    }
+                    if dpvs_iw4::scene_ent_needs_bound_worker(dobj.cull_gate) {
+                        pending.push(PendingDobj {
+                            scene_dobj: u32::from(slot),
+                            cell: u16::try_from(cmd.cell).unwrap_or(u16::MAX),
+                        });
                         continue;
                     }
 
-                    scene.mark_scene_ent_visible(id);
+                    if dobj.cull_gate != dpvs_iw4::SCENE_DOBJ_GATE_FAILED {
+                        if !reaches_cell(dpvs.as_ref(), bounds, cell) {
+                            continue;
+                        }
+                        skin_scene_ent_and_mark(scene, inputs, cache, id);
+                    }
+                    continue;
                 }
+                let model_slot = scene
+                    .scene_model_index
+                    .get(entnum)
+                    .copied()
+                    .filter(|slot| *slot != SCENE_INDEX_EMPTY);
+                let Some(slot) = model_slot else {
+                    continue;
+                };
+                let Some(model) = scene.scene_models.get(usize::from(slot)) else {
+                    continue;
+                };
+                let origin = model.origin;
+                let radius = model.radius.unwrap_or(0.0);
+                if model.radius.is_some()
+                    && dpvs_iw4::scene_ent_sphere_hides(origin, radius, sphere_planes)
+                {
+                    continue;
+                }
+
+                scene.mark_scene_ent_visible(id);
             }
-        });
+        }
+    });
 }
 
 fn drain_dpvs_ent_cmds(
@@ -675,8 +672,7 @@ fn drain_dpvs_ent_cmds(
             return;
         };
         let entnum = scene_info_entnum(dobj.info);
-        if scene.scene_ent_visible(entnum) || dpvs_iw4::scene_ent_frustum_hides(bounds, planes)
-        {
+        if scene.scene_ent_visible(entnum) || dpvs_iw4::scene_ent_frustum_hides(bounds, planes) {
             return;
         }
 

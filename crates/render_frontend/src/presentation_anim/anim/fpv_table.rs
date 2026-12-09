@@ -2,14 +2,14 @@ use crate::presentation_anim::anim::fpv_rig::{
     FpvMaterialAdmission, FpvPlanKey, PreparedFpvComposition, PreparedFpvPlan, PreparedFpvRig,
     compose_clip_tracks,
 };
+use crate::scene::SmodelPassMaterial;
+use crate::scene::TextureHandle;
 use asset_anim::XAnimCatalog;
 use asset_core::FamilyId;
 use asset_game::{FpvSideAssemblies, WeaponAnimations, WeaponFpvFacts, WeaponRegistry};
+use asset_material::runtime::RuntimeMaterialCatalog;
 use asset_model::{FpvHands, FpvMeshCatalog};
 use assets::FpvMeshIndex;
-use asset_material::runtime::RuntimeMaterialCatalog;
-use crate::scene::SmodelPassMaterial;
-use crate::scene::TextureHandle;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};

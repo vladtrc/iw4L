@@ -43,7 +43,10 @@ impl AssetLinkSink for Iw5SoundCapture {
             }
         };
         if ty == AssetType::LoadedSound {
-            record(&mut self.loaded_by_ptr, self.common.last_loaded_name.clone());
+            record(
+                &mut self.loaded_by_ptr,
+                self.common.last_loaded_name.clone(),
+            );
         } else if ty == AssetType::SoundCurve {
             record(&mut self.curve_by_ptr, self.last_curve_name.clone());
         }
@@ -176,8 +179,8 @@ impl AssetLinkSink for Iw5SoundCapture {
 
 impl Iw5SoundCapture {
     fn capture_alias_row(&self, s: &ZoneStream<'_>, row: Ptr) -> CapturedAlias {
-        let ((loaded_name, streamed, file_type, file_exists, file_name, _, _), loaded) =
-            self.resolve_sound_file_binding(
+        let ((loaded_name, streamed, file_type, file_exists, file_name, _, _), loaded) = self
+            .resolve_sound_file_binding(
                 s,
                 row,
                 s.layout(sz::SND_ALIAS_SOUND_FILE_OFF, 40),

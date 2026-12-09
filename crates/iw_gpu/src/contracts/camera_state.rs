@@ -1,7 +1,7 @@
-use frame::{pose::WorldPose, window::NativeWindowId};
-use glam::{Mat4, UVec2, Vec2, Vec3};
 use crate::resources::colour::Rgba;
 use crate::resources::{present::SourceColour, wgpu};
+use frame::{pose::WorldPose, window::NativeWindowId};
+use glam::{Mat4, UVec2, Vec2, Vec3};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

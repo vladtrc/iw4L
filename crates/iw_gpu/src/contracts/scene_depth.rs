@@ -23,7 +23,11 @@ pub struct SceneDepthTexture {
 
 impl SceneDepthTexture {
     /// A new pass-local load state over a resident depth allocation.
-    pub fn from_target(target: &DepthTarget, depth_clear: Option<f32>, stencil_clear: Option<u32>) -> Self {
+    pub fn from_target(
+        target: &DepthTarget,
+        depth_clear: Option<f32>,
+        stencil_clear: Option<u32>,
+    ) -> Self {
         Self {
             texture: target.texture.clone(),
             attachment: target.attachment.clone(),
@@ -92,7 +96,11 @@ impl SceneDepthAllocations {
             }
             updates.push((
                 id,
-                Some(SceneDepthTexture::from_target(target, settings.depth_clear, Some(0))),
+                Some(SceneDepthTexture::from_target(
+                    target,
+                    settings.depth_clear,
+                    Some(0),
+                )),
             ));
         }
         self.targets.retain(|key, _| live.contains(key));

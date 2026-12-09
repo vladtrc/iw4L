@@ -1,10 +1,7 @@
 use crate::trail::pack_code_mesh_vertex;
 use crate::vec::{perpendicular_vector, vec3_length_sq, vec3_normalize};
 
-
 pub const FX_POST_LIGHT_ADD_CAP: usize = 0x60;
-
-
 
 pub const FX_POST_LIGHT_MIN_DELTA_SQ: f32 = 1.0e-4;
 

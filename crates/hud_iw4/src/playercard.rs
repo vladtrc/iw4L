@@ -4,8 +4,6 @@ use alloc::string::String;
 
 pub const PLAYER_CARD_SCRIPT_SLOT_COUNT: usize = 18;
 
-
-
 pub const SCRIPT_MENU_KILLEDBY_DISPLAY: i32 = 0;
 pub const SCRIPT_MENU_KILLEDBY_HIDE: i32 = 1;
 pub const SCRIPT_MENU_YOUKILLED_DISPLAY: i32 = 2;

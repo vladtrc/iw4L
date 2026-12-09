@@ -16,7 +16,12 @@ pub struct WorldModelLightingAtlas {
 }
 
 impl WorldModelLightingAtlas {
-    pub fn new(device: &Device, queue: &Queue, dims: ModelLightingAtlasDims, data: Option<Vec<u8>>) -> Self {
+    pub fn new(
+        device: &Device,
+        queue: &Queue,
+        dims: ModelLightingAtlasDims,
+        data: Option<Vec<u8>>,
+    ) -> Self {
         let image = NativeTexture::upload(
             device,
             queue,

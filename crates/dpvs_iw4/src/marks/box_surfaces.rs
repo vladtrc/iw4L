@@ -37,8 +37,7 @@ pub fn mark_box_surfaces(q: &mut MarkBoxSurfaces<'_>) {
             *w = 0;
         }
     }
-    q
-        .planes
+    q.planes
         .cells_overlapping_sphere(q.origin, q.radius, q.cell_bits);
     let radius_sq = q.radius * q.radius;
     let origin = q.origin;
@@ -60,7 +59,6 @@ pub fn mark_box_surfaces(q: &mut MarkBoxSurfaces<'_>) {
         };
         aabb_tree_set_sorted_span_bits(&mut span);
     }
-
 }
 
 #[inline]

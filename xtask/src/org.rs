@@ -181,24 +181,46 @@ pub fn check_workspace(root: &Path, args: &[String]) -> Res<()> {
     }
     // The three execution boundaries must remain independent of each other.
     // Follow workspace edges by canonical package name, not dependency alias.
-    let graph: std::collections::HashMap<&str, Vec<&str>> = packages.iter()
+    let graph: std::collections::HashMap<&str, Vec<&str>> = packages
+        .iter()
         .map(|package| {
             let name = package["name"].as_str().expect("validated package name");
-            let dependencies = package["dependencies"].as_array().expect("validated dependencies");
-            (name, dependencies.iter().filter_map(|dep| {
-                if dep["kind"].as_str() == Some("dev") { None } else { dep["name"].as_str() }
-            }).collect())
-        }).collect();
+            let dependencies = package["dependencies"]
+                .as_array()
+                .expect("validated dependencies");
+            (
+                name,
+                dependencies
+                    .iter()
+                    .filter_map(|dep| {
+                        if dep["kind"].as_str() == Some("dev") {
+                            None
+                        } else {
+                            dep["name"].as_str()
+                        }
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
     if graph.contains_key("render") {
         return Err("the replaced render adapter crate must not return".into());
     }
-    if graph.get("render_frontend").is_some_and(|deps| deps.contains(&"wgpu")) {
-        return Err("render_frontend must consume iw_gpu contracts, not depend directly on wgpu".into());
+    if graph
+        .get("render_frontend")
+        .is_some_and(|deps| deps.contains(&"wgpu"))
+    {
+        return Err(
+            "render_frontend must consume iw_gpu contracts, not depend directly on wgpu".into(),
+        );
     }
     for (owner, forbidden) in [
         ("iw_gpu", &["iw_cook", "iw_sim", "render_frontend"][..]),
         ("iw_cook", &["iw_gpu", "render_frontend", "wgpu"][..]),
-        ("iw_sim", &["iw_cook", "iw_gpu", "render_frontend", "wgpu"][..]),
+        (
+            "iw_sim",
+            &["iw_cook", "iw_gpu", "render_frontend", "wgpu"][..],
+        ),
     ] {
         let mut pending = vec![owner];
         let mut visited = std::collections::HashSet::new();
@@ -207,7 +229,9 @@ pub fn check_workspace(root: &Path, args: &[String]) -> Res<()> {
                 continue;
             }
             if forbidden.contains(&node) {
-                return Err(format!("invalid execution boundary: {owner} transitively depends on {node}"));
+                return Err(format!(
+                    "invalid execution boundary: {owner} transitively depends on {node}"
+                ));
             }
             if let Some(dependencies) = graph.get(node) {
                 pending.extend(dependencies.iter().copied());

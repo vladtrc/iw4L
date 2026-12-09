@@ -1,7 +1,5 @@
 use crate::size::{SND_ALIAS, SND_CURVE};
 
-
-
 pub const SND_ALIAS_SECONDARY: usize = 0x08;
 
 pub const SND_ALIAS_CHAIN: usize = 0x0c;
@@ -24,21 +22,15 @@ pub const SND_ALIAS_DIST_MIN: usize = 0x2c;
 
 pub const SND_ALIAS_DIST_MAX: usize = 0x30;
 
-
 pub const SND_ALIAS_FLAGS: usize = 0x38;
 
 pub const SND_ALIAS_SLAVE_PERCENTAGE: usize = 0x3c;
 
 pub const SND_ALIAS_PROBABILITY: usize = 0x40;
 
-
-
 pub const SND_ALIAS_START_DELAY: usize = 0x4c;
 
 pub const SND_ALIAS_VOLUME_FALLOFF_CURVE: usize = 0x50;
-
-
-
 
 pub const SND_ALIAS_SPEAKER_MAP: usize = 0x60;
 
@@ -58,7 +50,6 @@ pub const SND_ALIAS_FLAG_TYPE_SHIFT: u32 = 7;
 
 pub const SND_ALIAS_FLAG_CHANNEL_SHIFT: u32 = 9;
 pub const SND_ALIAS_FLAG_CHANNEL_MASK: u32 = 0x3f;
-
 
 pub const SND_CURVE_KNOT_COUNT: usize = 0x04;
 
@@ -119,7 +110,6 @@ impl SndAliasFlags {
     pub const fn slave(self) -> bool {
         self.raw & SND_ALIAS_FLAG_SLAVE != 0
     }
-
 }
 
 pub const SND_CURVE_EVAL_OUT_OF_RANGE: f32 = -1.0;

@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
+use crate::scene::WorldCameraPose;
 use asset_world::{ClipCollision, ClipSweepHit};
 use assets::PreparedWeapons;
-use glam::prelude::*;
 use entity_iw4::{EntityState, Trajectory, evaluate_trajectory};
+use glam::prelude::*;
 use net::PresentedSnapshot;
 use playerstate_iw4::{ENTITYNUM_NONE, KillCamMode};
-use crate::scene::WorldCameraPose;
 use sim::ClientId;
 
 #[derive(Default)]

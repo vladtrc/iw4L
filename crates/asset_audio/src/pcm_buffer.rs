@@ -191,7 +191,9 @@ impl PcmBuffer {
                     }
                     out.write_all(&bytes)?;
                     remaining -= count;
-                    if remaining == 0 { break; }
+                    if remaining == 0 {
+                        break;
+                    }
                 }
                 Ok(())
             }

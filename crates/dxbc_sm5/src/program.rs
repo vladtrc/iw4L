@@ -128,7 +128,6 @@ impl Program {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OpcodeName(pub u16);
 
-
 impl core::fmt::Display for OpcodeName {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "op_{:#x}", self.0)

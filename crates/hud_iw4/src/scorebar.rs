@@ -1,15 +1,8 @@
-
-
-
-
-
 pub const SCOREBAR_LOC_GAMETYPE_DM: &str = "MPUI_DEATHMATCH";
 
 pub const SCOREBAR_LOC_GAMETYPE_WAR: &str = "MPUI_WAR";
 
 pub const SCOREBAR_LOC_GAMETYPE_DOM: &str = "MPUI_DOMINATION";
-
-
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScorebarRect {
@@ -96,12 +89,6 @@ pub const SCOREBAR_CLOCK: ScorebarRect = ScorebarRect {
     h: 54.6667,
 };
 
-
-
-
-
-
-
 pub const SCOREBAR_COLOR_TOP_FILL: [f32; 4] = [0.630, 0.860, 0.600, 1.0];
 
 pub const SCOREBAR_COLOR_BOTTOM_FILL: [f32; 4] = [0.780, 0.278, 0.239, 1.0];
@@ -109,9 +96,6 @@ pub const SCOREBAR_COLOR_BOTTOM_FILL: [f32; 4] = [0.780, 0.278, 0.239, 1.0];
 pub const SCOREBAR_COLOR_TRACK: [f32; 4] = [0.750, 0.750, 0.750, 1.0];
 
 pub const SCOREBAR_COLOR_BACKDROP: [f32; 4] = [1.0, 1.0, 1.0, 0.650];
-
-
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScorebarStatus {

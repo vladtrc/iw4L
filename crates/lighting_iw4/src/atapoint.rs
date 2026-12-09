@@ -1,6 +1,5 @@
 pub const LIGHT_GRID_COLORS_STRIDE: u32 = 0xa8;
 
-
 pub const LIGHT_GRID_ROUND_BIAS: f64 = 0.5;
 
 pub const LIGHT_GRID_FIXED_WEIGHT_SCALE: f64 = 256.0;

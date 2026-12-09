@@ -1,9 +1,9 @@
 //! Native frame ownership. The window loop owns frame transfer, execution and
 //! shutdown explicitly over [`EngineState`].
 use frame::render_runtime::ScopeBoundaries;
-use render_gpu::resources::worker::FrameWorker;
 use render_frontend::composition::RenderTransfer;
 use render_gpu::contracts::layers::NativeFrameLayers;
+use render_gpu::resources::worker::FrameWorker;
 
 use crate::engine_state::EngineState;
 
@@ -140,7 +140,9 @@ impl NativeFrameLoop {
             resolution: render_frontend::composition::ResolutionRuntime::new(config.has_runtime),
             products: render_frontend::composition::RenderProductRuntime::new(config.has_runtime),
             render_diag: Default::default(),
-            screenshots: render_frontend::composition::diag::capture::CaptureRuntime::new(config.has_runtime),
+            screenshots: render_frontend::composition::diag::capture::CaptureRuntime::new(
+                config.has_runtime,
+            ),
             retirement: Default::default(),
             load_tasks: Default::default(),
             spans: NativeFrameSpans::new(config.has_runtime),
@@ -357,10 +359,13 @@ impl NativeFrameLoop {
         drop(self.audio_worker.take());
         drop(self.render.take());
         if let Some(gpu) = &self.gpu {
-            let _ = gpu.0.device.poll(render_gpu::resources::wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(15)),
-            });
+            let _ = gpu
+                .0
+                .device
+                .poll(render_gpu::resources::wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(15)),
+                });
         }
         main.render.deliver_captures();
         self.screenshots.shutdown(&mut main.render);

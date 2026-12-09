@@ -14,7 +14,6 @@ pub const SPLASH_COL_MATERIAL: i32 = 3;
 
 pub const SPLASH_COL_DURATION: i32 = 4;
 
-
 pub const SPLASH_COL_MENU: i32 = 0xb;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

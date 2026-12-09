@@ -27,7 +27,10 @@ macro_rules! read_iw5_fields {
     };
 }
 
-pub(super) fn capture_iw5_body_facts(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> WeaponBodyFacts {
+pub(super) fn capture_iw5_body_facts(
+    stream: &ZoneStream<'_>,
+    geometry: &WeaponGeometry,
+) -> WeaponBodyFacts {
     let mut facts = WeaponBodyFacts {
         body_resolved: geometry.weap_def.is_some(),
         fire_time_ms: geometry.fire_time_ms,
@@ -56,7 +59,9 @@ pub(super) fn capture_iw5_body_facts(stream: &ZoneStream<'_>, geometry: &WeaponG
         },
         ..WeaponBodyFacts::default()
     };
-    let Some(body) = geometry.weap_def else { return facts };
+    let Some(body) = geometry.weap_def else {
+        return facts;
+    };
     read_iw5_fields!(stream, body, facts.kick;
         i32 {
             ads_gun_kick_reduced_kick_bullets => (sz::WEAPON_DEF_ADS_GUN_KICK_REDUCED_KICK_BULLETS_OFF, 1828),
@@ -175,7 +180,9 @@ pub(super) fn capture_iw5_body_facts(stream: &ZoneStream<'_>, geometry: &WeaponG
         }
     );
     let hip_start = stream.layout(sz::WEAPON_DEF_HIP_SPREAD_STAND_MIN_OFF, 1420);
-    facts.apply_hip_spread(std::array::from_fn(|i| stream.f32_at(body, hip_start + i * 4).unwrap_or(0.0)));
+    facts.apply_hip_spread(std::array::from_fn(|i| {
+        stream.f32_at(body, hip_start + i * 4).unwrap_or(0.0)
+    }));
     facts.knife_model = u32::from(matches!(
         stream.ptr_at(body, stream.layout(sz::WEAPON_DEF_KNIFE_MODEL_OFF, 776)),
         Ok(ZonePtr::Offset(_) | ZonePtr::Following | ZonePtr::Insert)
@@ -185,8 +192,22 @@ pub(super) fn capture_iw5_body_facts(stream: &ZoneStream<'_>, geometry: &WeaponG
     if u8_at_iw5(stream, body, sz::WEAPON_DEF_CAN_VARIABLE_ZOOM_OFF, 2442) != 0 {
         facts.scope_zoom = weapon_iw4::ScopeZoom::from_fovs([25.0, 15.0, 8.0]);
     }
-    facts.select_requires_ammo = Some(u8_at_iw5(stream, body, sz::WEAPON_DEF_DISABLE_SWITCH_TO_WHEN_EMPTY_OFF, 2450) != 0);
-    facts.offhand_hold_is_cancelable = Some(u8_at_iw5(stream, body, sz::WEAPON_DEF_OFFHAND_HOLD_IS_CANCELABLE_OFF, 2478) != 0);
+    facts.select_requires_ammo = Some(
+        u8_at_iw5(
+            stream,
+            body,
+            sz::WEAPON_DEF_DISABLE_SWITCH_TO_WHEN_EMPTY_OFF,
+            2450,
+        ) != 0,
+    );
+    facts.offhand_hold_is_cancelable = Some(
+        u8_at_iw5(
+            stream,
+            body,
+            sz::WEAPON_DEF_OFFHAND_HOLD_IS_CANCELABLE_OFF,
+            2478,
+        ) != 0,
+    );
     facts.idle = WeaponIdleInputs {
         ads_idle_amount: f32_at_iw5(stream, body, sz::WEAPON_DEF_ADS_IDLE_AMOUNT_OFF, 1472),
         hip_idle_amount: f32_at_iw5(stream, body, sz::WEAPON_DEF_HIP_IDLE_AMOUNT_OFF, 1476),
@@ -196,7 +217,9 @@ pub(super) fn capture_iw5_body_facts(stream: &ZoneStream<'_>, geometry: &WeaponG
         idle_prone_factor: f32_at_iw5(stream, body, sz::WEAPON_DEF_IDLE_PRONE_FACTOR_OFF, 1492),
     };
     let bounce_table = |x86, x64| -> Option<[f32; 31]> {
-        let ZonePtr::Offset(p) = stream.ptr_at(body, stream.layout(x86, x64)).ok()? else { return None };
+        let ZonePtr::Offset(p) = stream.ptr_at(body, stream.layout(x86, x64)).ok()? else {
+            return None;
+        };
         let table = stream.resolve_alias(p);
         let mut values = [0.0; 31];
         for (i, value) in values.iter_mut().enumerate() {

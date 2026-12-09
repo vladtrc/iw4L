@@ -1,12 +1,14 @@
 pub const SUN_SHADOW_CASTER_TECH: u8 = 3;
-pub mod postfx_catalog;
 pub mod compiled_shader;
 pub mod gpu_contract;
+pub mod postfx_catalog;
 mod program_registry;
 pub mod shader_wgsl;
 pub use compiled_shader::{CompiledPassWgsl, CompiledShaderVariant};
 pub use gpu_contract::*;
-pub use program_registry::{CookedProgramPort, ProgramRegistryError, RuntimeProgramPort, RuntimeProgramRegistry};
+pub use program_registry::{
+    CookedProgramPort, ProgramRegistryError, RuntimeProgramPort, RuntimeProgramRegistry,
+};
 pub mod argument;
 pub mod catalog;
 pub mod code_sources;
@@ -17,8 +19,7 @@ mod program_abi;
 pub use program_abi::{
     LightingConstantBindings, MaterialAdapter, MaterialAdapters, PreparedMaterialProgram,
     PreparedProgramAbi, PreparedShaderProgram, ProgramAbiRefusal, ProgramLoweringError,
-    ProgramPreparation, install_material_adapters,
-    material_lighting_bindings, prepare_program_abi,
+    ProgramPreparation, install_material_adapters, material_lighting_bindings, prepare_program_abi,
 };
 pub mod setup;
 pub mod sm3;
@@ -43,19 +44,19 @@ pub use code_sources::{
     RuntimeCodeSources, compile_constant_overlay,
 };
 pub use execute::{
-    ExecutablePass, ExecutablePassView, MaterialDrawKey, MaterialExecution, MaterialRefusal,
-    PackedCodeConstantLane, PackedCodeConstants, PackedCodeSamplerLane, PackedCodeSamplers,
-    MaterialPassRows, MaterialVertexType, add_surf_has_technique,
-    draw_binds_code_texture, draw_code_sampler_mask, execute_material,
-    hash_packed_code_lanes, prepared_draw_technique, prepared_material_rows, rebind_stable_material,
-    resolve_material_technique, resolve_sorted_material,
+    ExecutablePass, ExecutablePassView, MaterialDrawKey, MaterialExecution, MaterialPassRows,
+    MaterialRefusal, MaterialVertexType, PackedCodeConstantLane, PackedCodeConstants,
+    PackedCodeSamplerLane, PackedCodeSamplers, add_surf_has_technique, draw_binds_code_texture,
+    draw_code_sampler_mask, execute_material, hash_packed_code_lanes, prepared_draw_technique,
+    prepared_material_rows, rebind_stable_material, resolve_material_technique,
+    resolve_sorted_material,
 };
 pub use pass_color_space::PassColorSpace;
 pub use prepared::{
     AdmittedPortFacts, ExecutableArgumentBinding, PackedCodeArg, PackedLocalBanks,
     PackedLocalSamplerLane, PackedLocalSamplers, PreparedArgBelts, PreparedArgSlice,
-    PreparedMaterial, PreparedMaterialTable, PreparedPass, PreparedTechnique,
-    pack_local_banks, pack_local_samplers,
+    PreparedMaterial, PreparedMaterialTable, PreparedPass, PreparedTechnique, pack_local_banks,
+    pack_local_samplers,
 };
 pub use setup::TechType;
 pub use sm3::{
@@ -77,7 +78,9 @@ pub use state::{CompiledPassState, UnsupportedStateFields, compile_packed_state}
 mod sm3_adapter;
 pub use sm3_adapter::Sm3MaterialAdapter;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum RuntimeShaderStage {
     Vertex,
     Pixel,

@@ -1,13 +1,12 @@
-mod sort;
 mod cooked;
+mod sort;
 pub mod state;
 pub use state::compile_material_state;
 pub mod compiler;
 mod technique;
 
 use crate::runtime::{
-    MaterialAssetId, RemapResolution, RuntimeImageId, RuntimeMaterial,
-    RuntimeMaterialCatalog,
+    MaterialAssetId, RemapResolution, RuntimeImageId, RuntimeMaterial, RuntimeMaterialCatalog,
     RuntimeSortedMaterialTable, RuntimeTechniqueSet, RuntimeTechniqueSetId, RuntimeTextureBinding,
     TECHNIQUE_SLOT_COUNT,
 };
@@ -55,7 +54,11 @@ pub fn compile_material_catalog(
         }
     }
     let lookup = crate::material_catalog::TechsetLookup::new(source.technique_set_facts());
-    let shader_hashes: Vec<_> = source.shaders.iter().map(|shader| program_hash(&shader.program)).collect();
+    let shader_hashes: Vec<_> = source
+        .shaders
+        .iter()
+        .map(|shader| program_hash(&shader.program))
+        .collect();
     let cache_key = cooked::key(source, &shader_hashes);
     if let Some(table) = cooked::CookedMaterialTable::load(&cache_key, source) {
         return Ok(table.publish(source, &shader_hashes, cache_key));

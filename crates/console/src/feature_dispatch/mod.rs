@@ -227,7 +227,9 @@ pub(crate) fn route_debug_feature_commands(
                         .unwrap_or(0);
                     hud.pending_splash.key = Some(key.clone());
                     hud.pending_splash.optional_number = optional;
-                    console.echo_line(format!("splash: queued `{key}` optional={optional} (slot 0)"));
+                    console.echo_line(format!(
+                        "splash: queued `{key}` optional={optional} (slot 0)"
+                    ));
                 }
             },
 

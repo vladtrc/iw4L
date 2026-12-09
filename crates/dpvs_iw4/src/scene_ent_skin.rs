@@ -84,9 +84,7 @@ pub const SKIN_PACKED_UNIT_VEC_BIAS: f32 = 127.5;
 
 pub const SKIN_DUAL_UNIT_VEC_BIAS: f32 = f32::from_bits(0x42fe_0000);
 
-
 pub const SKIN_UNIT_VEC_W_BIAS: f32 = f32::from_bits(0xc340_0000);
-
 
 pub const SKIN_UNIT_VEC_DECODE: f32 = 127.0 * 255.0;
 
@@ -115,7 +113,6 @@ pub fn skin_unpack_unit_vec(packed: u32) -> [f32; 3] {
         (f32::from(b[2]) - SKIN_DUAL_UNIT_VEC_BIAS) * scale,
     ]
 }
-
 
 #[must_use]
 pub fn skin_blend_weight(raw: u16) -> f32 {
@@ -156,7 +153,6 @@ pub fn skin_packed_weighted_point(
 }
 
 #[must_use]
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PreSkinSummary {
     pub surface_count: u32,

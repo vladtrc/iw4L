@@ -107,7 +107,6 @@ impl<V: std::fmt::Debug> std::fmt::Debug for ScriptTable<V> {
     }
 }
 
-
 impl<V: serde::Serialize> serde::Serialize for ScriptTable<V> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.rows.serialize(serializer)

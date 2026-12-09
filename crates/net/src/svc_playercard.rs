@@ -2,8 +2,6 @@ use sim::ClientId;
 
 use crate::transport::wire::{WireError, WireReader, WireWriter};
 
-
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SvcCardSlot {
     pub client: u32,

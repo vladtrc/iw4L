@@ -52,7 +52,12 @@ pub struct ModelLodPolicy {
 }
 
 impl ModelLodPolicy {
-    pub fn select(self, lod: ModelLodSelector, sample: LodSelectionSample, state: LodProjectionState) -> Option<u8> {
+    pub fn select(
+        self,
+        lod: ModelLodSelector,
+        sample: LodSelectionSample,
+        state: LodProjectionState,
+    ) -> Option<u8> {
         (self.program)(lod, sample, state).select_distance((self.distance)(sample.offset))
     }
 }
@@ -96,11 +101,24 @@ fn reference_lod_program(
         let start = i32::from(lod.lod_start);
         let end = i32::from(count) - 1;
         if start < end {
-            scans[0] = Some(LodScan { start: (start as u8).min(4), end: (end as u8).min(4), transform: mid });
+            scans[0] = Some(LodScan {
+                start: (start as u8).min(4),
+                end: (end as u8).min(4),
+                transform: mid,
+            });
         }
         if start <= end && end < 4 {
-            scans[1] = Some(LodScan { start: end as u8, end: end as u8 + 1, transform: last });
+            scans[1] = Some(LodScan {
+                start: end as u8,
+                end: end as u8 + 1,
+                transform: last,
+            });
         }
     }
-    LodProgram { metric, thresholds: lod.lod_dist, scans, fallback: None }
+    LodProgram {
+        metric,
+        thresholds: lod.lod_dist,
+        scans,
+        fallback: None,
+    }
 }

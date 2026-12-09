@@ -87,7 +87,7 @@ impl PresentedSnapshot {
         local: ClientId,
         predicted_ps: PlayerState,
         remote_poses: impl IntoIterator<Item = (ClientId, PlayerState)>,
-        ) {
+    ) {
         self.trajectory_time_ms = None;
         self.trajectory_next = None;
         self.pose.clear();

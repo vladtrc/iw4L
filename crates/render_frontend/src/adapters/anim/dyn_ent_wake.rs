@@ -467,7 +467,12 @@ fn apply_segment_hit(
             return;
         };
         if best.is_none_or(|(best_t, _, _, _)| t < best_t) {
-            best = Some((t, entry.id, entry.pose.translation, preset.bullet_force_scale));
+            best = Some((
+                t,
+                entry.id,
+                entry.pose.translation,
+                preset.bullet_force_scale,
+            ));
         }
     });
     let Some((_, entity, pose, bullet_scale)) = best else {

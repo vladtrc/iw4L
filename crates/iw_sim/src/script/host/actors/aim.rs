@@ -37,9 +37,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
                 0.0,
             ]
         } else {
-            let look = world.round_script.actors[&id]
-                .motion
-                .look_angles;
+            let look = world.round_script.actors[&id].motion.look_angles;
             [look[0], look[1], 0.0]
         };
         Ok(Value::Vector(angles))
@@ -55,11 +53,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
                 .map(|value| runtime.path_nodes.node(value))
                 .transpose()?;
             let limits = limits(node)?;
-            world
-                .round_script.actors
-                .get_mut(&id)
-                .unwrap()
-                .aim_limits = limits;
+            world.round_script.actors.get_mut(&id).unwrap().aim_limits = limits;
             Ok(Value::Undefined)
         },
     );

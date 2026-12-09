@@ -1,9 +1,5 @@
 use crate::scene_light::GFX_LIGHT_TYPE_SPOT;
 
-
-
-
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrimaryLightCull {
     pub light_type: u8,

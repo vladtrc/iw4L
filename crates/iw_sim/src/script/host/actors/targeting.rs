@@ -10,10 +10,7 @@ pub(crate) struct EntityTarget {
 }
 
 pub(super) fn point(world: &mut World, target: u64) -> Result<[f32; 3], String> {
-    if world
-        .round_script.sentients
-        .contains_key(&target)
-    {
+    if world.round_script.sentients.contains_key(&target) {
         return perception::eye(world, target).map(|(point, _)| point);
     }
     if let Some((point, _)) = super::super::presence::tag_world(world, target, "tag_eye") {
@@ -78,7 +75,8 @@ fn transition(world: &mut World, id: u64, now: i32) {
             super::super::ai_events::new_enemy(world, id, previous, now);
         }
         world
-            .round_script.sentients
+            .round_script
+            .sentients
             .get_mut(&id)
             .unwrap()
             .enemy_notify_at = None;
@@ -130,7 +128,8 @@ pub(crate) fn dissociate(runtime: &mut RoundScript, owner: u64) {
         if id == owner || changed.contains(&id) {
             if super::reacquire::clear(actor, false) && id != owner {
                 runtime
-                    .vm.pending_notifies
+                    .vm
+                    .pending_notifies
                     .push((Value::Object(id), "movemode".into(), vec![]));
             }
             actor.shot_check = None;
@@ -141,15 +140,15 @@ pub(crate) fn dissociate(runtime: &mut RoundScript, owner: u64) {
     for id in changed {
         if runtime.can_receive_call(&id) {
             runtime
-                .vm.pending_notifies
+                .vm
+                .pending_notifies
                 .push((Value::Object(id), "enemy".into(), vec![]));
         }
     }
 }
 
 fn flag_unattackable(world: &mut World, id: u64) {
-    let Some(target) =
-        enemy(world, id).filter(|t| world.round_script.sentients.contains_key(t))
+    let Some(target) = enemy(world, id).filter(|t| world.round_script.sentients.contains_key(t))
     else {
         return;
     };
@@ -180,10 +179,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let id = actor_id(world, receiver)?;
             let target = entity_id(world, arg(args, 0)?)?;
-            if world
-                .round_script.sentients
-                .contains_key(&target)
-            {
+            if world.round_script.sentients.contains_key(&target) {
                 return Err("setentitytarget requires a non-sentient entity".into());
             }
             let priority = optional(args, 1, float)?.unwrap_or(1.0);
@@ -191,7 +187,8 @@ pub(super) fn register(registry: &mut NativeRegistry) {
                 return Err("entity target priority must be in (0, 1]".into());
             }
             world
-                .round_script.actors
+                .round_script
+                .actors
                 .get_mut(&id)
                 .unwrap()
                 .entity_target = Some(EntityTarget {
@@ -210,15 +207,14 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
             let previous = world
-                .round_script.actors
+                .round_script
+                .actors
                 .get_mut(&id)
                 .unwrap()
                 .entity_target
                 .take();
             if previous.is_some_and(|previous| {
-                world
-                    .round_script.object_field(id, "enemy")
-                    == Value::Object(previous.entity)
+                world.round_script.object_field(id, "enemy") == Value::Object(previous.entity)
             }) {
                 set_enemy(world, id, None);
             }
@@ -255,12 +251,11 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     // It executes no GSC or pose writes, so all sight queries share this scene.
     super::super::presence::settle_collision(world);
     let mut actors: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter(|(id, actor)| {
-            actor.alive
-                && actor.physics_initialized
-                && world.round_script.can_receive_call(id)
+            actor.alive && actor.physics_initialized && world.round_script.can_receive_call(id)
         })
         .map(|(&id, actor)| (actor.slot, id))
         .collect();
@@ -272,7 +267,8 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         }
     }
     let sources: Vec<_> = world
-        .round_script.sentients
+        .round_script
+        .sentients
         .keys()
         .copied()
         .filter(|id| world.round_script.can_receive_call(id))
@@ -290,12 +286,10 @@ fn select_settled(
     eyes: &mut perception::EyeBatch,
 ) -> Result<(), String> {
     let scripted = world.round_script.actors[&id].entity_target;
-    let scripted = scripted.filter(|target| {
-        world
-            .round_script.can_receive_call(&target.entity)
-    });
+    let scripted = scripted.filter(|target| world.round_script.can_receive_call(&target.entity));
     world
-        .round_script.actors
+        .round_script
+        .actors
         .get_mut(&id)
         .unwrap()
         .entity_target = scripted;
@@ -398,7 +392,8 @@ fn select_settled(
     }
     set_enemy(world, id, best.map(|(target, _, _)| target));
     world
-        .round_script.actors
+        .round_script
+        .actors
         .get_mut(&id)
         .unwrap()
         .sight

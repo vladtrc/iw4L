@@ -1,7 +1,5 @@
 use crate::Bounds;
 
-
-
 pub const SCENE_DOBJ_GATE_IDLE: u32 = 0;
 
 pub const SCENE_DOBJ_GATE_UPDATING: u32 = 1;
@@ -94,8 +92,6 @@ pub fn or_shift_part_bits(dst: &mut [u32; 6], src: [u32; 6], bone_base: u32) {
 pub fn set_scene_ent_part_bit(words: &mut [u32; 6], bone: usize) {
     anim_iw4::set_hide_part_bit(words, bone);
 }
-
-
 
 fn absf(v: f32) -> f32 {
     libm::fabsf(v)

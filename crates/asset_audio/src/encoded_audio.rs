@@ -27,7 +27,8 @@ fn publish_bank(bytes: &[u8], hash: blake3::Hash) -> Result<MappedCache, String>
         return Ok(mapped);
     }
     asset_transport::cache_put("audio_bank", &hash.to_hex(), bytes)?;
-    bank_mapping(hash, bytes.len()).ok_or_else(|| "published audio bank checksum mismatch".to_owned())
+    bank_mapping(hash, bytes.len())
+        .ok_or_else(|| "published audio bank checksum mismatch".to_owned())
 }
 
 impl From<Vec<u8>> for EncodedAudio {
@@ -36,16 +37,21 @@ impl From<Vec<u8>> for EncodedAudio {
         let mapped = if bytes.is_empty() {
             None
         } else if iwpack::recording() {
-            publish_bank(&bytes, hash).map_err(|error| {
-                diag::error!(Zone, "iwpack audio bank: {error}");
-            }).ok()
+            publish_bank(&bytes, hash)
+                .map_err(|error| {
+                    diag::error!(Zone, "iwpack audio bank: {error}");
+                })
+                .ok()
         } else if iwpack::selected_contains("audio_bank", &hash.to_hex()) {
             bank_mapping(hash, bytes.len())
         } else {
             None
         };
         let bytes = mapped.map_or_else(|| AudioBytes::Owned(bytes.into()), AudioBytes::Mapped);
-        Self { bytes, content_id: *hash.as_bytes() }
+        Self {
+            bytes,
+            content_id: *hash.as_bytes(),
+        }
     }
 }
 
@@ -97,6 +103,9 @@ impl<'de> serde::Deserialize<'de> for EncodedAudio {
         let len = usize::try_from(len).map_err(D::Error::custom)?;
         let mapped = bank_mapping(hash, len)
             .ok_or_else(|| D::Error::custom("missing or invalid audio bank product"))?;
-        Ok(Self { bytes: AudioBytes::Mapped(mapped), content_id })
+        Ok(Self {
+            bytes: AudioBytes::Mapped(mapped),
+            content_id,
+        })
     }
 }

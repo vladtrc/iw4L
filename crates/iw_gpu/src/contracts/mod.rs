@@ -5,13 +5,13 @@ pub mod entries;
 pub mod exec;
 pub mod geometry;
 pub use asset_material::runtime::gpu_contract;
-pub mod shadow_streams;
-pub mod shadow_geometry;
 pub mod portal;
 pub mod portal_plan;
 pub mod portal_stencil;
 pub mod products;
 pub mod retained;
+pub mod shadow_geometry;
+pub mod shadow_streams;
 pub mod skinning;
 pub mod sun_effects;
 pub mod sun_shadow;
@@ -35,15 +35,13 @@ pub use gpu_contract::{
     WgpuPassLayout, WgpuShaderVisibility, WgpuVertexAttribute, WgpuVertexBufferLayout,
     WgpuVertexFormat, derive_wgpu_pass_layout, texture_table_bind_entries, uber_wgpu_pass_layout,
 };
-pub use shadow_streams::ShadowGeometryStreams;
 pub use portal::{
     PortalAtlas, PortalCamera, PortalDoor, PortalOpening, PortalPair, PortalSurfaces, PortalView,
 };
 pub use products::{
     FrameMaterialRefusal, FrameProduct, FrameProductKind, FrameProductStatus,
-    FrameProductsSnapshot, MissingProductCause, ProductTarget, SourceRevisions,
-    SpotShadowFrameSlot, publish_rows,
-    ModelLodFrame, ModelLodOwner,
+    FrameProductsSnapshot, MissingProductCause, ModelLodFrame, ModelLodOwner, ProductTarget,
+    SourceRevisions, SpotShadowFrameSlot, publish_rows,
 };
 pub use retained::{
     BspCameraLane, DEPTH_RANGE_BAND, GFX_DEPTH_RANGE_FULL, GFX_DEPTH_RANGE_SCENE,
@@ -51,17 +49,16 @@ pub use retained::{
     RetainedDrawKind, XMODEL_OBJECT_ID_VIEWMODEL, d3d_depth_range, depth_range_type_for_draw,
     depth_range_type_from_hack_flags, host_viewmodel_render_fx_flags, reverse_z_viewport_depth,
 };
+pub use shadow_streams::ShadowGeometryStreams;
 pub use sun_effects::{SunEffectsDef, SunEffectsFrame, angular_lerp};
 pub use sun_shadow::{
     SUN_SHADOW_CASTER_TECH, SUN_SHADOW_FORCED_PROFILE, SUN_SHADOW_MAX_CLIP_PLANES,
-    SUN_SHADOW_PARTITION_COUNT, SunShadowAtlasProfile, SunShadowClipPlanes,
-    SunShadowForcedFrame, SunShadowPartition, SunShadowReceiverConstants,
-    SunShadowViewport,
+    SUN_SHADOW_PARTITION_COUNT, SunShadowAtlasProfile, SunShadowClipPlanes, SunShadowForcedFrame,
+    SunShadowPartition, SunShadowReceiverConstants, SunShadowViewport,
 };
 mod portal_entity;
 pub use portal_entity::{PortalEntityAperture, PortalEntityInstance};
 pub use texture_bind::TextureBindIdentity;
-
 
 pub mod camera_state;
 pub mod native_camera;
@@ -95,11 +92,11 @@ pub mod image_handles;
 pub mod model_lighting_atlas;
 pub mod prepare_status;
 pub mod skin_support;
+pub use crate::resources::texture::TextureHandle;
 pub use commands::{
     NativeCommands, NativeRenderContext, NativeTimingRecorder, NativeTimingResults,
 };
 pub use device::{NativeAdapter, NativeDevice, NativeQueue};
-pub use crate::resources::texture::TextureHandle;
 pub use model_lighting_atlas::{
     ModelLightingAtlasTileWrite, ModelLightingAtlasTileWrites, WorldModelLightingAtlas,
 };

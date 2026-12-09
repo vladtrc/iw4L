@@ -35,7 +35,8 @@ impl CampaignCheckpoint {
             return Err("checkpoint requires healthy started campaign scripts".into());
         }
         let tick = round
-            .vm.last_tick
+            .vm
+            .last_tick
             .ok_or("checkpoint requires a completed frame")?;
         let vm_rows = round.encode_vm_rows().map_err(|error| error.to_string())?;
         Ok(Self {
@@ -51,7 +52,10 @@ impl CampaignCheckpoint {
         })
     }
 
-    fn prepare_round(&self, live: &RoundScript) -> Result<(RoundScript, Vec<crate::ScriptAudioCommand>), String> {
+    fn prepare_round(
+        &self,
+        live: &RoundScript,
+    ) -> Result<(RoundScript, Vec<crate::ScriptAudioCommand>), String> {
         let mut round = self.round.prepare(live)?;
         round.restore_vm_rows(&self.vm_rows)?;
         let audio = crate::script::host::audio::waits::restore_pending(&mut round)?;
@@ -193,8 +197,11 @@ impl CampaignCheckpointLoad {
         if !round.players.keys().eq(self.checkpoint.round.player_ids()) {
             return Err("campaign checkpoint local player differs from prepared map".into());
         }
-        if round.program.is_none() || round.restart.is_none()
-            || round.vm.started || round.vm.last_tick.is_some() {
+        if round.program.is_none()
+            || round.restart.is_none()
+            || round.vm.started
+            || round.vm.last_tick.is_some()
+        {
             return Err("campaign checkpoint load requires a fresh map installation".into());
         }
         let map_epoch = state.world_objects().map_round_epoch();
@@ -365,7 +372,10 @@ fn quiescent(world: &SimWorld) -> Result<(), String> {
     if round.profile != asset_core::RuntimeProfile::Campaign {
         return Err("checkpoints require campaign mode".into());
     }
-    if world.step_request.is_some() || !round.vm.suspended.is_empty() || round.vm.suspended_frames != 0 {
+    if world.step_request.is_some()
+        || !round.vm.suspended.is_empty()
+        || round.vm.suspended_frames != 0
+    {
         return Err("checkpoint operation requires a completed simulation frame".into());
     }
     Ok(())

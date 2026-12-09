@@ -197,10 +197,13 @@ fn may_move(
         &mut |a, b, bounds, mask| trace(world, id, a, b, bounds, mask),
     );
     if result {
-        let now = world.step_request.as_ref()
+        let now = world
+            .step_request
+            .as_ref()
             .map_or(0, |r| crate::level_time_ms(r.tick));
         world
-            .round_script.actors
+            .round_script
+            .actors
             .get_mut(&id)
             .unwrap()
             .last_may_move_time = now;

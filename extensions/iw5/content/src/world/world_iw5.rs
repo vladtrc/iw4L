@@ -8,10 +8,9 @@ use wgpu_types::TextureFormat;
 use asset_material::MaterialCatalog;
 use asset_world::native_world;
 use asset_world::world_draw::{
-    CameraRangeKind, CameraSurfRange, CapturedLightDef, DpvsWorldData,
-    WorldDraw, WorldLightRegionHull, WorldLightmap, WorldLightmapGap,
-    WorldPrimaryLight, WorldReflectionProbe, primary_mask_payload, scatter_vertex_layer_type3,
-    secondary_page_payload,
+    CameraRangeKind, CameraSurfRange, CapturedLightDef, DpvsWorldData, WorldDraw,
+    WorldLightRegionHull, WorldLightmap, WorldLightmapGap, WorldPrimaryLight, WorldReflectionProbe,
+    primary_mask_payload, scatter_vertex_layer_type3, secondary_page_payload,
 };
 use asset_world::world_mesh::WorldMeshError;
 
@@ -152,8 +151,16 @@ fn extract_iw5_dpvs(
         [g.lit_surfs_begin, g.lit_surfs_end],
         [g.emissive_surfs_begin, g.emissive_surfs_end],
         vec![
-            CameraSurfRange { kind: CameraRangeKind::LitTrans, begin: g.lit_trans_surfs_begin, end: g.lit_trans_surfs_end },
-            CameraSurfRange { kind: CameraRangeKind::Emissive, begin: g.emissive_surfs_begin, end: g.emissive_surfs_end },
+            CameraSurfRange {
+                kind: CameraRangeKind::LitTrans,
+                begin: g.lit_trans_surfs_begin,
+                end: g.lit_trans_surfs_end,
+            },
+            CameraSurfRange {
+                kind: CameraRangeKind::Emissive,
+                begin: g.emissive_surfs_begin,
+                end: g.emissive_surfs_end,
+            },
         ],
         g.cell_count,
         [g.static_surface_count, g.static_surface_count_no_decal],
@@ -264,16 +271,21 @@ fn extract_iw5_dpvs(
         i32: &|p, off| s.i32_at(p, off).map_err(native_error),
         u8: &|p, off| s.u8_at(p, off).map_err(native_error),
         f32: &|p, off| s.f32_at(p, off).map_err(native_error),
-        pointer: &|p, off| Ok(match s.ptr_at(p, off).map_err(native_error)? {
-            ZonePtr::Offset(ptr) => Some(ptr), _ => None,
-        }),
+        pointer: &|p, off| {
+            Ok(match s.ptr_at(p, off).map_err(native_error)? {
+                ZonePtr::Offset(ptr) => Some(ptr),
+                _ => None,
+            })
+        },
     };
     if let Some(cells_ptr) = g.cells {
         out.portals_per_cell = Vec::with_capacity(g.cell_count);
         out.cell_reflection_probes = Vec::with_capacity(g.cell_count);
         for i in 0..g.cell_count {
             let cell = cells_ptr.at(i * s.layout(sz::GFX_CELL, 72));
-            native_world::capture_cell_portals(&mut out, cell, layout, &reader, |portal| s.u16_at(portal, s.layout(32, 48)).map_err(native_error))?;
+            native_world::capture_cell_portals(&mut out, cell, layout, &reader, |portal| {
+                s.u16_at(portal, s.layout(32, 48)).map_err(native_error)
+            })?;
         }
     }
 

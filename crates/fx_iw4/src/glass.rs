@@ -49,7 +49,6 @@ pub const FX_GLASS_DYN_AVEL: usize = 0x18;
 
 pub const FX_GLASS_FALL_GRAVITY: f32 = 800.0;
 
-
 pub const FX_GLASS_MSEC_TO_SEC: f32 = 0.001;
 
 pub const FX_GLASS_AVEL_HALF: f32 = 0.5;

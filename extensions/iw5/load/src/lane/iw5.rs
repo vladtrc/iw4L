@@ -14,10 +14,7 @@ use asset_transport::progress::{LoadProgress, StageId};
 use assets::PreparedWorld;
 use assets::{CommonCensus, LaneGap, LoadedWorld, ZoneLane};
 use assets::{LaneStatus, PreparedCapability};
-use assets::{
-    decode_reflection_probes,
-    smodel_lighting_samples,
-};
+use assets::{decode_reflection_probes, smodel_lighting_samples};
 
 pub struct Iw5Lane;
 
@@ -177,7 +174,11 @@ impl ZoneLane for Iw5Lane {
             .file_stem()
             .and_then(|name| name.to_str())
             .map(|name| format!("vision/{}.vision", name.to_ascii_lowercase()));
-        let film_vision = vision_name.as_ref().and_then(|name| film_visions.get(name)).and_then(|vision| vision.as_ref().ok()).copied();
+        let film_vision = vision_name
+            .as_ref()
+            .and_then(|name| film_visions.get(name))
+            .and_then(|vision| vision.as_ref().ok())
+            .copied();
         let exp_fog = sink.exp_fog.take();
         let script_sound = std::mem::take(&mut sink.script_sound).finish();
         let createart_name = sink.createart_name.take();
@@ -273,8 +274,7 @@ impl ZoneLane for Iw5Lane {
                 let airstrike_height = crate::world::entities::airstrike_height_iw5(&stream);
                 let dm_spawns = dm_spawn_points_iw5(&stream);
 
-                let reflection_probe_images =
-                    decode_reflection_probes(&draw, &map_materials);
+                let reflection_probe_images = decode_reflection_probes(&draw, &map_materials);
                 let light_grid =
                     crate::model::lighting::capture_light_grid(&stream, geometry.light_grid);
                 let smodel_lighting_samples = match &light_grid {
@@ -286,9 +286,7 @@ impl ZoneLane for Iw5Lane {
                         &static_model_instances,
                         clip.as_ref(),
                     ),
-                    None => {
-                        Vec::new()
-                    }
+                    None => Vec::new(),
                 };
                 Self::finish_loaded(
                     scripts.as_ref(),

@@ -7,7 +7,10 @@ pub fn iw_state(words: [u32; 2]) -> CompiledPassState {
     )
 }
 
-pub fn packed_state(words: [u32; 2], alpha: Option<d3d9_sm3::state::AlphaTest>) -> CompiledPassState {
+pub fn packed_state(
+    words: [u32; 2],
+    alpha: Option<d3d9_sm3::state::AlphaTest>,
+) -> CompiledPassState {
     let cull = match asset_iw4::cull_face_from_state_bits(words) {
         asset_iw4::Gfxs0CullFace::Back => 1,
         asset_iw4::Gfxs0CullFace::Front => 2,

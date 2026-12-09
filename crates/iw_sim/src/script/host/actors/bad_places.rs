@@ -1,7 +1,7 @@
 use super as actors;
 use super::super::{args, triggers};
-use crate::script::{Namespace, NativeRegistry, Value};
 use crate::SimWorld as World;
+use crate::script::{Namespace, NativeRegistry, Value};
 use glam::{Vec2, Vec3};
 
 #[derive(Clone, Debug, Default)]
@@ -372,11 +372,7 @@ pub(super) fn release(actor: &mut actors::Actor) -> bool {
 pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_bad_places", "iw4l.sim").enter();
     prune(world);
-    let ids: Vec<_> = world
-        .round_script.actors
-        .keys()
-        .copied()
-        .collect();
+    let ids: Vec<_> = world.round_script.actors.keys().copied().collect();
     for id in ids {
         let eligible = {
             let r = &world.round_script;
@@ -392,26 +388,14 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
                     || !actors::anim_mode::effective(a).uses_root_motion())
         };
         if !eligible {
-            release(
-                world
-                    .round_script.actors
-                    .get_mut(&id)
-                    .unwrap(),
-            );
+            release(world.round_script.actors.get_mut(&id).unwrap());
             continue;
         }
-        let Value::Vector(at) = world
-            .round_script.object_field(id, "origin")
-        else {
+        let Value::Vector(at) = world.round_script.object_field(id, "origin") else {
             return Err("badplace actor has no origin".into());
         };
         if !contains(world, id, at)? {
-            if release(
-                world
-                    .round_script.actors
-                    .get_mut(&id)
-                    .unwrap(),
-            ) {
+            if release(world.round_script.actors.get_mut(&id).unwrap()) {
                 crate::script::runtime::raise(world, Value::Object(id), "goal_changed", vec![]);
             }
             continue;
@@ -426,7 +410,8 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
             }
         }
         let mut candidates: Vec<_> = world
-            .round_script.path_nodes
+            .round_script
+            .path_nodes
             .nodes()
             .iter()
             .enumerate()
@@ -494,12 +479,7 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
             }
             crate::script::runtime::raise(world, Value::Object(id), "goal_changed", vec![]);
         } else {
-            release(
-                world
-                    .round_script.actors
-                    .get_mut(&id)
-                    .unwrap(),
-            );
+            release(world.round_script.actors.get_mut(&id).unwrap());
         }
     }
     Ok(())

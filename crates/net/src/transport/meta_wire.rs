@@ -9,13 +9,14 @@ use sim::{
 };
 
 use super::codec::{
-    Bytes, Len8, Len32, Padded, Sentinel8, Sentinel16, Text8, Via, Wire, put_len,
-    wire_enum, wire_newtype, wire_struct,
+    Bytes, Len8, Len32, Padded, Sentinel8, Sentinel16, Text8, Via, Wire, put_len, wire_enum,
+    wire_newtype, wire_struct,
 };
 use crate::transport::wire::{WireError, WireReader, WireWriter};
 
 pub use super::world_sync::{
-    WORLD_SYNC_PERIOD_TICKS, WorldObjectSyncDecoder, WorldObjectSyncEncoder, };
+    WORLD_SYNC_PERIOD_TICKS, WorldObjectSyncDecoder, WorldObjectSyncEncoder,
+};
 
 wire_newtype!(
     ClientId,

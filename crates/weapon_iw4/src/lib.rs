@@ -55,11 +55,11 @@ pub use ads_allow::{AdsAllowWeaponFacts, is_ads_allowed};
 pub use ads_overlay::{AdsOverlayScrub, ads_overlay_scrub};
 pub use ammo::{
     AMMO_TABLE_BYTES, AMMOCLIP_TABLE_BYTES, WEAPON_DATA_BYTES, ammo_row_present, ammo_table_key,
-    clip_row_present, clip_table_key, get_ammo_not_in_clip, get_ammo_player_both_clips, get_clip_for_hand,
-    get_weapon_dual_wield_byte,
-    has_akimbo_viewmodel_anims, latch_weapon_dual_wield, num_hands, num_hands_for_held,
-    player_weapons_find_slot, set_ammo_not_in_clip, set_clip_for_hand, set_weapon_dual_wield_byte,
-    set_weapon_model_for_held, set_weapon_rechamber_pending, weapon_model_for_held, weapon_rechamber_pending,
+    clip_row_present, clip_table_key, get_ammo_not_in_clip, get_ammo_player_both_clips,
+    get_clip_for_hand, get_weapon_dual_wield_byte, has_akimbo_viewmodel_anims,
+    latch_weapon_dual_wield, num_hands, num_hands_for_held, player_weapons_find_slot,
+    set_ammo_not_in_clip, set_clip_for_hand, set_weapon_dual_wield_byte, set_weapon_model_for_held,
+    set_weapon_rechamber_pending, weapon_model_for_held, weapon_rechamber_pending,
 };
 pub use event_sound::{
     EV_RELOAD, EV_RELOAD_END, EV_RELOAD_FROM_EMPTY, EV_RELOAD_START, begin_reload_event,
@@ -115,11 +115,11 @@ pub use placement::{
     calculate_weapon_movement_targets, dual_wield_view_model_origin_add,
     placement_movement_channel_scale, stance_movement_lerp, stance_transition_fade,
     weapon_bob_add_to_angles, weapon_bob_ads_attenuation, weapon_bob_apply_ads_attenuation,
-    weapon_bob_rotate_origin, weapon_damage_kick_angles,
-    weapon_idle_amount_speed, weapon_placement_apply_angles, weapon_placement_apply_origin,
-    weapon_placement_assemble, weapon_stance_static_ofs,
+    weapon_bob_rotate_origin, weapon_damage_kick_angles, weapon_idle_amount_speed,
+    weapon_placement_apply_angles, weapon_placement_apply_origin, weapon_placement_assemble,
+    weapon_stance_static_ofs,
 };
-pub use player_anim_type::{PLAYER_ANIM_TYPE_NAMES};
+pub use player_anim_type::PLAYER_ANIM_TYPE_NAMES;
 pub use reload::{
     DualMagTimes, EmptyReloadPolicy, ReloadDelayedOutcome, reload_clip,
     reload_weaponstate_may_credit, weapon_allow_reload, weapon_arm_reload_add_delay,
@@ -135,10 +135,11 @@ pub use spread::{
     add_aim_spread_fire, adjust_aim_spread_scale, fire_weapon_spread_degrees,
     get_spread_for_weapon, perk_weap_spread_multiplier,
 };
-pub use sprint::{weapon_advance_sprint};
+pub use sprint::weapon_advance_sprint;
 pub use sway::{
     SwayContribution, SwaySpringState, WeaponSwayParams, lerp_sway_params, sway_config,
-    sway_contribution, sway_from_drive, };
+    sway_contribution, sway_from_drive,
+};
 pub use tick::{
     AimAssistRanges, BURST_COOLDOWN_DEFAULT_MS, BUTTON_ATTACK, BUTTON_RELOAD, BUTTON_THROW,
     CHECK_FIRING_AMMO_DRY_FIRE_MS, CapturedCombatInput, MissingCombatFacts, PERK_FASTRELOAD,

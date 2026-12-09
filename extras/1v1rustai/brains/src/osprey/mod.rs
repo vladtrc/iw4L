@@ -16,11 +16,11 @@ use math_iw4::{angle_subtract, angle_vectors, vect_to_angles, yaw_vectors_2d};
 use playerstate_iw4::{UserCmd, buttons};
 use sim::{ClientId, LifeSequence};
 
+use belief::{Belief, Cells, Vis, dist_xy, dist3};
 use bots::brain::{BotBrain, BrainContext, encode_viewangles};
 use bots::nav::{self, NavGraph, RouteStep, RouteWork, TraversalKind};
 use bots::observation::{BotObservation, WeaponAction, WeaponClass};
 use bots::query::{ObstacleKind, SightSample, WalkSample, WorldQuery};
-use belief::{Belief, Cells, Vis, dist_xy, dist3};
 
 const TICK_S: f32 = 0.05;
 /// Aim heights above the feet. The upper torso, neck and head take 1.5x and

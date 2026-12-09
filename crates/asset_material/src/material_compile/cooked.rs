@@ -1,13 +1,13 @@
 //! Cached native material table. The authored corpus supplies source identities
 //! and shared shader bytecode; sorting and pass/argument lowering are persisted.
 use crate::MaterialDefinitions;
-use asset_transport::cooked_bundle::CookedBundle;
-use bincode::Options;
 use crate::runtime::{
     NativeMaterialDiagnostics, RuntimeMaterial, RuntimeMaterialBuild, RuntimeMaterialCatalog,
     RuntimeShaderProgram, RuntimeShaderProgramId, RuntimeShaderStage, RuntimeSortedMaterialTable,
     RuntimeTechniqueSet, RuntimeVertexDecl,
 };
+use asset_transport::cooked_bundle::CookedBundle;
+use bincode::Options;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 

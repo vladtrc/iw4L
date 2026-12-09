@@ -24,7 +24,9 @@ pub fn update_overhead_posed_players(
             render_frontend::presentation_anim::PosedPlayerHead::Exact(world) => {
                 crate::OverheadPosedHead::ExactWorld(world.to_array())
             }
-            render_frontend::presentation_anim::PosedPlayerHead::NoDObjOrHead => crate::OverheadPosedHead::NoDObjOrHead,
+            render_frontend::presentation_anim::PosedPlayerHead::NoDObjOrHead => {
+                crate::OverheadPosedHead::NoDObjOrHead
+            }
         });
     }
 }

@@ -134,7 +134,8 @@ fn build_bank() -> SurfaceBank {
                         alias = build_quiet_owned(&alias).unwrap_or(alias);
                         fallback = build_quiet_owned(&fallback).unwrap_or(fallback);
                     }
-                    footstep[gi][li][qi][si] = intern_pick(alias, fallback, &mut names, &mut by_alias);
+                    footstep[gi][li][qi][si] =
+                        intern_pick(alias, fallback, &mut names, &mut by_alias);
                 }
             }
         }

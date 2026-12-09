@@ -1,10 +1,8 @@
-
 pub const OFFSET_STREAM_COUNT: usize = 0x04;
 
 pub const OFFSET_HAS_OPTIONAL_SOURCE: usize = 0x05;
 
 pub const OFFSET_ROUTING_DATA: usize = 0x08;
-
 
 pub const ROUTING_COUNT: usize = 13;
 
@@ -61,7 +59,9 @@ pub use d3d9_sm3::decl::{
     D3DDECLUSAGE_TEXCOORD, DeclType as D3dDeclType, Semantic,
 };
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
 pub struct StreamSourceLayout {
     pub stream: u8,
 

@@ -4,9 +4,9 @@ use crate::contracts::{NativeDevice, NativeQueue};
 use std::num::NonZeroU64;
 
 use super::{NativeRenderShared, NativeScenePass};
-use hud_iw4::{cmd_buf_set_2d_projection, set_2d_clip_coeffs};
 use crate::contracts::device::NativeGpuHandles;
 use crate::contracts::hud_frame::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
+use hud_iw4::{cmd_buf_set_2d_projection, set_2d_clip_coeffs};
 use std::collections::HashMap;
 use wgpu::*;
 

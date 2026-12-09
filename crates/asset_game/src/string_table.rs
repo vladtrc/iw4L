@@ -78,9 +78,14 @@ pub fn capture_string_table<P: Copy>(
     let columns = integer(header, columns_at).max(0) as usize;
     let rows = integer(header, rows_at).max(0) as usize;
     let cells = pointer(header, cells_at).map_or_else(Vec::new, |array| {
-        (0..columns.saturating_mul(rows)).map(|i| {
-            pointer(offset(array, i * cell_stride), 0).map_or_else(String::new, &string)
-        }).collect()
+        (0..columns.saturating_mul(rows))
+            .map(|i| pointer(offset(array, i * cell_stride), 0).map_or_else(String::new, &string))
+            .collect()
     });
-    Some(CapturedStringTable { name, columns, rows, cells })
+    Some(CapturedStringTable {
+        name,
+        columns,
+        rows,
+        cells,
+    })
 }

@@ -1,5 +1,5 @@
 //! Archive central-directory products: immutable names and entry metadata.
-use super::{IwdFile, IwdIndex, IwdSoundIndex, SoundIndexStorage, ImageIndexStorage};
+use super::{ImageIndexStorage, IwdFile, IwdIndex, IwdSoundIndex, SoundIndexStorage};
 use crate::cooked_bundle::{CookedBundle, CookedRows};
 use std::path::Path;
 
@@ -63,7 +63,9 @@ pub(super) struct CookedImageIndex {
 impl CookedImageIndex {
     pub(super) fn candidates(&self, name: &str) -> Option<ImageCandidates<'_>> {
         let compare = |row: &ImageRow| {
-            get(&self.strings, row.name).expect("validated image name").cmp(name)
+            get(&self.strings, row.name)
+                .expect("validated image name")
+                .cmp(name)
         };
         let start = self.rows.partition_point(|row| compare(row).is_lt());
         let end = self.rows.partition_point(|row| !compare(row).is_gt());
@@ -86,7 +88,9 @@ impl Iterator for ImageCandidates<'_> {
     fn next(&mut self) -> Option<IwdFile> {
         let row = self.rows.next()?;
         Some(IwdFile {
-            archive: self.directory.join(archive_name(self.strings, row.archive)?),
+            archive: self
+                .directory
+                .join(archive_name(self.strings, row.archive)?),
             entry: get(self.strings, row.entry)?.to_owned(),
             crc32: row.crc32,
             size: row.size,
@@ -96,15 +100,14 @@ impl Iterator for ImageCandidates<'_> {
 }
 
 pub(super) fn open_images(directory: &Path, revision: u64) -> Option<IwdIndex> {
-    let bundle = CookedBundle::open_cached(
-        IMAGE_KIND,
-        &key(IMAGE_KIND, directory, revision),
-        VERSION,
-    )?;
+    let bundle =
+        CookedBundle::open_cached(IMAGE_KIND, &key(IMAGE_KIND, directory, revision), VERSION)?;
     let rows = CookedRows::<ImageRow>::from_section(&bundle, 1)?;
     let strings = CookedRows::<u8>::from_section(&bundle, 2)?;
     let archive_rows = CookedRows::<u64>::from_section(&bundle, 3)?;
-    if archive_rows.len() != 1 { return None; }
+    if archive_rows.len() != 1 {
+        return None;
+    }
     let archives = usize::try_from(archive_rows[0]).ok()?;
     let mut previous = None;
     for row in rows.iter() {
@@ -114,10 +117,16 @@ pub(super) fn open_images(directory: &Path, revision: u64) -> Option<IwdIndex> {
         }
         previous = Some(name);
         archive_name(&strings, row.archive)?;
-        if get(&strings, row.entry)?.is_empty() { return None; }
+        if get(&strings, row.entry)?.is_empty() {
+            return None;
+        }
     }
     Some(IwdIndex {
-        images: ImageIndexStorage::Cooked(CookedImageIndex { directory: directory.to_owned(), rows, strings }),
+        images: ImageIndexStorage::Cooked(CookedImageIndex {
+            directory: directory.to_owned(),
+            rows,
+            strings,
+        }),
         archives,
     })
 }
@@ -168,23 +177,30 @@ pub(super) struct CookedSoundIndex {
 }
 
 impl CookedSoundIndex {
-    pub(super) fn len(&self) -> usize { self.rows.len() }
+    pub(super) fn len(&self) -> usize {
+        self.rows.len()
+    }
 
     pub(super) fn lookup(&self, name: &str) -> Option<(&str, &str)> {
-        let index = self.rows.binary_search_by(|row| {
-            get(&self.strings, row.name).expect("validated sound name").cmp(name)
-        }).ok()?;
+        let index = self
+            .rows
+            .binary_search_by(|row| {
+                get(&self.strings, row.name)
+                    .expect("validated sound name")
+                    .cmp(name)
+            })
+            .ok()?;
         let row = &self.rows[index];
-        Some((get(&self.strings, row.archive)?, get(&self.strings, row.entry)?))
+        Some((
+            get(&self.strings, row.archive)?,
+            get(&self.strings, row.entry)?,
+        ))
     }
 }
 
 pub(super) fn open_sounds(directory: &Path, revision: u64) -> Option<IwdSoundIndex> {
-    let bundle = CookedBundle::open_cached(
-        SOUND_KIND,
-        &key(SOUND_KIND, directory, revision),
-        VERSION,
-    )?;
+    let bundle =
+        CookedBundle::open_cached(SOUND_KIND, &key(SOUND_KIND, directory, revision), VERSION)?;
     let rows = CookedRows::<SoundRow>::from_section(&bundle, 1)?;
     let strings = CookedRows::<u8>::from_section(&bundle, 2)?;
     let mut previous = None;

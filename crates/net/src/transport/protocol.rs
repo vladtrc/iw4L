@@ -10,7 +10,6 @@ use crate::transport::meta_wire::{decode_action, encode_action};
 use crate::transport::segment_delta;
 use crate::transport::wire::{WireError, WireReader, WireWriter};
 
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ContentFingerprint {
     pub gameplay: u64,

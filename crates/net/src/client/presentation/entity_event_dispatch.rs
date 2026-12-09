@@ -316,7 +316,11 @@ pub(crate) fn dispatch_entity_events(frame: &FrameState, net: &mut NetState) {
         });
         runtime.previous_event_sequence = cursor;
     }
-    let count = net.entity_event_cursor.deferred.len().min(TARGET_RETRY_WORK);
+    let count = net
+        .entity_event_cursor
+        .deferred
+        .len()
+        .min(TARGET_RETRY_WORK);
     let remaining = net.entity_event_cursor.deferred.split_off(count);
     let retry = std::mem::replace(&mut net.entity_event_cursor.deferred, remaining);
     let records = retry
@@ -494,39 +498,41 @@ pub(crate) fn dispatch_owner_events(frame: &FrameState, net: &mut NetState) {
         (pred.local_life(), pred.roundtrip(), pred.take_actions())
     };
     let mut launches = Vec::new();
-    let mut emit =
-        |tick: sim::Tick, event: EntityEventKind, payload: sim::EntityEventPayload| {
-            if entity_event_action(event) == Ok(EntityEventAction::WeaponFire) {
-                net.entity_event_cursor.predicted_shots =
-                    net.entity_event_cursor.predicted_shots.wrapping_add(1);
-                perf::instant!("owner_shot", "iw4l.sim", |ctx| {
-                    ctx.arg("source", "predicted");
-                    ctx.arg("ordinal", i64::from(net.entity_event_cursor.predicted_shots));
-                    ctx.arg("tick", i64::from(tick.0));
-                });
-            }
-            let sequence = net.client_prediction.get_mut().0.next_owner_event();
-            EventView {
-                local_number,
-                in_killcam: false,
-                owner_predicted: true,
-            }
-            .dispatch(
-                &mut net.dispatched_events,
-                &mut net.action_input,
-                local_number,
-                entity,
-                DispatchedEntityEvent {
-                    domain: EntityEventDomain::Predicted,
-                    sequence,
-                    tick,
-                    event,
-                    payload,
-                },
-                &mut net.applied_entity_event_walk,
-                &mut net.unsupported_entity_events,
-            );
-        };
+    let mut emit = |tick: sim::Tick, event: EntityEventKind, payload: sim::EntityEventPayload| {
+        if entity_event_action(event) == Ok(EntityEventAction::WeaponFire) {
+            net.entity_event_cursor.predicted_shots =
+                net.entity_event_cursor.predicted_shots.wrapping_add(1);
+            perf::instant!("owner_shot", "iw4l.sim", |ctx| {
+                ctx.arg("source", "predicted");
+                ctx.arg(
+                    "ordinal",
+                    i64::from(net.entity_event_cursor.predicted_shots),
+                );
+                ctx.arg("tick", i64::from(tick.0));
+            });
+        }
+        let sequence = net.client_prediction.get_mut().0.next_owner_event();
+        EventView {
+            local_number,
+            in_killcam: false,
+            owner_predicted: true,
+        }
+        .dispatch(
+            &mut net.dispatched_events,
+            &mut net.action_input,
+            local_number,
+            entity,
+            DispatchedEntityEvent {
+                domain: EntityEventDomain::Predicted,
+                sequence,
+                tick,
+                event,
+                payload,
+            },
+            &mut net.applied_entity_event_walk,
+            &mut net.unsupported_entity_events,
+        );
+    };
     for (tick, action) in actions {
         match action {
             weapon_iw4::WeaponAction::Fire(fire) => {

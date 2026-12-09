@@ -3,8 +3,8 @@ use super::{
     arrays::new_array,
     natives::engine::entity_id,
 };
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
 use crate::SimWorld as World;
+use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
 
 mod aim;
 pub(crate) mod anim_mode;
@@ -566,11 +566,7 @@ fn set_engagement(
 
 fn thermal_draw(world: &mut World, receiver: &Value, enabled: bool) -> Result<Value, String> {
     let id = actor_id(world, receiver)?;
-    world
-        .round_script.actors
-        .get_mut(&id)
-        .unwrap()
-        .thermal_draw = enabled;
+    world.round_script.actors.get_mut(&id).unwrap().thermal_draw = enabled;
     Ok(Value::Undefined)
 }
 
@@ -603,8 +599,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     prone::register(registry);
     registry.register(Namespace::Method, "clearenemy", |world, receiver, _| {
         let id = actor_id(world, receiver)?;
-        let old = world
-            .round_script.object_field(id, "enemy");
+        let old = world.round_script.object_field(id, "enemy");
         targeting::set_enemy(world, id, None);
         let runtime = &mut world.round_script;
         let actor = runtime.actors.get_mut(&id).unwrap();
@@ -639,7 +634,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 }
             };
             world
-                .round_script.actors
+                .round_script
+                .actors
                 .get_mut(&id)
                 .unwrap()
                 .talk_to_species = mask;
@@ -678,10 +674,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         if teams == 0 {
             teams = 0x1e;
         }
-        new_array(
-            world,
-            population(&world.round_script, teams, None, true),
-        )
+        new_array(world, population(&world.round_script, teams, None, true))
     });
     registry.register(
         Namespace::Method,
@@ -706,7 +699,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 mask |= stance(text(args, i)?)?;
             }
             world
-                .round_script.actors
+                .round_script
+                .actors
                 .get_mut(&id)
                 .unwrap()
                 .allowed_stances = mask;

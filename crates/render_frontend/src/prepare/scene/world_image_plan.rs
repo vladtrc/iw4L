@@ -36,10 +36,8 @@ pub(crate) fn take_world_image_plan(scene: &mut WorldScene) -> WorldImagePlan {
     let exact_images = std::mem::take(&mut scene.exact_material_images);
     let exact_common = std::mem::take(&mut scene.exact_material_common);
     let exact_variants = std::mem::take(&mut scene.exact_material_variants);
-    let mut reachable_exact = reachable_exact_image_slots(
-        &scene.runtime_material_catalog,
-        &scene.exact_material_names,
-    );
+    let mut reachable_exact =
+        reachable_exact_image_slots(&scene.runtime_material_catalog, &scene.exact_material_names);
     let mut priority_exact = priority_exact_image_slots(
         &scene.runtime_material_catalog,
         &scene.exact_material_names,
@@ -51,7 +49,11 @@ pub(crate) fn take_world_image_plan(scene: &mut WorldScene) -> WorldImagePlan {
         .primary_light_attenuation
         .iter()
         .filter_map(|light| light.image)
-        .chain(scene.dynamic_light.and_then(|light| light.attenuation.image))
+        .chain(
+            scene
+                .dynamic_light
+                .and_then(|light| light.attenuation.image),
+        )
         .chain(scene.outdoor_image)
     {
         reachable_exact.insert(slot);

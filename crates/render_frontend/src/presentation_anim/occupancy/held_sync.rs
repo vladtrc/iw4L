@@ -37,10 +37,7 @@ pub fn sync_fpv_to_held_weapon(
     };
 
     let mut ended_local = false;
-    for ev in frame
-        .life_ended
-        .read(&mut anim.held_sync_life_ended_cursor)
-    {
+    for ev in frame.life_ended.read(&mut anim.held_sync_life_ended_cursor) {
         if ev.client == local.0.0 {
             ended_local = true;
         }

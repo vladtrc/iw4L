@@ -1,6 +1,6 @@
+use clipmap_iw4::trace::Trace;
 use math_iw4::{angle_normalize_360, angle_subtract, yaw_vectors_2d};
 use playerstate_iw4::{ENTITYNUM_NONE, PlayerState, pm_flags};
-use clipmap_iw4::trace::Trace;
 
 use crate::{CollisionBackend, GroundTraceInput, StanceSurface, stance_surface_type};
 

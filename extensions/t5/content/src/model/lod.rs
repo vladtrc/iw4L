@@ -37,9 +37,19 @@ fn program(
         metric: LodMetric::Raw,
         thresholds: lod.lod_dist,
         scans: [
-            Some(LodScan { start: 0, end, transform: LodTransform::AffinePost(state.distance_scale, state.distance_bias, inv) }),
-            Some(LodScan { start: 0, end, transform: LodTransform::Multiply(inv) }),
+            Some(LodScan {
+                start: 0,
+                end,
+                transform: LodTransform::AffinePost(state.distance_scale, state.distance_bias, inv),
+            }),
+            Some(LodScan {
+                start: 0,
+                end,
+                transform: LodTransform::Multiply(inv),
+            }),
         ],
-        fallback: sample.no_cull_out.then(|| (i32::from(lod.num_lods) - 2).clamp(0, 3) as u8),
+        fallback: sample
+            .no_cull_out
+            .then(|| (i32::from(lod.num_lods) - 2).clamp(0, 3) as u8),
     }
 }

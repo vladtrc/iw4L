@@ -235,7 +235,10 @@ impl PlayerBodyRuntime {
                         }
                         None => PlayerAnimTreeSlot {
                             runtime: xmodel_runtime::XAnimTreeRuntime::new(bound),
-                            rows: PlayerAnimRows { kit, ..Default::default() },
+                            rows: PlayerAnimRows {
+                                kit,
+                                ..Default::default()
+                            },
                         },
                     };
                     slot.rows.overlays = overlays;
@@ -411,15 +414,29 @@ fn restore_tree(
 impl PlayerBodyRuntime {
     pub(super) fn checkpoint(&self) -> PlayerBodyCheckpoint {
         PlayerBodyCheckpoint {
-            players: self.player_anim_trees.iter().map(|(&id, slot)| (
-                id,
-                PlayerTreeCheckpoint {
-                    states: slot.runtime.states().to_vec(),
-                    rows: slot.rows.clone(),
-                },
-            )).collect(),
-            corpses: self.corpse_anim_trees.iter().map(|(&id, tree)| (id, tree.states().to_vec())).collect(),
-            models: self.player_dobjs.iter().map(|(&id, slot)| (id, slot.rows.clone())).collect(),
+            players: self
+                .player_anim_trees
+                .iter()
+                .map(|(&id, slot)| {
+                    (
+                        id,
+                        PlayerTreeCheckpoint {
+                            states: slot.runtime.states().to_vec(),
+                            rows: slot.rows.clone(),
+                        },
+                    )
+                })
+                .collect(),
+            corpses: self
+                .corpse_anim_trees
+                .iter()
+                .map(|(&id, tree)| (id, tree.states().to_vec()))
+                .collect(),
+            models: self
+                .player_dobjs
+                .iter()
+                .map(|(&id, slot)| (id, slot.rows.clone()))
+                .collect(),
             materialize_error: self.materialize_error.clone(),
         }
     }
@@ -487,7 +504,11 @@ impl PlayerBodyRuntime {
                 .player_kits()
                 .iter()
                 .chain(content.character_kits().values())
-                .find(|kit| kit.body.is_some() && kit.reuse_key() == row.reuse_key && row.kit_identity.matches(kit))
+                .find(|kit| {
+                    kit.body.is_some()
+                        && kit.reuse_key() == row.reuse_key
+                        && row.kit_identity.matches(kit)
+                })
                 .ok_or("missing player model kit")?;
             let dobj = build_dobj(kit).ok_or("cannot rebuild player model")?;
             result.player_dobjs.insert(

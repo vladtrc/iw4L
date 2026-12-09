@@ -39,7 +39,10 @@ pub fn admitted_cell_indices(words: &[u32], cell_count: usize) -> Vec<u32> {
 }
 
 pub fn prepare_cell_visits(frontend: &mut crate::RenderFrontendState) {
-    collect_cell_visits(&frontend.dpvs_frame_visibility, &mut frontend.cell_visits.cells);
+    collect_cell_visits(
+        &frontend.dpvs_frame_visibility,
+        &mut frontend.cell_visits.cells,
+    );
 }
 
 fn collect_cell_visits(stats: &super::cull::DpvsFrameVisibility, cells: &mut Vec<CellVisit>) {

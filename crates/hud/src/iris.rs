@@ -174,8 +174,12 @@ pub(crate) fn update_iris(
             (fill_left > 0.0).then_some([0.0, 0.0, fill_left, screen_h]),
             (screen_w > fill_right).then_some([fill_right, 0.0, screen_w - fill_right, screen_h]),
             (fill_top > 0.0).then_some([fill_left, 0.0, fill_width, fill_top]),
-            (screen_h > fill_bottom)
-                .then_some([fill_left, fill_bottom, fill_width, screen_h - fill_bottom]),
+            (screen_h > fill_bottom).then_some([
+                fill_left,
+                fill_bottom,
+                fill_width,
+                screen_h - fill_bottom,
+            ]),
         ];
         for rect in strips.into_iter().flatten() {
             // The previous node had a background and a textured foreground.

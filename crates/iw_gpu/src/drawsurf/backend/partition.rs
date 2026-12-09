@@ -41,8 +41,6 @@ pub fn draw_sun_shadow_map_partition(
     })
 }
 
-pub fn draw_sun_shadow_map_forced(
-    partition: u32,
-) -> Option<SunShadowPartitionPass> {
+pub fn draw_sun_shadow_map_forced(partition: u32) -> Option<SunShadowPartitionPass> {
     draw_sun_shadow_map_partition(partition, SUN_SHADOW_FORCED_PROFILE)
 }

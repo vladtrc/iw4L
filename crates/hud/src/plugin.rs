@@ -136,10 +136,7 @@ pub fn update_ui_setup(
     sync_frontend_camera(frame, scene);
 }
 
-pub fn update_ui_visibility(
-    frame: &frame::FrameState,
-    hud: &mut HudState,
-) {
+pub fn update_ui_visibility(frame: &frame::FrameState, hud: &mut HudState) {
     sync_hud_visibility(frame, hud);
 }
 
@@ -304,7 +301,10 @@ fn warm_hud_images(
     hud.images.warm_present_stems(&gpu, catalog, assets.compass);
 }
 
-fn sync_frontend_camera(frame: &frame::FrameState, scene: &mut render_frontend::scene::RenderSceneState) {
+fn sync_frontend_camera(
+    frame: &frame::FrameState,
+    scene: &mut render_frontend::scene::RenderSceneState,
+) {
     if frame.screen == AppScreen::MainMenu && frame.lifecycle.scope == frame::MatchScope::Absent {
         if scene.cameras.frontend.is_none() {
             scene.cameras.frontend = Some(render_frontend::scene::OverlayCameraSlot::scene_3d(

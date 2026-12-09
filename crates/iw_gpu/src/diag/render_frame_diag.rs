@@ -22,8 +22,13 @@ pub fn sample_render_frame_diag(
     };
     let mut gpu_sum = 0.0;
     let mut gpu_any = false;
-    let (mut colour, mut sun, mut spot, mut floatz, mut postfx) =
-        (None::<f32>, None::<f32>, None::<f32>, None::<f32>, None::<f32>);
+    let (mut colour, mut sun, mut spot, mut floatz, mut postfx) = (
+        None::<f32>,
+        None::<f32>,
+        None::<f32>,
+        None::<f32>,
+        None::<f32>,
+    );
     for span in &batch.spans {
         let Some(ms) = span.gpu_ms else {
             continue;

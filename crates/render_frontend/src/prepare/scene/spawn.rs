@@ -143,18 +143,17 @@ pub fn spawn_world(
     if job.phase == WorldSpawnPhase::Gpu {
         if job.images.service_on_demand(device, queue, common_images) {
             let exact_handles = job.images.exact_handles().to_vec();
-            frontend.runtime_image_handles =
-                Some(
-                    crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
-                        scene.runtime_material_catalog.generation_id(),
-                        exact_handles,
-                        scene.exact_material_names.clone(),
-                        job.images.probe_handles().to_vec(),
-                        job.images.lightmap_handles().to_vec(),
-                        scene.model_lighting_image.clone(),
-                    )
-                    .with_tail_only(job.images.exact_tail_only().to_vec()),
-                );
+            frontend.runtime_image_handles = Some(
+                crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
+                    scene.runtime_material_catalog.generation_id(),
+                    exact_handles,
+                    scene.exact_material_names.clone(),
+                    job.images.probe_handles().to_vec(),
+                    job.images.lightmap_handles().to_vec(),
+                    scene.model_lighting_image.clone(),
+                )
+                .with_tail_only(job.images.exact_tail_only().to_vec()),
+            );
         }
         if !paced {
             finish_world_spawn(scene, job, &mut scene_state.world_present_facts);
@@ -190,18 +189,17 @@ pub fn spawn_world(
     if scene.spawned {
         if job.images.service_on_demand(device, queue, common_images) {
             let exact_handles = job.images.exact_handles().to_vec();
-            frontend.runtime_image_handles =
-                Some(
-                    crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
-                        scene.runtime_material_catalog.generation_id(),
-                        exact_handles,
-                        scene.exact_material_names.clone(),
-                        job.images.probe_handles().to_vec(),
-                        job.images.lightmap_handles().to_vec(),
-                        scene.model_lighting_image.clone(),
-                    )
-                    .with_tail_only(job.images.exact_tail_only().to_vec()),
-                );
+            frontend.runtime_image_handles = Some(
+                crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
+                    scene.runtime_material_catalog.generation_id(),
+                    exact_handles,
+                    scene.exact_material_names.clone(),
+                    job.images.probe_handles().to_vec(),
+                    job.images.lightmap_handles().to_vec(),
+                    scene.model_lighting_image.clone(),
+                )
+                .with_tail_only(job.images.exact_tail_only().to_vec()),
+            );
         }
         record_first_world_frame(progress.as_ref(), present_ack, report);
         return;
@@ -240,18 +238,16 @@ pub fn spawn_world(
     }
 
     if job.phase == WorldSpawnPhase::Programs && !job.images_armed {
-        job.images.arm(super::world_image_plan::take_world_image_plan(scene), progress.as_ref());
+        job.images.arm(
+            super::world_image_plan::take_world_image_plan(scene),
+            progress.as_ref(),
+        );
         job.images_armed = true;
     }
     let images_finished = if job.images.unfinished() {
         let gap_ms = job.slice_gap_ms(frame_started);
         let bytes_before = job.images.handed_bytes;
-        let finished = job.images.until(
-            device,
-            queue,
-            common_images,
-            deadline,
-        );
+        let finished = job.images.until(device, queue, common_images, deadline);
         job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
         diag::info!(
             World,
@@ -279,10 +275,16 @@ pub fn spawn_world(
     }
 
     if job.phase == WorldSpawnPhase::Admit {
-        let compiled = scene.early_programs.take()
+        let compiled = scene
+            .early_programs
+            .take()
             .expect("drawable world has cooker material work");
-        diag::info!(World, "world spawn: cooker programs received jobs={} ports={}",
-            compiled.jobs, compiled.programs.ports().len());
+        diag::info!(
+            World,
+            "world spawn: cooker programs received jobs={} ports={}",
+            compiled.jobs,
+            compiled.programs.ports().len()
+        );
         let generation = crate::assemble::drawsurf::admit_material_generation(
             scene.runtime_material_catalog.clone(),
             scene.gpu_materials.clone(),

@@ -52,8 +52,8 @@ fn mint_weapon_revision() -> u64 {
 }
 
 use asset_core::{
-    AssetEdge, AssetEdgeReason, FpvMeshSpace, FxSpace, MaterialSpace,
-    ProjectileModelSpace, TracerSpace, WorldWeaponSpace, XAnimSpace, ZoneOwner,
+    AssetEdge, AssetEdgeReason, FpvMeshSpace, FxSpace, MaterialSpace, ProjectileModelSpace,
+    TracerSpace, WorldWeaponSpace, XAnimSpace, ZoneOwner,
 };
 use asset_iw4::size::{WEAPON_ANIM_COUNT, weap_anim};
 
@@ -1411,12 +1411,23 @@ impl WeaponBuild {
     }
 }
 
-
 mod fixed_anim_slots {
-    pub fn serialize<T: serde::Serialize, S: serde::Serializer, const N: usize>(value: &[T; N], s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<T: serde::Serialize, S: serde::Serializer, const N: usize>(
+        value: &[T; N],
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
         serde::Serialize::serialize(value.as_slice(), s)
     }
-    pub fn deserialize<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>, const N: usize>(d: D) -> Result<[T; N], D::Error> {
-        <Vec<T> as serde::Deserialize>::deserialize(d)?.try_into().map_err(|_| serde::de::Error::custom("invalid animation slots"))
+    pub fn deserialize<
+        'de,
+        T: serde::Deserialize<'de>,
+        D: serde::Deserializer<'de>,
+        const N: usize,
+    >(
+        d: D,
+    ) -> Result<[T; N], D::Error> {
+        <Vec<T> as serde::Deserialize>::deserialize(d)?
+            .try_into()
+            .map_err(|_| serde::de::Error::custom("invalid animation slots"))
     }
 }

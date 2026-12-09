@@ -345,12 +345,23 @@ pub struct HudMaterialTextureBinding {
 
 mod optional_state_bits {
     const N: usize = asset_iw4::size::TECHNIQUE_SLOT_COUNT;
-    pub fn serialize<S: serde::Serializer>(value: &Option<[u8; N]>, s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: serde::Serializer>(
+        value: &Option<[u8; N]>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
         serde::Serialize::serialize(&value.as_ref().map(|array| array.as_slice()), s)
     }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[u8; N]>, D::Error> {
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<[u8; N]>, D::Error> {
         let value = <Option<Vec<u8>> as serde::Deserialize>::deserialize(d)?;
-        value.map(|bytes| bytes.try_into().map_err(|_| serde::de::Error::custom("invalid UI state table length"))).transpose()
+        value
+            .map(|bytes| {
+                bytes
+                    .try_into()
+                    .map_err(|_| serde::de::Error::custom("invalid UI state table length"))
+            })
+            .transpose()
     }
 }
 
@@ -674,7 +685,10 @@ pub fn load_ui_menu_catalog(games: &GamesRoot) -> (MenuCatalog, Vec<String>) {
     let revision = asset_transport::installation_revision(&games.0);
     let key = asset_transport::artifact_cache::cooked_key(
         "ui_menu_catalog_v1",
-        &[games.0.to_string_lossy().as_bytes(), &revision.to_le_bytes()],
+        &[
+            games.0.to_string_lossy().as_bytes(),
+            &revision.to_le_bytes(),
+        ],
     );
     if let Some(mapped) = asset_transport::iwpack::selected_product("ui_menu_catalog", &key)
         && let Ok((catalog, report)) = bincode::deserialize::<(MenuCatalog, Vec<String>)>(&mapped)
@@ -715,9 +729,11 @@ pub fn load_ui_menu_catalog(games: &GamesRoot) -> (MenuCatalog, Vec<String>) {
     ));
     if asset_transport::iwpack::recording() {
         match bincode::serialize(&(&catalog, &report)) {
-            Ok(bytes) => if let Err(error) = asset_transport::cache_put("ui_menu_catalog", &key, &bytes) {
-                diag::warn!(Zone, "cooked menu catalog: {error}");
-            },
+            Ok(bytes) => {
+                if let Err(error) = asset_transport::cache_put("ui_menu_catalog", &key, &bytes) {
+                    diag::warn!(Zone, "cooked menu catalog: {error}");
+                }
+            }
             Err(error) => diag::warn!(Zone, "cooked menu catalog: {error}"),
         }
     }

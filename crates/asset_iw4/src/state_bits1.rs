@@ -7,12 +7,6 @@ pub const GFXS1_DEPTHWRITE: u32 = 0x1;
 
 pub const GFXS1_DEPTHTEST_DISABLE: u32 = 0x2;
 
-
-
-
-
-
-
 pub const S_DEPTH_TEST_TABLE: [u32; 4] =
     [D3DCMP_ALWAYS, D3DCMP_LESS, D3DCMP_EQUAL, D3DCMP_LESSEQUAL];
 

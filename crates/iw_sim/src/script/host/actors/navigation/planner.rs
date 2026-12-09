@@ -116,10 +116,7 @@ impl Search {
             // Advance past exhausted adjacency lists without spending trace budget.
             let (at, link) = loop {
                 if let Some((at, edge)) = self.active {
-                    if let Some(link) = world.round_script.path_nodes.links[at]
-                        .get(edge)
-                        .cloned()
-                    {
+                    if let Some(link) = world.round_script.path_nodes.links[at].get(edge).cloned() {
                         self.active = Some((at, edge + 1));
                         break (at, link);
                     }

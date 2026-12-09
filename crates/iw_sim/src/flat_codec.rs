@@ -27,7 +27,6 @@ pub(crate) fn decode<T: DeserializeOwned>(
         .deserialize(payload)
 }
 
-
 /// A row table may preserve insertion order, but must not have ambiguous
 /// ownership. Validate without reordering the decoded state.
 pub(crate) fn unique_keys<K: Ord + Copy, V>(

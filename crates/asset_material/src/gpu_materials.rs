@@ -1,7 +1,7 @@
 //! Material-id indexed cooked storage-buffer rows. Texture and constant ranges
 //! retain exact authored hashes, image IDs and literal bits.
-use asset_transport::cooked_bundle::{CookedBundle, CookedRows};
 use crate::runtime::{RemapResolution, RuntimeMaterialCatalog};
+use asset_transport::cooked_bundle::{CookedBundle, CookedRows};
 
 const KIND: &str = "gpu_materials";
 const VERSION: u32 = 1;

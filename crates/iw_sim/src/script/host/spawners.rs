@@ -99,7 +99,8 @@ pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
         for (entry, receiver) in [
             (
                 world
-                    .round_script.spawners
+                    .round_script
+                    .spawners
                     .contains_key(&id)
                     .then(|| format!("{module}::spawner")),
                 Value::Object(id),
@@ -115,7 +116,8 @@ pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
                 continue;
             };
             if !world
-                .round_script.program
+                .round_script
+                .program
                 .as_ref()
                 .unwrap()
                 .names
@@ -134,7 +136,9 @@ pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
             let errors = world.round_script.vm.errors.clone();
             crate::script::runtime::run_now(world, &entry, receiver, vec![], 0)?;
             if let Some(((site, message), _)) = world
-                .round_script.vm.errors
+                .round_script
+                .vm
+                .errors
                 .iter()
                 .find(|(key, hits)| errors.get(*key) != Some(*hits))
             {
@@ -151,7 +155,8 @@ pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
         }
     }
     let mut actors: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .map(|(&id, actor)| (actor.slot, id))
         .collect();
@@ -246,11 +251,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 return Err("setspawnerteam can only be applied to AI spawners".into());
             }
             let team = team(&string(args, 0)?)?;
-            world
-                .round_script.spawners
-                .get_mut(&id)
-                .unwrap()
-                .team = team;
+            world.round_script.spawners.get_mut(&id).unwrap().team = team;
             Ok(Value::Undefined)
         },
     );

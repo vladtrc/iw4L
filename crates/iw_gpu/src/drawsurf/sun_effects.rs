@@ -1,9 +1,9 @@
 use super::{NativeRenderShared, NativeScenePass};
 use crate::contracts::NativeQueue;
 use crate::contracts::NativeRenderContext as RenderContext;
+use crate::contracts::SunEffectsFrame;
 use crate::contracts::device::NativeGpuHandles;
 use crate::contracts::native_camera::{FrameCamera, NativeViewId};
-use crate::contracts::SunEffectsFrame;
 use std::num::NonZeroU64;
 use wgpu::*;
 

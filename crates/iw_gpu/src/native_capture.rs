@@ -1,8 +1,8 @@
-use crate::native_view::NativeFrameState;
 use crate::contracts::NativeDevice;
 use crate::contracts::capture::{
     CaptureRequests, CaptureResult, finish_capture, prepare_capture, resolve_capture,
 };
+use crate::native_view::NativeFrameState;
 
 pub use crate::resources::readback::RgbaFrame;
 

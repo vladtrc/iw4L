@@ -14,8 +14,6 @@ pub const FX_POINT_GROUP_STRIDE: usize = 0x44;
 
 pub const FX_POINT_GROUP_LIMIT: u32 = 3072;
 
-
-
 pub const FX_MARK_HANDLE_NONE: u16 = 0xffff;
 
 pub const FX_TRI_GROUP_NEXT_NONE: u32 = 0;

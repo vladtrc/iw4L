@@ -273,7 +273,9 @@ pub fn bind_captured_material_alias(
     catalog.links_mut().bind_alias(map, slot, target);
 }
 
-pub fn technique_set_edge<S: asset_core::IndexSpace>(name: &crate::AssetRef) -> crate::AssetEdge<S> {
+pub fn technique_set_edge<S: asset_core::IndexSpace>(
+    name: &crate::AssetRef,
+) -> crate::AssetEdge<S> {
     if name.is_empty() {
         crate::AssetEdge::Absent
     } else {

@@ -1,7 +1,7 @@
 use crate::SimWorld as World;
 
-use crate::script::host::args::{float, optional, vector};
 use crate::script::Value;
+use crate::script::host::args::{float, optional, vector};
 use crate::{ScriptEarthquake, ScriptFog, ScriptFogParams, ScriptSunFog};
 
 fn duration_ms(seconds: f32) -> Result<i32, String> {
@@ -25,7 +25,9 @@ pub(super) fn set_slow_motion(
     let slow_motion = crate::ScriptSlowMotion {
         from: float(args, 0)?,
         to: optional(args, 1, float)?.unwrap_or(1.0),
-        start_ms: world.step_request.as_ref()
+        start_ms: world
+            .step_request
+            .as_ref()
             .map_or(0, |request| crate::level_time_ms(request.tick)),
         duration_ms: duration_ms(optional(args, 2, float)?.unwrap_or(1.0))?,
     };

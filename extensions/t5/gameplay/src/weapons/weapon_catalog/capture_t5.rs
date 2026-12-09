@@ -20,21 +20,46 @@ macro_rules! read_t5_fields {
 
 impl NativeWeaponCapture for WeaponCatalog {
     fn capture_t5(&mut self, stream: &ZoneStream<'_>, strings: &ScriptStrings) {
-        let Some(geometry) = stream.weapon() else { return };
-        let cstr = |p: Option<Ptr>| p.and_then(|ptr| stream.cstr(ptr).ok()).filter(|s| !s.is_empty()).map(str::to_owned);
-        let Some(name) = cstr(geometry.name) else { return };
+        let Some(geometry) = stream.weapon() else {
+            return;
+        };
+        let cstr = |p: Option<Ptr>| {
+            p.and_then(|ptr| stream.cstr(ptr).ok())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let Some(name) = cstr(geometry.name) else {
+            return;
+        };
         let def_cstr = |off| geometry.weap_def.and_then(|b| cstr_at(stream, b, off));
-        let (overlay_material, overlay_material_slot) = overlay_pick(stream, &geometry).unwrap_or((None, None));
+        let (overlay_material, overlay_material_slot) =
+            overlay_pick(stream, &geometry).unwrap_or((None, None));
         let mut reticle = capture_reticle(stream, geometry.weap_def);
-        reticle.center_material = geometry.reticle_center_name.and_then(|p| stream.cstr(p).ok()).map(str::to_owned).or(reticle.center_material);
-        reticle.side_material = geometry.reticle_side_name.and_then(|p| stream.cstr(p).ok()).map(str::to_owned).or(reticle.side_material);
+        reticle.center_material = geometry
+            .reticle_center_name
+            .and_then(|p| stream.cstr(p).ok())
+            .map(str::to_owned)
+            .or(reticle.center_material);
+        reticle.side_material = geometry
+            .reticle_side_name
+            .and_then(|p| stream.cstr(p).ok())
+            .map(str::to_owned)
+            .or(reticle.side_material);
         let (combat_fx, combat_slots) = capture_combat_fx(stream, &geometry);
         let mut captured = WeaponCaptureInput {
             namespace: crate::ID,
             impact_payload: def_cstr(sz::WEAPON_DEF_IMPACT_PAYLOAD_OFF),
             alternate_weapon: cstr(geometry.alternate_weapon_name),
-            reticle_center_slot: asset_slot(stream, geometry.weap_def, sz::WEAPON_DEF_RETICLE_CENTER_OFF),
-            reticle_side_slot: asset_slot(stream, geometry.weap_def, sz::WEAPON_DEF_RETICLE_SIDE_OFF),
+            reticle_center_slot: asset_slot(
+                stream,
+                geometry.weap_def,
+                sz::WEAPON_DEF_RETICLE_CENTER_OFF,
+            ),
+            reticle_side_slot: asset_slot(
+                stream,
+                geometry.weap_def,
+                sz::WEAPON_DEF_RETICLE_SIDE_OFF,
+            ),
             name,
             weap_def: geometry.weap_def.map(ptr_id),
             display_name_key: cstr(geometry.display_name),
@@ -46,7 +71,9 @@ impl NativeWeaponCapture for WeaponCatalog {
             attachment_assets: Vec::new(),
             attached_models: Default::default(),
             native_capture: Default::default(),
-            hud_icon: geometry.weap_def.and_then(|b| material_name(stream, b, sz::WEAPON_DEF_HUD_ICON_OFF)),
+            hud_icon: geometry
+                .weap_def
+                .and_then(|b| material_name(stream, b, sz::WEAPON_DEF_HUD_ICON_OFF)),
             hud_icon_slot: asset_slot(stream, geometry.weap_def, sz::WEAPON_DEF_HUD_ICON_OFF),
             pickup_icon: None,
             pickup_icon_slot: None,
@@ -67,11 +94,19 @@ impl NativeWeaponCapture for WeaponCatalog {
             kill_icon_slot: asset_slot(stream, geometry.weap_def, sz::WEAPON_DEF_KILL_ICON_OFF),
             kill_icon_image: None,
             proj_trail: None,
-            proj_trail_slot: asset_slot(stream, geometry.weap_def, sz::WEAPON_DEF_PROJ_TRAIL_EFFECT_OFF),
+            proj_trail_slot: asset_slot(
+                stream,
+                geometry.weap_def,
+                sz::WEAPON_DEF_PROJ_TRAIL_EFFECT_OFF,
+            ),
             proj_beacon: None,
             proj_beacon_slot: None,
             proj_ignition: None,
-            proj_ignition_slot: asset_slot(stream, geometry.weap_def, sz::WEAPON_DEF_PROJ_IGNITION_EFFECT_OFF),
+            proj_ignition_slot: asset_slot(
+                stream,
+                geometry.weap_def,
+                sz::WEAPON_DEF_PROJ_IGNITION_EFFECT_OFF,
+            ),
             projectile_fx: WeaponProjectileFx::default(),
             gun_xmodel: cstr(geometry.gun_xmodel_name),
             hand_xmodel: cstr(geometry.hand_xmodel_name),
@@ -85,10 +120,16 @@ impl NativeWeaponCapture for WeaponCatalog {
             ai_script: None,
             world_knife_xmodel: None,
             rocket_model: cstr(geometry.rocket_model_name),
-            sz_xanims: geometry.sz_xanims.map(|arr| read_sz_xanims(stream, arr, false)).unwrap_or([const { None }; WEAPON_ANIM_SLOTS]),
+            sz_xanims: geometry
+                .sz_xanims
+                .map(|arr| read_sz_xanims(stream, arr, false))
+                .unwrap_or([const { None }; WEAPON_ANIM_SLOTS]),
             dual_wield_weapon: def_cstr(sz::WEAPON_DEF_DUAL_WIELD_WEAPON_NAME_OFF),
             sz_xanims_right: [const { None }; WEAPON_ANIM_SLOTS],
-            sz_xanims_left: geometry.sz_xanims.map(|arr| read_sz_xanims(stream, arr, true)).unwrap_or([const { None }; WEAPON_ANIM_SLOTS]),
+            sz_xanims_left: geometry
+                .sz_xanims
+                .map(|arr| read_sz_xanims(stream, arr, true))
+                .unwrap_or([const { None }; WEAPON_ANIM_SLOTS]),
             hide_tags: read_hide_tags(stream, strings, geometry.hide_tags),
             sounds: capture_sounds(stream, strings, &geometry),
             ai_accuracy: Default::default(),
@@ -107,7 +148,10 @@ impl NativeWeaponCapture for WeaponCatalog {
 }
 
 fn ptr_id(p: Ptr) -> AssetPointerIdentity {
-    AssetPointerIdentity { block: p.block, offset: p.offset }
+    AssetPointerIdentity {
+        block: p.block,
+        offset: p.offset,
+    }
 }
 fn i32_at(stream: &ZoneStream<'_>, body: Ptr, off: usize) -> i32 {
     stream.i32_at(body, off).unwrap_or(0)
@@ -125,12 +169,20 @@ fn offset_ptr(stream: &ZoneStream<'_>, body: Ptr, off: usize) -> Option<Ptr> {
     }
 }
 fn cstr_at(stream: &ZoneStream<'_>, body: Ptr, off: usize) -> Option<String> {
-    stream.cstr(offset_ptr(stream, body, off)?).ok().filter(|s| !s.is_empty()).map(str::to_owned)
+    stream
+        .cstr(offset_ptr(stream, body, off)?)
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 fn material_name(stream: &ZoneStream<'_>, body: Ptr, off: usize) -> Option<String> {
     cstr_at(stream, offset_ptr(stream, body, off)?, 0)
 }
-fn asset_slot(stream: &ZoneStream<'_>, body: Option<Ptr>, off: usize) -> Option<AssetPointerIdentity> {
+fn asset_slot(
+    stream: &ZoneStream<'_>,
+    body: Option<Ptr>,
+    off: usize,
+) -> Option<AssetPointerIdentity> {
     let body = body?;
     match stream.ptr_at(body, off).ok()? {
         ZonePtr::Null => None,
@@ -148,19 +200,51 @@ fn remap_t5_weap_class(raw: i32) -> i32 {
     }
 }
 
-fn read_sz_xanims(stream: &ZoneStream<'_>, arr: Ptr, left: bool) -> [Option<String>; WEAPON_ANIM_SLOTS] {
+fn read_sz_xanims(
+    stream: &ZoneStream<'_>,
+    arr: Ptr,
+    left: bool,
+) -> [Option<String>; WEAPON_ANIM_SLOTS] {
     use sz::weap_anim as a;
-    let t5: [Option<String>; sz::WEAPON_XANIM_COUNT] = core::array::from_fn(|i| cstr_at(stream, arr, i * 4));
+    let t5: [Option<String>; sz::WEAPON_XANIM_COUNT] =
+        core::array::from_fn(|i| cstr_at(stream, arr, i * 4));
     macro_rules! anim_map {
         ($($name:ident),* $(,)?) => { [$( (a::$name, weap_anim::$name) ),*] };
     }
     let mut out = [const { None }; WEAPON_ANIM_SLOTS];
     let shared = anim_map!(
-        IDLE, EMPTY_IDLE, FIRE, HOLD_FIRE, LASTSHOT, RECHAMBER, MELEE, MELEE_CHARGE,
-        RELOAD, RELOAD_EMPTY, RELOAD_START, RELOAD_END, RAISE, FIRST_RAISE, DROP,
-        ALT_RAISE, ALT_DROP, QUICK_RAISE, QUICK_DROP, EMPTY_RAISE, EMPTY_DROP,
-        SPRINT_IN, SPRINT_LOOP, SPRINT_OUT, DETONATE, NIGHTVISION_WEAR, NIGHTVISION_REMOVE,
-        ADS_FIRE, ADS_LASTSHOT, ADS_RECHAMBER, ADS_UP, ADS_DOWN
+        IDLE,
+        EMPTY_IDLE,
+        FIRE,
+        HOLD_FIRE,
+        LASTSHOT,
+        RECHAMBER,
+        MELEE,
+        MELEE_CHARGE,
+        RELOAD,
+        RELOAD_EMPTY,
+        RELOAD_START,
+        RELOAD_END,
+        RAISE,
+        FIRST_RAISE,
+        DROP,
+        ALT_RAISE,
+        ALT_DROP,
+        QUICK_RAISE,
+        QUICK_DROP,
+        EMPTY_RAISE,
+        EMPTY_DROP,
+        SPRINT_IN,
+        SPRINT_LOOP,
+        SPRINT_OUT,
+        DETONATE,
+        NIGHTVISION_WEAR,
+        NIGHTVISION_REMOVE,
+        ADS_FIRE,
+        ADS_LASTSHOT,
+        ADS_RECHAMBER,
+        ADS_UP,
+        ADS_DOWN
     );
     let extra = [
         (a::RELOAD_QUICK, weap_anim_extra::RELOAD_QUICK),
@@ -216,9 +300,10 @@ fn apply_t5_flame(stream: &ZoneStream<'_>, body: Ptr, facts: &mut WeaponBodyFact
             facts.max_ammo = facts.max_ammo.saturating_mul(ticks);
         }
     }
-    facts.flame_damage_interval_ms = f32_at(stream, body, sz::WEAPON_DEF_DAMAGE_INTERVAL_OFF) as i32;
-    let reach = offset_ptr(stream, body, sz::WEAPON_DEF_FLAME_TABLE_FIRST_PERSON_OFF)
-        .map_or(0.0, |t| {
+    facts.flame_damage_interval_ms =
+        f32_at(stream, body, sz::WEAPON_DEF_DAMAGE_INTERVAL_OFF) as i32;
+    let reach =
+        offset_ptr(stream, body, sz::WEAPON_DEF_FLAME_TABLE_FIRST_PERSON_OFF).map_or(0.0, |t| {
             f32_at(stream, t, sz::FLAME_TABLE_STREAM_FUEL_LENGTH_OFF)
                 + f32_at(stream, t, sz::FLAME_TABLE_STREAM_FLAME_LENGTH_OFF)
         });
@@ -229,17 +314,26 @@ fn apply_t5_flame(stream: &ZoneStream<'_>, body: Ptr, facts: &mut WeaponBodyFact
 
 fn capture_reticle(stream: &ZoneStream<'_>, weap_def: Option<Ptr>) -> WeaponReticleAssets {
     WeaponReticleAssets {
-        center_material: weap_def.and_then(|b| material_name(stream, b, sz::WEAPON_DEF_RETICLE_CENTER_OFF)),
-        side_material: weap_def.and_then(|b| material_name(stream, b, sz::WEAPON_DEF_RETICLE_SIDE_OFF)),
+        center_material: weap_def
+            .and_then(|b| material_name(stream, b, sz::WEAPON_DEF_RETICLE_CENTER_OFF)),
+        side_material: weap_def
+            .and_then(|b| material_name(stream, b, sz::WEAPON_DEF_RETICLE_SIDE_OFF)),
         center_authored: asset_slot(stream, weap_def, sz::WEAPON_DEF_RETICLE_CENTER_OFF).is_some(),
         side_authored: asset_slot(stream, weap_def, sz::WEAPON_DEF_RETICLE_SIDE_OFF).is_some(),
-        center_size: weap_def.map_or(0, |b| i32_at(stream, b, sz::WEAPON_DEF_RETICLE_CENTER_SIZE_OFF)),
-        side_size: weap_def.map_or(0, |b| i32_at(stream, b, sz::WEAPON_DEF_RETICLE_SIDE_SIZE_OFF)),
+        center_size: weap_def.map_or(0, |b| {
+            i32_at(stream, b, sz::WEAPON_DEF_RETICLE_CENTER_SIZE_OFF)
+        }),
+        side_size: weap_def.map_or(0, |b| {
+            i32_at(stream, b, sz::WEAPON_DEF_RETICLE_SIDE_SIZE_OFF)
+        }),
         ..WeaponReticleAssets::default()
     }
 }
 
-fn overlay_pick(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> Option<(Option<String>, Option<AssetPointerIdentity>)> {
+fn overlay_pick(
+    stream: &ZoneStream<'_>,
+    geometry: &WeaponGeometry,
+) -> Option<(Option<String>, Option<AssetPointerIdentity>)> {
     let variant = geometry.variant?;
     let pick = |name_ptr: Option<Ptr>, off| {
         let name = name_ptr
@@ -248,8 +342,14 @@ fn overlay_pick(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> Option<(O
             .or_else(|| material_name(stream, variant, off));
         (name, asset_slot(stream, Some(variant), off))
     };
-    let (hi, hi_slot) = pick(geometry.overlay_material_name, sz::WEAPON_VARIANT_OVERLAY_SHADER_OFF);
-    let (lo, lo_slot) = pick(geometry.overlay_material_lowres_name, sz::WEAPON_VARIANT_OVERLAY_SHADER_LOWRES_OFF);
+    let (hi, hi_slot) = pick(
+        geometry.overlay_material_name,
+        sz::WEAPON_VARIANT_OVERLAY_SHADER_OFF,
+    );
+    let (lo, lo_slot) = pick(
+        geometry.overlay_material_lowres_name,
+        sz::WEAPON_VARIANT_OVERLAY_SHADER_LOWRES_OFF,
+    );
     if hi.as_deref().is_some_and(overlay_name_is_hud_iris) {
         Some((hi, hi_slot))
     } else if lo.as_deref().is_some_and(overlay_name_is_hud_iris) {
@@ -259,7 +359,10 @@ fn overlay_pick(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> Option<(O
     }
 }
 
-fn capture_combat_fx(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> (WeaponCombatFx, WeaponCaptureFxSlots) {
+fn capture_combat_fx(
+    stream: &ZoneStream<'_>,
+    geometry: &WeaponGeometry,
+) -> (WeaponCombatFx, WeaponCaptureFxSlots) {
     let body = geometry.weap_def;
     let slot = |off| asset_slot(stream, body, off);
     let hint = |off| body.and_then(|b| material_name(stream, b, off));
@@ -281,14 +384,21 @@ fn capture_combat_fx(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> (Wea
         view_last_shot_eject_hint: hint(sz::WEAPON_DEF_VIEW_LAST_SHOT_EJECT_OFF),
         world_last_shot_eject_hint: hint(sz::WEAPON_DEF_WORLD_LAST_SHOT_EJECT_OFF),
         explosion_hint: hint(sz::WEAPON_DEF_PROJ_EXPLOSION_EFFECT_OFF),
-        last_shot_eject_pair_authored: slots.view_last_shot_eject.is_some() && slots.world_last_shot_eject.is_some(),
+        last_shot_eject_pair_authored: slots.view_last_shot_eject.is_some()
+            && slots.world_last_shot_eject.is_some(),
         ..WeaponCombatFx::empty(crate::ID)
     };
     (fx, slots)
 }
 
-fn capture_sounds(stream: &ZoneStream<'_>, strings: &ScriptStrings, geometry: &WeaponGeometry) -> WeaponSoundAliases {
-    let Some(body) = geometry.weap_def else { return WeaponSoundAliases::default() };
+fn capture_sounds(
+    stream: &ZoneStream<'_>,
+    strings: &ScriptStrings,
+    geometry: &WeaponGeometry,
+) -> WeaponSoundAliases {
+    let Some(body) = geometry.weap_def else {
+        return WeaponSoundAliases::default();
+    };
     let gas = geometry.weap_type == weapon_iw4::WEAPTYPE_GAS;
     let flame_sound = |table_off, sound_off| {
         let table = gas.then(|| offset_ptr(stream, body, table_off))??;
@@ -359,14 +469,23 @@ fn read_script_string_map(
     keys_off: usize,
     values_off: usize,
 ) -> Vec<(String, String)> {
-    let (Some(keys), Some(values)) = (offset_ptr(stream, body, keys_off), offset_ptr(stream, body, values_off)) else {
+    let (Some(keys), Some(values)) = (
+        offset_ptr(stream, body, keys_off),
+        offset_ptr(stream, body, values_off),
+    ) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for i in 0..sz::WEAPON_NOTETRACK_COUNT {
-        let Ok(key_id) = stream.u16_at(keys, i * 2) else { break };
-        if key_id == 0 { break; }
-        let Ok(val_id) = stream.u16_at(values, i * 2) else { break };
+        let Ok(key_id) = stream.u16_at(keys, i * 2) else {
+            break;
+        };
+        if key_id == 0 {
+            break;
+        }
+        let Ok(val_id) = stream.u16_at(values, i * 2) else {
+            break;
+        };
         if let (Some(k), Some(v)) = (
             strings.get(stream, key_id).filter(|s| !s.is_empty()),
             strings.get(stream, val_id).filter(|s| !s.is_empty()),
@@ -406,7 +525,8 @@ fn capture_body_facts(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> Wea
             facts.fire_time_ms = (facts.fire_time_ms as f32 * 0.75) as i32;
         }
         facts.reload_time_ms = i32_at(stream, variant, sz::WEAPON_VARIANT_RELOAD_TIME_OFF);
-        facts.reload_empty_time_ms = i32_at(stream, variant, sz::WEAPON_VARIANT_RELOAD_EMPTY_TIME_OFF);
+        facts.reload_empty_time_ms =
+            i32_at(stream, variant, sz::WEAPON_VARIANT_RELOAD_EMPTY_TIME_OFF);
         facts.ads_in_rate = ads_rate(
             i32_at(stream, variant, sz::WEAPON_VARIANT_ADS_TRANS_IN_OFF),
             f32_at(stream, variant, sz::WEAPON_VARIANT_ADS_IN_RATE_OFF),
@@ -420,18 +540,24 @@ fn capture_body_facts(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> Wea
             f32_at(stream, variant, sz::WEAPON_VARIANT_ADS_ZOOM_FOV2_OFF),
             f32_at(stream, variant, sz::WEAPON_VARIANT_ADS_ZOOM_FOV1_OFF),
         ];
-        facts.ads_zoom_fov = fovs.into_iter().find(|&f| f.is_finite() && f > 0.0 && f < 180.0).unwrap_or(0.0);
+        facts.ads_zoom_fov = fovs
+            .into_iter()
+            .find(|&f| f.is_finite() && f > 0.0 && f < 180.0)
+            .unwrap_or(0.0);
         if geometry
             .name
             .and_then(|p| stream.cstr(p).ok())
             .is_some_and(|name| name.split('_').any(|part| part == "vzoom"))
         {
-            facts.scope_zoom = weapon_iw4::ScopeZoom::from_fovs([facts.ads_zoom_fov, fovs[1], fovs[2]]);
+            facts.scope_zoom =
+                weapon_iw4::ScopeZoom::from_fovs([facts.ads_zoom_fov, fovs[1], fovs[2]]);
         }
         facts.ads_zoom_in_frac = f32_at(stream, variant, sz::WEAPON_VARIANT_ADS_ZOOM_IN_FRAC_OFF);
         facts.ads_zoom_out_frac = f32_at(stream, variant, sz::WEAPON_VARIANT_ADS_ZOOM_OUT_FRAC_OFF);
     }
-    let Some(body) = geometry.weap_def else { return facts };
+    let Some(body) = geometry.weap_def else {
+        return facts;
+    };
     read_t5_fields!(stream, body, facts;
         i32 {
             inventory_type => sz::WEAPON_INVENTORY_TYPE_OFF,
@@ -504,31 +630,46 @@ fn capture_body_facts(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> Wea
         }
     );
     facts.apply_hip_spread(core::array::from_fn(|i| {
-        f32_at(stream, body, sz::WEAPON_DEF_HIP_SPREAD_STAND_MIN_OFF + i * 4)
+        f32_at(
+            stream,
+            body,
+            sz::WEAPON_DEF_HIP_SPREAD_STAND_MIN_OFF + i * 4,
+        )
     }));
     facts.offhand_class = match i32_at(stream, body, sz::WEAPON_DEF_OFFHAND_CLASS_OFF) {
         4 => 5,
         other => other,
     };
     facts.stick_to_players = matches!(facts.stickiness, 1 | 5);
-    facts.offhand_hold_is_cancelable = Some(u8_at(stream, body, sz::WEAPON_DEF_OFFHAND_HOLD_IS_CANCELABLE_OFF) != 0);
+    facts.offhand_hold_is_cancelable =
+        Some(u8_at(stream, body, sz::WEAPON_DEF_OFFHAND_HOLD_IS_CANCELABLE_OFF) != 0);
     facts.parallel_bounce = read_bounce_array(stream, body, sz::WEAPON_DEF_PARALLEL_BOUNCE_OFF);
-    facts.perpendicular_bounce = read_bounce_array(stream, body, sz::WEAPON_DEF_PERPENDICULAR_BOUNCE_OFF);
+    facts.perpendicular_bounce =
+        read_bounce_array(stream, body, sz::WEAPON_DEF_PERPENDICULAR_BOUNCE_OFF);
     // T5 shares IW4's hit locations through GUN; IW4's final SHIELD slot
     // has no corresponding authored T5 damage multiplier.
-    facts.location_damage_mult = offset_ptr(stream, body, sz::WEAPON_DEF_LOCATION_DAMAGE_MULTIPLIERS_OFF).and_then(|ptr| {
-        let mut multipliers = [0.0; weapon_iw4::HITLOC_COUNT];
-        for (index, value) in multipliers.iter_mut().take(sz::WEAPON_LOCATION_DAMAGE_COUNT).enumerate() {
-            *value = stream.f32_at(ptr, index * 4).ok()?;
-        }
-        Some(multipliers)
-    });
+    facts.location_damage_mult =
+        offset_ptr(stream, body, sz::WEAPON_DEF_LOCATION_DAMAGE_MULTIPLIERS_OFF).and_then(|ptr| {
+            let mut multipliers = [0.0; weapon_iw4::HITLOC_COUNT];
+            for (index, value) in multipliers
+                .iter_mut()
+                .take(sz::WEAPON_LOCATION_DAMAGE_COUNT)
+                .enumerate()
+            {
+                *value = stream.f32_at(ptr, index * 4).ok()?;
+            }
+            Some(multipliers)
+        });
     if let Some(variant) = geometry.variant
         && u8_at(stream, variant, sz::WEAPON_VARIANT_DUAL_MAG_OFF) != 0
     {
         facts.dual_mag = Some(weapon_iw4::DualMagTimes {
             reload_ms: i32_at(stream, variant, sz::WEAPON_VARIANT_RELOAD_QUICK_TIME_OFF),
-            reload_empty_ms: i32_at(stream, variant, sz::WEAPON_VARIANT_RELOAD_QUICK_EMPTY_TIME_OFF),
+            reload_empty_ms: i32_at(
+                stream,
+                variant,
+                sz::WEAPON_VARIANT_RELOAD_QUICK_EMPTY_TIME_OFF,
+            ),
             add_ms: i32_at(stream, body, sz::WEAPON_DEF_RELOAD_QUICK_ADD_TIME_OFF),
             empty_add_ms: i32_at(stream, body, sz::WEAPON_DEF_RELOAD_QUICK_EMPTY_ADD_TIME_OFF),
         });
@@ -553,10 +694,20 @@ fn capture_body_facts(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> Wea
 fn capture_kick(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> WeaponKickFacts {
     let mut k = WeaponKickFacts::default();
     if let Some(variant) = geometry.variant {
-        k.f_ads_view_kick_center_speed = f32_at(stream, variant, sz::WEAPON_VARIANT_ADS_VIEW_KICK_CENTER_SPEED_OFF);
-        k.f_hip_view_kick_center_speed = f32_at(stream, variant, sz::WEAPON_VARIANT_HIP_VIEW_KICK_CENTER_SPEED_OFF);
+        k.f_ads_view_kick_center_speed = f32_at(
+            stream,
+            variant,
+            sz::WEAPON_VARIANT_ADS_VIEW_KICK_CENTER_SPEED_OFF,
+        );
+        k.f_hip_view_kick_center_speed = f32_at(
+            stream,
+            variant,
+            sz::WEAPON_VARIANT_HIP_VIEW_KICK_CENTER_SPEED_OFF,
+        );
     }
-    let Some(body) = geometry.weap_def else { return k };
+    let Some(body) = geometry.weap_def else {
+        return k;
+    };
     read_t5_fields!(stream, body, k;
         i32 {
             ads_gun_kick_reduced_kick_bullets => sz::WEAPON_DEF_ADS_GUN_KICK_REDUCED_BULLETS_OFF,
@@ -596,11 +747,20 @@ fn capture_kick(stream: &ZoneStream<'_>, geometry: &WeaponGeometry) -> WeaponKic
     k
 }
 
-fn read_hide_tags(stream: &ZoneStream<'_>, strings: &ScriptStrings, arr: Option<Ptr>) -> Vec<String> {
+fn read_hide_tags(
+    stream: &ZoneStream<'_>,
+    strings: &ScriptStrings,
+    arr: Option<Ptr>,
+) -> Vec<String> {
     let Some(arr) = arr else { return Vec::new() };
     (0..sz::WEAPON_HIDE_TAG_COUNT)
         .map_while(|i| stream.u16_at(arr, i * 2).ok())
         .filter(|&id| id != 0)
-        .filter_map(|id| strings.get(stream, id).filter(|s| !s.is_empty()).map(str::to_owned))
+        .filter_map(|id| {
+            strings
+                .get(stream, id)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
         .collect()
 }

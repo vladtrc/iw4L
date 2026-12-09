@@ -1,8 +1,8 @@
 use crate::scene::TextureHandle;
 use std::collections::HashMap;
 
-use glam::prelude::*;
 use crate::presentation_fx::{FxWorldColorImages, PreparedFxCatalog, PreparedTracers};
+use glam::prelude::*;
 
 use crate::assemble::drawsurf::{RuntimeImageHandles, RuntimeMaterial};
 
@@ -270,19 +270,21 @@ pub(crate) fn prepare_fx_model_geometry(
             .lod
             .map_or(1, |selector| selector.num_lods().clamp(0, 4) as u8)
         {
-            let Some(lod_surfaces) = crate::presentation_anim::anim::xmodel_pose::bake_model_bind_pose(
-                &entry.skel,
-                |bone| skin[bone],
-                |surface| {
-                    dobj.surface_visible(
-                        0,
-                        &entry.skel.surface_part_bits[surface],
-                        &request.hide_part_bits,
-                    )
-                },
-                |_| false,
-                lod,
-            ) else {
+            let Some(lod_surfaces) =
+                crate::presentation_anim::anim::xmodel_pose::bake_model_bind_pose(
+                    &entry.skel,
+                    |bone| skin[bone],
+                    |surface| {
+                        dobj.surface_visible(
+                            0,
+                            &entry.skel.surface_part_bits[surface],
+                            &request.hide_part_bits,
+                        )
+                    },
+                    |_| false,
+                    lod,
+                )
+            else {
                 diag::warn!(
                     World,
                     "FX model `{name}` LOD {lod} refused: geometry unavailable"
@@ -318,7 +320,13 @@ pub(crate) fn prepare_fx_model_geometry(
                 lods_refused += 1;
                 continue;
             }
-            crate::presentation_fx::append_fx_model_asset(&mut plan, index, lod, &lod_surfaces, &materials);
+            crate::presentation_fx::append_fx_model_asset(
+                &mut plan,
+                index,
+                lod,
+                &lod_surfaces,
+                &materials,
+            );
             lods_prepared += 1;
         }
         if lods_prepared > lods_before {

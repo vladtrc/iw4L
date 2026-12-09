@@ -8,9 +8,9 @@ use crate::presentation_fx::present::{
     FxElemInfoCache, FxScene, play_named_bolted_in_world, play_named_oriented_in_world,
 };
 use crate::presentation_fx::{
-    FireFxOccurrence, FireFxOutcome, FireFxRequest, HostFxSystem,
-    PreparedFxCatalog, PreparedImpactFx, PreparedTracers, PresentedFireFx, TracerDrawGate,
-    TracerPellet, TracerSegment, TracerSpawnSkip, TracerWorld,
+    FireFxOccurrence, FireFxOutcome, FireFxRequest, HostFxSystem, PreparedFxCatalog,
+    PreparedImpactFx, PreparedTracers, PresentedFireFx, TracerDrawGate, TracerPellet,
+    TracerSegment, TracerSpawnSkip, TracerWorld,
 };
 
 pub const IDENTITY_AXIS: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -36,9 +36,7 @@ pub fn try_play_weapon_fx_at_origin(
         orientation.axis,
         scene,
     ) {
-        Some(PlayResult::PlayedReleased { .. } | PlayResult::Held { .. }) => {
-            true
-        }
+        Some(PlayResult::PlayedReleased { .. } | PlayResult::Held { .. }) => true,
         Some(PlayResult::Failed(_)) | None => false,
     }
 }
@@ -325,12 +323,8 @@ impl<'w> PelletFxPresentation<'w> {
                 Some(Err(TracerSpawnSkip::HistoryCapacity)) => {
                     FireFxOutcome::HistoryCapacityRefused
                 }
-                Some(Err(TracerSpawnSkip::Short)) => {
-                    FireFxOutcome::NotApplicable("tracer_short")
-                }
-                Some(Ok(())) => {
-                    FireFxOutcome::Created(1)
-                }
+                Some(Err(TracerSpawnSkip::Short)) => FireFxOutcome::NotApplicable("tracer_short"),
+                Some(Ok(())) => FireFxOutcome::Created(1),
             }
         });
         let mut play_impact = |products| {

@@ -5,13 +5,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, OnceLock, RwLock};
 
+use crate::scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
 use asset_anim::XAnimCatalog;
 use asset_game::{WEAPON_ANIM_SLOTS, WeaponAnimations, WeaponFpvFacts};
 use asset_material::TS_COLOR_MAP;
+use asset_material::runtime::{RuntimeMaterialCatalog, RuntimeSortedMaterialTable};
 use asset_model::FpvMeshCatalog;
 use assets::{AssetEdge, FpvMeshIndex, PreparedWeapons};
-use asset_material::runtime::{RuntimeMaterialCatalog, RuntimeSortedMaterialTable};
-use crate::scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
 
 use crate::presentation_anim::anim::fpv_rig::{
     FpvMandatoryRefusal, FpvMaterialAdmission, FpvSurfaceVerdict, PreparedFpvComposition,
@@ -406,9 +406,11 @@ impl FpvPreparationJob {
                     .get_or_build(order, || {
                         fpv.get_at(order)
                             .and_then(|entry| {
-                                crate::presentation_anim::anim::xmodel_pose::build_skin_layout(&entry.skel, 0, |_| {
-                                    true
-                                })
+                                crate::presentation_anim::anim::xmodel_pose::build_skin_layout(
+                                    &entry.skel,
+                                    0,
+                                    |_| true,
+                                )
                             })
                             .map(Arc::new)
                             .ok_or_else(|| "skin layout refused the model".to_owned())

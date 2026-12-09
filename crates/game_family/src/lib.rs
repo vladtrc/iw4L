@@ -13,9 +13,9 @@ use asset_audio::AudioFamily;
 use asset_core::{FamilyId, FamilyRegistry, ZoneFormat};
 use asset_material::material_bindings::MaterialBindingFamily;
 use asset_material::material_compile::compiler::MaterialCompiler;
+use asset_material::runtime::MaterialAdapter;
 use asset_model::ModelFamily;
 use asset_transport::zone::ZoneDecoder;
-use asset_material::runtime::MaterialAdapter;
 use sim::model_behaviors::ModelBehavior;
 use sim::script::families::ScriptFamily;
 
@@ -312,7 +312,9 @@ macro_rules! extension_family {
             ) -> asset_material::material_bindings::MaterialBindingFamily {
                 $root::material::material_bindings::POLICY
             }
-            fn material_adapter(&self) -> Option<&'static dyn asset_material::runtime::MaterialAdapter> {
+            fn material_adapter(
+                &self,
+            ) -> Option<&'static dyn asset_material::runtime::MaterialAdapter> {
                 $adapter
             }
             fn audio(&self) -> asset_audio::AudioFamily {

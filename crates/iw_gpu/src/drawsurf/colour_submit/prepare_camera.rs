@@ -173,15 +173,13 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         || old.world.world_run_revision != plan_key.world.world_run_revision
         || old.smodel_index_count != plan_key.smodel_index_count
         || old.gpu_model_lod != plan_key.gpu_model_lod;
-    let roots_changed = tables.iter().enumerate().any(|(product, table)| {
-        !match (
-            colour_plan.roots[product].as_ref(),
-            table.camera_static.as_ref(),
-        ) {
-            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        }
+    let roots_changed = tables.iter().enumerate().any(|(product, table)| !match (
+        colour_plan.roots[product].as_ref(),
+        table.camera_static.as_ref(),
+    ) {
+        (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
     });
     let static_plan_rebuilt = new_plan || static_geometry_changed || roots_changed;
     if static_plan_rebuilt {

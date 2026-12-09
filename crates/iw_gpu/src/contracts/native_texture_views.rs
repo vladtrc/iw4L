@@ -1,6 +1,6 @@
 use crate::contracts::camera_state::ManualTextureViewHandle;
-use glam::UVec2;
 use crate::resources::wgpu::{TextureFormat, TextureView};
+use glam::UVec2;
 use std::{
     collections::HashMap,
     ops::{Deref, DerefMut},

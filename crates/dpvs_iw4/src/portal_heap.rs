@@ -1,7 +1,5 @@
 pub const QUEUED_PORTAL_POOL: usize = 256;
 
-
-
 pub const HULL_POOL_NULL: u16 = u16::MAX;
 
 #[derive(Clone, Copy, Debug, Default)]

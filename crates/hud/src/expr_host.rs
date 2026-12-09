@@ -268,21 +268,51 @@ pub(crate) fn localize_template(
 
 macro_rules! delegate_expr_base {
     ($field:ident) => {
-        fn milliseconds(&self) -> i32 { self.$field.milliseconds() }
-        fn time_left(&self) -> Result<i32, hud_iw4::ExprError> { self.$field.time_left() }
-        fn score_at_rank(&self, rank: i32) -> Result<i32, hud_iw4::ExprError> { self.$field.score_at_rank(rank) }
-        fn weapon_lock(&self) -> Result<hud_iw4::WeaponLockView, hud_iw4::ExprError> { self.$field.weapon_lock() }
-        fn in_killcam(&self) -> Result<i32, hud_iw4::ExprError> { self.$field.in_killcam() }
-        fn ui_active(&self) -> Result<i32, hud_iw4::ExprError> { self.$field.ui_active() }
-        fn scoreboard_visible(&self) -> Result<i32, hud_iw4::ExprError> { self.$field.scoreboard_visible() }
-        fn flashbanged(&self) -> Result<i32, hud_iw4::ExprError> { self.$field.flashbanged() }
-        fn missilecam(&self) -> Result<i32, hud_iw4::ExprError> { self.$field.missilecam() }
-        fn selecting_location(&self) -> Result<i32, hud_iw4::ExprError> { self.$field.selecting_location() }
-        fn selecting_direction(&self) -> Result<i32, hud_iw4::ExprError> { self.$field.selecting_direction() }
-        fn spectating_client(&self) -> Result<i32, hud_iw4::ExprError> { self.$field.spectating_client() }
-        fn weapon_name(&self) -> Result<hud_iw4::Operand, hud_iw4::ExprError> { self.$field.weapon_name() }
-        fn emp_jammed(&self) -> Result<i32, hud_iw4::ExprError> { self.$field.emp_jammed() }
-        fn radar_jam_intensity(&self) -> Result<f32, hud_iw4::ExprError> { self.$field.radar_jam_intensity() }
+        fn milliseconds(&self) -> i32 {
+            self.$field.milliseconds()
+        }
+        fn time_left(&self) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.time_left()
+        }
+        fn score_at_rank(&self, rank: i32) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.score_at_rank(rank)
+        }
+        fn weapon_lock(&self) -> Result<hud_iw4::WeaponLockView, hud_iw4::ExprError> {
+            self.$field.weapon_lock()
+        }
+        fn in_killcam(&self) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.in_killcam()
+        }
+        fn ui_active(&self) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.ui_active()
+        }
+        fn scoreboard_visible(&self) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.scoreboard_visible()
+        }
+        fn flashbanged(&self) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.flashbanged()
+        }
+        fn missilecam(&self) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.missilecam()
+        }
+        fn selecting_location(&self) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.selecting_location()
+        }
+        fn selecting_direction(&self) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.selecting_direction()
+        }
+        fn spectating_client(&self) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.spectating_client()
+        }
+        fn weapon_name(&self) -> Result<hud_iw4::Operand, hud_iw4::ExprError> {
+            self.$field.weapon_name()
+        }
+        fn emp_jammed(&self) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.emp_jammed()
+        }
+        fn radar_jam_intensity(&self) -> Result<f32, hud_iw4::ExprError> {
+            self.$field.radar_jam_intensity()
+        }
     };
 }
 
@@ -299,35 +329,60 @@ macro_rules! delegate_expr_method {
         }
     };
     ($field:ident, team_field) => {
-        fn team_field(&self, f: &str) -> Result<hud_iw4::Operand, hud_iw4::ExprError> { self.$field.team_field(f) }
+        fn team_field(&self, f: &str) -> Result<hud_iw4::Operand, hud_iw4::ExprError> {
+            self.$field.team_field(f)
+        }
     };
     ($field:ident, player_field) => {
-        fn player_field(&self, f: &str) -> Result<hud_iw4::Operand, hud_iw4::ExprError> { self.$field.player_field(f) }
+        fn player_field(&self, f: &str) -> Result<hud_iw4::Operand, hud_iw4::ExprError> {
+            self.$field.player_field(f)
+        }
     };
     ($field:ident, other_team_field) => {
-        fn other_team_field(&self, f: &str) -> Result<hud_iw4::Operand, hud_iw4::ExprError> { self.$field.other_team_field(f) }
+        fn other_team_field(&self, f: &str) -> Result<hud_iw4::Operand, hud_iw4::ExprError> {
+            self.$field.other_team_field(f)
+        }
     };
     ($field:ident, local_var_string) => {
-        fn local_var_string(&self, n: &str) -> Result<hud_iw4::Operand, hud_iw4::ExprError> { self.$field.local_var_string(n) }
+        fn local_var_string(&self, n: &str) -> Result<hud_iw4::Operand, hud_iw4::ExprError> {
+            self.$field.local_var_string(n)
+        }
     };
     ($field:ident, local_var_int) => {
-        fn local_var_int(&self, n: &str) -> Result<i32, hud_iw4::ExprError> { self.$field.local_var_int(n) }
+        fn local_var_int(&self, n: &str) -> Result<i32, hud_iw4::ExprError> {
+            self.$field.local_var_int(n)
+        }
     };
     ($field:ident, gametype_name) => {
-        fn gametype_name(&self) -> Result<hud_iw4::Operand, hud_iw4::ExprError> { self.$field.gametype_name() }
+        fn gametype_name(&self) -> Result<hud_iw4::Operand, hud_iw4::ExprError> {
+            self.$field.gametype_name()
+        }
     };
     ($field:ident, table_lookup) => {
-        fn table_lookup(&self, t: &str, c0: i32, k: &str, rc: i32) -> Result<hud_iw4::Operand, hud_iw4::ExprError> {
+        fn table_lookup(
+            &self,
+            t: &str,
+            c0: i32,
+            k: &str,
+            rc: i32,
+        ) -> Result<hud_iw4::Operand, hud_iw4::ExprError> {
             self.$field.table_lookup(t, c0, k, rc)
         }
     };
     ($field:ident, table_lookup_by_row) => {
-        fn table_lookup_by_row(&self, t: &str, r: i32, c: i32) -> Result<hud_iw4::Operand, hud_iw4::ExprError> {
+        fn table_lookup_by_row(
+            &self,
+            t: &str,
+            r: i32,
+            c: i32,
+        ) -> Result<hud_iw4::Operand, hud_iw4::ExprError> {
             self.$field.table_lookup_by_row(t, r, c)
         }
     };
     ($field:ident, get_perk) => {
-        fn get_perk(&self, n: &str) -> Result<hud_iw4::Operand, hud_iw4::ExprError> { self.$field.get_perk(n) }
+        fn get_perk(&self, n: &str) -> Result<hud_iw4::Operand, hud_iw4::ExprError> {
+            self.$field.get_perk(n)
+        }
     };
 }
 

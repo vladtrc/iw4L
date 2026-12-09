@@ -32,7 +32,9 @@ fn registry() -> &'static RwLock<Vec<BrainSpec>> {
 /// Register an additional [`BotBrain`] implementation (e.g. from `extras/`).
 /// Duplicate identifiers (case-insensitive) replace the previous entry.
 pub fn register_brain(spec: BrainSpec) {
-    let mut list = registry().write().expect("bot brain registry lock poisoned");
+    let mut list = registry()
+        .write()
+        .expect("bot brain registry lock poisoned");
     if let Some(existing) = list
         .iter_mut()
         .find(|entry| entry.id.eq_ignore_ascii_case(spec.id))

@@ -53,10 +53,10 @@ pub use dmgtimer::{
 pub use drop_timers::drop_timers;
 pub use events::{SequencedPlayerEvent, add_predictable_event, consume_player_events};
 pub use footstep::{
-    LADDER_SURFACE_TYPE, SURFACE_TYPE_NAMES, bob_cycle_wrapped,
-    footstep_event, footstep_event_type, footsteps_anim_move_type, footsteps_bob_cycle,
-    get_bob_max_speed, ladder_footsteps, should_make_footsteps, surface_type_index,
-    };
+    LADDER_SURFACE_TYPE, SURFACE_TYPE_NAMES, bob_cycle_wrapped, footstep_event,
+    footstep_event_type, footsteps_anim_move_type, footsteps_bob_cycle, get_bob_max_speed,
+    ladder_footsteps, should_make_footsteps, surface_type_index,
+};
 pub use friction::friction;
 pub use ground::complete_ground_trace;
 pub use is_in_air::is_in_air;
@@ -86,7 +86,7 @@ pub use single::{
     GroundTraceInput, MoveBounds, PmoveResult, PmoveSingle, PmoveSingleContext, pmove,
 };
 pub(crate) use slide::project_velocity;
-pub use slide::{step_slide_move};
+pub use slide::step_slide_move;
 pub use snap::{end_tick_velocity, snap_vector};
 pub use sprint::{
     PERK_MARATHON, SprintContext, SprintResult, end_sprint, get_max_sprint_time,

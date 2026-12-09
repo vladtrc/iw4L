@@ -17,7 +17,6 @@ pub const fn additional_light_tech_type(gfx_light_type: u8, has_shadow_map: bool
 
 pub const LIT_TECH_COL_COUNT: u8 = 7;
 
-
 pub const LIT_TECH_SHADOW_COLUMN_BIAS: u8 = 3;
 
 pub const LIT_TECH_INSTANCED_SURF_TYPES: [u8; 2] = [3, 4];

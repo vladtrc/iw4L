@@ -531,8 +531,10 @@ fn land_corpse(slot: &mut PlayerCorpseSlot, hit: &clipmap_iw4::trace::Trace) {
     slot.tr_time = 0;
     slot.tr_duration = 0;
 
-    slot.ground_entity_num =
-        i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(hit.hit_type, hit.hit_id));
+    slot.ground_entity_num = i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(
+        hit.hit_type,
+        hit.hit_id,
+    ));
     if hit.allsolid == 0 {
         slot.viewangles = corpse_land_angles(slot.viewangles[1], hit.normal);
     }

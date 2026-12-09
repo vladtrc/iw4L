@@ -1,6 +1,6 @@
 use super::args::{byte_string, string};
-use crate::script::Value;
 use crate::SimWorld as World;
+use crate::script::Value;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]

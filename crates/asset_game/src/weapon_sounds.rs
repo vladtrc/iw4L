@@ -6,7 +6,6 @@ pub enum NotetrackConvention {
     InlinePrefix,
 }
 
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponSoundAliases {
     pub fire: Option<String>,

@@ -35,14 +35,12 @@ fn cstr<'a>(load: &'a ZoneLoad, raw: u32) -> Option<&'a str> {
     std::str::from_utf8(load.blocks.cstr(decode_ptr(raw)?).ok()?).ok()
 }
 
-fn for_each_alias_list<'a>(
-    loads: &[&'a ZoneLoad],
-    mut f: impl FnMut(&'a ZoneLoad, &'a [u8]),
-) {
+fn for_each_alias_list<'a>(loads: &[&'a ZoneLoad], mut f: impl FnMut(&'a ZoneLoad, &'a [u8])) {
     for &load in loads {
         for bank in load.assets.iter().filter(|a| a.ty == AssetType::SoundBank) {
             let (Some(count), Some(array)) = (
-                bank.header.get(SND_BANK_ALIAS_COUNT..SND_BANK_ALIAS_COUNT + 4),
+                bank.header
+                    .get(SND_BANK_ALIAS_COUNT..SND_BANK_ALIAS_COUNT + 4),
                 bank.header
                     .get(SND_BANK_ALIAS..SND_BANK_ALIAS + 4)
                     .and_then(|b| decode_ptr(le32(b, 0))),
@@ -61,7 +59,10 @@ fn for_each_alias_list<'a>(
 pub fn t6_sound_banks(zone: &Path) -> (Vec<SoundAssetBank>, Vec<String>) {
     match zone.parent().and_then(Path::parent).and_then(Path::parent) {
         Some(root) => crate::zone::sab::open_sound_asset_banks(&root.join("sound")),
-        None => (Vec::new(), vec![format!("{}: no install root", zone.display())]),
+        None => (
+            Vec::new(),
+            vec![format!("{}: no install root", zone.display())],
+        ),
     }
 }
 
@@ -107,7 +108,9 @@ fn capture_globals(loads: &[&ZoneLoad]) -> SoundGlobals {
                     .iter()
                     .map(|b| asset_audio::CapturedSndCurve {
                         name: name(b),
-                        knots: (0..8).map(|i| (float(b, 36 + i * 8), float(b, 40 + i * 8))).collect(),
+                        knots: (0..8)
+                            .map(|i| (float(b, 36 + i * 8), float(b, 40 + i * 8)))
+                            .collect(),
                     })
                     .collect();
             }
@@ -142,9 +145,11 @@ pub fn capture_t6_sounds<'n>(
     let mut lists: HashMap<u32, (&ZoneLoad, Ptr, u32)> = HashMap::new();
     for_each_alias_list(loads, |load, list| {
         if let Some(head) = decode_ptr(le32(list, SND_ALIAS_LIST_HEAD)) {
-            lists
-                .entry(le32(list, SND_ALIAS_LIST_ID))
-                .or_insert((load, head, le32(list, SND_ALIAS_LIST_COUNT)));
+            lists.entry(le32(list, SND_ALIAS_LIST_ID)).or_insert((
+                load,
+                head,
+                le32(list, SND_ALIAS_LIST_COUNT),
+            ));
         }
     });
 
@@ -182,7 +187,9 @@ pub fn capture_t6_sounds<'n>(
     }
     let (rawfile_count, rawfile_bytes) = catalog
         .rawfiles_in(game)
-        .fold((0usize, 0usize), |(c, b), (_, data)| (c + 1, b + data.len()));
+        .fold((0usize, 0usize), |(c, b), (_, data)| {
+            (c + 1, b + data.len())
+        });
     report.push(format!(
         "t6 audio rawfiles: n={rawfile_count} bytes={rawfile_bytes} ignored={ignored_rawfiles}"
     ));
@@ -202,7 +209,10 @@ pub fn capture_t6_sounds<'n>(
         };
         let mut aliases = Vec::with_capacity(count as usize);
         for k in 0..count {
-            let Ok(row) = load.blocks.bytes(head.at(k * SND_ALIAS), SND_ALIAS as usize) else {
+            let Ok(row) = load
+                .blocks
+                .bytes(head.at(k * SND_ALIAS), SND_ALIAS as usize)
+            else {
                 continue;
             };
             let asset = le32(row, 16);
@@ -237,8 +247,13 @@ pub fn capture_t6_sounds<'n>(
                 flags: Some(flags),
                 looping: Some(flags & 1 != 0),
                 volume_falloff: globals.curves.get(((curves >> 2) & 0x3f) as usize).cloned(),
-                near_falloff: globals.curves.get(((curves >> 14) & 0x3f) as usize).cloned(),
-                speaker_map: Some(pan.map_or_else(|| format!("t6/pan/{}", row[92]), |(n, _)| n.clone())),
+                near_falloff: globals
+                    .curves
+                    .get(((curves >> 14) & 0x3f) as usize)
+                    .cloned(),
+                speaker_map: Some(
+                    pan.map_or_else(|| format!("t6/pan/{}", row[92]), |(n, _)| n.clone()),
+                ),
                 surround_pan: pan.map(|(_, gains)| *gains),
                 limit_count: Some(row[93]),
                 entity_limit_count: Some(row[94]),

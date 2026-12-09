@@ -10,8 +10,6 @@ pub struct AdsAllowWeaponFacts {
     pub clip_index: i32,
 }
 
-
-
 pub fn is_ads_allowed(
     ps: &PlayerState,
     weap: &AdsAllowWeaponFacts,

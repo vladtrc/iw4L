@@ -18,7 +18,9 @@ pub struct ProjectileMeshCatalog(pub(crate) SkelCatalog<SkelKey>);
 
 impl Deref for ProjectileMeshCatalog {
     type Target = SkelCatalog<SkelKey>;
-    fn deref(&self) -> &Self::Target { &self.0 }
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -31,43 +33,70 @@ pub struct ProjectileMeshBuild {
 
 impl Deref for ProjectileMeshBuild {
     type Target = ProjectileMeshCatalog;
-    fn deref(&self) -> &Self::Target { &self.catalog }
+    fn deref(&self) -> &Self::Target {
+        &self.catalog
+    }
 }
 
 impl ProjectileMeshBuild {
-    pub fn publish(self) -> ProjectileMeshCatalog { self.catalog }
-    pub fn set_strings(&mut self, strings: ScriptStrings) { self.strings = strings; }
-    pub fn set_capture_ns(&mut self, ns: FamilyId) { self.capture_ns = Some(ns); }
+    pub fn publish(self) -> ProjectileMeshCatalog {
+        self.catalog
+    }
+    pub fn set_strings(&mut self, strings: ScriptStrings) {
+        self.strings = strings;
+    }
+    pub fn set_capture_ns(&mut self, ns: FamilyId) {
+        self.capture_ns = Some(ns);
+    }
     pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
         self.catalog.0.resolve_materials(materials);
     }
 
     pub fn capture_unclassified(&mut self, stream: &ZoneStream<'_>, materials: &MaterialCatalog) {
-        let Some(geometry) = stream.xmodel() else { return };
-        let Some(name_ptr) = geometry.name else { return };
-        let Ok(name) = stream.cstr(name_ptr) else { return };
-        if model_kind(name).is_some() { return; }
+        let Some(geometry) = stream.xmodel() else {
+            return;
+        };
+        let Some(name_ptr) = geometry.name else {
+            return;
+        };
+        let Ok(name) = stream.cstr(name_ptr) else {
+            return;
+        };
+        if model_kind(name).is_some() {
+            return;
+        }
         if let Some(skel) = capture_untyped_skel(stream, &self.strings, geometry, Some(materials)) {
             self.insert_in(require_ns(self.capture_ns), skel, Some(materials));
         }
     }
 
     pub fn absorb(&mut self, mut other: Self) {
-        self.catalog.0.merge_from(&mut other.catalog.0, ZoneOwner::UNKNOWN, false);
+        self.catalog
+            .0
+            .merge_from(&mut other.catalog.0, ZoneOwner::UNKNOWN, false);
     }
 
     pub fn insert_captured(&mut self, skel: ModelSkel, materials: Option<&MaterialCatalog>) {
         self.insert_in(require_ns(self.capture_ns), skel, materials);
     }
 
-    pub fn capture_shared_unclassified(&mut self, skel: &Arc<ModelSkel>, materials: &MaterialCatalog) {
+    pub fn capture_shared_unclassified(
+        &mut self,
+        skel: &Arc<ModelSkel>,
+        materials: &MaterialCatalog,
+    ) {
         let ns = require_ns(self.capture_ns);
         if crate::classify_model(ns, &skel.name).is_none() {
             self.insert_in(ns, skel.clone(), Some(materials));
         }
     }
 
-    pub fn capture_shared(&mut self, ns: FamilyId, skel: &Arc<ModelSkel>, materials: &MaterialCatalog) {
+    pub fn capture_shared(
+        &mut self,
+        ns: FamilyId,
+        skel: &Arc<ModelSkel>,
+        materials: &MaterialCatalog,
+    ) {
         self.insert_in(ns, skel.clone(), Some(materials));
     }
 
@@ -78,7 +107,9 @@ impl ProjectileMeshBuild {
         materials: Option<&MaterialCatalog>,
     ) {
         let entry = ProjectileMeshEntry::from_skel(ns, skel.into(), materials);
-        self.catalog.0.insert_entry(entry.key(), entry, ZoneOwner::UNKNOWN, false);
+        self.catalog
+            .0
+            .insert_entry(entry.key(), entry, ZoneOwner::UNKNOWN, false);
     }
 
     pub fn keep_referenced(&mut self, hints: &HashSet<ProjectileMeshKey>) {
@@ -86,7 +117,9 @@ impl ProjectileMeshBuild {
     }
 
     pub fn absorb_world_weapon(&mut self, entry: &crate::WorldWeaponEntry) {
-        self.catalog.0.insert_entry(entry.key(), entry.clone(), ZoneOwner::UNKNOWN, false);
+        self.catalog
+            .0
+            .insert_entry(entry.key(), entry.clone(), ZoneOwner::UNKNOWN, false);
     }
 }
 
@@ -97,7 +130,11 @@ impl ProjectileMeshCatalog {
         format!(
             "common_mp projectile meshes: {} retained ({})",
             self.0.len(),
-            if names.is_empty() { "none".to_owned() } else { names.join(",") }
+            if names.is_empty() {
+                "none".to_owned()
+            } else {
+                names.join(",")
+            }
         )
     }
 }

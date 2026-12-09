@@ -100,7 +100,10 @@ fn keys(values: &[Value]) -> Result<Vec<Key<'_>>, String> {
         .collect()
 }
 
-fn data_value(ty: DataType, value: &Value) -> Result<asset_core::structured_data::Value<'_>, String> {
+fn data_value(
+    ty: DataType,
+    value: &Value,
+) -> Result<asset_core::structured_data::Value<'_>, String> {
     use asset_core::structured_data::Value as V;
     match (ty, value) {
         (DataType::Int | DataType::Byte | DataType::Short, Value::Int(n)) => Ok(V::Int(*n)),

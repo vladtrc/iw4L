@@ -67,8 +67,9 @@ pub(crate) fn route_session_commands(
                     Err("checkpoint load needs the active campaign host".into())
                 };
                 match result {
-                    Ok(()) => console
-                        .echo_line("checkpoint_load: loading the last committed campaign checkpoint"),
+                    Ok(()) => console.echo_line(
+                        "checkpoint_load: loading the last committed campaign checkpoint",
+                    ),
                     Err(error) => {
                         console.dispatch.release();
                         console.echo_line(format!("checkpoint_load: {error}"));
@@ -100,15 +101,16 @@ pub(crate) fn route_session_commands(
                         console.echo_line("map_restart: no map to restart");
                     }
                     (true, Some(zone)) => {
-                        let result = if frame.match_runtime_profile.as_ref().is_some_and(|profile| {
-                            profile.0 == asset_core::RuntimeProfile::Campaign
-                        }) {
-                            session
-                                .session_swap_request
-                                .request_campaign_zone(zone.clone())
-                        } else {
-                            session.session_swap_request.request_zone(zone.clone())
-                        };
+                        let result =
+                            if frame.match_runtime_profile.as_ref().is_some_and(|profile| {
+                                profile.0 == asset_core::RuntimeProfile::Campaign
+                            }) {
+                                session
+                                    .session_swap_request
+                                    .request_campaign_zone(zone.clone())
+                            } else {
+                                session.session_swap_request.request_zone(zone.clone())
+                            };
                         match result {
                             Ok(()) => console.echo_line(format!("map_restart: requested `{zone}`")),
                             Err(error) => {

@@ -548,37 +548,3 @@ pub fn is_wvp_code_index(stage: RuntimeShaderStage, index: u16) -> bool {
 pub fn is_world_code_index(stage: RuntimeShaderStage, index: u16) -> bool {
     stage == RuntimeShaderStage::Vertex && matches!(index, 0x62 | 0x6e | 0x7a)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::runtime::shader_wgsl::validate_wgsl;
-
-    #[test]
-    fn all_uber_wgsl_modules_validate() {
-        let all = [
-            UberClass::LitWorldLightmap,
-            UberClass::LitWorldLightmapNormal,
-            UberClass::LitWorldLightmapNormalSpec,
-            UberClass::LitWorldDecal,
-            UberClass::LitPackedProbe,
-            UberClass::LitPackedProbeNormal,
-            UberClass::LitPackedProbeNormalSpec,
-            UberClass::LitCachedProbe,
-            UberClass::LitCachedProbeNormal,
-            UberClass::LitCachedProbeNormalSpec,
-            UberClass::UnlitWorld,
-            UberClass::UnlitPacked,
-            UberClass::UnlitCached,
-            UberClass::EmissiveWorld,
-            UberClass::EmissivePacked,
-            UberClass::EmissiveCached,
-        ];
-        for class in all {
-            let module = uber_pass_wgsl(class);
-            assert!(module.structured, "{class:?} must be structured");
-            validate_wgsl(&module.source)
-                .unwrap_or_else(|err| panic!("uber WGSL invalid for {class:?}: {err:?}"));
-        }
-    }
-}

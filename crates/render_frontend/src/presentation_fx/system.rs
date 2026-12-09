@@ -1,6 +1,6 @@
+use crate::scene::ActiveSceneCamera;
 use fx::{FxMsec, set_presentation_clock};
 use net::GameActive;
-use crate::scene::ActiveSceneCamera;
 
 use crate::presentation_fx::{FxCameraOrigin, RenderFxState};
 

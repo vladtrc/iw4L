@@ -49,7 +49,6 @@ impl<'w> MenuState<'w> {
     }
 }
 
-
 use asset_game::MenuDef;
 use frame::{AppScreen, RuntimeRole, UiExecCommand, UiMenuKey, UiMenuRequest, UiPlaySound};
 use net::{ClientActionInbox, ClientActionInput};

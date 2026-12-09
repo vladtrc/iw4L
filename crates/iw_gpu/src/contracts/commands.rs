@@ -64,7 +64,9 @@ impl NativeRenderContext {
     pub fn render_device(&self) -> &crate::contracts::device::NativeDevice {
         &self.device
     }
-    pub fn diagnostic_recorder(&self) -> Option<std::sync::Arc<crate::resources::timing::TimingRecorder>> {
+    pub fn diagnostic_recorder(
+        &self,
+    ) -> Option<std::sync::Arc<crate::resources::timing::TimingRecorder>> {
         self.diagnostics.as_ref().map(|recorder| recorder.0.clone())
     }
     pub fn command_encoder(&mut self) -> &mut crate::resources::wgpu::CommandEncoder {

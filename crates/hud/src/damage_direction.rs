@@ -50,7 +50,9 @@ pub(crate) fn update(
     let dvars = presentation
         .snapshot()
         .map(|snapshot| snapshot.meta.script_dvars(presentation.client_id()));
-    if directions.event.is_some_and(|event| event != ps.damage_event)
+    if directions
+        .event
+        .is_some_and(|event| event != ps.damage_event)
         && ps.damage_count > 0
         && !(ps.damage_yaw == 255 && ps.damage_pitch == 255)
     {
@@ -64,10 +66,7 @@ pub(crate) fn update(
             .enumerate()
             .min_by_key(|(_, hit)| hit.time)
             .map_or(0, |(index, _)| index);
-        directions.random = directions
-            .random
-            .wrapping_mul(214013)
-            .wrapping_add(2531011);
+        directions.random = directions.random.wrapping_mul(214013).wrapping_add(2531011);
         let jitter = (((directions.random >> 16) & 0x7fff) as f32 / 32768.0 - 0.5) * 20.0;
         directions.hits[slot] = Hit {
             time: now,
@@ -127,7 +126,8 @@ pub(crate) fn update(
             .and_then(|d| d.int("cg_drawDamageDirection"))
             .unwrap_or(1)
             == 0
-        || (frame.view_subject.in_killcam() && ps.kill_cam_entity != playerstate_iw4::ENTITYNUM_NONE)
+        || (frame.view_subject.in_killcam()
+            && ps.kill_cam_entity != playerstate_iw4::ENTITYNUM_NONE)
     {
         return;
     }

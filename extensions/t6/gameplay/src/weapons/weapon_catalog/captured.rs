@@ -63,7 +63,9 @@ pub struct CapturedWeapon {
 }
 impl WeaponCaptureData for CapturedWeapon {
     fn encode_cooked(&self) -> Result<(asset_core::FamilyId, Vec<u8>), String> {
-        bincode::serialize(self).map(|bytes| (crate::ID, bytes)).map_err(|e| e.to_string())
+        bincode::serialize(self)
+            .map(|bytes| (crate::ID, bytes))
+            .map_err(|e| e.to_string())
     }
     fn clone_box(&self) -> Box<dyn WeaponCaptureData> {
         Box::new(self.clone())
@@ -694,18 +696,25 @@ fn remap_offhand_class(raw: i32) -> i32 {
     }
 }
 
-
 pub fn decode_cooked(bytes: &[u8]) -> Result<Box<dyn WeaponCaptureData>, String> {
-    bincode::deserialize::<CapturedWeapon>(bytes).map(|row| Box::new(row) as Box<dyn WeaponCaptureData>).map_err(|e| e.to_string())
+    bincode::deserialize::<CapturedWeapon>(bytes)
+        .map(|row| Box::new(row) as Box<dyn WeaponCaptureData>)
+        .map_err(|e| e.to_string())
 }
-
 
 mod cooked_anim_slots {
     use super::WEAPON_ANIM_SLOTS;
-    pub fn serialize<S: serde::Serializer>(rows: &[Option<String>; WEAPON_ANIM_SLOTS], s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: serde::Serializer>(
+        rows: &[Option<String>; WEAPON_ANIM_SLOTS],
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
         serde::Serialize::serialize(rows.as_slice(), s)
     }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Option<String>; WEAPON_ANIM_SLOTS], D::Error> {
-        <Vec<Option<String>> as serde::Deserialize>::deserialize(d)?.try_into().map_err(|_| serde::de::Error::custom("invalid animation slots"))
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<[Option<String>; WEAPON_ANIM_SLOTS], D::Error> {
+        <Vec<Option<String>> as serde::Deserialize>::deserialize(d)?
+            .try_into()
+            .map_err(|_| serde::de::Error::custom("invalid animation slots"))
     }
 }

@@ -22,7 +22,14 @@ pub fn capture_xmodel_skel_iw5_with_shared(
     shared: &SharedXModelSurfaces,
 ) -> Option<ModelSkel> {
     let name = geometry.name.and_then(|p| stream.cstr(p).ok())?.to_owned();
-    capture_model_skel_iw5(stream, strings, geometry, name, Some(materials), Some(shared))
+    capture_model_skel_iw5(
+        stream,
+        strings,
+        geometry,
+        name,
+        Some(materials),
+        Some(shared),
+    )
 }
 
 fn capture_model_skel_iw5(
@@ -33,7 +40,8 @@ fn capture_model_skel_iw5(
     materials: Option<&MaterialCatalog>,
     shared: Option<&SharedXModelSurfaces>,
 ) -> Option<ModelSkel> {
-    let captured_bones = capture_bones_from_stream(stream, strings, &geometry, iw5sz::DOBJ_ANIM_MAT)?;
+    let captured_bones =
+        capture_bones_from_stream(stream, strings, &geometry, iw5sz::DOBJ_ANIM_MAT)?;
     let pose = capture_pose_from_stream(
         stream,
         &geometry,
@@ -96,7 +104,10 @@ fn capture_model_skel_iw5(
         let vertex_count = stream.u16_at(surface, 2).ok()? as usize;
         let tri_count = stream.u16_at(surface, 4).ok()? as usize;
         let vert_list_count = stream
-            .u32_at(surface, stream.layout(iw5sz::XSURFACE_VERT_LIST_COUNT_OFF, 48))
+            .u32_at(
+                surface,
+                stream.layout(iw5sz::XSURFACE_VERT_LIST_COUNT_OFF, 48),
+            )
             .ok()? as usize;
         let flags = stream.u8_at(surface, iw5sz::XSURFACE_FLAGS_OFF).ok()?;
         surface_deformed.push(Some(flags & iw5sz::XSURFACE_FLAG_DEFORMED != 0));
@@ -108,7 +119,11 @@ fn capture_model_skel_iw5(
             *word = stream.u32_at(surface, part_bits_off + i * 4).ok()?;
         }
         surface_part_bits.push(part_bits);
-        let vertices = resolve_offset_ptr(stream, surface, stream.layout(iw5sz::XSURFACE_VERTS0_OFF, 40))?;
+        let vertices = resolve_offset_ptr(
+            stream,
+            surface,
+            stream.layout(iw5sz::XSURFACE_VERTS0_OFF, 40),
+        )?;
         let triangles = resolve_offset_ptr(stream, surface, iw5sz::XSURFACE_TRI_INDICES_OFF)?;
         let surface_skins = decode_surface_skin_stream(
             stream,

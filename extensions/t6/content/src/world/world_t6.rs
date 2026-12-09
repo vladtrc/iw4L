@@ -400,7 +400,9 @@ fn read_dpvs(load: &ZoneLoad, asset: &LoadedAsset) -> Result<DpvsWorldData, Stri
                 true,
                 false,
                 |row, off| r.u16(trees.at((row + off) as u32)).map_err(mesh_err),
-                |row| Ok(Reader::ptr(r.bytes(trees.at(row as u32), 40).map_err(mesh_err)?, 32).ok()),
+                |row| {
+                    Ok(Reader::ptr(r.bytes(trees.at(row as u32), 40).map_err(mesh_err)?, 32).ok())
+                },
                 |ids, off| r.u16(ids.at(off as u32)).map_err(mesh_err),
                 |row| {
                     let t = trees.at(row as u32);
@@ -415,7 +417,8 @@ fn read_dpvs(load: &ZoneLoad, asset: &LoadedAsset) -> Result<DpvsWorldData, Stri
                     })
                 },
                 |row| {
-                    let native_offset = r.u32(trees.at((row + 36) as u32)).map_err(mesh_err)? as i32;
+                    let native_offset =
+                        r.u32(trees.at((row + 36) as u32)).map_err(mesh_err)? as i32;
                     if native_offset > 0 && native_offset % 40 != 0 {
                         return Err(WorldMeshError::InvalidAabbChildrenOffset {
                             offset: native_offset,
@@ -731,7 +734,10 @@ pub fn light_grid(
         .ok_or("T6 light grid header missing")?;
     let half = |at| u16::from_le_bytes(grid[at..at + 2].try_into().unwrap());
     let (mins, maxs) = ([half(4), half(6), half(8)], [half(10), half(12), half(14)]);
-    let (row_axis, col_axis) = (Reader::word(grid, 20)? as usize, Reader::word(grid, 24)? as usize);
+    let (row_axis, col_axis) = (
+        Reader::word(grid, 20)? as usize,
+        Reader::word(grid, 24)? as usize,
+    );
     if row_axis > 2 || col_axis > 2 || row_axis == col_axis {
         return Err("T6 light grid axes invalid".into());
     }
@@ -786,7 +792,12 @@ pub fn light_grid(
 
 fn smodel_table(world: &LoadedAsset, ptr_off: usize) -> Result<(u32, Option<Ptr>), String> {
     let count = Reader::word(&world.header, 784)?;
-    Ok((count, (count > 0).then(|| Reader::ptr(&world.header, ptr_off)).transpose()?))
+    Ok((
+        count,
+        (count > 0)
+            .then(|| Reader::ptr(&world.header, ptr_off))
+            .transpose()?,
+    ))
 }
 
 pub fn static_model_placements(
@@ -903,51 +914,57 @@ fn surface_collision(
                 .blocks
                 .ptr_at(row.at(8))
                 .map_err(|e| format!("T6 collision tree: {e:?}"))?
-                .map(|tree| -> Result<asset_world::OwnedXSurfaceCollisionTree, String> {
-                    let h = r.bytes(tree, 40)?;
-                    let (node_count, leaf_count) = (Reader::word(h, 24)?, Reader::word(h, 32)?);
-                    let nodes = if node_count != 0 {
-                        let rows = Reader::ptr(h, 28)?;
-                        (0..node_count)
-                            .map(|i| {
-                                let row = rows.at(i * 16);
-                                Ok(asset_iw4::XSurfaceCollisionNode {
-                                    mins: [r.u16(row)?, r.u16(row.at(2))?, r.u16(row.at(4))?],
-                                    maxs: [r.u16(row.at(6))?, r.u16(row.at(8))?, r.u16(row.at(10))?],
-                                    child_begin_index: r.u16(row.at(12))?,
-                                    child_count: r.u16(row.at(14))?,
+                .map(
+                    |tree| -> Result<asset_world::OwnedXSurfaceCollisionTree, String> {
+                        let h = r.bytes(tree, 40)?;
+                        let (node_count, leaf_count) = (Reader::word(h, 24)?, Reader::word(h, 32)?);
+                        let nodes = if node_count != 0 {
+                            let rows = Reader::ptr(h, 28)?;
+                            (0..node_count)
+                                .map(|i| {
+                                    let row = rows.at(i * 16);
+                                    Ok(asset_iw4::XSurfaceCollisionNode {
+                                        mins: [r.u16(row)?, r.u16(row.at(2))?, r.u16(row.at(4))?],
+                                        maxs: [
+                                            r.u16(row.at(6))?,
+                                            r.u16(row.at(8))?,
+                                            r.u16(row.at(10))?,
+                                        ],
+                                        child_begin_index: r.u16(row.at(12))?,
+                                        child_count: r.u16(row.at(14))?,
+                                    })
                                 })
-                            })
-                            .collect::<Result<Vec<_>, String>>()?
-                    } else {
-                        Vec::new()
-                    };
-                    let leafs = if leaf_count != 0 {
-                        let rows = Reader::ptr(h, 36)?;
-                        (0..leaf_count)
-                            .map(|i| {
-                                Ok(asset_iw4::XSurfaceCollisionLeaf {
-                                    triangle_begin_index: r.u16(rows.at(i * 2))?,
+                                .collect::<Result<Vec<_>, String>>()?
+                        } else {
+                            Vec::new()
+                        };
+                        let leafs = if leaf_count != 0 {
+                            let rows = Reader::ptr(h, 36)?;
+                            (0..leaf_count)
+                                .map(|i| {
+                                    Ok(asset_iw4::XSurfaceCollisionLeaf {
+                                        triangle_begin_index: r.u16(rows.at(i * 2))?,
+                                    })
                                 })
-                            })
-                            .collect::<Result<Vec<_>, String>>()?
-                    } else {
-                        Vec::new()
-                    };
-                    asset_iw4::validate_xsurface_collision_ranges(
-                        &nodes,
-                        &leafs,
-                        usize::from(tri_offset),
-                        end,
-                    )
-                    .map_err(|e| format!("T6 collision tree ranges: {e:?}"))?;
-                    Ok(asset_world::OwnedXSurfaceCollisionTree {
-                        trans: r.xyz(tree)?,
-                        scale: r.xyz(tree.at(12))?,
-                        nodes,
-                        leafs,
-                    })
-                })
+                                .collect::<Result<Vec<_>, String>>()?
+                        } else {
+                            Vec::new()
+                        };
+                        asset_iw4::validate_xsurface_collision_ranges(
+                            &nodes,
+                            &leafs,
+                            usize::from(tri_offset),
+                            end,
+                        )
+                        .map_err(|e| format!("T6 collision tree ranges: {e:?}"))?;
+                        Ok(asset_world::OwnedXSurfaceCollisionTree {
+                            trans: r.xyz(tree)?,
+                            scale: r.xyz(tree.at(12))?,
+                            nodes,
+                            leafs,
+                        })
+                    },
+                )
                 .transpose()?;
             lists.push(asset_world::OwnedXRigidVertListCollision {
                 tri_offset,

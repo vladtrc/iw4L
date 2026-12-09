@@ -95,7 +95,11 @@ impl ExprHost for WeaponbarExprHost<'_> {
     fn action_slot_usable(&self, slot: i32) -> Result<i32, ExprError> {
         if self
             .ps
-            .and_then(|ps| usize::try_from(slot - 1).ok().and_then(|i| ps.action_slot_type.get(i)))
+            .and_then(|ps| {
+                usize::try_from(slot - 1)
+                    .ok()
+                    .and_then(|i| ps.action_slot_type.get(i))
+            })
             .is_some_and(|kind| !matches!(kind, 0..=2))
         {
             return Err(ExprError::Host("nightvision action slot not hosted"));
@@ -173,13 +177,17 @@ impl ExprHost for WeaponbarExprHost<'_> {
         let Some(key) = perk_code_key(code) else {
             return Ok(Operand::Str(SPECIALTY_NULL.to_owned()));
         };
-        let Some(t) = self.ctx.catalog.and_then(|c| c.string_table("mp/perkTable.csv")) else {
+        let Some(t) = self
+            .ctx
+            .catalog
+            .and_then(|c| c.string_table("mp/perkTable.csv"))
+        else {
             return Err(ExprError::Host("perkTable"));
         };
-        Ok(Operand::Str(
-            t.lookup_row_in_col(0, &key)
-                .map_or_else(|| SPECIALTY_NULL.to_owned(), |row| t.cell(row, 1).to_owned()),
-        ))
+        Ok(Operand::Str(t.lookup_row_in_col(0, &key).map_or_else(
+            || SPECIALTY_NULL.to_owned(),
+            |row| t.cell(row, 1).to_owned(),
+        )))
     }
 
     fn in_killcam_npc(&self) -> Result<i32, ExprError> {
@@ -224,8 +232,7 @@ fn paint_owner(
     frame: &mut ChromeFrame,
 ) -> OwnerDrawPaint {
     if !state.hud_visible
-        || (state.hide_ammo
-            && matches!(args.item.owner_draw, OWNERDRAW_CLIP | OWNERDRAW_CLIP_LEFT))
+        || (state.hide_ammo && matches!(args.item.owner_draw, OWNERDRAW_CLIP | OWNERDRAW_CLIP_LEFT))
     {
         return OwnerDrawPaint::Painted;
     }
@@ -234,10 +241,16 @@ fn paint_owner(
         190 if state.ps.e_flags & 0x20000 == 0 => OwnerDrawPaint::Painted,
         171..=174 => paint_action_slot(state, args, frame),
         OWNERDRAW_STOCK => paint_stock(state, &args, frame),
-        OWNERDRAW_CLIP | OWNERDRAW_CLIP_LEFT => state.ammo.as_ref().map_or(
-            OwnerDrawPaint::Painted,
-            |ammo| paint_clip_pips(&args, ammo, i32::from(args.item.owner_draw == OWNERDRAW_CLIP_LEFT), frame),
-        ),
+        OWNERDRAW_CLIP | OWNERDRAW_CLIP_LEFT => {
+            state.ammo.as_ref().map_or(OwnerDrawPaint::Painted, |ammo| {
+                paint_clip_pips(
+                    &args,
+                    ammo,
+                    i32::from(args.item.owner_draw == OWNERDRAW_CLIP_LEFT),
+                    frame,
+                )
+            })
+        }
         OWNERDRAW_WEAPON_NAME => paint_weapon_name(state, &args, frame, true),
         OWNERDRAW_WEAPON_NAME_KILLCAM => paint_weapon_name(state, &args, frame, false),
         OWNERDRAW_OFFHAND_FRAG => paint_offhand(state, &args, frame, state.ps.offhand_primary),
@@ -268,7 +281,12 @@ fn paint_stock(
     ) {
         return OwnerDrawPaint::Painted;
     }
-    paint_result(push_owner_text(args, &stock_digits(count), args.color, frame))
+    paint_result(push_owner_text(
+        args,
+        &stock_digits(count),
+        args.color,
+        frame,
+    ))
 }
 
 fn paint_low_ammo(
@@ -483,7 +501,11 @@ impl HudPlayerVisInput<'_> {
                     .map_or(SCREEN_BLEND_BLURRED, |shock| shock.screen_type),
             ) != 0,
             weapon_script: weapons
-                .map(|w| w.registry().script_name_of(get_viewmodel_weapon_index(ps)).to_owned())
+                .map(|w| {
+                    w.registry()
+                        .script_name_of(get_viewmodel_weapon_index(ps))
+                        .to_owned()
+                })
                 .unwrap_or_default(),
             ads_javelin: weapons.is_some_and(|w| ads_javelin(ps, w)),
             missilecam: snapshot
@@ -552,9 +574,8 @@ fn paint_weaponbar_menu<'a>(
     label: &str,
 ) -> ChromeFrame {
     host.ctx.menu = Some(menu);
-    let mut hook = |args: OwnerDrawArgs<'_>, frame: &mut ChromeFrame| {
-        paint_owner(owner_state, args, frame)
-    };
+    let mut hook =
+        |args: OwnerDrawArgs<'_>, frame: &mut ChromeFrame| paint_owner(owner_state, args, frame);
     let frame = ChromeMenuPainter::new(
         menu,
         host,

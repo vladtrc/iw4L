@@ -21,9 +21,9 @@ mod reflection_probe;
 mod rle;
 mod row_rle;
 mod scene_light;
-mod smodel_path;
 mod smodel_inst;
 mod smodel_lighting;
+mod smodel_path;
 mod spot_shadow;
 mod spot_shadow_choose;
 mod trace;
@@ -39,42 +39,47 @@ pub use accumulate::{
 };
 pub use atapoint::{
     LIGHT_GRID_ATPOINT_EMPTY_PRIMARY, LIGHT_GRID_COLORS_STRIDE, LIGHT_GRID_FIXED_WEIGHT_SCALE,
-    LIGHT_GRID_FIXED_WEIGHT_SUM, LIGHT_GRID_ROUND_BIAS, LightGridAtPointEmptyGate, LightGridAtPointPath, light_grid_atapoint_return_primary,
-    light_grid_atapoint_select_path, light_grid_default_colors_index, light_grid_fixed_point_blend_weights,
+    LIGHT_GRID_FIXED_WEIGHT_SUM, LIGHT_GRID_ROUND_BIAS, LightGridAtPointEmptyGate,
+    LightGridAtPointPath, light_grid_atapoint_return_primary, light_grid_atapoint_select_path,
+    light_grid_default_colors_index, light_grid_fixed_point_blend_weights,
 };
 pub use cull::{
-    DYN_ENT_PRIMARY_LIGHT_LINK_DIST2_INIT, DynEntPrimaryLightLink,
-    LightRegionAxis, LightRegionHull, LightRegionHulls, NonSunPrimaryWalkTrace, PrimaryLightCull,
+    DYN_ENT_PRIMARY_LIGHT_LINK_DIST2_INIT, DynEntPrimaryLightLink, LightRegionAxis,
+    LightRegionHull, LightRegionHulls, NonSunPrimaryWalkTrace, PrimaryLightCull,
     cull_box_from_cone, cull_box_from_conic_section_of_sphere, cull_box_from_light_region_hull,
     cull_box_from_primary_light, cull_box_from_sphere, cull_point_from_cone_expanded,
-    cull_point_from_light_region_hull, dyn_ent_primary_light_link_dist2, light_region_culls_box, light_region_culls_point,
-    lighting_query_box_half, non_sun_primary_light_walk_trace,
+    cull_point_from_light_region_hull, dyn_ent_primary_light_link_dist2, light_region_culls_box,
+    light_region_culls_point, lighting_query_box_half, non_sun_primary_light_walk_trace,
 };
 pub use dlight::{
     R_DLIGHT_BACKEND_MAX, R_DLIGHT_LIMIT_DEFAULT, R_DLIGHT_LIMIT_MAX, SceneDlight,
-    append_scene_dlights_to_backend, cull_point_and_radius_from_planes, dlight_hits_aabb, dlight_partition_prefers, };
+    append_scene_dlights_to_backend, cull_point_and_radius_from_planes, dlight_hits_aabb,
+    dlight_partition_prefers,
+};
 pub use entry::GfxLightGridEntry;
 pub use expand::{
-    CONST_SRC_CODE_BASE_LIGHTING_COORDS, LIGHT_GRID_COMPRESS_DIRS, LIGHT_GRID_EXPAND_SHELL_TO_TEXEL, MODEL_LIGHTING_ATLAS_DEPTH, MODEL_LIGHTING_ATLAS_WIDTH, MODEL_LIGHTING_COORD_BIAS,
-    MODEL_LIGHTING_INV_ATLAS_WIDTH, MODEL_LIGHTING_LOOKUP_SCALE_U,
+    CONST_SRC_CODE_BASE_LIGHTING_COORDS, LIGHT_GRID_COMPRESS_DIRS,
+    LIGHT_GRID_EXPAND_SHELL_TO_TEXEL, MODEL_LIGHTING_ATLAS_DEPTH, MODEL_LIGHTING_ATLAS_WIDTH,
+    MODEL_LIGHTING_COORD_BIAS, MODEL_LIGHTING_INV_ATLAS_WIDTH, MODEL_LIGHTING_LOOKUP_SCALE_U,
     MODEL_LIGHTING_LOOKUP_SCALE_V_FACTOR, MODEL_LIGHTING_LOOKUP_SCALE_W,
     MODEL_LIGHTING_SMODEL_ENTRY_LIMIT_FLOOR, MODEL_LIGHTING_TILE_BYTES, MODEL_LIGHTING_TILE_DIM,
     MODEL_LIGHTING_TILE_TEXELS, MODEL_LIGHTING_VOLUME_W, ModelLightingAtlasDims,
     ModelLightingCapExceeded, ModelLightingCoords, ModelLightingExpandPitch,
     ModelLightingLookupScale, ModelLightingPackedCoords, ModelLightingTileIndex,
-    ModelLightingTileRgba, TEXTURE_SRC_CODE_LIGHT_ATTENUATION,
-    TEXTURE_SRC_CODE_MODEL_LIGHTING, light_grid_expand_shell_to_tile_rgba, model_lighting_atlas_dims, model_lighting_coords_from_handle, model_lighting_entry_from_handle,
+    ModelLightingTileRgba, TEXTURE_SRC_CODE_LIGHT_ATTENUATION, TEXTURE_SRC_CODE_MODEL_LIGHTING,
+    light_grid_expand_shell_to_tile_rgba, model_lighting_atlas_dims,
+    model_lighting_coords_from_handle, model_lighting_entry_from_handle,
     model_lighting_inv_image_height, model_lighting_lookup_scale,
-    };
+};
 pub use fragment::{
-    MODEL_LIGHTING_LOCAL_TILE_LOOKUP_SCALE, decode_model_lighting_sample, lit_albedo, lit_fragment_color,
-    };
+    MODEL_LIGHTING_LOCAL_TILE_LOOKUP_SCALE, decode_model_lighting_sample, lit_albedo,
+    lit_fragment_color,
+};
 pub use glow::{
     CONST_SRC_CODE_GLOW_APPLY, CONST_SRC_CODE_GLOW_SETUP, GlowBloomConsts, GlowViewInfo,
     R_FULLBRIGHT_DEFAULT, R_GLOW_DEFAULT, R_GLOW_TWEAK_CUTOFF_DEFAULT, R_GLOW_TWEAK_ENABLE_DEFAULT,
-    R_GLOW_TWEAK_INTENSITY0_DEFAULT, R_GLOW_TWEAK_RADIUS0_DEFAULT,
-    R_GLOW_USE_TWEAKS_DEFAULT, select_glow_view_info, set_glow_info,
-    using_glow,
+    R_GLOW_TWEAK_INTENSITY0_DEFAULT, R_GLOW_TWEAK_RADIUS0_DEFAULT, R_GLOW_USE_TWEAKS_DEFAULT,
+    select_glow_view_info, set_glow_info, using_glow,
 };
 pub use isvalid::{
     LIGHT_GRID_CELL_TO_INCHES_XY, LIGHT_GRID_CELL_TO_INCHES_Z, LIGHT_GRID_ISVALID_ORIGIN_SUB,
@@ -92,8 +97,8 @@ pub use lit_tech::{
     LIT_TECH_INSTANCED_ROW_DFOG, LIT_TECH_INSTANCED_SURF_TYPES, LIT_TECH_NO_SHADOW_DIR_SLOTS,
     LIT_TECH_NO_SHADOW_LOCAL_SLOTS, LIT_TECH_SHADOW_COLUMN_BIAS, LIT_TECH_SHADOW_DIR_SLOTS,
     LIT_TECH_SHADOW_SPOT_SLOTS, LIT_TECH_STANDARD_ROW, LIT_TECH_STANDARD_ROW_DFOG,
-    TECHNIQUE_LIGHT_OMNI, TECHNIQUE_LIGHT_SPOT, TECHNIQUE_LIGHT_SPOT_SHADOW,
-    TECHNIQUE_NONE, additional_light_tech_type, is_lit_remap_slot, lit_tech_column, lit_tech_type,
+    TECHNIQUE_LIGHT_OMNI, TECHNIQUE_LIGHT_SPOT, TECHNIQUE_LIGHT_SPOT_SHADOW, TECHNIQUE_NONE,
+    additional_light_tech_type, is_lit_remap_slot, lit_tech_column, lit_tech_type,
     without_sun_shadow,
 };
 pub use lookup::{
@@ -121,11 +126,9 @@ pub use pick::{
     light_grid_primary_light_prefers, light_grid_primary_light_sun_band, light_grid_sample_cell,
 };
 pub use reflection_probe::{
-    nearest_reflection_probe_in_cell_list,
-    nearest_reflection_probe_skip_0,
+    nearest_reflection_probe_in_cell_list, nearest_reflection_probe_skip_0,
 };
-pub use rle::{
-    LIGHT_GRID_RLE_BASE_STRIDE, light_grid_rle_run_stride, };
+pub use rle::{LIGHT_GRID_RLE_BASE_STRIDE, light_grid_rle_run_stride};
 pub use row_rle::{
     LIGHT_GRID_ROW_ABSENT, LIGHT_GRID_ROW_HEADER_SIZE, LightGridEntryQuad, LightGridRleCursor,
     LightGridRowHeader, light_grid_at_row_last_column, light_grid_column_before_row_start_quad,
@@ -149,57 +152,52 @@ pub use scene_light::{
     omni_spot_light_position, pack_shadowable_light, spot_light_clamp_end, spot_light_offset,
     spot_light_pack,
 };
-pub use smodel_path::{SmodelSurfPath, smodel_surf_sun_shadow_emits, smodel_surf_type};
 pub use smodel_inst::GfxStaticModelInst;
 pub use smodel_lighting::{
-    GFX_STATIC_MODEL_DRAW_INST_FLAGS,
-    GFX_STATIC_MODEL_DRAW_INST_PRIMARY_LIGHT_INDEX,
-    GFX_STATIC_MODEL_DRAW_INST_SAMPLE_SELECTOR,
-    GFX_STATIC_MODEL_INST_LIGHTING_ORIGIN,
+    GFX_STATIC_MODEL_DRAW_INST_FLAGS, GFX_STATIC_MODEL_DRAW_INST_PRIMARY_LIGHT_INDEX,
+    GFX_STATIC_MODEL_DRAW_INST_SAMPLE_SELECTOR, GFX_STATIC_MODEL_INST_LIGHTING_ORIGIN,
     GFX_STATIC_MODEL_INST_SIZE, MODEL_LIGHTING_WARN_CACHE_ALLOC_FAILED,
     STATIC_MODEL_FLAG_NO_CAST_SHADOW, lighting_origin_from_inst_bytes,
     model_lighting_handle_from_entry,
 };
+pub use smodel_path::{SmodelSurfPath, smodel_surf_sun_shadow_emits, smodel_surf_type};
 pub use spot_shadow::{
-    GFX_SPOT_SHADOW_RT_LARGE,
-    GFX_SPOT_SHADOW_RT_SMALL, GFX_SPOT_SHADOW_VIEWPORT_LARGE, GFX_SPOT_SHADOW_VIEWPORT_SMALL,
-    SPOT_SHADOW_CFG_INDEX_ENTS, SPOT_SHADOW_ENT_FLAG_SKIP,
+    GFX_SPOT_SHADOW_RT_LARGE, GFX_SPOT_SHADOW_RT_SMALL, GFX_SPOT_SHADOW_VIEWPORT_LARGE,
+    GFX_SPOT_SHADOW_VIEWPORT_SMALL, SPOT_SHADOW_CFG_INDEX_ENTS, SPOT_SHADOW_ENT_FLAG_SKIP,
     SPOT_SHADOW_ENT_MARK_LEN, SPOT_SHADOW_ENTITY_ORIGIN_TRACK_ENTS,
     SPOT_SHADOW_ENTITY_RELINK_THRESH_SQ, SPOT_SHADOW_ENTNUM_MASK, SPOT_SHADOW_HALF,
-    SPOT_SHADOW_LINK_ENTITY_PAD, SPOT_SHADOW_PIXEL_SCALE,
-    SPOT_SHADOW_PIXEL_SCALE_NEG, SPOT_SHADOW_SCENE_DOBJ_VIS_STRIDE, SPOT_SHADOW_SCENE_MODEL_VIS_STRIDE, SPOT_SHADOW_ZNEAR_ADD,
+    SPOT_SHADOW_LINK_ENTITY_PAD, SPOT_SHADOW_PIXEL_SCALE, SPOT_SHADOW_PIXEL_SCALE_NEG,
+    SPOT_SHADOW_SCENE_DOBJ_VIS_STRIDE, SPOT_SHADOW_SCENE_MODEL_VIS_STRIDE, SPOT_SHADOW_ZNEAR_ADD,
     SpotShadowAddCaster, SpotShadowCasterIn, SpotShadowCasterKind, SpotShadowEntAdmit,
     SpotShadowOccupancyError, SpotShadowSceneSlot, SpotShadowSlotPlan, SpotShadowViewAxis,
-    SpotShadowViewParms, spot_shadow_175d0_pose_ok, spot_shadow_add_caster, spot_shadow_dyn_brush_tess_admits,
-    spot_shadow_dyn_brush_vis_bit_index, spot_shadow_efd0_spot_vis,
-    spot_shadow_efd0_zero_all, spot_shadow_emit_walks_casters, spot_shadow_ent_admit,
-    spot_shadow_ent_cmd_mark, spot_shadow_ent_flags_allow,
+    SpotShadowViewParms, spot_shadow_175d0_pose_ok, spot_shadow_add_caster,
+    spot_shadow_dyn_brush_tess_admits, spot_shadow_dyn_brush_vis_bit_index,
+    spot_shadow_efd0_spot_vis, spot_shadow_efd0_zero_all, spot_shadow_emit_walks_casters,
+    spot_shadow_ent_admit, spot_shadow_ent_cmd_mark, spot_shadow_ent_flags_allow,
     spot_shadow_ent_marked, spot_shadow_entity_origin_track_index,
     spot_shadow_entity_should_relink, spot_shadow_entnum, spot_shadow_fill_occupancy,
     spot_shadow_fill_scene_dobj_vis, spot_shadow_fill_scene_model_vis,
-    spot_shadow_filter_smodel_ids, spot_shadow_gpu_extent, spot_shadow_link_dyn_brush_vis, spot_shadow_link_entity, spot_shadow_link_extra_entity,
-    spot_shadow_link_primary_vis,
+    spot_shadow_filter_smodel_ids, spot_shadow_gpu_extent, spot_shadow_link_dyn_brush_vis,
+    spot_shadow_link_entity, spot_shadow_link_extra_entity, spot_shadow_link_primary_vis,
     spot_shadow_lookup_matrix, spot_shadow_mark_ent, spot_shadow_near_bias,
-    spot_shadow_overlay_atlas_y, spot_shadow_overlay_matrix, spot_shadow_primary_vis_bit, spot_shadow_primary_vis_bit_index,
-    spot_shadow_primary_vis_word_count, spot_shadow_primary_vis_write, spot_shadow_scene_dobj_vis,
-    spot_shadow_scene_dobj_vis_write, spot_shadow_scene_model_vis,
-    spot_shadow_scene_model_vis_write, spot_shadow_slot_plan, spot_shadow_smodel_casts,
-    spot_shadow_take_slot, spot_shadow_tan_half_fov, spot_shadow_tess_bsp_surfs,
-    spot_shadow_tess_scene_dobj_indices, spot_shadow_tess_scene_model_indices,
-    spot_shadow_view_axis, spot_shadow_view_parms,
+    spot_shadow_overlay_atlas_y, spot_shadow_overlay_matrix, spot_shadow_primary_vis_bit,
+    spot_shadow_primary_vis_bit_index, spot_shadow_primary_vis_word_count,
+    spot_shadow_primary_vis_write, spot_shadow_scene_dobj_vis, spot_shadow_scene_dobj_vis_write,
+    spot_shadow_scene_model_vis, spot_shadow_scene_model_vis_write, spot_shadow_slot_plan,
+    spot_shadow_smodel_casts, spot_shadow_take_slot, spot_shadow_tan_half_fov,
+    spot_shadow_tess_bsp_surfs, spot_shadow_tess_scene_dobj_indices,
+    spot_shadow_tess_scene_model_indices, spot_shadow_view_axis, spot_shadow_view_parms,
     spot_shadow_walk_casters, spot_shadow_xmodel_is_caster, spot_shadow_z_near,
 };
 pub use spot_shadow_choose::{
     GFX_WORLD_LIGHT_REGION_OFF, SM_ENABLE_DEFAULT, SM_SUN_ENABLE_DEFAULT,
     SPOT_SHADOW_CANDIDATE_STACK, SPOT_SHADOW_DIST_CULL_SAMPLE_SCALE, SPOT_SHADOW_FADE_DROP,
-    SPOT_SHADOW_MSEC,
-    SPOT_SHADOW_SCORE_LUMA, SPOT_SHADOW_SCORE_ONE, SPOT_SHADOW_SM_LIGHT_CAP, SPOT_SHADOW_TIME_WRAP,
-    SpotShadowCandidateSkip, SpotShadowChoose,
-    SpotShadowChooseDvars, SpotShadowEmit, SpotShadowEmittedSlot, SpotShadowFrontend,
-    SpotShadowHistory, SpotShadowHistoryEntry, SpotShadowScene, SpotShadowSelectionPolicy,
-    SpotShadowUsedForce, SpotShadowView, SpotShadowableLight, clear_used_bit,
-    clear_used_bits_1_through_sun, generate_clears_used_bits_through_sun,
-    generate_runs_choose, set_used_bit, spot_shadow_choose,
+    SPOT_SHADOW_MSEC, SPOT_SHADOW_SCORE_LUMA, SPOT_SHADOW_SCORE_ONE, SPOT_SHADOW_SM_LIGHT_CAP,
+    SPOT_SHADOW_TIME_WRAP, SpotShadowCandidateSkip, SpotShadowChoose, SpotShadowChooseDvars,
+    SpotShadowEmit, SpotShadowEmittedSlot, SpotShadowFrontend, SpotShadowHistory,
+    SpotShadowHistoryEntry, SpotShadowScene, SpotShadowSelectionPolicy, SpotShadowUsedForce,
+    SpotShadowView, SpotShadowableLight, clear_used_bit, clear_used_bits_1_through_sun,
+    generate_clears_used_bits_through_sun, generate_runs_choose, set_used_bit, spot_shadow_choose,
     spot_shadow_dist_cull, spot_shadow_dist_cull_extra, spot_shadow_emit_from_history,
     spot_shadow_emit_frontend, spot_shadow_fade_delta, spot_shadow_fade_out_history,
     spot_shadow_history_add, spot_shadow_score, spot_shadow_sun_in_front, used_bit,

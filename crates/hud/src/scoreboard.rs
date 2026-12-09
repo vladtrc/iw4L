@@ -1,4 +1,3 @@
-
 use asset_game::{FontDef, MapTeamSettings};
 use assets::PreparedLocalizedStrings;
 use entity_iw4::client_state_name;
@@ -392,7 +391,15 @@ pub(crate) fn update_scoreboard(
         } else {
             format!("{name}  ( {count} )")
         };
-        draw_left(&mut draw, LIST_X + 34.0, 260.0, y + 24.0, 0.35, &banner, WHITE);
+        draw_left(
+            &mut draw,
+            LIST_X + 34.0,
+            260.0,
+            y + 24.0,
+            0.35,
+            &banner,
+            WHITE,
+        );
         y += 30.0;
         for row in rows.iter().filter(|r| r.score.team == team) {
             let color = if row.score.client == presentation.client_id().0 as i32 {
@@ -413,7 +420,15 @@ pub(crate) fn update_scoreboard(
                     WHITE,
                 );
             }
-            draw_left(&mut draw, LIST_X + 44.0, 182.0, y + row_h * 0.8, scale, &row.name, color);
+            draw_left(
+                &mut draw,
+                LIST_X + 44.0,
+                182.0,
+                y + row_h * 0.8,
+                scale,
+                &row.name,
+                color,
+            );
             if row.dead {
                 draw.picture(LIST_X + 228.0, y, row_h, row_h, "hud_status_dead", WHITE);
             }
@@ -440,19 +455,26 @@ pub(crate) fn update_scoreboard(
         }
         y += 4.0;
     }
-    let server = net
-        .master_bridge
-        .as_ref()
-        .and_then(|b| match b.state() {
-            MasterBridgeState::Hosting { name, .. } | MasterBridgeState::Joined { name, .. } => {
-                Some(name)
-            }
-            _ => None,
-        })
-        .unwrap_or_else(|| "IW4L".to_owned());
+    let server =
+        net.master_bridge
+            .as_ref()
+            .and_then(|b| match b.state() {
+                MasterBridgeState::Hosting { name, .. }
+                | MasterBridgeState::Joined { name, .. } => Some(name),
+                _ => None,
+            })
+            .unwrap_or_else(|| "IW4L".to_owned());
     draw_left(&mut draw, LIST_X, 365.0, 455.0, 0.3, &server, WHITE);
     if let Some(identity) = frame.launch_identity.as_deref() {
-        draw_left(&mut draw, LIST_X + 370.0, 130.0, 455.0, 0.3, &identity.zone, WHITE);
+        draw_left(
+            &mut draw,
+            LIST_X + 370.0,
+            130.0,
+            455.0,
+            0.3,
+            &identity.zone,
+            WHITE,
+        );
     }
     let mut hud_images = HudImageLoader {
         cache: &mut hud.images,

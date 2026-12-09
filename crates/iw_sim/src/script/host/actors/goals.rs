@@ -158,10 +158,7 @@ fn set_position(
     position: [f32; 3],
     node: Option<u16>,
 ) -> Result<Value, String> {
-    let volume = world.round_script.actors[&id]
-        .goals
-        .script
-        .volume;
+    let volume = world.round_script.actors[&id].goals.script.volume;
     let outside = volume
         .map(|volume| super::super::triggers::contact_point(world, volume, position))
         .transpose()?
@@ -219,28 +216,23 @@ pub(crate) fn update_one(world: &mut World, id: u64, now: i32) -> Result<(), Str
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_goals", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter(|(_, actor)| actor.alive && actor.physics_initialized)
         .map(|(&id, _)| id)
         .collect();
     for id in ids {
         update_one(world, id, now)?;
-        if !world.round_script.actors[&id]
-            .reacquire
-            .active()
-            && world.round_script.actors[&id]
-                .badplace_escape
-                .is_none()
+        if !world.round_script.actors[&id].reacquire.active()
+            && world.round_script.actors[&id].badplace_escape.is_none()
             && !world.round_script.actors[&id].arrival.active()
             && (world.round_script.actors[&id]
                 .cover
                 .movement_goal()
                 .is_none()
                 || world.round_script.actors[&id].cover.holding())
-            && world.round_script.actors[&id]
-                .grenade_response
-                .is_none()
+            && world.round_script.actors[&id].grenade_response.is_none()
             && at_goal(world, id)?
         {
             crate::script::runtime::raise(world, Value::Object(id), "goal", vec![]);
@@ -250,15 +242,10 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
 }
 
 pub(super) fn at_goal(world: &mut World, id: u64) -> Result<bool, String> {
-    let Value::Vector(position) = world
-        .round_script.object_field(id, "origin")
-    else {
+    let Value::Vector(position) = world.round_script.object_field(id, "origin") else {
         return Err("actor origin is not a vector".into());
     };
-    let goal = world.round_script.actors[&id]
-        .goals
-        .code
-        .clone();
+    let goal = world.round_script.actors[&id].goals.code.clone();
     contains(world, &goal, position)
 }
 
@@ -274,9 +261,7 @@ pub(super) fn movement_goal(actor: &Actor) -> &Goal {
 }
 
 pub(super) fn at_movement_goal(world: &mut World, id: u64) -> Result<bool, String> {
-    let Value::Vector(position) = world
-        .round_script.object_field(id, "origin")
-    else {
+    let Value::Vector(position) = world.round_script.object_field(id, "origin") else {
         return Err("actor origin is not a vector".into());
     };
     let goal = movement_goal(&world.round_script.actors[&id]).clone();
@@ -360,7 +345,8 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
             world
-                .round_script.actors
+                .round_script
+                .actors
                 .get_mut(&id)
                 .unwrap()
                 .goals
@@ -420,11 +406,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         "setgoalvolumeauto",
         |world, receiver, args| {
             let id = actor_id(world, receiver)?;
-            if world.round_script.actors[&id]
-                .goals
-                .entity
-                .is_some()
-            {
+            if world.round_script.actors[&id].goals.entity.is_some() {
                 return Err("SetGoalVolumeAuto cannot constrain an entity goal".into());
             }
             let volume = entity_id(world, arg(args, 0)?)?;
@@ -476,10 +458,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             return Err("IsInGoal requires one position".into());
         }
         let position = finite_vector(args)?;
-        let goal = world.round_script.actors[&id]
-            .goals
-            .code
-            .clone();
+        let goal = world.round_script.actors[&id].goals.code.clone();
         let delta: [f32; 3] = std::array::from_fn(|i| position[i] - goal.position[i]);
         let near = delta[2] * delta[2] <= goal.height * goal.height
             && delta[0] * delta[0] + delta[1] * delta[1] <= goal.radius * goal.radius;

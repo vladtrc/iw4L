@@ -2,9 +2,9 @@
 //! The directory is checked before exposing any range; payload checksums are
 //! checked on demand so high-mip pages need not be faulted at pack open.
 use crate::cooked_bundle::MappedCache;
-use crate::iwpack_manifest::{ManifestView, SourceManifest, SourceDirectory};
-pub(crate) use crate::iwpack_manifest::SourceKind;
 pub(crate) use crate::iwpack_manifest::SourceEntry;
+pub(crate) use crate::iwpack_manifest::SourceKind;
+use crate::iwpack_manifest::{ManifestView, SourceDirectory, SourceManifest};
 use bytemuck::{Pod, Zeroable};
 use std::{
     fs::File,
@@ -17,7 +17,9 @@ const ALIGN: usize = 16;
 const BLAKE3_CHECKSUM: [u8; 8] = [1, 0, 0, 0, 0, 0, 0, 0];
 
 fn product_checksum(bytes: &[u8]) -> [u8; 8] {
-    blake3::hash(bytes).as_bytes()[..8].try_into().expect("checksum width")
+    blake3::hash(bytes).as_bytes()[..8]
+        .try_into()
+        .expect("checksum width")
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -50,9 +52,7 @@ fn invalid() -> io::Error {
 }
 fn good_name(s: &str) -> bool {
     s.split_once('/').is_some_and(|(kind, key)| {
-        crate::artifact_cache::kind_ok(kind)
-            && crate::artifact_cache::key_ok(key)
-            && packable(kind)
+        crate::artifact_cache::kind_ok(kind) && crate::artifact_cache::key_ok(key) && packable(kind)
     })
 }
 
@@ -189,9 +189,11 @@ impl IwPack {
     }
 
     fn source_revisions(&self) -> Result<ManifestView, String> {
-        let index = self.index(REVISION_KIND, REVISION_KEY)
+        let index = self
+            .index(REVISION_KIND, REVISION_KEY)
             .ok_or("iwpack lacks source revision manifest; recook required")?;
-        let bytes = self.product_at(index)
+        let bytes = self
+            .product_at(index)
             .ok_or("invalid source revision manifest checksum")?;
         ManifestView::open(bytes).ok_or_else(|| "invalid source revision manifest".into())
     }
@@ -199,8 +201,12 @@ impl IwPack {
     fn release_load_products(&self) {
         let mut run: Option<std::ops::Range<usize>> = None;
         for row in self.rows() {
-            let kind = self.name(row).and_then(|name| name.split_once('/')).map(|pair| pair.0);
-            let release = kind.and_then(crate::product_policy::policy)
+            let kind = self
+                .name(row)
+                .and_then(|name| name.split_once('/'))
+                .map(|pair| pair.0);
+            let release = kind
+                .and_then(crate::product_policy::policy)
                 .is_some_and(|policy| policy.release_after_load());
             if release {
                 let start = num(row.data_start).expect("validated product start");
@@ -265,7 +271,10 @@ impl IwPack {
             names_len: enc(names_len),
             reserved: BLAKE3_CHECKSUM,
         };
-        let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(parent)?;
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let tmp = parent.join(format!(
@@ -289,7 +298,9 @@ impl IwPack {
         out.sync_all()?;
         drop(out);
         // Validate before publishing and never overwrite an immutable pack.
-        IwPack::open(temporary.path())?.verify_all().map_err(io::Error::other)?;
+        IwPack::open(temporary.path())?
+            .verify_all()
+            .map_err(io::Error::other)?;
         temporary.publish_exclusive(path)
     }
 }
@@ -352,10 +363,14 @@ impl PackSelection {
     }
 
     fn open_new(path: std::path::PathBuf) -> Result<Self, String> {
-        let pack = IwPack::open(&path)
-            .map_err(|e| format!("iwpack {}: {e}", path.display()))?;
+        let pack = IwPack::open(&path).map_err(|e| format!("iwpack {}: {e}", path.display()))?;
         let revisions = pack.source_revisions()?;
-        diag::info!(Zone, "iwpack: opened {} ({} products)", path.display(), pack.len());
+        diag::info!(
+            Zone,
+            "iwpack: opened {} ({} products)",
+            path.display(),
+            pack.len()
+        );
         static REPORT: std::sync::Once = std::sync::Once::new();
         REPORT.call_once(|| diag::exit::at_exit(report_access));
         Ok(Self(Some(std::sync::Arc::new(SelectedPack {
@@ -391,9 +406,15 @@ impl PackSelection {
 }
 
 pub fn current_selection() -> PackSelection {
-    SCOPED.with(|slot| slot.borrow().clone()).unwrap_or_else(|| {
-        active().read().unwrap_or_else(std::sync::PoisonError::into_inner).selection.clone()
-    })
+    SCOPED
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_else(|| {
+            active()
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .selection
+                .clone()
+        })
 }
 
 pub fn selection_id() -> u64 {
@@ -402,7 +423,9 @@ pub fn selection_id() -> u64 {
 
 /// Publish only after old asynchronous loader work retires.
 pub fn try_activate(selection: &PackSelection) -> bool {
-    let mut state = active().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = active()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if state.selection.id() == selection.id() {
         // An explicit activation supersedes a failed environment selection.
         state.error = None;
@@ -413,7 +436,13 @@ pub fn try_activate(selection: &PackSelection) -> bool {
     }
     state.selection = selection.clone();
     state.error = None;
-    diag::info!(Zone, "iwpack: active {}", selection.path().map_or_else(|| "source".to_owned(), |p| p.display().to_string()));
+    diag::info!(
+        Zone,
+        "iwpack: active {}",
+        selection
+            .path()
+            .map_or_else(|| "source".to_owned(), |p| p.display().to_string())
+    );
     true
 }
 
@@ -425,13 +454,17 @@ pub struct LoadPackLease {
 }
 
 pub fn lease_active() -> LoadPackLease {
-    let mut state = active().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = active()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     state.leases += 1;
     LoadPackLease { _private: () }
 }
 
 /// Capture the active selection before a worker future is queued.
-pub fn with_load_lease<T>(future: impl std::future::Future<Output = T>) -> impl std::future::Future<Output = T> {
+pub fn with_load_lease<T>(
+    future: impl std::future::Future<Output = T>,
+) -> impl std::future::Future<Output = T> {
     let lease = lease_active();
     async move {
         let _lease = lease;
@@ -441,7 +474,9 @@ pub fn with_load_lease<T>(future: impl std::future::Future<Output = T>) -> impl 
 
 impl Drop for LoadPackLease {
     fn drop(&mut self) {
-        let mut state = active().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = active()
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.leases -= 1;
     }
 }
@@ -454,7 +489,9 @@ pub fn validate_selection() -> Result<(), String> {
     if let Some(selection) = SCOPED.with(|slot| slot.borrow().clone()) {
         return selection.validate();
     }
-    let state = active().read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let state = active()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(error) = &state.error {
         return Err(error.clone());
     }
@@ -523,7 +560,9 @@ pub fn selected_pack_active() -> bool {
 }
 
 pub fn selected_contains(kind: &str, key: &str) -> bool {
-    current_selection().0.is_some_and(|selection| selection.pack.contains(kind, key))
+    current_selection()
+        .0
+        .is_some_and(|selection| selection.pack.contains(kind, key))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -545,7 +584,11 @@ pub(crate) fn product_source(kind: &str, key: &str, read: ProductRead) -> Produc
         return ProductSource::Loose;
     };
     if !packable(kind) {
-        return if read == ProductRead::Required { ProductSource::Loose } else { ProductSource::Pack(None) };
+        return if read == ProductRead::Required {
+            ProductSource::Loose
+        } else {
+            ProductSource::Pack(None)
+        };
     }
     if read == ProductRead::Optional && !selection.pack.contains(kind, key) {
         return ProductSource::Pack(None);
@@ -567,7 +610,11 @@ fn read_selected(selection: &SelectedPack, kind: &str, key: &str) -> Option<Mapp
         HITS.fetch_add(1, Ordering::Relaxed);
     } else {
         MISSES.fetch_add(1, Ordering::Relaxed);
-        diag::info!(Zone, "iwpack: missing product {kind}/{key} in {}", selection.path.display());
+        diag::info!(
+            Zone,
+            "iwpack: missing product {kind}/{key} in {}",
+            selection.path.display()
+        );
     }
     found
 }
@@ -586,7 +633,10 @@ fn source_path_id(path: &Path) -> [u8; 32] {
 
 fn missing_source_inventory(path: &Path) -> String {
     MISSES.fetch_add(1, Ordering::Relaxed);
-    let error = format!("selected iwpack has no source inventory for {}", path.display());
+    let error = format!(
+        "selected iwpack has no source inventory for {}",
+        path.display()
+    );
     diag::warn!(Zone, "{error}");
     error
 }
@@ -594,16 +644,25 @@ fn missing_source_inventory(path: &Path) -> String {
 pub(crate) fn source_entry(path: &Path) -> Result<SourceEntry, String> {
     let key = source_path_id(path);
     if let Some(selection) = current_selection().0 {
-        return selection.revisions.entry(key).unwrap_or_else(|| Err(missing_source_inventory(path)));
+        return selection
+            .revisions
+            .entry(key)
+            .unwrap_or_else(|| Err(missing_source_inventory(path)));
     }
     let value = (|| {
         let canonical = std::fs::canonicalize(path)
             .map_err(|error| format!("cannot access {}: {error}", path.display()))?;
         let metadata = std::fs::metadata(path)
             .map_err(|error| format!("cannot stat {}: {error}", path.display()))?;
-        Ok(SourceEntry { canonical, is_file: metadata.is_file(), is_dir: metadata.is_dir() })
+        Ok(SourceEntry {
+            canonical,
+            is_file: metadata.is_file(),
+            is_dir: metadata.is_dir(),
+        })
     })();
-    let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = RECORDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(recording) = state.as_mut() {
         recording.revisions.observe_entry(key, value.clone());
     }
@@ -613,16 +672,27 @@ pub(crate) fn source_entry(path: &Path) -> Result<SourceEntry, String> {
 pub(crate) fn source_directory(path: &Path) -> SourceDirectory {
     let key = source_path_id(path);
     if let Some(selection) = current_selection().0 {
-        return selection.revisions.directory(key).unwrap_or_else(|| Err(missing_source_inventory(path)));
+        return selection
+            .revisions
+            .directory(key)
+            .unwrap_or_else(|| Err(missing_source_inventory(path)));
     }
-    let value = std::fs::read_dir(path).map(|entries| {
-        let mut rows = entries.map(|entry| entry.map(|entry| entry.path())
-            .map_err(|error| format!("cannot read entry in {}: {error}", path.display())))
-            .collect::<Vec<_>>();
-        rows.sort();
-        rows
-    }).map_err(|error| format!("cannot read {}: {error}", path.display()));
-    let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let value = std::fs::read_dir(path)
+        .map(|entries| {
+            let mut rows = entries
+                .map(|entry| {
+                    entry.map(|entry| entry.path()).map_err(|error| {
+                        format!("cannot read entry in {}: {error}", path.display())
+                    })
+                })
+                .collect::<Vec<_>>();
+            rows.sort();
+            rows
+        })
+        .map_err(|error| format!("cannot read {}: {error}", path.display()));
+    let mut state = RECORDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(recording) = state.as_mut() {
         recording.revisions.observe_directory(key, value.clone());
     }
@@ -636,12 +706,14 @@ pub(crate) fn source_roots(
     let key = source_path_id(root);
     if let Some(selection) = current_selection().0 {
         return selection.revisions.roots(key).unwrap_or_else(|| {
-                diag::warn!(Zone, "{}", missing_source_inventory(root));
-                Vec::new()
-            });
+            diag::warn!(Zone, "{}", missing_source_inventory(root));
+            Vec::new()
+        });
     }
     let value = discover();
-    let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = RECORDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(recording) = state.as_mut() {
         recording.revisions.observe_roots(key, value.clone());
     }
@@ -662,13 +734,19 @@ pub(crate) fn source_revision(kind: SourceKind, path: &Path, source: impl FnOnce
     let key = source_path_id(path);
     if let Some(selection) = current_selection().0 {
         return selection.revisions.revision(kind, key).unwrap_or_else(|| {
-                MISSES.fetch_add(1, Ordering::Relaxed);
-                diag::warn!(Zone, "iwpack: no cooked source revision for {}", path.display());
-                0
-            });
+            MISSES.fetch_add(1, Ordering::Relaxed);
+            diag::warn!(
+                Zone,
+                "iwpack: no cooked source revision for {}",
+                path.display()
+            );
+            0
+        });
     }
     let revision = source();
-    let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = RECORDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(recording) = state.as_mut() {
         recording.revisions.observe_revision(kind, key, revision);
     }
@@ -700,11 +778,17 @@ impl RecordingTransaction {
         if selected_pack_active() || std::env::var_os("IW4L_PACK").is_some() {
             return Err("cannot record while an iwpack is selected".into());
         }
-        let mut recording = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut recording = RECORDING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if recording.is_some() {
             return Err("iwpack recording already started".into());
         }
-        *recording = Some(Recording { target, products: Default::default(), revisions: Default::default() });
+        *recording = Some(Recording {
+            target,
+            products: Default::default(),
+            revisions: Default::default(),
+        });
         Ok(Self { active: true })
     }
 
@@ -718,14 +802,19 @@ impl RecordingTransaction {
 impl Drop for RecordingTransaction {
     fn drop(&mut self) {
         if self.active {
-            let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = RECORDING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             *state = None;
         }
     }
 }
 
 pub fn recording() -> bool {
-    RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some()
+    RECORDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some()
 }
 
 fn packable(kind: &str) -> bool {
@@ -776,10 +865,21 @@ impl RecordedProduct {
 }
 
 fn record_product(kind: &str, key: &str, update: impl FnOnce(&mut RecordedProduct)) {
-    if !packable(kind) { return; }
-    let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(recording) = state.as_mut() else { return; };
-    update(recording.products.entry((kind.to_owned(), key.to_owned())).or_default());
+    if !packable(kind) {
+        return;
+    }
+    let mut state = RECORDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(recording) = state.as_mut() else {
+        return;
+    };
+    update(
+        recording
+            .products
+            .entry((kind.to_owned(), key.to_owned()))
+            .or_default(),
+    );
 }
 
 /// Cache reads record the exact mapping returned to the caller, rather
@@ -791,16 +891,20 @@ pub(crate) fn record_product_read(kind: &str, key: &str, data: &MappedCache) {
 pub(crate) fn record_product_file_read(kind: &str, key: &str, file: &File) {
     record_product(kind, key, |product| {
         if product.candidate.is_none() {
-            product.candidate = Some(MappedCache::from_file(file)
-                .ok_or_else(|| format!("cannot pin cooked product {kind}/{key}")));
+            product.candidate = Some(
+                MappedCache::from_file(file)
+                    .ok_or_else(|| format!("cannot pin cooked product {kind}/{key}")),
+            );
         }
     });
 }
 
 pub(crate) fn record_product_publication(kind: &str, key: &str, file: &File) {
     record_product(kind, key, |product| {
-        product.candidate = Some(MappedCache::from_file(file)
-            .ok_or_else(|| format!("cannot pin cooked product {kind}/{key}")));
+        product.candidate = Some(
+            MappedCache::from_file(file)
+                .ok_or_else(|| format!("cannot pin cooked product {kind}/{key}")),
+        );
     });
 }
 
@@ -812,12 +916,16 @@ pub(crate) fn record_product_reference(kind: &str, key: &str, data: MappedCache)
 /// Returns publication failures to the caller rather than only logging them
 /// during process exit. No recorded products survive into the next session.
 fn finish_recording() -> Result<usize, String> {
-    let mut state = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = RECORDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(recording) = state.take() else {
         return Err("pack recording was not active".into());
     };
     let revisions = recording.revisions.encode()?;
-    let entries = recording.products.into_iter()
+    let entries = recording
+        .products
+        .into_iter()
         .map(|((kind, key), data)| {
             let name = format!("{kind}/{key}");
             let mapped = data.finalize(&name)?;
@@ -828,10 +936,21 @@ fn finish_recording() -> Result<usize, String> {
         return Err("cannot publish an empty pack".into());
     }
     let count = entries.len() + 1;
-    IwPack::write_slices(&recording.target, entries.iter()
-        .map(|(name, data)| (name.clone(), &data[..]))
-        .chain([(format!("{REVISION_KIND}/{REVISION_KEY}"), revisions.as_slice())]))
-        .map_err(|e| e.to_string())?;
-    diag::info!(Zone, "iwpack: wrote {} with {count} products", recording.target.display());
+    IwPack::write_slices(
+        &recording.target,
+        entries
+            .iter()
+            .map(|(name, data)| (name.clone(), &data[..]))
+            .chain([(
+                format!("{REVISION_KIND}/{REVISION_KEY}"),
+                revisions.as_slice(),
+            )]),
+    )
+    .map_err(|e| e.to_string())?;
+    diag::info!(
+        Zone,
+        "iwpack: wrote {} with {count} products",
+        recording.target.display()
+    );
     Ok(count)
 }

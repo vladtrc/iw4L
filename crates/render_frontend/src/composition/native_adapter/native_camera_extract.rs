@@ -1,8 +1,8 @@
 use frame::FrameState;
 use frame::pose::WorldPose;
+use render_frontend::scene::{RenderSceneState, VIEW_ID_SCENE};
 use render_gpu::contracts::native_camera::{FrameCamera, NativeFrameViews};
 use render_gpu::contracts::{NativeSceneCamera, ViewKind};
-use render_frontend::scene::{RenderSceneState, VIEW_ID_SCENE};
 
 pub fn extract_native_cameras(
     frame: &FrameState,

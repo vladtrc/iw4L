@@ -1,7 +1,4 @@
-use super::tess_list::{
-    SmodelRigidFlush, TrianglesListFlush,
-    tess_triangles_list_generic,
-};
+use super::tess_list::{SmodelRigidFlush, TrianglesListFlush, tess_triangles_list_generic};
 use crate::contracts::ShadowGeometryStreams;
 
 #[derive(Clone, Debug, Default)]
@@ -32,20 +29,26 @@ fn group_runs<T, F>(
 }
 
 pub fn draw_surf_list_work_shadow(lists: &ShadowGeometryStreams) -> ShadowDrawListWork {
-    let world_flushes = group_runs(&lists.world, |e| e.sort_key, |run, base| {
-        let mut rows = tess_triangles_list_generic(run, |_, _| false);
-        for row in &mut rows {
-            row.entry_start += base;
-        }
-        rows
-    });
+    let world_flushes = group_runs(
+        &lists.world,
+        |e| e.sort_key,
+        |run, base| {
+            let mut rows = tess_triangles_list_generic(run, |_, _| false);
+            for row in &mut rows {
+                row.entry_start += base;
+            }
+            rows
+        },
+    );
     ShadowDrawListWork {
         world_flushes,
         smodel_skinned_flushes: group_shadow_skinned(&lists.smodel_skinned),
     }
 }
 
-pub(crate) fn group_shadow_skinned(entries: &[crate::contracts::ShadowModelSpan]) -> Vec<SmodelRigidFlush> {
+pub(crate) fn group_shadow_skinned(
+    entries: &[crate::contracts::ShadowModelSpan],
+) -> Vec<SmodelRigidFlush> {
     let mut rows = Vec::<SmodelRigidFlush>::new();
     let mut previous = None;
     for (i, entry) in entries.iter().enumerate() {
@@ -54,7 +57,10 @@ pub(crate) fn group_shadow_skinned(entries: &[crate::contracts::ShadowModelSpan]
         {
             row.entry_count += 1;
         } else {
-            rows.push(SmodelRigidFlush { entry_start: i as u32, entry_count: 1 });
+            rows.push(SmodelRigidFlush {
+                entry_start: i as u32,
+                entry_count: 1,
+            });
         }
         previous = Some((entry.setup_key, entry.index_start + entry.index_count));
     }

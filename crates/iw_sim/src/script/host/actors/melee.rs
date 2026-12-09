@@ -71,9 +71,10 @@ fn impact(
     let runtime = &world.round_script;
     let number = runtime.entities[&id].number;
     let flesh = target.is_some_and(|target| runtime.sentients.contains_key(&target));
-    let other_entity_num = target.map_or(i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD), |target| {
-        runtime.entities[&target].number
-    });
+    let other_entity_num = target
+        .map_or(i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD), |target| {
+            runtime.entities[&target].number
+        });
     let surface_flags = surface_flags(collider);
     let tick = world.step_request.as_ref().expect("step_request").tick;
     world.push_entity_event(

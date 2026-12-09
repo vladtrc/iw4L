@@ -22,18 +22,15 @@ pub(crate) struct SentientInfo {
 }
 
 pub(crate) fn perfect_spawn_info(world: &mut World, actor: u64, now: i32) -> Result<(), String> {
-    let owners: Vec<_> = world
-        .round_script.sentients
-        .keys()
-        .copied()
-        .collect();
+    let owners: Vec<_> = world.round_script.sentients.keys().copied().collect();
     for owner in owners {
         let origin = super::super::players::entity_field(world, owner, "origin");
         let Value::Vector(origin) = origin else {
             return Err("sentient has no origin".into());
         };
         world
-            .round_script.actors
+            .round_script
+            .actors
             .get_mut(&actor)
             .ok_or("spawned actor was deleted")?
             .sentient_info

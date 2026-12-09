@@ -93,7 +93,11 @@ pub fn begin_dpvs(
     static_counts: [usize; 2],
 ) -> crate::DpvsWorldData {
     let mut out = crate::DpvsWorldData::new(crate::CameraSurfRanges::new(
-        crate::CameraSurfRange { kind: crate::CameraRangeKind::LitOpaque, begin: lit[0], end: lit[1] },
+        crate::CameraSurfRange {
+            kind: crate::CameraRangeKind::LitOpaque,
+            begin: lit[0],
+            end: lit[1],
+        },
         additional,
     ));
     out.cell_count = cell_count;
@@ -589,7 +593,10 @@ pub fn capture_cell_portals<P: Copy>(
             }
             let hull_axis = read_hull_axis(|off| (reader.f32)(portal, layout.hull_axis + off))?;
             portals.push(crate::OwnedPortal {
-                plane, neighbor, vert_start, vert_count: out.portal_verts.len() - vert_start,
+                plane,
+                neighbor,
+                vert_start,
+                vert_count: out.portal_verts.len() - vert_start,
                 hull_axis: Some(hull_axis),
             });
         }
@@ -652,8 +659,16 @@ pub fn capture_aabb_tree<P: Copy>(
             },
             start_surf: read_u16(row, 28)?,
             surface_count: read_u16(row, 26)?,
-            start_surf_no_decal: if no_decal_ranges { read_u16(row, 32)? } else { 0 },
-            surface_count_no_decal: if no_decal_ranges { read_u16(row, 30)? } else { 0 },
+            start_surf_no_decal: if no_decal_ranges {
+                read_u16(row, 32)?
+            } else {
+                0
+            },
+            surface_count_no_decal: if no_decal_ranges {
+                read_u16(row, 30)?
+            } else {
+                0
+            },
             smodel_index_start,
             smodel_index_count,
         });

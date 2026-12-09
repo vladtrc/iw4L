@@ -7,9 +7,9 @@ use fastfile_iw4::{
     AssetLinkSink, AssetType, Ptr, Result, ScriptStrings, XAnimPartsGeometry, ZoneStream,
 };
 
+use asset_core::FamilyId;
 use asset_core::ZoneOwner;
 use xmodel_runtime::{AnimClip, ClipNotify, RawDeltaQuat, RawDeltaTrans, RawXAnimParts};
-use asset_core::FamilyId;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct XAnimKey {
@@ -93,7 +93,11 @@ impl Deref for XAnimBuild {
 
 impl XAnimBuild {
     pub fn restore_cooked_decode_slots(&mut self) {
-        let decoded = self.catalog.decoded.get_mut().unwrap_or_else(|e| e.into_inner());
+        let decoded = self
+            .catalog
+            .decoded
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner());
         decoded.resize(self.catalog.entries.len(), None);
     }
 }
@@ -180,7 +184,6 @@ impl XAnimCatalog {
     pub fn namespace_count(&self, ns: FamilyId) -> usize {
         self.order.iter().filter(|k| k.namespace == ns).count()
     }
-
 }
 
 impl XAnimBuild {

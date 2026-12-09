@@ -233,7 +233,10 @@ fn exact_stage_source(
 
 fn abi_census_key(refusal: crate::runtime::sm3_abi::PassAbiRefusal) -> String {
     match refusal {
-        crate::runtime::sm3_abi::PassAbiRefusal::UnsupportedSamplerTextureType { texture_type, .. } => {
+        crate::runtime::sm3_abi::PassAbiRefusal::UnsupportedSamplerTextureType {
+            texture_type,
+            ..
+        } => {
             format!("Abi/UnsupportedSamplerTextureType({texture_type})")
         }
         crate::runtime::sm3_abi::PassAbiRefusal::UnknownArgumentType { argument_type } => {

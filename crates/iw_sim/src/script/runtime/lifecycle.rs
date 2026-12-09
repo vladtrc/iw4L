@@ -74,10 +74,12 @@ pub(crate) fn install_level(
         natives.validate_program(&program)?;
     }
     world
-        .persistent_data.install_schemas(plan.schemas.clone())
+        .persistent_data
+        .install_schemas(plan.schemas.clone())
         .map_err(|error| Fault::at(&location, format!("persistent data schema: {error:?}")))?;
     world
-        .persistent_data.install_defaults(plan.player_data_defaults.clone());
+        .persistent_data
+        .install_defaults(plan.player_data_defaults.clone());
     let bound = program
         .natives
         .iter()
@@ -125,22 +127,15 @@ pub(crate) fn install_level(
     let campaign_player = plan.campaign_player;
     world.round_script.restart = Some(Arc::new(plan));
     world
-        .round_script.spawn_map_entities(&entities, &keys)
+        .round_script
+        .spawn_map_entities(&entities, &keys)
         .map_err(|m| Fault::at(&location, m))?;
     host::weapons::items::initialize_map(world).map_err(|m| Fault::at(&location, m))?;
     host::turrets::initialize_map(world).map_err(|m| Fault::at(&location, m))?;
-    host::path_nodes::install(
-        &mut world.round_script,
-        path_nodes,
-        path_visibility,
-    )
-    .map_err(|message| Fault::at(&location, message))?;
-    host::path_nodes::install_spawn_fields(
-        &mut world.round_script,
-        &entities,
-        &keys,
-    )
-    .map_err(|message| Fault::at(&location, message))?;
+    host::path_nodes::install(&mut world.round_script, path_nodes, path_visibility)
+        .map_err(|message| Fault::at(&location, message))?;
+    host::path_nodes::install_spawn_fields(&mut world.round_script, &entities, &keys)
+        .map_err(|message| Fault::at(&location, message))?;
     // Map actors run animscripts/init during finish_spawning. Its firstInit
     // enumerates players and initializes shared AI state through level.player.
     // The authored map-entry script runs later, so its player must exist now.

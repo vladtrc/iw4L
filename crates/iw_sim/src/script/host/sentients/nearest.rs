@@ -1,5 +1,5 @@
-use crate::script::Value;
 use crate::SimWorld as World;
+use crate::script::Value;
 
 type V3 = [f32; 3];
 
@@ -98,10 +98,7 @@ pub(crate) fn query(world: &mut World, id: u64) -> Result<Option<u16>, String> {
         (origin, previous)
     };
     let (selected, fallback) = select_at(world, origin);
-    let sentient = world
-        .round_script.sentients
-        .get_mut(&id)
-        .unwrap();
+    let sentient = world.round_script.sentients.get_mut(&id).unwrap();
     sentient.nearest_node_bad = selected.is_none();
     sentient.nearest_node = selected.or(fallback).or(previous);
     sentient.nearest_node_valid = true;

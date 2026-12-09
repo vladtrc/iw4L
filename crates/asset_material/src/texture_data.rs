@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use asset_transport::cooked_bundle::{MappedCache, ProductReference};
+use std::sync::Arc;
 
 use wgpu_types::{
     Extent3d, FilterMode, MipmapFilterMode, SamplerDescriptor, TextureDataOrder, TextureDescriptor,
@@ -18,7 +18,9 @@ enum TexelBacking {
 pub struct SharedTexels(TexelBacking);
 
 impl Default for SharedTexels {
-    fn default() -> Self { Vec::new().into() }
+    fn default() -> Self {
+        Vec::new().into()
+    }
 }
 
 impl SharedTexels {
@@ -42,7 +44,9 @@ impl From<Vec<u8>> for SharedTexels {
 }
 
 impl AsRef<[u8]> for SharedTexels {
-    fn as_ref(&self) -> &[u8] { self }
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
 }
 
 impl std::ops::Deref for SharedTexels {
@@ -60,7 +64,9 @@ impl std::ops::DerefMut for SharedTexels {
         if !matches!(self.0, TexelBacking::Owned(_)) {
             self.0 = TexelBacking::Owned(Arc::new(self.to_vec()));
         }
-        let TexelBacking::Owned(buf) = &mut self.0 else { unreachable!() };
+        let TexelBacking::Owned(buf) = &mut self.0 else {
+            unreachable!()
+        };
         Arc::make_mut(buf).as_mut_slice()
     }
 }
@@ -87,11 +93,13 @@ impl serde::Serialize for SharedTexels {
             return serde::Serialize::serialize(&None::<ProductReference>, s);
         }
         let reference = if let TexelBacking::Mapped(map) = &self.0
-            && let Some(reference) = ProductReference::mapped(map, asset_transport::ReferenceDomain::Texels)
+            && let Some(reference) =
+                ProductReference::mapped(map, asset_transport::ReferenceDomain::Texels)
         {
             reference
         } else {
-            ProductReference::content_addressed(asset_transport::ReferenceDomain::Texels, bytes).map_err(serde::ser::Error::custom)?
+            ProductReference::content_addressed(asset_transport::ReferenceDomain::Texels, bytes)
+                .map_err(serde::ser::Error::custom)?
         };
         serde::Serialize::serialize(&Some(reference), s)
     }
@@ -99,10 +107,13 @@ impl serde::Serialize for SharedTexels {
 
 impl<'de> serde::Deserialize<'de> for SharedTexels {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let Some(reference) = <Option<ProductReference> as serde::Deserialize>::deserialize(d)? else {
+        let Some(reference) = <Option<ProductReference> as serde::Deserialize>::deserialize(d)?
+        else {
             return Ok(Self::default());
         };
-        let mapped = reference.open(asset_transport::ReferenceDomain::Texels).map_err(serde::de::Error::custom)?;
+        let mapped = reference
+            .open(asset_transport::ReferenceDomain::Texels)
+            .map_err(serde::de::Error::custom)?;
         Ok(Self(TexelBacking::Mapped(mapped)))
     }
 }
@@ -120,13 +131,20 @@ struct TextureMetadata {
 impl serde::Serialize for TextureData {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         if !self.texture_descriptor.view_formats.is_empty() {
-            return Err(serde::ser::Error::custom("texture has unsupported additional view formats"));
+            return Err(serde::ser::Error::custom(
+                "texture has unsupported additional view formats",
+            ));
         }
         let metadata = TextureMetadata {
             order: self.data_order,
-            descriptor: self.texture_descriptor.map_label_and_view_formats(|_| (), |_| ()),
+            descriptor: self
+                .texture_descriptor
+                .map_label_and_view_formats(|_| (), |_| ()),
             sampler: self.sampler.as_ref().map(|row| row.map_label(|_| ())),
-            view: self.texture_view_descriptor.as_ref().map(|row| row.map_label(|_| ())),
+            view: self
+                .texture_view_descriptor
+                .as_ref()
+                .map(|row| row.map_label(|_| ())),
             retain_cpu: self.retain_cpu,
             high_mip_cache_key: self.high_mip_cache_key.clone(),
         };
@@ -142,7 +160,9 @@ impl<'de> serde::Deserialize<'de> for TextureData {
         let mut image = Self {
             data: None,
             data_order: metadata.order,
-            texture_descriptor: metadata.descriptor.map_label_and_view_formats(|_| None, |_| &[] as &'static [TextureFormat]),
+            texture_descriptor: metadata
+                .descriptor
+                .map_label_and_view_formats(|_| None, |_| &[] as &'static [TextureFormat]),
             sampler: metadata.sampler.map(|row| row.map_label(|_| None)),
             texture_view_descriptor: metadata.view.map(|row| row.map_label(|_| None)),
             retain_cpu: metadata.retain_cpu,
@@ -166,18 +186,27 @@ impl<'de> serde::Deserialize<'de> for TextureData {
                 if grow {
                     let key = image.high_mip_cache_key.as_deref().expect("tail key");
                     let expanded = crate::material_images::snapshot_mip_texture(
-                        key, desc.format, image.sampler.clone(),
-                    ).ok_or_else(|| serde::de::Error::custom("missing snapshot mip chain"))?;
+                        key,
+                        desc.format,
+                        image.sampler.clone(),
+                    )
+                    .ok_or_else(|| serde::de::Error::custom("missing snapshot mip chain"))?;
                     let expanded_desc = &expanded.texture_descriptor;
-                    let shift = expanded_desc.mip_level_count.checked_sub(desc.mip_level_count)
+                    let shift = expanded_desc
+                        .mip_level_count
+                        .checked_sub(desc.mip_level_count)
                         .filter(|&shift| shift < 32)
-                        .ok_or_else(|| serde::de::Error::custom("invalid snapshot mip expansion levels"))?;
+                        .ok_or_else(|| {
+                            serde::de::Error::custom("invalid snapshot mip expansion levels")
+                        })?;
                     if desc.size.width != (expanded_desc.size.width >> shift).max(1)
                         || desc.size.height != (expanded_desc.size.height >> shift).max(1)
                         || desc.dimension != TextureDimension::D2
                         || desc.size.depth_or_array_layers != 1
                     {
-                        return Err(serde::de::Error::custom("snapshot mip expansion layout mismatch"));
+                        return Err(serde::de::Error::custom(
+                            "snapshot mip expansion layout mismatch",
+                        ));
                     }
                     image.texture_descriptor.size = expanded_desc.size;
                     image.texture_descriptor.mip_level_count = expanded_desc.mip_level_count;
@@ -195,18 +224,26 @@ impl<'de> serde::Deserialize<'de> for TextureData {
                     && image.texture_view_descriptor.is_none()
                     && image.high_mip_cache_key.is_none()
                     && let Some(tail) = crate::material_images::snapshot_mip_texture(
-                        &reference.range.key, desc.format, image.sampler.clone(),
+                        &reference.range.key,
+                        desc.format,
+                        image.sampler.clone(),
                     )
                     && tail.high_mip_cache_key.is_some()
                 {
                     let tail_desc = &tail.texture_descriptor;
-                    let shift = desc.mip_level_count.checked_sub(tail_desc.mip_level_count)
+                    let shift = desc
+                        .mip_level_count
+                        .checked_sub(tail_desc.mip_level_count)
                         .filter(|&shift| shift > 0 && shift < 32)
-                        .ok_or_else(|| serde::de::Error::custom("invalid snapshot mip tail levels"))?;
+                        .ok_or_else(|| {
+                            serde::de::Error::custom("invalid snapshot mip tail levels")
+                        })?;
                     if tail_desc.size.width != (desc.size.width >> shift).max(1)
                         || tail_desc.size.height != (desc.size.height >> shift).max(1)
                     {
-                        return Err(serde::de::Error::custom("snapshot mip tail layout mismatch"));
+                        return Err(serde::de::Error::custom(
+                            "snapshot mip tail layout mismatch",
+                        ));
                     }
                     image.texture_descriptor.size = tail_desc.size;
                     image.texture_descriptor.mip_level_count = tail_desc.mip_level_count;
@@ -214,7 +251,9 @@ impl<'de> serde::Deserialize<'de> for TextureData {
                     image.high_mip_cache_key = tail.high_mip_cache_key;
                     tail.data
                 } else {
-                    let mapped = reference.open(asset_transport::ReferenceDomain::Texels).map_err(serde::de::Error::custom)?;
+                    let mapped = reference
+                        .open(asset_transport::ReferenceDomain::Texels)
+                        .map_err(serde::de::Error::custom)?;
                     Some(SharedTexels(TexelBacking::Mapped(mapped)))
                 }
             }

@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use asset_audio::SoundCatalog;
+use asset_audio::{MediaPrepareError, PCM_CONVERSION_REVISION};
 use asset_core::FamilyId;
 use asset_transport::NamespaceSoundIwd;
-use asset_audio::{PCM_CONVERSION_REVISION, MediaPrepareError};
 
 use crate::media::PcmBuffer;
 use crate::media_queue::{ClipJob, MediaJobQueue, MediaPriority, QueueRefusal};
@@ -452,47 +452,62 @@ impl MediaService {
 
             let spawned = std::thread::Builder::new()
                 .name(format!("clip-prep-{slot}"))
-                .spawn(move || pack.scope(|| {
-                    assets::session_load::use_process_cpus();
-                    loop {
-                        if stop_worker.load(Ordering::Acquire) {
-                            return;
-                        }
-                        let Some(job) = queue_worker.pop(slot == 0) else {
-                            return;
-                        };
-                        if stop_worker.load(Ordering::Acquire) {
-                            return;
-                        }
-                        QUEUE_WAIT_NS.fetch_add(job.queued_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                        let prepare_at = Instant::now();
-                        let (path, mut result) = prepare_clip_now(&bank, iwd.as_deref(), &job.key);
-                        note_prepared(path, prepare_at, result.as_ref());
-                        if matches!(result, Err(ClipError::InvalidPcm(crate::media::PcmError::MemoryLimit)))
-                            && !stop_worker.load(Ordering::Acquire)
-                        {
-                            let cached = clip_cache.as_ref().map_or(0, PreparedClipCache::evict_idle);
-                            let streamed = evict_idle_streamed(&requests, &outcomes);
-                            if cached != 0 || streamed != 0 {
-                                let retry_at = Instant::now();
-                                let (path, retry) = prepare_clip_now(&bank, iwd.as_deref(), &job.key);
-                                note_prepared(path, retry_at, retry.as_ref());
-                                result = retry;
+                .spawn(move || {
+                    pack.scope(|| {
+                        assets::session_load::use_process_cpus();
+                        loop {
+                            if stop_worker.load(Ordering::Acquire) {
+                                return;
                             }
+                            let Some(job) = queue_worker.pop(slot == 0) else {
+                                return;
+                            };
+                            if stop_worker.load(Ordering::Acquire) {
+                                return;
+                            }
+                            QUEUE_WAIT_NS.fetch_add(
+                                job.queued_at.elapsed().as_nanos() as u64,
+                                Ordering::Relaxed,
+                            );
+                            let prepare_at = Instant::now();
+                            let (path, mut result) =
+                                prepare_clip_now(&bank, iwd.as_deref(), &job.key);
+                            note_prepared(path, prepare_at, result.as_ref());
+                            if matches!(
+                                result,
+                                Err(ClipError::InvalidPcm(crate::media::PcmError::MemoryLimit))
+                            ) && !stop_worker.load(Ordering::Acquire)
+                            {
+                                let cached =
+                                    clip_cache.as_ref().map_or(0, PreparedClipCache::evict_idle);
+                                let streamed = evict_idle_streamed(&requests, &outcomes);
+                                if cached != 0 || streamed != 0 {
+                                    let retry_at = Instant::now();
+                                    let (path, retry) =
+                                        prepare_clip_now(&bank, iwd.as_deref(), &job.key);
+                                    note_prepared(path, retry_at, retry.as_ref());
+                                    result = retry;
+                                }
+                            }
+                            if stop_worker.load(Ordering::Acquire) {
+                                return;
+                            }
+                            if let Some(cache) = &clip_cache
+                                && let Ok(pcm) = &result
+                                && let Some((key, common)) = resident_clip_key(&bank, &job.key)
+                            {
+                                cache.remember(common_profile_id, key, common, pcm.clone());
+                            }
+                            outcomes
+                                .lock()
+                                .unwrap_or_else(|poison| poison.into_inner())
+                                .insert(
+                                    job.key,
+                                    (result, USE_TICK.fetch_add(1, Ordering::Relaxed)),
+                                );
                         }
-                        if stop_worker.load(Ordering::Acquire) {
-                            return;
-                        }
-                        if let Some(cache) = &clip_cache
-                            && let Ok(pcm) = &result
-                            && let Some((key, common)) = resident_clip_key(&bank, &job.key)
-                        {
-                            cache.remember(common_profile_id, key, common, pcm.clone());
-                        }
-                        outcomes.lock().unwrap_or_else(|poison| poison.into_inner())
-                            .insert(job.key, (result, USE_TICK.fetch_add(1, Ordering::Relaxed)));
-                    }
-                }));
+                    })
+                });
             match spawned {
                 Ok(handle) => {
                     urgent_started |= slot == 0;
@@ -871,11 +886,15 @@ fn prepare_clip_now(
             let Some(path) = loaded_path(sound) else {
                 return (ClipPath::Unresolved, Err(ClipError::Decode));
             };
-            (path, asset_audio::prepare_loaded(sound).map_err(ClipError::from))
+            (
+                path,
+                asset_audio::prepare_loaded(sound).map_err(ClipError::from),
+            )
         }
-        ClipLocator::Streamed { ns, dir, name, .. } => {
-            (ClipPath::Streamed, asset_audio::prepare_streamed(iwd, *ns, dir, name).map_err(ClipError::from))
-        }
+        ClipLocator::Streamed { ns, dir, name, .. } => (
+            ClipPath::Streamed,
+            asset_audio::prepare_streamed(iwd, *ns, dir, name).map_err(ClipError::from),
+        ),
     }
 }
 

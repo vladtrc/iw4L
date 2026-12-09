@@ -57,8 +57,8 @@ fn main() {
     let families = frame::AssetFamilies::from_inventory(&inventory, &frame::UiMenuDvars::default())
         .unwrap_or_else(|error| fatal(&error));
 
-    let prepared = match futures_lite::future::block_on(
-        assets::session_load::load_prepared_match_with_atlas(
+    let prepared =
+        match futures_lite::future::block_on(assets::session_load::load_prepared_match_with_atlas(
             Ok(found.path),
             common_mp,
             LoadProgress::default(),
@@ -67,14 +67,13 @@ fn main() {
             None,
             Some(games),
             zone,
-        ),
-    ) {
-        assets::MatchLoadOutcome::Ready(prepared) => *prepared,
-        assets::MatchLoadOutcome::Canceled => fatal("export-gltf: map walk canceled"),
-        assets::MatchLoadOutcome::Refused(reason) => {
-            fatal(&format!("export-gltf: map walk refused: {reason}"))
-        }
-    };
+        )) {
+            assets::MatchLoadOutcome::Ready(prepared) => *prepared,
+            assets::MatchLoadOutcome::Canceled => fatal("export-gltf: map walk canceled"),
+            assets::MatchLoadOutcome::Refused(reason) => {
+                fatal(&format!("export-gltf: map walk refused: {reason}"))
+            }
+        };
 
     if let Some(directory) = std::env::var_os("IW4L_FILM_MATERIALS") {
         gltf_export::export_film_materials(&prepared, std::path::Path::new(&directory))

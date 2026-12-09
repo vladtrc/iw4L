@@ -9,9 +9,9 @@ use asset_core::{FamilyId, ZoneOwner};
 use asset_material::{MaterialCatalog, MaterialDefinitions};
 use fastfile_iw4::ScriptStrings;
 
-use asset_core::AssetEdge;
 use crate::link::{capture_xmodel_material_slots, stamp_xmodel_material_edges};
 use crate::model_skel::ModelSkel;
+use asset_core::AssetEdge;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SkelKey {
@@ -21,7 +21,10 @@ pub struct SkelKey {
 
 impl SkelKey {
     pub fn new(namespace: FamilyId, name: &str) -> Self {
-        Self { namespace, name: name.to_ascii_lowercase() }
+        Self {
+            namespace,
+            name: name.to_ascii_lowercase(),
+        }
     }
     pub fn display(&self) -> String {
         format!("{}:xmodel/{}", self.namespace.as_str(), self.name)
@@ -52,7 +55,12 @@ impl<S: Borrow<ModelSkel>> SkelEntry<S> {
             &skel.borrow().surface_materials,
             materials.map(|c| &**c),
         );
-        Self { namespace, skel, material_keys, material_edges }
+        Self {
+            namespace,
+            skel,
+            material_keys,
+            material_edges,
+        }
     }
 
     pub fn key(&self) -> SkelKey {
@@ -90,7 +98,10 @@ impl<S: Borrow<ModelSkel>> SkelEntry<S> {
 
     fn tag_bind(&self, slot: Option<usize>) -> Option<TagViewBind> {
         let b = self.skel.borrow().bones.get(slot?)?;
-        Some(TagViewBind { quat: b.quat, trans: b.trans })
+        Some(TagViewBind {
+            quat: b.quat,
+            trans: b.trans,
+        })
     }
 
     pub fn tag_view(&self) -> Option<TagViewBind> {
@@ -124,11 +135,21 @@ impl<K: Eq + Hash, S> Default for SkelCatalog<K, S> {
 }
 
 impl<K: Eq + Hash, S: Borrow<ModelSkel>> SkelCatalog<K, S> {
-    pub fn identity(&self) -> u64 { self.identity }
-    pub fn len(&self) -> usize { self.entries.len() }
-    pub fn is_empty(&self) -> bool { self.entries.is_empty() }
-    pub fn get_at(&self, index: usize) -> Option<&SkelEntry<S>> { self.entries.get(index) }
-    pub fn key_at(&self, index: usize) -> Option<&K> { self.order.get(index) }
+    pub fn identity(&self) -> u64 {
+        self.identity
+    }
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    pub fn get_at(&self, index: usize) -> Option<&SkelEntry<S>> {
+        self.entries.get(index)
+    }
+    pub fn key_at(&self, index: usize) -> Option<&K> {
+        self.order.get(index)
+    }
     pub fn zone_of(&self, index: usize) -> ZoneOwner {
         self.zones.get(index).copied().unwrap_or(ZoneOwner::UNKNOWN)
     }
@@ -213,7 +234,12 @@ impl<K: Eq + Hash, S: Borrow<ModelSkel>> SkelCatalog<K, S> {
         self.indices.clear();
         for (i, (key, entry)) in order.into_iter().zip(entries).enumerate() {
             if keep(&key) {
-                self.insert_entry(key, entry, zones.get(i).copied().unwrap_or(ZoneOwner::UNKNOWN), true);
+                self.insert_entry(
+                    key,
+                    entry,
+                    zones.get(i).copied().unwrap_or(ZoneOwner::UNKNOWN),
+                    true,
+                );
             }
         }
     }
@@ -224,10 +250,14 @@ impl<K: Eq + Hash, S: Borrow<ModelSkel>> SkelCatalog<K, S> {
         }
     }
 
-    pub(crate) fn clear_identity(&mut self) { self.identity = 0; }
+    pub(crate) fn clear_identity(&mut self) {
+        self.identity = 0;
+    }
 
     pub(crate) fn seal_identity(&mut self, counter: &AtomicU64, msg: &'static str) -> u64 {
-        if self.identity == 0 { self.bump_identity(counter, msg); }
+        if self.identity == 0 {
+            self.bump_identity(counter, msg);
+        }
         self.identity
     }
 
@@ -237,7 +267,6 @@ impl<K: Eq + Hash, S: Borrow<ModelSkel>> SkelCatalog<K, S> {
             .expect(msg);
         self.identity
     }
-
 }
 
 impl<S: Borrow<ModelSkel>> SkelCatalog<SkelKey, S> {
@@ -254,7 +283,10 @@ impl<S: Borrow<ModelSkel>> SkelCatalog<SkelKey, S> {
         self.order.iter().map(|k| k.name.as_str())
     }
     pub fn names_in(&self, ns: FamilyId) -> impl Iterator<Item = &str> {
-        self.order.iter().filter(move |k| k.namespace == ns).map(|k| k.name.as_str())
+        self.order
+            .iter()
+            .filter(move |k| k.namespace == ns)
+            .map(|k| k.name.as_str())
     }
     pub fn contains(&self, ns: FamilyId, name: &str) -> bool {
         self.indices.contains_key(&SkelKey::new(ns, name))
@@ -265,8 +297,12 @@ impl<S: Borrow<ModelSkel>> SkelCatalog<SkelKey, S> {
 }
 
 impl<S: Borrow<ModelSkel>> SkelCatalog<String, S> {
-    pub fn get(&self, name: &str) -> Option<&SkelEntry<S>> { self.get_by(name) }
-    pub fn names(&self) -> impl Iterator<Item = &str> { self.order.iter().map(String::as_str) }
+    pub fn get(&self, name: &str) -> Option<&SkelEntry<S>> {
+        self.get_by(name)
+    }
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.order.iter().map(String::as_str)
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -291,19 +327,30 @@ impl<K: Eq + Hash, S> Default for SkelBuild<K, S> {
 
 impl<K: Eq + Hash, S> Deref for SkelBuild<K, S> {
     type Target = SkelCatalog<K, S>;
-    fn deref(&self) -> &Self::Target { &self.catalog }
+    fn deref(&self) -> &Self::Target {
+        &self.catalog
+    }
 }
 
 impl<K: Eq + Hash + Clone, S: Borrow<ModelSkel>> SkelBuild<K, S> {
-    pub fn publish(self) -> SkelCatalog<K, S> { self.catalog }
-    pub fn set_strings(&mut self, strings: ScriptStrings) { self.strings = strings; }
-    pub fn set_capture_zone(&mut self, zone: ZoneOwner) { self.capture_zone = zone; }
-    pub fn set_capture_ns(&mut self, ns: FamilyId) { self.capture_ns = Some(ns); }
+    pub fn publish(self) -> SkelCatalog<K, S> {
+        self.catalog
+    }
+    pub fn set_strings(&mut self, strings: ScriptStrings) {
+        self.strings = strings;
+    }
+    pub fn set_capture_zone(&mut self, zone: ZoneOwner) {
+        self.capture_zone = zone;
+    }
+    pub fn set_capture_ns(&mut self, ns: FamilyId) {
+        self.capture_ns = Some(ns);
+    }
     pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
         self.catalog.resolve_materials(materials);
     }
     pub fn merge(&mut self, mut other: Self, overwrite: bool) -> usize {
-        self.catalog.merge_from(&mut other.catalog, other.capture_zone, overwrite)
+        self.catalog
+            .merge_from(&mut other.catalog, other.capture_zone, overwrite)
     }
 }
 

@@ -65,7 +65,11 @@ fn loaded_pcm_key(sound: &crate::LoadedSoundPcm) -> Option<String> {
     ) {
         return None;
     }
-    let seek: Vec<u8> = sound.seek_table.iter().flat_map(|value| value.to_le_bytes()).collect();
+    let seek: Vec<u8> = sound
+        .seek_table
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
     Some(asset_transport::artifact_cache::cooked_key(
         "audio_loaded_pcm_v1",
         &[
@@ -86,21 +90,34 @@ fn loaded_pcm_key(sound: &crate::LoadedSoundPcm) -> Option<String> {
 // A deterministic source codec rejection is a cooked outcome, not a missing
 // product. Do not probe optional positive/negative keys as pack misses.
 fn cooked_stream(key: &str) -> Option<Result<PcmBuffer, String>> {
-    if let Some(pcm) = asset_transport::cooked_bundle::MappedCache::open_optional("audio_stream", key).and_then(PcmBuffer::from_packed_pcm) {
+    if let Some(pcm) =
+        asset_transport::cooked_bundle::MappedCache::open_optional("audio_stream", key)
+            .and_then(PcmBuffer::from_packed_pcm)
+    {
         return Some(Ok(pcm));
     }
-    let rejected = asset_transport::cooked_bundle::MappedCache::open_optional("audio_stream_reject", key)?;
+    let rejected =
+        asset_transport::cooked_bundle::MappedCache::open_optional("audio_stream_reject", key)?;
     Some(Err(std::str::from_utf8(&rejected).ok()?.to_owned()))
 }
 
 fn store_stream(key: &str, result: &Result<PcmBuffer, MediaPrepareError>) -> Result<(), String> {
     match result {
-        Ok(pcm) => asset_transport::cache_put_with("audio_stream", key, |out| pcm.write_packed_pcm(out)),
+        Ok(pcm) => {
+            asset_transport::cache_put_with("audio_stream", key, |out| pcm.write_packed_pcm(out))
+        }
         // I/O errors and transient memory pressure must not become permanent
         // codec rejections in an otherwise valid map pack.
-        Err(MediaPrepareError::Read | MediaPrepareError::InvalidPcm(crate::pcm_buffer::PcmError::MemoryLimit)) =>
-            Err(format!("cannot bake stream {key}: {:?}", result.as_ref().err())),
-        Err(error) => asset_transport::cache_put("audio_stream_reject", key, format!("{error:?}").as_bytes()),
+        Err(
+            MediaPrepareError::Read
+            | MediaPrepareError::InvalidPcm(crate::pcm_buffer::PcmError::MemoryLimit),
+        ) => Err(format!(
+            "cannot bake stream {key}: {:?}",
+            result.as_ref().err()
+        )),
+        Err(error) => {
+            asset_transport::cache_put("audio_stream_reject", key, format!("{error:?}").as_bytes())
+        }
     }
 }
 
@@ -120,19 +137,25 @@ fn prepare_cooked_or_source(
             if !iwpack::selected_contains("audio_stream", key) {
                 let _ = iwpack::selected_product("audio_stream", key); // explicit incomplete-pack miss
             }
-            diag::warn!(Audio, "audio: selected iwpack is missing or has invalid stream {key}");
+            diag::warn!(
+                Audio,
+                "audio: selected iwpack is missing or has invalid stream {key}"
+            );
             return Err(MediaPrepareError::Read);
         }
     }
     let result = decode();
-    if iwpack::recording() && let Err(error) = store_stream(key, &result) {
+    if iwpack::recording()
+        && let Err(error) = store_stream(key, &result)
+    {
         diag::warn!(Audio, "iwpack stream {key}: {error}");
     }
     result
 }
 
 pub fn prepare_loaded(sound: &crate::LoadedSoundPcm) -> Result<PcmBuffer, MediaPrepareError> {
-    let decode = || crate::pcm::native_decode::prepare_loaded(sound).map_err(MediaPrepareError::from);
+    let decode =
+        || crate::pcm::native_decode::prepare_loaded(sound).map_err(MediaPrepareError::from);
     if let Some(key) = loaded_pcm_key(sound) {
         return prepare_cooked_or_source(&key, decode);
     }
@@ -163,8 +186,15 @@ pub fn prepare_streamed(
 ) -> Result<PcmBuffer, MediaPrepareError> {
     let iwd = iwd.ok_or(MediaPrepareError::Read)?;
     let rel = format!("{dir}/{name}");
-    let Some(key) = iwd.index(ns).and_then(|index| index.cooked_pcm_key(&rel, ns, PCM_CONVERSION_REVISION)) else {
-        diag::warn!(Audio, "audio: streamed IWD miss {}:{rel} (typed gap)", ns.as_str());
+    let Some(key) = iwd
+        .index(ns)
+        .and_then(|index| index.cooked_pcm_key(&rel, ns, PCM_CONVERSION_REVISION))
+    else {
+        diag::warn!(
+            Audio,
+            "audio: streamed IWD miss {}:{rel} (typed gap)",
+            ns.as_str()
+        );
         return Err(MediaPrepareError::Read);
     };
     prepare_cooked_or_source(&key, || decode_iwd_source(iwd, ns, &rel))
@@ -191,7 +221,9 @@ impl StreamBake {
         }
         if let Some(result) = cooked_stream(key) {
             self.reused += 1;
-            if result.is_err() { self.rejected += 1; }
+            if result.is_err() {
+                self.rejected += 1;
+            }
         } else {
             let result = decode();
             store_stream(key, &result).map_err(|error| format!("{label}: {error}"))?;
@@ -210,8 +242,14 @@ impl StreamBake {
         }
         stage.advance(1);
         if (self.decoded + self.reused).is_multiple_of(512) {
-            diag::info!(Audio, "iwpack: stream bake {}/{} decoded/reused, {} rejected, {:.0} MiB new PCM",
-                self.decoded, self.reused, self.rejected, self.bytes as f64 / (1 << 20) as f64);
+            diag::info!(
+                Audio,
+                "iwpack: stream bake {}/{} decoded/reused, {} rejected, {:.0} MiB new PCM",
+                self.decoded,
+                self.reused,
+                self.rejected,
+                self.bytes as f64 / (1 << 20) as f64
+            );
         }
         Ok(())
     }
@@ -229,21 +267,37 @@ fn media_inventory<'a>(bank: &'a SoundCatalog, iwd: &NamespaceSoundIwd) -> Media
     let mut missing = BTreeSet::new();
     for (alias, sound) in bank.sounds().iter().enumerate() {
         for variant in 0..sound.aliases.len() {
-            let Ok(Some(crate::BoundSoundMedia::Streamed { namespace, dir, name })) =
-                bank.bind_published_alias(alias, variant).and_then(|bound| bound.media())
-            else { continue; };
+            let Ok(Some(crate::BoundSoundMedia::Streamed {
+                namespace,
+                dir,
+                name,
+            })) = bank
+                .bind_published_alias(alias, variant)
+                .and_then(|bound| bound.media())
+            else {
+                continue;
+            };
             let rel = format!("{dir}/{name}");
-            if let Some(key) = iwd.index(namespace).and_then(|index| index.cooked_pcm_key(&rel, namespace, PCM_CONVERSION_REVISION)) {
+            if let Some(key) = iwd
+                .index(namespace)
+                .and_then(|index| index.cooked_pcm_key(&rel, namespace, PCM_CONVERSION_REVISION))
+            {
                 streams.entry(key).or_insert((namespace, rel));
             } else {
                 missing.insert((namespace, rel.to_ascii_lowercase()));
             }
         }
     }
-    let loaded: BTreeMap<_, _> = bank.loaded_sounds().iter()
+    let loaded: BTreeMap<_, _> = bank
+        .loaded_sounds()
+        .iter()
         .filter_map(|sound| loaded_pcm_key(sound).map(|key| (key, sound)))
         .collect();
-    MediaInventory { streams, loaded, missing }
+    MediaInventory {
+        streams,
+        loaded,
+        missing,
+    }
 }
 
 /// Validate directory coverage before publication without faulting the PCM
@@ -258,11 +312,18 @@ pub fn validate_cooked_media(bank: &SoundCatalog, iwd: &NamespaceSoundIwd) -> Re
         let pcm = iwpack::selected_contains("audio_stream", key);
         let rejected = iwpack::selected_contains("audio_stream_reject", key);
         if pcm == rejected {
-            return Err(format!("selected iwpack has missing or ambiguous audio outcome {key}; recook required"));
+            return Err(format!(
+                "selected iwpack has missing or ambiguous audio outcome {key}; recook required"
+            ));
         }
     }
-    diag::info!(Audio, "iwpack: audio coverage admitted {} streams and {} loaded products ({} source alias gaps)",
-        inventory.streams.len(), inventory.loaded.len(), inventory.missing.len());
+    diag::info!(
+        Audio,
+        "iwpack: audio coverage admitted {} streams and {} loaded products ({} source alias gaps)",
+        inventory.streams.len(),
+        inventory.loaded.len(),
+        inventory.missing.len()
+    );
     Ok(())
 }
 
@@ -277,25 +338,54 @@ pub fn cook_map_streams(
     if !asset_transport::iwpack::recording() {
         return Err("audio stream bake requires pack recording".into());
     }
-    let MediaInventory { streams, loaded, missing } = media_inventory(bank, iwd);
+    let MediaInventory {
+        streams,
+        loaded,
+        missing,
+    } = media_inventory(bank, iwd);
     stage.set_total((streams.len() + loaded.len()) as u64);
-    diag::info!(Audio, "iwpack: baking {} IWD streams and {} loaded decode/ranges ({} source alias gaps)",
-        streams.len(), loaded.len(), missing.len());
+    diag::info!(
+        Audio,
+        "iwpack: baking {} IWD streams and {} loaded decode/ranges ({} source alias gaps)",
+        streams.len(),
+        loaded.len(),
+        missing.len()
+    );
     for (namespace, rel) in &missing {
-        diag::warn!(Audio, "iwpack: authored stream absent {}:{rel}", namespace.as_str());
+        diag::warn!(
+            Audio,
+            "iwpack: authored stream absent {}:{rel}",
+            namespace.as_str()
+        );
     }
 
     // A single sequential decoder bounds offline scratch/PCM residency. Each
     // outcome immediately becomes an immutable product and drops heap samples.
     let mut bake = StreamBake::default();
     for (key, (namespace, rel)) in streams {
-        bake.one(&key, &rel, || decode_iwd_source(iwd, namespace, &rel), stage)?;
+        bake.one(
+            &key,
+            &rel,
+            || decode_iwd_source(iwd, namespace, &rel),
+            stage,
+        )?;
     }
     for (key, sound) in loaded {
-        bake.one(&key, &sound.name,
-            || crate::pcm::native_decode::prepare_loaded(sound).map_err(MediaPrepareError::from), stage)?;
+        bake.one(
+            &key,
+            &sound.name,
+            || crate::pcm::native_decode::prepare_loaded(sound).map_err(MediaPrepareError::from),
+            stage,
+        )?;
     }
-    diag::info!(Audio, "iwpack: audio stream bake complete decoded={} reused={} rejected={} source_gaps={} new_pcm_mib={:.1}",
-        bake.decoded, bake.reused, bake.rejected, missing.len(), bake.bytes as f64 / (1 << 20) as f64);
+    diag::info!(
+        Audio,
+        "iwpack: audio stream bake complete decoded={} reused={} rejected={} source_gaps={} new_pcm_mib={:.1}",
+        bake.decoded,
+        bake.reused,
+        bake.rejected,
+        missing.len(),
+        bake.bytes as f64 / (1 << 20) as f64
+    );
     Ok(())
 }

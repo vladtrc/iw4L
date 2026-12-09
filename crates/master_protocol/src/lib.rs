@@ -313,35 +313,87 @@ macro_rules! wire_type {
 }
 
 macro_rules! write_field {
-    ($out:ident, $value:expr, text($limit:ident)) => { $out.string($value, $limit)? };
-    ($out:ident, $value:expr, bool) => { $out.u8(u8::from(*$value)) };
-    ($out:ident, $value:expr, AdvertId) => { $out.bytes(&($value).0) };
-    ($out:ident, $value:expr, MemberId) => { $out.bytes(&($value).0) };
-    ($out:ident, $value:expr, ContentFamilies) => { ($value).write($out) };
-    ($out:ident, $value:expr, AdmissionFailure) => { encode_admission_failure($value, $out)? };
-    ($out:ident, $value:expr, StatusResponse) => { encode_status($value, $out)? };
-    ($out:ident, $value:expr, RoomView) => { encode_room_view($value, $out)? };
-    ($out:ident, $value:expr, ServiceError) => { encode_service_error($value, $out)? };
-    ($out:ident, $value:expr, advert_cursor) => { write_advert_cursor($out, *$value) };
-    ($out:ident, $value:expr, advert_list) => { write_advert_list($out, $value)? };
-    ($out:ident, $value:expr, tagged($ty:ident)) => { $out.u8(($value).wire()) };
-    ($out:ident, $value:expr, $ty:ident) => { $out.$ty(*$value) };
+    ($out:ident, $value:expr, text($limit:ident)) => {
+        $out.string($value, $limit)?
+    };
+    ($out:ident, $value:expr, bool) => {
+        $out.u8(u8::from(*$value))
+    };
+    ($out:ident, $value:expr, AdvertId) => {
+        $out.bytes(&($value).0)
+    };
+    ($out:ident, $value:expr, MemberId) => {
+        $out.bytes(&($value).0)
+    };
+    ($out:ident, $value:expr, ContentFamilies) => {
+        ($value).write($out)
+    };
+    ($out:ident, $value:expr, AdmissionFailure) => {
+        encode_admission_failure($value, $out)?
+    };
+    ($out:ident, $value:expr, StatusResponse) => {
+        encode_status($value, $out)?
+    };
+    ($out:ident, $value:expr, RoomView) => {
+        encode_room_view($value, $out)?
+    };
+    ($out:ident, $value:expr, ServiceError) => {
+        encode_service_error($value, $out)?
+    };
+    ($out:ident, $value:expr, advert_cursor) => {
+        write_advert_cursor($out, *$value)
+    };
+    ($out:ident, $value:expr, advert_list) => {
+        write_advert_list($out, $value)?
+    };
+    ($out:ident, $value:expr, tagged($ty:ident)) => {
+        $out.u8(($value).wire())
+    };
+    ($out:ident, $value:expr, $ty:ident) => {
+        $out.$ty(*$value)
+    };
 }
 
 macro_rules! read_field {
-    ($body:ident, text($limit:ident)) => { $body.string($limit)? };
-    ($body:ident, bool) => { bool_byte($body.u8()?)? };
-    ($body:ident, AdvertId) => { AdvertId($body.array()?) };
-    ($body:ident, MemberId) => { MemberId($body.array()?) };
-    ($body:ident, ContentFamilies) => { ContentFamilies::read($body)? };
-    ($body:ident, AdmissionFailure) => { decode_admission_failure($body)? };
-    ($body:ident, StatusResponse) => { decode_status($body)? };
-    ($body:ident, RoomView) => { decode_room_view($body)? };
-    ($body:ident, ServiceError) => { decode_service_error($body)? };
-    ($body:ident, advert_cursor) => { read_advert_cursor($body)? };
-    ($body:ident, advert_list) => { read_advert_list($body)? };
-    ($body:ident, tagged($ty:ident)) => { $ty::from_wire($body.u8()?)? };
-    ($body:ident, $ty:ident) => { $body.$ty()? };
+    ($body:ident, text($limit:ident)) => {
+        $body.string($limit)?
+    };
+    ($body:ident, bool) => {
+        bool_byte($body.u8()?)?
+    };
+    ($body:ident, AdvertId) => {
+        AdvertId($body.array()?)
+    };
+    ($body:ident, MemberId) => {
+        MemberId($body.array()?)
+    };
+    ($body:ident, ContentFamilies) => {
+        ContentFamilies::read($body)?
+    };
+    ($body:ident, AdmissionFailure) => {
+        decode_admission_failure($body)?
+    };
+    ($body:ident, StatusResponse) => {
+        decode_status($body)?
+    };
+    ($body:ident, RoomView) => {
+        decode_room_view($body)?
+    };
+    ($body:ident, ServiceError) => {
+        decode_service_error($body)?
+    };
+    ($body:ident, advert_cursor) => {
+        read_advert_cursor($body)?
+    };
+    ($body:ident, advert_list) => {
+        read_advert_list($body)?
+    };
+    ($body:ident, tagged($ty:ident)) => {
+        $ty::from_wire($body.u8()?)?
+    };
+    ($body:ident, $ty:ident) => {
+        $body.$ty()?
+    };
 }
 
 macro_rules! wire_enum {
@@ -561,10 +613,16 @@ wire_enum! {
 
 fn validate_request(request: &RequestBody) -> Result<(), ProtocolError> {
     match request {
-        RequestBody::CreateRoom { name, map, mode, max_players, .. } =>
-            validate_advert(name, map, mode, *max_players),
-        RequestBody::SetOptions { map, mode, .. } | RequestBody::StartMatch { map, mode } =>
-            validate_map_mode(map, mode),
+        RequestBody::CreateRoom {
+            name,
+            map,
+            mode,
+            max_players,
+            ..
+        } => validate_advert(name, map, mode, *max_players),
+        RequestBody::SetOptions { map, mode, .. } | RequestBody::StartMatch { map, mode } => {
+            validate_map_mode(map, mode)
+        }
         _ => Ok(()),
     }
 }

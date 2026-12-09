@@ -1,46 +1,282 @@
-use super::{ArrayFn, AssetSchema, BinOp, Eval::*, LoadFn, Op::*, PtrArrayFn, ScalarKind, Schema, StartLoad};
+use super::{
+    ArrayFn, AssetSchema, BinOp, Eval::*, LoadFn, Op::*, PtrArrayFn, ScalarKind, Schema, StartLoad,
+};
 macro_rules! v {
-    ($var:expr, $off:expr, $size:expr, u) => { Var { var: $var, steps: &[($off, false)], indices: &[], size: $size, kind: ScalarKind::Unsigned } };
-    ($var:expr, $off:expr, $size:expr, s) => { Var { var: $var, steps: &[($off, false)], indices: &[], size: $size, kind: ScalarKind::Signed } };
-    ($var:expr, $off:expr, $size:expr, f) => { Var { var: $var, steps: &[($off, false)], indices: &[], size: $size, kind: ScalarKind::Float } };
+    ($var:expr, $off:expr, $size:expr, u) => {
+        Var {
+            var: $var,
+            steps: &[($off, false)],
+            indices: &[],
+            size: $size,
+            kind: ScalarKind::Unsigned,
+        }
+    };
+    ($var:expr, $off:expr, $size:expr, s) => {
+        Var {
+            var: $var,
+            steps: &[($off, false)],
+            indices: &[],
+            size: $size,
+            kind: ScalarKind::Signed,
+        }
+    };
+    ($var:expr, $off:expr, $size:expr, f) => {
+        Var {
+            var: $var,
+            steps: &[($off, false)],
+            indices: &[],
+            size: $size,
+            kind: ScalarKind::Float,
+        }
+    };
 }
 macro_rules! raw {
-    ($off:expr, $elem:expr, $count:expr) => { Raw { off: $off, deref: true, elem: $elem, count: $count } };
-    ($off:expr, $deref:expr, $elem:expr, $count:expr) => { Raw { off: $off, deref: $deref, elem: $elem, count: $count } };
+    ($off:expr, $elem:expr, $count:expr) => {
+        Raw {
+            off: $off,
+            deref: true,
+            elem: $elem,
+            count: $count,
+        }
+    };
+    ($off:expr, $deref:expr, $elem:expr, $count:expr) => {
+        Raw {
+            off: $off,
+            deref: $deref,
+            elem: $elem,
+            count: $count,
+        }
+    };
 }
 macro_rules! arr {
-    ($off:expr, $func:expr, $count:expr) => { Array { off: $off, deref: true, func: $func, start: true, count: $count } };
-    ($off:expr, $deref:expr, $func:expr, $start:expr, $count:expr) => { Array { off: $off, deref: $deref, func: $func, start: $start, count: $count } };
+    ($off:expr, $func:expr, $count:expr) => {
+        Array {
+            off: $off,
+            deref: true,
+            func: $func,
+            start: true,
+            count: $count,
+        }
+    };
+    ($off:expr, $deref:expr, $func:expr, $start:expr, $count:expr) => {
+        Array {
+            off: $off,
+            deref: $deref,
+            func: $func,
+            start: $start,
+            count: $count,
+        }
+    };
 }
 macro_rules! parr {
-    ($off:expr, $deref:expr, $func:expr, $start:expr, $count:expr) => { PtrArray { off: $off, deref: $deref, func: $func, start: $start, count: $count } };
+    ($off:expr, $deref:expr, $func:expr, $start:expr, $count:expr) => {
+        PtrArray {
+            off: $off,
+            deref: $deref,
+            func: $func,
+            start: $start,
+            count: $count,
+        }
+    };
 }
 macro_rules! xsa {
-    ($off:expr, $deref:expr, $start:expr, $count:expr) => { XStringArray { off: $off, deref: $deref, start: $start, count: $count } };
+    ($off:expr, $deref:expr, $start:expr, $count:expr) => {
+        XStringArray {
+            off: $off,
+            deref: $deref,
+            start: $start,
+            count: $count,
+        }
+    };
 }
-macro_rules! sng { ($off:expr, $load:expr) => { Single { off: $off, load: $load } }; }
+macro_rules! sng {
+    ($off:expr, $load:expr) => {
+        Single {
+            off: $off,
+            load: $load,
+        }
+    };
+}
 macro_rules! emb {
-    ($off:expr, $load:expr) => { Embedded { off: $off, load: $load, start: false } };
-    ($off:expr, $load:expr, $start:expr) => { Embedded { off: $off, load: $load, start: $start } };
+    ($off:expr, $load:expr) => {
+        Embedded {
+            off: $off,
+            load: $load,
+            start: false,
+        }
+    };
+    ($off:expr, $load:expr, $start:expr) => {
+        Embedded {
+            off: $off,
+            load: $load,
+            start: $start,
+        }
+    };
 }
-macro_rules! al { ($off:expr, $asset:expr) => { IfNonZero($off, &[AssetLoad { off: $off, asset: $asset }]) }; }
+macro_rules! al {
+    ($off:expr, $asset:expr) => {
+        IfNonZero(
+            $off,
+            &[AssetLoad {
+                off: $off,
+                asset: $asset,
+            }],
+        )
+    };
+}
 macro_rules! nz_ra {
-    ($off:expr, $align:expr, raw $elem:expr, $count:expr) => { IfNonZero($off, &[Reuse { off: $off, temp: false, body: &[Alloc { off: $off, align: Num($align), temp: false, body: &[raw!($off, $elem, $count)] }] }]) };
-    ($off:expr, $align:expr, arr $func:expr, $count:expr) => { IfNonZero($off, &[Reuse { off: $off, temp: false, body: &[Alloc { off: $off, align: Num($align), temp: false, body: &[arr!($off, $func, $count)] }] }]) };
-    ($off:expr, $align:expr, sng $load:expr) => { IfNonZero($off, &[Reuse { off: $off, temp: false, body: &[Alloc { off: $off, align: Num($align), temp: false, body: &[sng!($off, $load)] }] }]) };
-    ($off:expr, $align:expr, $inner:expr) => { IfNonZero($off, &[Reuse { off: $off, temp: false, body: &[Alloc { off: $off, align: $align, temp: false, body: &[$inner] }] }]) };
-    ($off:expr, $rtemp:expr, $align:expr, $atemp:expr, $inner:expr) => { IfNonZero($off, &[Reuse { off: $off, temp: $rtemp, body: &[Alloc { off: $off, align: $align, temp: $atemp, body: &[$inner] }] }]) };
+    ($off:expr, $align:expr, raw $elem:expr, $count:expr) => {
+        IfNonZero(
+            $off,
+            &[Reuse {
+                off: $off,
+                temp: false,
+                body: &[Alloc {
+                    off: $off,
+                    align: Num($align),
+                    temp: false,
+                    body: &[raw!($off, $elem, $count)],
+                }],
+            }],
+        )
+    };
+    ($off:expr, $align:expr, arr $func:expr, $count:expr) => {
+        IfNonZero(
+            $off,
+            &[Reuse {
+                off: $off,
+                temp: false,
+                body: &[Alloc {
+                    off: $off,
+                    align: Num($align),
+                    temp: false,
+                    body: &[arr!($off, $func, $count)],
+                }],
+            }],
+        )
+    };
+    ($off:expr, $align:expr, sng $load:expr) => {
+        IfNonZero(
+            $off,
+            &[Reuse {
+                off: $off,
+                temp: false,
+                body: &[Alloc {
+                    off: $off,
+                    align: Num($align),
+                    temp: false,
+                    body: &[sng!($off, $load)],
+                }],
+            }],
+        )
+    };
+    ($off:expr, $align:expr, $inner:expr) => {
+        IfNonZero(
+            $off,
+            &[Reuse {
+                off: $off,
+                temp: false,
+                body: &[Alloc {
+                    off: $off,
+                    align: $align,
+                    temp: false,
+                    body: &[$inner],
+                }],
+            }],
+        )
+    };
+    ($off:expr, $rtemp:expr, $align:expr, $atemp:expr, $inner:expr) => {
+        IfNonZero(
+            $off,
+            &[Reuse {
+                off: $off,
+                temp: $rtemp,
+                body: &[Alloc {
+                    off: $off,
+                    align: $align,
+                    temp: $atemp,
+                    body: &[$inner],
+                }],
+            }],
+        )
+    };
 }
 macro_rules! nz_a {
-    ($off:expr, $align:expr, raw $elem:expr, $count:expr) => { IfNonZero($off, &[Alloc { off: $off, align: Num($align), temp: false, body: &[raw!($off, $elem, $count)] }]) };
-    ($off:expr, $align:expr, arr $func:expr, $count:expr) => { IfNonZero($off, &[Alloc { off: $off, align: Num($align), temp: false, body: &[arr!($off, $func, $count)] }]) };
-    ($off:expr, $align:expr, sng $load:expr) => { IfNonZero($off, &[Alloc { off: $off, align: Num($align), temp: false, body: &[sng!($off, $load)] }]) };
-    ($off:expr, $align:expr, $inner:expr) => { IfNonZero($off, &[Alloc { off: $off, align: $align, temp: false, body: &[$inner] }]) };
-    ($off:expr, $align:expr, $atemp:expr, $inner:expr) => { IfNonZero($off, &[Alloc { off: $off, align: $align, temp: $atemp, body: &[$inner] }]) };
+    ($off:expr, $align:expr, raw $elem:expr, $count:expr) => {
+        IfNonZero(
+            $off,
+            &[Alloc {
+                off: $off,
+                align: Num($align),
+                temp: false,
+                body: &[raw!($off, $elem, $count)],
+            }],
+        )
+    };
+    ($off:expr, $align:expr, arr $func:expr, $count:expr) => {
+        IfNonZero(
+            $off,
+            &[Alloc {
+                off: $off,
+                align: Num($align),
+                temp: false,
+                body: &[arr!($off, $func, $count)],
+            }],
+        )
+    };
+    ($off:expr, $align:expr, sng $load:expr) => {
+        IfNonZero(
+            $off,
+            &[Alloc {
+                off: $off,
+                align: Num($align),
+                temp: false,
+                body: &[sng!($off, $load)],
+            }],
+        )
+    };
+    ($off:expr, $align:expr, $inner:expr) => {
+        IfNonZero(
+            $off,
+            &[Alloc {
+                off: $off,
+                align: $align,
+                temp: false,
+                body: &[$inner],
+            }],
+        )
+    };
+    ($off:expr, $align:expr, $atemp:expr, $inner:expr) => {
+        IfNonZero(
+            $off,
+            &[Alloc {
+                off: $off,
+                align: $align,
+                temp: $atemp,
+                body: &[$inner],
+            }],
+        )
+    };
 }
 macro_rules! pf {
-    (asset $a:expr, $sz:expr, $reus:expr, $al:expr) => { PtrArrayFn { size: $sz, load: None, reusable: $reus, asset: Some($a), align: Num($al) } };
-    (load $l:expr, $sz:expr, $reus:expr, $al:expr) => { PtrArrayFn { size: $sz, load: Some($l), reusable: $reus, asset: None, align: Num($al) } };
+    (asset $a:expr, $sz:expr, $reus:expr, $al:expr) => {
+        PtrArrayFn {
+            size: $sz,
+            load: None,
+            reusable: $reus,
+            asset: Some($a),
+            align: Num($al),
+        }
+    };
+    (load $l:expr, $sz:expr, $reus:expr, $al:expr) => {
+        PtrArrayFn {
+            size: $sz,
+            load: Some($l),
+            reusable: $reus,
+            asset: None,
+            align: Num($al),
+        }
+    };
 }
 macro_rules! lf {
     ($name:expr, $size:expr, $var:expr, [$($op:expr),* $(,)?]) => { LoadFn { name: $name, size: $size, start: StartLoad::Full, var: $var, body: &[$($op),*] } };
@@ -49,8 +285,9 @@ macro_rules! lf {
 macro_rules! t6_asset {
     ($($schema:tt)*) => { asset_core::zone_struct!(#[family(t6)] compiled $($schema)*) };
 }
-pub(super) static SCHEMA: Schema = Schema { assets: &[
-    t6_asset!("AddonMapEnts", root: 9, align: 4, vars: 10, loads: [
+pub(super) static SCHEMA: Schema = Schema {
+    assets: &[
+        t6_asset!("AddonMapEnts", root: 9, align: 4, vars: 10, loads: [
         lf!("ClipMaterial", 12, 2, [XString(0)]),
         lf!("cbrushside_t", 12, 3, [nz_ra!(0, 4, raw 20, Num(1))]),
         lf!("cLeafBrushNode_s", 20, 4, [emb!(8, 7)]),
@@ -81,7 +318,7 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             Pop,
         ]),
     ], arrays: [(12, 0), (12, 1), (20, 2), (96, 3), (76, 4)]),
-    t6_asset!("clipMap_t", root: 14, align: 4, vars: 15, loads: [
+        t6_asset!("clipMap_t", root: 14, align: 4, vars: 15, loads: [
         lf!("ClipMaterial", 12, 1, [XString(0)]),
         lf!("cbrushside_t", 12, 2, [nz_ra!(0, 4, raw 20, Num(1))]),
         lf!("cLeafBrushNode_s", 20, 3, [emb!(8, 11)]),
@@ -137,11 +374,11 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             Pop,
         ]),
     ], arrays: [(12, 0), (12, 1), (20, 2), (96, 3), (84, 4), (8, 5), (76, 6), (84, 7), (16, 8), (168, 9)]),
-    t6_asset!("ComWorld", root: 1, align: 4, vars: 2, loads: [
+        t6_asset!("ComWorld", root: 1, align: 4, vars: 2, loads: [
         lf!("ComPrimaryLight", 196, 0, [XString(192)]),
         lf!("ComWorld", 16, 1, [Push(5), XString(0), nz_a!(12, 4, arr 0, v!(1, 8, 4, u)), Pop]),
     ], arrays: [(196, 0)]),
-    t6_asset!("ddlRoot_t", root: 4, align: 4, vars: 5, loads: [
+        t6_asset!("ddlRoot_t", root: 4, align: 4, vars: 5, loads: [
         lf!("ddlStructDef_t", 20, 1, [XString(0), nz_a!(12, 4, arr 1, v!(1, 8, 4, s)), nz_a!(16, 4, raw 8, v!(1, 8, 4, s))]),
         lf!("ddlMemberDef_t", 44, 2, [XString(0)]),
         lf!("ddlEnumDef_t", 16, 3, [
@@ -152,14 +389,14 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
         lf!("ddlDef_t", 28, 0, [nz_a!(8, 4, arr 0, v!(0, 12, 4, s)), nz_a!(16, 4, arr 2, v!(0, 20, 4, s)), nz_a!(24, 4, sng 3)]),
         lf!("ddlRoot_t", 8, 4, [Push(5), XString(0), nz_a!(4, 4, sng 3), Pop]),
     ], arrays: [(20, 0), (44, 1), (16, 2)]),
-    t6_asset!("DestructibleDef", root: 2, align: 4, vars: 3, loads: [
+        t6_asset!("DestructibleDef", root: 2, align: 4, vars: 3, loads: [
         lf!("DestructiblePiece", 312, 0, [arr!(0, false, 1, false, Num(5)), al!(268, 27), XString(276), al!(280, 10), XString(284)]),
         lf!("DestructibleStage", 48, 1, [
             al!(16, 10), XString(20), XString(24), XString(28), parr!(32, false, 0, false, Num(3)), al!(44, 28),
         ]),
         lf!("DestructibleDef", 24, 2, [Push(5), XString(0), al!(4, 46), al!(8, 46), nz_a!(16, 4, arr 0, v!(2, 12, 4, s)), Pop]),
     ], arrays: [(312, 0), (48, 1)], ptrs: [pf!(asset 46, 248, false, 4)]),
-    t6_asset!("EmblemSet", root: 5, align: 4, vars: 6, loads: [
+        t6_asset!("EmblemSet", root: 5, align: 4, vars: 6, loads: [
         lf!("EmblemCategory", 8, 0, [XString(0), XString(4)]),
         lf!("EmblemIconType", 8, 1, [XString(0), XString(4)]),
         lf!("EmblemBGCategory", 8, 2, [XString(0), XString(4)]),
@@ -172,28 +409,28 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             nz_a!(56, 2, raw 2, v!(5, 52, 4, s)), Pop,
         ]),
     ], arrays: [(8, 0), (8, 1), (8, 2), (36, 3), (36, 4)]),
-    t6_asset!("FontIcon", root: 2, align: 4, vars: 3, loads: [
+        t6_asset!("FontIcon", root: 2, align: 4, vars: 3, loads: [
         lf!("FontIconEntry", 24, 0, [emb!(0, 1), al!(8, 22)]),
         lf!("FontIconName", 8, 1, [XString(0)]),
         lf!("FontIcon", 20, 2, [
             Push(5), XString(0), nz_ra!(12, 4, arr 0, v!(2, 4, 4, u)), nz_ra!(16, 4, raw 8, v!(2, 8, 4, u)), Pop,
         ]),
     ], arrays: [(24, 0)]),
-    t6_asset!("Font_s", root: 0, align: 4, vars: 1, loads: [
-        lf!("Font_s", 36, 0, [
-            Push(5), XString(0), al!(20, 22), al!(24, 22),
-            nz_ra!(28, 4, raw 24, v!(0, 12, 4, s)),
-            nz_ra!(32, 4, raw 8, v!(0, 16, 4, s)),
-            Pop,
+        t6_asset!("Font_s", root: 0, align: 4, vars: 1, loads: [
+            lf!("Font_s", 36, 0, [
+                Push(5), XString(0), al!(20, 22), al!(24, 22),
+                nz_ra!(28, 4, raw 24, v!(0, 12, 4, s)),
+                nz_ra!(32, 4, raw 8, v!(0, 16, 4, s)),
+                Pop,
+            ]),
         ]),
-    ]),
-    t6_asset!("FootstepFXTableDef", root: 0, align: 4, vars: 1, loads: [
+        t6_asset!("FootstepFXTableDef", root: 0, align: 4, vars: 1, loads: [
         lf!("FootstepFXTableDef", 132, 0, [Push(5), XString(0), parr!(4, false, 0, false, Num(32)), Pop]),
     ], ptrs: [pf!(asset 10, 76, false, 4)]),
-    t6_asset!("FootstepTableDef", root: 0, align: 4, vars: 1, loads: [
-        lf!("FootstepTableDef", 900, 0, [Push(5), XString(0), Pop]),
-    ]),
-    t6_asset!("FxEffectDef", root: 8, align: 4, vars: 9, loads: [
+        t6_asset!("FootstepTableDef", root: 0, align: 4, vars: 1, loads: [
+            lf!("FootstepTableDef", 900, 0, [Push(5), XString(0), Pop]),
+        ]),
+        t6_asset!("FxEffectDef", root: 8, align: 4, vars: 9, loads: [
         lf!("FxElemDef", 292, 0, [
             nz_a!(188, 4, raw 96, Bin(BinOp::Add, &v!(0, 186, 1, s), &Num(1))),
             nz_a!(192, 4, raw 48, Bin(BinOp::Add, &v!(0, 187, 1, s), &Num(1))),
@@ -240,11 +477,11 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             Pop,
         ]),
     ], arrays: [(292, 0), (8, 1), (4, 2)], ptrs: [pf!(asset 22, 112, false, 4)]),
-    t6_asset!("FxImpactTable", root: 1, align: 4, vars: 2, loads: [
+        t6_asset!("FxImpactTable", root: 1, align: 4, vars: 2, loads: [
         lf!("FxImpactEntry", 144, 0, [parr!(0, false, 0, false, Num(32)), parr!(128, false, 0, false, Num(4))]),
         lf!("FxImpactTable", 8, 1, [Push(5), XString(0), nz_a!(4, 4, arr 0, Num(21)), Pop]),
     ], arrays: [(144, 0)], ptrs: [pf!(asset 10, 76, false, 4)]),
-    t6_asset!("GameWorldMp", root: 6, align: 4, vars: 7, loads: [
+        t6_asset!("GameWorldMp", root: 6, align: 4, vars: 7, loads: [
         lf!("pathnode_tree_t", 16, 3, [emb!(8, 4)]),
         lf!("pathnode_t", 144, 1, [emb!(0, 3)]),
         lf!("PathData", 40, 0, [
@@ -264,7 +501,7 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
         lf!("pathnode_tree_nodes_t", 8, 5, [nz_a!(4, 2, raw 2, v!(5, 0, 4, s))]),
         lf!("GameWorldMp", 44, 6, [Push(5), XString(0), emb!(4, 2), Pop]),
     ], arrays: [(144, 1), (16, 0)], ptrs: [pf!(load 0, 16, true, 4)]),
-    t6_asset!("GameWorldSp", root: 6, align: 4, vars: 7, loads: [
+        t6_asset!("GameWorldSp", root: 6, align: 4, vars: 7, loads: [
         lf!("pathnode_tree_t", 16, 3, [emb!(8, 4)]),
         lf!("pathnode_t", 144, 1, [emb!(0, 3)]),
         lf!("PathData", 40, 0, [
@@ -284,16 +521,16 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
         lf!("pathnode_tree_nodes_t", 8, 5, [nz_a!(4, 2, raw 2, v!(5, 0, 4, s))]),
         lf!("GameWorldSp", 44, 6, [Push(5), XString(0), emb!(4, 2), Pop]),
     ], arrays: [(144, 1), (16, 0)], ptrs: [pf!(load 0, 16, true, 4)]),
-    t6_asset!("GfxImage", root: 2, align: 4, vars: 3, loads: [
-        lf!("GfxTexture", 4, 0, [Chain(&[(None, &[ Block(0, &[nz_ra!(0, true, Num(4), true, sng!(0, 1))]), ])])]),
-        lf!("GfxImageLoadDef", 16, StartLoad::Partial(12), 1, [raw!(12, false, 1, v!(1, 8, 4, s))]),
-        lf!("GfxImage", 80, 2, [Push(5), XString(72), emb!(0, 0), Pop]),
-    ]),
-    t6_asset!("GfxLightDef", root: 1, align: 4, vars: 2, loads: [
-        lf!("GfxLightImage", 8, 0, [al!(0, 14)]),
-        lf!("GfxLightDef", 16, 1, [Push(5), XString(0), emb!(4, 0), Pop]),
-    ]),
-    t6_asset!("GfxWorld", root: 27, align: 4, vars: 28, loads: [
+        t6_asset!("GfxImage", root: 2, align: 4, vars: 3, loads: [
+            lf!("GfxTexture", 4, 0, [Chain(&[(None, &[ Block(0, &[nz_ra!(0, true, Num(4), true, sng!(0, 1))]), ])])]),
+            lf!("GfxImageLoadDef", 16, StartLoad::Partial(12), 1, [raw!(12, false, 1, v!(1, 8, 4, s))]),
+            lf!("GfxImage", 80, 2, [Push(5), XString(72), emb!(0, 0), Pop]),
+        ]),
+        t6_asset!("GfxLightDef", root: 1, align: 4, vars: 2, loads: [
+            lf!("GfxLightImage", 8, 0, [al!(0, 14)]),
+            lf!("GfxLightDef", 16, 1, [Push(5), XString(0), emb!(4, 0), Pop]),
+        ]),
+        t6_asset!("GfxWorld", root: 27, align: 4, vars: 28, loads: [
         lf!("GfxCell", 48, 4, [
             nz_a!(28, 4, arr 1, v!(4, 24, 4, s)), nz_a!(36, 4, arr 2, v!(4, 32, 4, s)),
             nz_a!(44, 1, raw 1, v!(4, 40, 1, s)),
@@ -412,7 +649,7 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             Pop,
         ]),
     ], arrays: [(48, 0), (40, 1), (92, 2), (76, 3), (8, 4), (8, 5), (96, 6), (12, 7), (8, 8), (80, 9), (80, 10), (152, 11), (12, 12), (8, 13)]),
-    t6_asset!("Glasses", root: 2, align: 4, vars: 3, loads: [
+        t6_asset!("Glasses", root: 2, align: 4, vars: 3, loads: [
         lf!("Glass", 140, 0, [nz_ra!(16, 4, sng 1), nz_a!(80, 4, raw 8, v!(0, 77, 1, s))]),
         lf!("GlassDef", 60, 1, [
             XString(0), al!(28, 22), al!(32, 22), al!(36, 22), XString(40), XString(44), XString(48), al!(52, 10),
@@ -420,26 +657,26 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
         ]),
         lf!("Glasses", 56, 2, [Push(5), XString(0), nz_a!(8, 4, arr 0, v!(2, 4, 4, u)), Pop]),
     ], arrays: [(140, 0)]),
-    t6_asset!("KeyValuePairs", root: 1, align: 4, vars: 2, loads: [
+        t6_asset!("KeyValuePairs", root: 1, align: 4, vars: 2, loads: [
         lf!("KeyValuePair", 12, 0, [XString(8)]),
         lf!("KeyValuePairs", 12, 1, [Push(5), XString(0), nz_a!(8, 4, arr 0, v!(1, 4, 4, u)), Pop]),
     ], arrays: [(12, 0)]),
-    t6_asset!("LeaderboardDef", root: 1, align: 4, vars: 2, loads: [
+        t6_asset!("LeaderboardDef", root: 1, align: 4, vars: 2, loads: [
         lf!("LbColumnDef", 44, 0, [XString(0), XString(16), XString(32)]),
         lf!("LeaderboardDef", 36, 1, [Push(5), XString(0), nz_a!(24, 4, arr 0, v!(1, 8, 4, s)), Pop]),
     ], arrays: [(44, 0)]),
-    t6_asset!("LocalizeEntry", root: 0, align: 4, vars: 1, loads: [
-        lf!("LocalizeEntry", 8, 0, [Push(5), XString(0), XString(4), Pop]),
-    ]),
-    t6_asset!("MapEnts", root: 1, align: 4, vars: 2, loads: [
-        lf!("MapTriggers", 24, 0, [
-            nz_ra!(4, 4, raw 8, v!(0, 0, 4, u)),
-            nz_ra!(12, 4, raw 32, v!(0, 8, 4, u)),
-            nz_ra!(20, 4, raw 20, v!(0, 16, 4, u)),
+        t6_asset!("LocalizeEntry", root: 0, align: 4, vars: 1, loads: [
+            lf!("LocalizeEntry", 8, 0, [Push(5), XString(0), XString(4), Pop]),
         ]),
-        lf!("MapEnts", 36, 1, [Push(5), XString(0), nz_a!(4, 1, raw 1, v!(1, 8, 4, s)), emb!(12, 0), Pop]),
-    ]),
-    t6_asset!("Material", root: 2, align: 4, vars: 3, loads: [
+        t6_asset!("MapEnts", root: 1, align: 4, vars: 2, loads: [
+            lf!("MapTriggers", 24, 0, [
+                nz_ra!(4, 4, raw 8, v!(0, 0, 4, u)),
+                nz_ra!(12, 4, raw 32, v!(0, 8, 4, u)),
+                nz_ra!(20, 4, raw 20, v!(0, 16, 4, u)),
+            ]),
+            lf!("MapEnts", 36, 1, [Push(5), XString(0), nz_a!(4, 1, raw 1, v!(1, 8, 4, s)), emb!(12, 0), Pop]),
+        ]),
+        t6_asset!("Material", root: 2, align: 4, vars: 3, loads: [
         lf!("MaterialTextureDef", 16, 1, [al!(12, 14)]),
         lf!("MaterialInfo", 48, 0, [XString(0)]),
         lf!("Material", 112, 2, [
@@ -450,7 +687,7 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             al!(108, 22), Pop,
         ]),
     ], arrays: [(16, 0)]),
-    t6_asset!("MaterialTechniqueSet", root: 10, align: 4, vars: 11, loads: [
+        t6_asset!("MaterialTechniqueSet", root: 10, align: 4, vars: 11, loads: [
         lf!("MaterialTechnique", 32, StartLoad::Partial(8), 0, [arr!(8, false, 0, true, v!(0, 6, 2, u)), XString(0)]),
         lf!("MaterialPass", 24, 1, [
             nz_ra!(4, 4, sng 3), nz_ra!(0, 4, raw 116, Num(1)), nz_ra!(8, 4, sng 4),
@@ -470,37 +707,37 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
         ]),
         lf!("MaterialTechniqueSet", 152, 10, [Push(5), XString(0), parr!(8, false, 0, false, Num(36)), Pop]),
     ], arrays: [(24, 1), (12, 2)], ptrs: [pf!(load 0, 32, true, 4)]),
-    t6_asset!("MemoryBlock", root: 1, align: 4, vars: 2, loads: [
-        lf!("MemoryBlockData", 4, 0, [
-            Chain(&[(Some(v!(1, 4, 1, u)), &[
-                Block(1, &[
-                IfNonZero(0, &[
-                Alloc { off: 0, align: v!(1, 12, 4, u), temp: false, body: &[
-                raw!(0, 1, v!(1, 8, 4, u)),
-                ] },
-                ]),
-                ]),
-                ]), (Some(v!(1, 5, 1, u)), &[
-                Block(2, &[
-                IfNonZero(0, &[
-                Alloc { off: 0, align: v!(1, 12, 4, u), temp: false, body: &[
-                raw!(0, 1, v!(1, 8, 4, u)),
-                ] },
-                ]),
-                ]),
-                ]), (Some(v!(1, 6, 1, u)), &[
-                Block(7, &[
-                IfNonZero(0, &[
-                Alloc { off: 0, align: v!(1, 12, 4, u), temp: false, body: &[
-                raw!(0, 1, v!(1, 8, 4, u)),
-                ] },
-                ]),
-                ]),
-            ])]),
+        t6_asset!("MemoryBlock", root: 1, align: 4, vars: 2, loads: [
+            lf!("MemoryBlockData", 4, 0, [
+                Chain(&[(Some(v!(1, 4, 1, u)), &[
+                    Block(1, &[
+                    IfNonZero(0, &[
+                    Alloc { off: 0, align: v!(1, 12, 4, u), temp: false, body: &[
+                    raw!(0, 1, v!(1, 8, 4, u)),
+                    ] },
+                    ]),
+                    ]),
+                    ]), (Some(v!(1, 5, 1, u)), &[
+                    Block(2, &[
+                    IfNonZero(0, &[
+                    Alloc { off: 0, align: v!(1, 12, 4, u), temp: false, body: &[
+                    raw!(0, 1, v!(1, 8, 4, u)),
+                    ] },
+                    ]),
+                    ]),
+                    ]), (Some(v!(1, 6, 1, u)), &[
+                    Block(7, &[
+                    IfNonZero(0, &[
+                    Alloc { off: 0, align: v!(1, 12, 4, u), temp: false, body: &[
+                    raw!(0, 1, v!(1, 8, 4, u)),
+                    ] },
+                    ]),
+                    ]),
+                ])]),
+            ]),
+            lf!("MemoryBlock", 20, 1, [Push(5), XString(0), emb!(16, 0), Pop]),
         ]),
-        lf!("MemoryBlock", 20, 1, [Push(5), XString(0), emb!(16, 0), Pop]),
-    ]),
-    t6_asset!("menuDef_t", root: 28, align: 8, vars: 29, loads: [
+        t6_asset!("menuDef_t", root: 28, align: 8, vars: 29, loads: [
         lf!("itemDef_s", 272, 10, [
             emb!(0, 5), XString(176), XString(180), XString(184), XString(188), emb!(196, 14),
             nz_a!(204, 4, sng 15), emb!(208, 9), emb!(240, 9), nz_a!(260, 4, sng 6), nz_a!(264, 4, sng 16),
@@ -567,32 +804,32 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             Pop,
         ]),
     ], arrays: [(12, 2), (24, 3), (12, 4)], ptrs: [pf!(load 0, 272, false, 8), pf!(load 1, 108, false, 4)]),
-    t6_asset!("MenuList", root: 0, align: 4, vars: 1, loads: [
+        t6_asset!("MenuList", root: 0, align: 4, vars: 1, loads: [
         lf!("MenuList", 12, 0, [Push(5), XString(0), nz_a!(8, Num(4), parr!(8, true, 0, true, v!(0, 4, 4, s))), Pop]),
     ], ptrs: [pf!(asset 25, 400, false, 8)]),
-    t6_asset!("PhysConstraints", root: 1, align: 4, vars: 2, loads: [
+        t6_asset!("PhysConstraints", root: 1, align: 4, vars: 2, loads: [
         lf!("PhysConstraint", 168, 0, [XString(20), XString(36), al!(140, 22)]),
         lf!("PhysConstraints", 2696, 1, [Push(5), XString(0), arr!(8, false, 0, false, Num(16)), Pop]),
     ], arrays: [(168, 0)]),
-    t6_asset!("PhysPreset", root: 0, align: 4, vars: 1, loads: [
-        lf!("PhysPreset", 84, 0, [Push(5), XString(0), XString(28), Pop]),
-    ]),
-    t6_asset!("Qdb", root: 0, align: 4, vars: 1, loads: [
-        lf!("Qdb", 12, 0, [Push(5), XString(0), nz_a!(8, 32, raw 1, Bin(BinOp::Add, &v!(0, 4, 4, s), &Num(1))), Pop]),
-    ]),
-    t6_asset!("RawFile", root: 0, align: 4, vars: 1, loads: [
-        lf!("RawFile", 12, 0, [Push(5), XString(0), nz_a!(8, 16, raw 1, Bin(BinOp::Add, &v!(0, 4, 4, s), &Num(1))), Pop]),
-    ]),
-    t6_asset!("ScriptParseTree", root: 0, align: 4, vars: 1, loads: [
-        lf!("ScriptParseTree", 12, 0, [Push(5), XString(0), nz_a!(8, 32, raw 1, Bin(BinOp::Add, &v!(0, 4, 4, s), &Num(1))), Pop]),
-    ]),
-    t6_asset!("SkinnedVertsDef", root: 0, align: 4, vars: 1, loads: [
-        lf!("SkinnedVertsDef", 8, 0, [Push(5), XString(0), Pop]),
-    ]),
-    t6_asset!("Slug", root: 0, align: 4, vars: 1, loads: [
-        lf!("Slug", 12, 0, [Push(5), XString(0), nz_a!(8, 32, raw 1, Bin(BinOp::Add, &v!(0, 4, 4, s), &Num(1))), Pop]),
-    ]),
-    t6_asset!("SndBank", root: 5, align: 4, vars: 6, loads: [
+        t6_asset!("PhysPreset", root: 0, align: 4, vars: 1, loads: [
+            lf!("PhysPreset", 84, 0, [Push(5), XString(0), XString(28), Pop]),
+        ]),
+        t6_asset!("Qdb", root: 0, align: 4, vars: 1, loads: [
+            lf!("Qdb", 12, 0, [Push(5), XString(0), nz_a!(8, 32, raw 1, Bin(BinOp::Add, &v!(0, 4, 4, s), &Num(1))), Pop]),
+        ]),
+        t6_asset!("RawFile", root: 0, align: 4, vars: 1, loads: [
+            lf!("RawFile", 12, 0, [Push(5), XString(0), nz_a!(8, 16, raw 1, Bin(BinOp::Add, &v!(0, 4, 4, s), &Num(1))), Pop]),
+        ]),
+        t6_asset!("ScriptParseTree", root: 0, align: 4, vars: 1, loads: [
+            lf!("ScriptParseTree", 12, 0, [Push(5), XString(0), nz_a!(8, 32, raw 1, Bin(BinOp::Add, &v!(0, 4, 4, s), &Num(1))), Pop]),
+        ]),
+        t6_asset!("SkinnedVertsDef", root: 0, align: 4, vars: 1, loads: [
+            lf!("SkinnedVertsDef", 8, 0, [Push(5), XString(0), Pop]),
+        ]),
+        t6_asset!("Slug", root: 0, align: 4, vars: 1, loads: [
+            lf!("Slug", 12, 0, [Push(5), XString(0), nz_a!(8, 32, raw 1, Bin(BinOp::Add, &v!(0, 4, 4, s), &Num(1))), Pop]),
+        ]),
+        t6_asset!("SndBank", root: 5, align: 4, vars: 6, loads: [
         lf!("SndAliasList", 20, 0, [XString(0), nz_ra!(8, 4, arr 1, v!(0, 12, 4, s))]),
         lf!("SndAlias", 96, 1, [XString(0), XString(8), XString(12), XString(20)]),
         lf!("SndDuck", 76, 2, [nz_a!(64, 16, raw 4, Num(32)), nz_a!(68, 16, raw 4, Num(32))]),
@@ -610,23 +847,23 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             Pop,
         ]),
     ], arrays: [(20, 0), (96, 1), (76, 2)]),
-    t6_asset!("SndDriverGlobals", root: 0, align: 4, vars: 1, loads: [
-        lf!("SndDriverGlobals", 68, 0, [
-            Push(5), XString(0), nz_a!(8, 4, raw 80, v!(0, 4, 4, u)),
-            nz_a!(16, 4, raw 100, v!(0, 12, 4, u)),
-            nz_a!(24, 4, raw 60, v!(0, 20, 4, u)),
-            nz_a!(32, 4, raw 36, v!(0, 28, 4, u)),
-            nz_a!(40, 4, raw 36, v!(0, 36, 4, u)),
-            nz_a!(48, 4, raw 240, v!(0, 44, 4, u)),
-            nz_a!(56, 4, raw 60, v!(0, 52, 4, u)),
-            nz_a!(64, 4, raw 100, v!(0, 60, 4, u)),
-            Pop,
+        t6_asset!("SndDriverGlobals", root: 0, align: 4, vars: 1, loads: [
+            lf!("SndDriverGlobals", 68, 0, [
+                Push(5), XString(0), nz_a!(8, 4, raw 80, v!(0, 4, 4, u)),
+                nz_a!(16, 4, raw 100, v!(0, 12, 4, u)),
+                nz_a!(24, 4, raw 60, v!(0, 20, 4, u)),
+                nz_a!(32, 4, raw 36, v!(0, 28, 4, u)),
+                nz_a!(40, 4, raw 36, v!(0, 36, 4, u)),
+                nz_a!(48, 4, raw 240, v!(0, 44, 4, u)),
+                nz_a!(56, 4, raw 60, v!(0, 52, 4, u)),
+                nz_a!(64, 4, raw 100, v!(0, 60, 4, u)),
+                Pop,
+            ]),
         ]),
-    ]),
-    t6_asset!("SndPatch", root: 0, align: 4, vars: 1, loads: [
-        lf!("SndPatch", 12, 0, [Push(5), XString(0), nz_a!(8, 4, raw 4, v!(0, 4, 4, u)), Pop]),
-    ]),
-    t6_asset!("StringTable", root: 1, align: 4, vars: 2, loads: [
+        t6_asset!("SndPatch", root: 0, align: 4, vars: 1, loads: [
+            lf!("SndPatch", 12, 0, [Push(5), XString(0), nz_a!(8, 4, raw 4, v!(0, 4, 4, u)), Pop]),
+        ]),
+        t6_asset!("StringTable", root: 1, align: 4, vars: 2, loads: [
         lf!("StringTableCell", 8, 0, [XString(0)]),
         lf!("StringTable", 20, 1, [
             Push(5), XString(0),
@@ -635,10 +872,10 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             Pop,
         ]),
     ], arrays: [(8, 0)]),
-    t6_asset!("TracerDef", root: 0, align: 4, vars: 1, loads: [
-        lf!("TracerDef", 128, 0, [Push(5), XString(0), al!(8, 22), Pop]),
-    ]),
-    t6_asset!("VehicleDef", root: 4, align: 4, vars: 5, loads: [
+        t6_asset!("TracerDef", root: 0, align: 4, vars: 1, loads: [
+            lf!("TracerDef", 128, 0, [Push(5), XString(0), al!(8, 22), Pop]),
+        ]),
+        t6_asset!("VehicleDef", root: 4, align: 4, vars: 5, loads: [
         lf!("VehicleDriveBySound", 12, 1, [XString(4)]),
         lf!("VehicleEngineSound", 28, 3, [XString(0)]),
         lf!("VehicleParameter", 252, 0, [XString(116)]),
@@ -655,21 +892,21 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             XString(2576), Pop,
         ]),
     ], arrays: [(12, 0), (28, 1)], ptrs: [pf!(asset 46, 248, false, 4), pf!(asset 10, 76, false, 4)]),
-    t6_asset!("WeaponAttachment", root: 0, align: 4, vars: 1, loads: [
-        lf!("WeaponAttachment", 284, 0, [Push(5), XString(0), XString(4), Pop]),
-    ]),
-    t6_asset!("WeaponAttachmentUnique", root: 0, align: 4, vars: 1, loads: [
-        lf!("WeaponAttachmentUnique", 424, 0, [
-            Push(5), XString(0), XString(20), XString(28), nz_ra!(36, 2, raw 2, Num(32)), al!(40, 46), al!(44, 46),
-            al!(48, 46), al!(52, 46), al!(56, 46), XString(60), XString(64), al!(164, 42), al!(196, 22),
-            al!(200, 22),
-            nz_ra!(232, Num(4), xsa!(232, true, true, Num(88))),
-            nz_ra!(248, 4, raw 4, Num(21)), XString(256), XString(260), XString(264), XString(268), XString(272),
-            XString(276), XString(280), XString(284), XString(288), XString(292), XString(296), XString(300),
-            XString(304), XString(308), al!(316, 10), al!(320, 10), al!(324, 38), al!(328, 38), Pop,
+        t6_asset!("WeaponAttachment", root: 0, align: 4, vars: 1, loads: [
+            lf!("WeaponAttachment", 284, 0, [Push(5), XString(0), XString(4), Pop]),
         ]),
-    ]),
-    t6_asset!("WeaponCamo", root: 3, align: 4, vars: 4, loads: [
+        t6_asset!("WeaponAttachmentUnique", root: 0, align: 4, vars: 1, loads: [
+            lf!("WeaponAttachmentUnique", 424, 0, [
+                Push(5), XString(0), XString(20), XString(28), nz_ra!(36, 2, raw 2, Num(32)), al!(40, 46), al!(44, 46),
+                al!(48, 46), al!(52, 46), al!(56, 46), XString(60), XString(64), al!(164, 42), al!(196, 22),
+                al!(200, 22),
+                nz_ra!(232, Num(4), xsa!(232, true, true, Num(88))),
+                nz_ra!(248, 4, raw 4, Num(21)), XString(256), XString(260), XString(264), XString(268), XString(272),
+                XString(276), XString(280), XString(284), XString(288), XString(292), XString(296), XString(300),
+                XString(304), XString(308), al!(316, 10), al!(320, 10), al!(324, 38), al!(328, 38), Pop,
+            ]),
+        ]),
+        t6_asset!("WeaponCamo", root: 3, align: 4, vars: 4, loads: [
         lf!("WeaponCamoSet", 20, 0, [al!(0, 14), al!(4, 14)]),
         lf!("WeaponCamoMaterialSet", 8, 1, [nz_a!(4, 4, arr 2, v!(1, 0, 4, u))]),
         lf!("WeaponCamoMaterial", 44, 2, [
@@ -681,7 +918,7 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             nz_a!(20, 4, arr 1, v!(3, 24, 4, u)), Pop,
         ]),
     ], arrays: [(20, 0), (8, 1), (44, 2)], ptrs: [pf!(asset 22, 112, false, 4)]),
-    t6_asset!("WeaponVariantDef", root: 2, align: 4, vars: 3, loads: [
+        t6_asset!("WeaponVariantDef", root: 2, align: 4, vars: 3, loads: [
         lf!("WeaponDef", 2448, 0, [
             XString(0),
             nz_ra!(4, Num(4), parr!(4, true, 0, true, Num(16))),
@@ -734,7 +971,7 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             XString(508), XString(512), XString(520), al!(596, 22), al!(600, 22), al!(604, 22), Pop,
         ]),
     ], ptrs: [pf!(asset 46, 248, true, 4), pf!(asset 40, 284, true, 4), pf!(asset 41, 424, true, 4)]),
-    t6_asset!("XAnimParts", root: 16, align: 4, vars: 17, loads: [
+        t6_asset!("XAnimParts", root: 16, align: 4, vars: 17, loads: [
         lf!("XAnimNotifyInfo", 8, 0, []),
         lf!("XAnimDeltaPart", 12, 1, [nz_a!(0, 4, sng 2), nz_a!(4, 4, sng 3), nz_a!(8, 4, sng 4)]),
         lf!("XAnimPartTrans", 36, StartLoad::Partial(4), 2, [emb!(4, 5, true)]),
@@ -812,7 +1049,7 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             nz_a!(88, 4, raw 4, v!(6, 12, 2, u)), emb!(92, 15), Pop,
         ]),
     ], arrays: [(8, 0)]),
-    t6_asset!("XGlobals", root: 2, align: 4, vars: 3, loads: [
+        t6_asset!("XGlobals", root: 2, align: 4, vars: 3, loads: [
         lf!("gump_info_t", 8, 0, [XString(0)]),
         lf!("overlay_info_t", 8, 1, [XString(0)]),
         lf!("XGlobals", 564, 2, [
@@ -826,7 +1063,7 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             Pop,
         ]),
     ], arrays: [(8, 0), (8, 1)]),
-    t6_asset!("XModel", root: 10, align: 4, vars: 11, loads: [
+        t6_asset!("XModel", root: 10, align: 4, vars: 11, loads: [
         lf!("XSurface", 80, 0, [
             emb!(16, 6),
             If(Bin(BinOp::Eq, &Bin(BinOp::And, &v!(0, 2, 2, u), &Num(1)), &Num(0)), &[
@@ -868,8 +1105,9 @@ pub(super) static SCHEMA: Schema = Schema { assets: &[
             al!(228, 27), Pop,
         ]),
     ], arrays: [(80, 0), (12, 1), (44, 2), (4, 3), (68, 4), (12, 5)], ptrs: [pf!(asset 22, 112, false, 4)]),
-    t6_asset!("ZBarrierDef", root: 1, align: 4, vars: 2, loads: [
+        t6_asset!("ZBarrierDef", root: 1, align: 4, vars: 2, loads: [
         lf!("ZBarrierBoard", 80, 0, [al!(0, 46), al!(4, 46), al!(8, 46), XString(12), XString(16), al!(20, 10), al!(24, 10)]),
         lf!("ZBarrierDef", 560, 1, [Push(5), XString(0), arr!(80, false, 0, false, Num(6)), Pop]),
     ], arrays: [(80, 0)]),
-], };
+    ],
+};

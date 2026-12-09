@@ -1,4 +1,6 @@
-use crate::material::t6_techset::{NativeTechniqueSets, T6Draw, T6MaterialBindings, T6TechniqueSet};
+use crate::material::t6_techset::{
+    NativeTechniqueSets, T6Draw, T6MaterialBindings, T6TechniqueSet,
+};
 use crate::weapons::weapon_catalog::NativeWeaponCapture;
 mod camouflage;
 mod common_compile;
@@ -12,7 +14,9 @@ use asset_core::{FamilyId, WalkLocalMaterialIndex};
 use asset_material::TextureData;
 use asset_transport::ZoneImage;
 use asset_transport::progress::{LoadProgress, StageId};
-use assets::{CommonCensus, LaneStatus, LoadedWorld, MaterialPopulation, PreparedCapability, ZoneLane};
+use assets::{
+    CommonCensus, LaneStatus, LoadedWorld, MaterialPopulation, PreparedCapability, ZoneLane,
+};
 use ext_t6_content::capture::{T6MaterialCapture, T6NativeMaterial, native_material_definition};
 use ext_t6_fastfile::{AssetType, LoadedAsset, Ptr, ZoneLoad};
 
@@ -101,7 +105,9 @@ fn header_str<'z>(load: &'z ZoneLoad, header: &[u8], at: usize) -> Option<&'z st
 }
 
 fn asset_bytes<'z>(load: &'z ZoneLoad, header: &[u8]) -> Option<&'z [u8]> {
-    load.blocks.bytes(header_ptr(header, 8)?, header_u32(header, 4)? as usize).ok()
+    load.blocks
+        .bytes(header_ptr(header, 8)?, header_u32(header, 4)? as usize)
+        .ok()
 }
 
 fn open_zone_reported(path: &Path, tag: &str, report: &mut Vec<String>) -> Option<ZoneLoad> {
@@ -120,8 +126,7 @@ fn open_zone_reported(path: &Path, tag: &str, report: &mut Vec<String>) -> Optio
 }
 
 fn open_zone_strict(path: &Path, tag: &str) -> Result<ZoneLoad, String> {
-    let image =
-        crate::zone::decoder::open_t6_zone(path).map_err(|e| format!("{tag}: {e:?}"))?;
+    let image = crate::zone::decoder::open_t6_zone(path).map_err(|e| format!("{tag}: {e:?}"))?;
     let (load, walk) = ext_t6_fastfile::load_zone(schema()?, &image.bytes, |_, _| true);
     walk.map_err(|e| format!("{tag}: {e:?}"))?;
     Ok(load)
@@ -258,7 +263,9 @@ fn melee_model(load: &ZoneLoad) -> Option<String> {
         .iter()
         .filter_map(|asset| WeaponView::new(load, asset))
         .find(|w| w.name() == Some(crate::weapons::weapon_t6::MELEE_WEAPON))?;
-    weapon.xanim(weap_anim::MELEE as u32).filter(|s| !s.is_empty())?;
+    weapon
+        .xanim(weap_anim::MELEE as u32)
+        .filter(|s| !s.is_empty())?;
     Some(crate::weapons::weapon_catalog::captured::t6_model_name(
         weapon.def_asset_array_name(def::GUN_XMODEL, 0)?,
     ))
@@ -317,14 +324,23 @@ fn capture_xanims(load: &ZoneLoad, others: &[ZoneLoad], content: &mut T6Content)
     }
     let total = wanted.len();
     let note_sounds = &mut content.note_sounds;
-    let captured = capture_wanted_xanims(load, others, XANIM_PREFIX, &mut wanted, &mut content.xanims, |l, a| {
-        note_sounds.extend(
-            xanim_notes(l, &a.header)
-                .into_iter()
-                .filter_map(|n| asset_game::parse_prefixed_notetrack(n, asset_game::T5_NOTE_SOUND_PREFIX))
-                .map(str::to_owned),
-        );
-    });
+    let captured = capture_wanted_xanims(
+        load,
+        others,
+        XANIM_PREFIX,
+        &mut wanted,
+        &mut content.xanims,
+        |l, a| {
+            note_sounds.extend(
+                xanim_notes(l, &a.header)
+                    .into_iter()
+                    .filter_map(|n| {
+                        asset_game::parse_prefixed_notetrack(n, asset_game::T5_NOTE_SOUND_PREFIX)
+                    })
+                    .map(str::to_owned),
+            );
+        },
+    );
     content.report.push(format!(
         "t6 xanims: {captured} of {total} weapon animations captured; {} notetrack sounds",
         content.note_sounds.len()
@@ -345,12 +361,15 @@ fn capture_player_animation(
     let mut sources = asset_anim::PlayerAnimSources::default();
     for load in std::iter::once(load).chain(others) {
         for asset in load.assets.iter().filter(|a| a.ty == AssetType::RawFile) {
-            let Some(name) = header_str(load, &asset.header, 0).filter(|n| PATHS.contains(n)) else {
+            let Some(name) = header_str(load, &asset.header, 0).filter(|n| PATHS.contains(n))
+            else {
                 continue;
             };
             match asset_bytes(load, &asset.header) {
                 Some(data) => sources.capture(crate::ID, name, data, false),
-                None => report.push(format!("T6 character animation source {name}: invalid raw file")),
+                None => report.push(format!(
+                    "T6 character animation source {name}: invalid raw file"
+                )),
             }
         }
     }
@@ -367,7 +386,9 @@ fn capture_player_animation(
         .collect();
     let total = wanted.len();
     let captured = capture_wanted_xanims(load, others, "", &mut wanted, xanims, |_, _| {});
-    report.push(format!("T6 character animations: {captured} of {total} clips captured"));
+    report.push(format!(
+        "T6 character animations: {captured} of {total} clips captured"
+    ));
     sources
 }
 
@@ -391,7 +412,11 @@ fn prepare_sound_capture<'a>(
     }
     let (banks, mut report) = crate::sound::t6_sound_banks(path);
     let foley = foley_zone(path, &mut report);
-    let code = open_zone_reported(&path.with_file_name("code_post_gfx_mp.ff"), "t6 sound source", &mut report);
+    let code = open_zone_reported(
+        &path.with_file_name("code_post_gfx_mp.ff"),
+        "t6 sound source",
+        &mut report,
+    );
     move |content| {
         names.extend(content.note_sounds.iter().cloned());
         let loads: Vec<&ZoneLoad> = std::iter::once(load).chain(&foley).chain(&code).collect();
@@ -440,7 +465,10 @@ fn foley_zone(common: &Path, report: &mut Vec<String>) -> Option<ZoneLoad> {
         .min()
         .map(|(_, path)| path);
     let Some(path) = smallest else {
-        report.push(format!("t6 sounds: no map zone in {} for weapon foley", dir.display()));
+        report.push(format!(
+            "t6 sounds: no map zone in {} for weapon foley",
+            dir.display()
+        ));
         return None;
     };
     let load = open_zone_reported(&path, "t6 sounds", report)?;
@@ -454,11 +482,26 @@ impl T6Lane {
     pub const GAME: FamilyId = crate::ID;
     pub const CAPABILITIES: &'static [(PreparedCapability, LaneStatus)] = &[
         (PreparedCapability::Envelope, LaneStatus::SupportedPopulated),
-        (PreparedCapability::PreparedWorld, LaneStatus::MissingDecoder),
-        (PreparedCapability::CollisionSpawns, LaneStatus::MissingDecoder),
-        (PreparedCapability::WeaponCatalog, LaneStatus::SupportedPopulated),
-        (PreparedCapability::BodySkeleton, LaneStatus::SupportedPopulated),
-        (PreparedCapability::PlayableFfa, LaneStatus::UnsupportedByRuntimeProfile),
+        (
+            PreparedCapability::PreparedWorld,
+            LaneStatus::MissingDecoder,
+        ),
+        (
+            PreparedCapability::CollisionSpawns,
+            LaneStatus::MissingDecoder,
+        ),
+        (
+            PreparedCapability::WeaponCatalog,
+            LaneStatus::SupportedPopulated,
+        ),
+        (
+            PreparedCapability::BodySkeleton,
+            LaneStatus::SupportedPopulated,
+        ),
+        (
+            PreparedCapability::PlayableFfa,
+            LaneStatus::UnsupportedByRuntimeProfile,
+        ),
     ];
 }
 
@@ -473,7 +516,10 @@ fn open_ipaks(zone: &Path, report: &mut Vec<String>) -> Vec<crate::zone::ipak::I
     let mut paths: Vec<_> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ipak")))
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("ipak"))
+        })
         .collect();
     paths.sort();
     paths
@@ -606,7 +652,9 @@ fn read_technique_set(load: &ZoneLoad, header: &[u8]) -> Option<T6TechniqueSet> 
         })
         .collect();
     Some(T6TechniqueSet {
-        name: header_str(load, header, 0)?.trim_start_matches(',').to_owned(),
+        name: header_str(load, header, 0)?
+            .trim_start_matches(',')
+            .to_owned(),
         world_vert_format: header[4],
         techniques,
     })
@@ -676,7 +724,9 @@ fn capture_material_header<'a>(
                 techsets.insert(technique_set.clone(), set);
             }
             None => {
-                report.push(format!("t6 native: {technique_set}: technique set unreadable"));
+                report.push(format!(
+                    "t6 native: {technique_set}: technique set unreadable"
+                ));
                 return None;
             }
         }
@@ -715,7 +765,11 @@ impl T6MaterialHeader<'_> {
         decoded: &mut DecodedTextures,
         report: &mut Vec<String>,
     ) -> Option<T6NativeMaterial> {
-        let Self { material, technique_set, state } = self;
+        let Self {
+            material,
+            technique_set,
+            state,
+        } = self;
         let header = &material.header;
         let opaque = colour_alpha == ColourMapAlpha::Mask
             && state
@@ -790,7 +844,10 @@ impl T6MaterialHeader<'_> {
             .filter_map(|index| {
                 let bytes = load
                     .blocks
-                    .bytes(constant_table?.at(index * MATERIAL_CONSTANT_DEF), MATERIAL_CONSTANT_DEF as usize)
+                    .bytes(
+                        constant_table?.at(index * MATERIAL_CONSTANT_DEF),
+                        MATERIAL_CONSTANT_DEF as usize,
+                    )
                     .ok()?;
                 Some(asset_material::MaterialConstant {
                     name_hash: header_u32(bytes, 0)?,
@@ -863,7 +920,13 @@ fn read_streamed_image(
     let name = header_str(load, &image.header, IMAGE_NAME)
         .ok_or("image without a name")?
         .to_owned();
-    if image.header.get(IMAGE_STREAMED_PART_COUNT).copied().unwrap_or(0) == 0 {
+    if image
+        .header
+        .get(IMAGE_STREAMED_PART_COUNT)
+        .copied()
+        .unwrap_or(0)
+        == 0
+    {
         return Err(format!("{name}: not streamed"));
     }
     let hash = header_u32(&image.header, IMAGE_HASH).ok_or("short image")?;
@@ -889,7 +952,10 @@ fn decode_map_image(
             asset_material::decode_iwi_texture_native(&bytes, 2, false)
         };
     }
-    let source = asset.image_data.as_ref().ok_or("T6 image has no pixel definition")?;
+    let source = asset
+        .image_data
+        .as_ref()
+        .ok_or("T6 image has no pixel definition")?;
     let half = |at| u16::from_le_bytes(asset.header[at..at + 2].try_into().unwrap());
     let (width, height, depth) = (half(20), half(22), half(24));
     let name = header_str(load, &asset.header, IMAGE_NAME).unwrap_or("");
@@ -1155,7 +1221,12 @@ fn capture_content(
             (weapon.def_asset_array_name(def::GUN_XMODEL, 0), true),
             (weapon.def_asset_array_name(def::WORLD_MODEL, 0), false),
             (weapon.def_asset_name(def::PROJECTILE_MODEL), false),
-            (weapon.name().and_then(crate::weapons::weapon_t6::planted_model), false),
+            (
+                weapon
+                    .name()
+                    .and_then(crate::weapons::weapon_t6::planted_model),
+                false,
+            ),
         ] {
             if let Some(name) = name {
                 wanted.entry(t6_model_name(name)).or_insert((view, false));
@@ -1164,7 +1235,11 @@ fn capture_content(
         for unique in weapon.attachment_uniques() {
             let placed = [true, false]
                 .into_iter()
-                .flat_map(|view| t6_attachment_models(unique, view).into_iter().map(move |p| (p, view)))
+                .flat_map(|view| {
+                    t6_attachment_models(unique, view)
+                        .into_iter()
+                        .map(move |p| (p, view))
+                })
                 .chain(t6_attachment_ads_model(unique).map(|p| (p, true)));
             for (placed, view) in placed {
                 placements.insert(placed.copy.clone(), (placed.offset, placed.angles));
@@ -1217,7 +1292,10 @@ fn capture_content(
         .collect();
     use rayon::prelude::*;
     let pool = assets::session_load::load_pool();
-    let chunk_size = jobs.len().div_ceil(pool.current_num_threads().max(1) * 16).max(1);
+    let chunk_size = jobs
+        .len()
+        .div_ceil(pool.current_num_threads().max(1) * 16)
+        .max(1);
     let captured = pool.install(|| {
         jobs.par_chunks(chunk_size)
             .map(|chunk| {
@@ -1232,7 +1310,9 @@ fn capture_content(
         let copy = copies.get(&name);
         let source = copy.map_or(name.as_str(), |(m, _)| m.as_str());
         let Some(&(load, asset)) = models.get(source) else {
-            content.report.push(format!("t6 content: {name}: in no zone read"));
+            content
+                .report
+                .push(format!("t6 content: {name}: in no zone read"));
             continue;
         };
         let Some(model) = T6Model::new(load, asset) else {
@@ -1240,7 +1320,9 @@ fn capture_content(
         };
         let Some(mut skel) = skel else {
             failed += 1;
-            content.report.push(format!("t6 content: {name}: model capture failed"));
+            content
+                .report
+                .push(format!("t6 content: {name}: model capture failed"));
             continue;
         };
         if let Some(&(offset, angles)) = placements.get(&name)
@@ -1254,7 +1336,9 @@ fn capture_content(
         }
         let mut surface_materials = Vec::with_capacity(model.surface_count());
         for surface in 0..model.surface_count() {
-            let material = model.material_slot(surface).and_then(|s| load.asset_in(asset, s));
+            let material = model
+                .material_slot(surface)
+                .and_then(|s| load.asset_in(asset, s));
             let material_name = material
                 .and_then(|m| header_str(load, &m.header, 0))
                 .map(str::to_owned);
@@ -1271,7 +1355,11 @@ fn capture_content(
                             &zones,
                             Some(address),
                             material,
-                            if hands { ColourMapAlpha::Mask } else { ColourMapAlpha::Gloss },
+                            if hands {
+                                ColourMapAlpha::Mask
+                            } else {
+                                ColourMapAlpha::Gloss
+                            },
                             ipaks,
                             &mut content.techsets,
                             &mut native_textures,
@@ -1289,7 +1377,11 @@ fn capture_content(
         if hands {
             content.hands = Some(name.clone());
         }
-        content.models.push(T6ModelCapture { skel, surface_materials, view });
+        content.models.push(T6ModelCapture {
+            skel,
+            surface_materials,
+            view,
+        });
     }
     camouflage::capture(load, &zones, ipaks, &mut native_textures, &mut content);
     content.report.push(format!(
@@ -1319,7 +1411,9 @@ fn capture_impact_table(zones: &[&ZoneLoad]) -> Option<asset_game::OwnedFxImpact
             let first = row * FX_IMPACT_ENTRY / 4;
             asset_game::OwnedFxImpactEntry {
                 nonflesh: std::array::from_fn(|surf| name_at(first + surf as u32)),
-                flesh: std::array::from_fn(|slot| name_at(first + FX_IMPACT_NONFLESH + slot as u32)),
+                flesh: std::array::from_fn(|slot| {
+                    name_at(first + FX_IMPACT_NONFLESH + slot as u32)
+                }),
             }
         })
         .collect();
@@ -1384,7 +1478,9 @@ fn capture_effects(
                 }
                 match capture_effect(load, zones, asset, name, ipaks, &mut textures, content) {
                     Some(fx) => content.fx.push(fx),
-                    None => content.report.push(format!("t6 effects: {name}: unreadable")),
+                    None => content
+                        .report
+                        .push(format!("t6 effects: {name}: unreadable")),
                 }
             }
         }
@@ -1393,7 +1489,11 @@ fn capture_effects(
                 if elem.raw[FX_ELEM_TYPE] == FX_ELEM_RUNNER {
                     wanted.extend(elem.visuals.iter().filter(|v| !v.is_empty()).cloned());
                 }
-                for child in [&elem.effect_on_impact, &elem.effect_on_death, &elem.effect_emitted] {
+                for child in [
+                    &elem.effect_on_impact,
+                    &elem.effect_on_death,
+                    &elem.effect_emitted,
+                ] {
                     if !child.is_empty() {
                         wanted.insert(child.clone());
                     }
@@ -1446,8 +1546,16 @@ fn capture_effect(
                 .and_then(|p| blocks.bytes(p, n * stride).ok())
                 .map_or_else(Vec::new, <[u8]>::to_vec)
         };
-        let vel_samples = samples(FX_ELEM_VEL_SAMPLES, usize::from(raw[FX_ELEM_TYPE + 2]) + 1, FX_ELEM_VEL_SAMPLE);
-        let vis_samples = samples(FX_ELEM_VIS_SAMPLES, usize::from(raw[FX_ELEM_TYPE + 3]) + 1, FX_ELEM_VIS_SAMPLE);
+        let vel_samples = samples(
+            FX_ELEM_VEL_SAMPLES,
+            usize::from(raw[FX_ELEM_TYPE + 2]) + 1,
+            FX_ELEM_VEL_SAMPLE,
+        );
+        let vis_samples = samples(
+            FX_ELEM_VIS_SAMPLES,
+            usize::from(raw[FX_ELEM_TYPE + 3]) + 1,
+            FX_ELEM_VIS_SAMPLE,
+        );
         let slots: Vec<Ptr> = if elem_type == FX_ELEM_DECAL || visual_count > 1 {
             let n = visual_count as u32 * if elem_type == FX_ELEM_DECAL { 2 } else { 1 };
             decode_ptr(header_u32(&raw, FX_ELEM_VISUALS as usize).unwrap_or(0))
@@ -1501,15 +1609,16 @@ fn capture_effect(
             })
             .collect();
         let child = |field| header_str(load, &raw, field).map_or_else(String::new, str::to_owned);
-        fx.elems.push(crate::presentation::fx_catalog::T6FxElemCapture {
-            vel_samples,
-            vis_samples,
-            visuals,
-            effect_on_impact: child(FX_ELEM_CHILDREN[0]),
-            effect_on_death: child(FX_ELEM_CHILDREN[1]),
-            effect_emitted: child(FX_ELEM_CHILDREN[2]),
-            raw,
-        });
+        fx.elems
+            .push(crate::presentation::fx_catalog::T6FxElemCapture {
+                vel_samples,
+                vis_samples,
+                visuals,
+                effect_on_impact: child(FX_ELEM_CHILDREN[0]),
+                effect_on_death: child(FX_ELEM_CHILDREN[1]),
+                effect_emitted: child(FX_ELEM_CHILDREN[2]),
+                raw,
+            });
     }
     Some(fx)
 }
@@ -1529,11 +1638,18 @@ fn capture_soldiers(
     let mut decoded = DecodedTextures::default();
     let mut techsets = BTreeMap::new();
     let mut bound = BTreeMap::new();
-    for kit in [kits.allies.as_ref(), kits.axis.as_ref()].into_iter().flatten() {
+    for kit in [kits.allies.as_ref(), kits.axis.as_ref()]
+        .into_iter()
+        .flatten()
+    {
         for (name, hands) in
             std::iter::once((&kit.body, false)).chain(kit.arms.as_ref().map(|n| (n, true)))
         {
-            if if hands { fpv.contains(crate::ID, name) } else { bodies.get(name).is_some() } {
+            if if hands {
+                fpv.contains(crate::ID, name)
+            } else {
+                bodies.get(name).is_some()
+            } {
                 continue;
             }
             let (load, asset, model) = factions
@@ -1547,8 +1663,12 @@ fn capture_soldiers(
                 .ok_or_else(|| format!("T6 soldier {name}: model missing"))?;
             let mut rows = Vec::with_capacity(model.surface_count());
             for surface in 0..model.surface_count() {
-                let slot = model.material_slot(surface).ok_or("T6 soldier material slot missing")?;
-                let material = load.asset_in(asset, slot).ok_or("T6 soldier material missing")?;
+                let slot = model
+                    .material_slot(surface)
+                    .ok_or("T6 soldier material slot missing")?;
+                let material = load
+                    .asset_in(asset, slot)
+                    .ok_or("T6 soldier material missing")?;
                 let raw_name = header_str(load, &material.header, 0)
                     .ok_or("T6 soldier material name missing")?;
                 let material_name = asset_core::AssetRef::bare_name(raw_name);
@@ -1573,7 +1693,9 @@ fn capture_soldiers(
                     &mut decoded,
                     report,
                 )
-                .ok_or_else(|| format!("T6 soldier material {material_name}: native capture failed"))?;
+                .ok_or_else(|| {
+                    format!("T6 soldier material {material_name}: native capture failed")
+                })?;
                 let (row, _) = link_native_material(
                     path,
                     material_name,
@@ -1611,7 +1733,14 @@ fn capture_soldiers(
 fn map_teams(
     path: &Path,
     report: &mut Vec<String>,
-) -> Result<(asset_game::MapTeamSettings, Vec<ZoneLoad>, asset_model::SoldierKits), String> {
+) -> Result<
+    (
+        asset_game::MapTeamSettings,
+        Vec<ZoneLoad>,
+        asset_model::SoldierKits,
+    ),
+    String,
+> {
     use asset_core::{AssetKey, AssetKind};
     let patch = open_zone_reported(&path.with_file_name("patch_mp.ff"), "t6 content", report)
         .ok_or("T6 map table zone missing")?;
@@ -1621,7 +1750,10 @@ fn map_teams(
         .filter_map(|a| crate::weapons::weapon_t6::capture_t6_string_table(&patch, a))
         .find(|t| t.name == "mp/mapstable.csv")
         .ok_or("T6 map faction table missing")?;
-    let stem = path.file_stem().and_then(|s| s.to_str()).ok_or("T6 map name missing")?;
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("T6 map name missing")?;
     let row = (0..table.rows)
         .find(|&r| table.cell(r as i32, 0) == stem)
         .ok_or("T6 map absent from faction table")?;
@@ -1638,7 +1770,10 @@ fn map_teams(
         let script = load
             .assets
             .iter()
-            .find(|a| a.ty == AssetType::Script && header_str(&load, &a.header, 0) == Some(script_name.as_str()))
+            .find(|a| {
+                a.ty == AssetType::Script
+                    && header_str(&load, &a.header, 0) == Some(script_name.as_str())
+            })
             .ok_or("T6 faction script missing")?;
         let data = asset_bytes(&load, &script.header).ok_or("T6 faction script invalid")?;
         let properties = crate::presentation::teams::t6_team_properties(data)
@@ -1646,7 +1781,11 @@ fn map_teams(
         let value = |k: &str| properties.get(k).cloned();
         let key = |n, kind| value(n).and_then(|n| AssetKey::new(crate::ID, kind, n).ok());
         let color = value("g_TeamColor_").and_then(|s| {
-            s.split_whitespace().filter_map(|v| v.parse::<f32>().ok()).collect::<Vec<_>>().try_into().ok()
+            s.split_whitespace()
+                .filter_map(|v| v.parse::<f32>().ok())
+                .collect::<Vec<_>>()
+                .try_into()
+                .ok()
         });
         let icon = key("icons", AssetKind::Material);
         let name = key("g_TeamName_", AssetKind::Localize);
@@ -1695,7 +1834,11 @@ fn map_teams(
         let names: Vec<String> = load
             .assets
             .iter()
-            .filter_map(|a| crate::model::model_skel_t6::T6Model::new(&load, a)?.name().map(str::to_owned))
+            .filter_map(|a| {
+                crate::model::model_skel_t6::T6Model::new(&load, a)?
+                    .name()
+                    .map(str::to_owned)
+            })
             .collect();
         let mut faction_kits = asset_model::soldier_kits(&names);
         let kit = faction_kits
@@ -1703,12 +1846,19 @@ fn map_teams(
             .take()
             .or(faction_kits.axis.take())
             .ok_or_else(|| format!("T6 faction {faction}: soldier model missing"))?;
-        if index == 0 { kits.allies = Some(kit); } else { kits.axis = Some(kit); }
+        if index == 0 {
+            kits.allies = Some(kit);
+        } else {
+            kits.axis = Some(kit);
+        }
         loads.push(load);
         if let Some(localized) = path
             .parent()
             .and_then(Path::parent)
-            .map(|z| z.join("english").join(format!("en_faction_{faction}_mp.ff")))
+            .map(|z| {
+                z.join("english")
+                    .join(format!("en_faction_{faction}_mp.ff"))
+            })
             .filter(|p| p.exists())
         {
             loads.push(open_zone_strict(&localized, "T6 localized faction")?);
@@ -1755,7 +1905,10 @@ fn walk_common_base(
     let ((patch, patch_report), ((ipaks, ipak_report), (hands, hands_report))) = rayon::join(
         || {
             let mut r = Vec::new();
-            (open_zone_reported(&path.with_file_name("patch_mp.ff"), "t6 content", &mut r), r)
+            (
+                open_zone_reported(&path.with_file_name("patch_mp.ff"), "t6 content", &mut r),
+                r,
+            )
         },
         || {
             rayon::join(
@@ -1765,7 +1918,10 @@ fn walk_common_base(
                 },
                 || {
                     let mut r = Vec::new();
-                    (open_zone_reported(&path.with_file_name(HANDS_ZONE), "t6 hands", &mut r), r)
+                    (
+                        open_zone_reported(&path.with_file_name(HANDS_ZONE), "t6 hands", &mut r),
+                        r,
+                    )
                 },
             )
         },
@@ -1774,7 +1930,14 @@ fn walk_common_base(
     report.extend(ipak_report);
     report.extend(hands_report);
     let others = patch.into_iter().chain(hands).collect();
-    Ok(CommonBase { load, others, ipaks, catalog, seen, captured })
+    Ok(CommonBase {
+        load,
+        others,
+        ipaks,
+        catalog,
+        seen,
+        captured,
+    })
 }
 
 struct CommonCapture {
@@ -1795,7 +1958,11 @@ fn load_common_bundle(
 ) -> Result<CommonCapture, String> {
     let base = walk_common_base(path, image, progress, report)?;
     let content_stage = progress.begin_scoped(StageId::CommonAssets, "t6_content", None);
-    let icon_loads: Vec<_> = base.others.iter().chain(std::iter::once(&base.load)).collect();
+    let icon_loads: Vec<_> = base
+        .others
+        .iter()
+        .chain(std::iter::once(&base.load))
+        .collect();
     let ((content, player_anim_sources, anim_report), (icons, icon_report)) = rayon::join(
         || {
             if shell_only {
@@ -1835,7 +2002,10 @@ fn load_common_bundle(
         },
         || {
             let mut r = Vec::new();
-            (capture_weapon_icons(path, &icon_loads, &base.ipaks, &mut r), r)
+            (
+                capture_weapon_icons(path, &icon_loads, &base.ipaks, &mut r),
+                r,
+            )
         },
     );
     report.extend(anim_report);
@@ -1974,7 +2144,10 @@ impl ZoneLane for T6Lane {
     ) -> MaterialPopulation {
         MaterialPopulation {
             materials: material_seed,
-            report: vec![format!("startup materials: T6 materials are not read ({})", path.display())],
+            report: vec![format!(
+                "startup materials: T6 materials are not read ({})",
+                path.display()
+            )],
             ..Default::default()
         }
     }
@@ -2002,7 +2175,12 @@ fn load_world_inner(
     let ipaks = open_ipaks(path, &mut report);
     let shared_loads = ["code_post_gfx_mp.ff", "common_mp.ff"]
         .into_iter()
-        .map(|name| open_zone_strict(&path.with_file_name(name), &format!("T6 shared image zone {name}")))
+        .map(|name| {
+            open_zone_strict(
+                &path.with_file_name(name),
+                &format!("T6 shared image zone {name}"),
+            )
+        })
         .collect::<Result<Vec<_>, String>>()?;
     let image_loads: Vec<_> = std::iter::once(&load).chain(&shared_loads).collect();
     let mut decoded = DecodedTextures::default();
@@ -2056,7 +2234,8 @@ fn load_world_inner(
     for asset in &load.assets {
         if let Some(model) = T6Model::new(&load, asset)
             && let Some(name) = model.name()
-            && (script_placements.iter().any(|p| p.model == name) || destructible_models.contains(name))
+            && (script_placements.iter().any(|p| p.model == name)
+                || destructible_models.contains(name))
             && !script_xmodels.iter().any(|seen| seen.name() == Some(name))
         {
             script_xmodels.push(model);
@@ -2071,7 +2250,11 @@ fn load_world_inner(
 
     let mut surface_materials = Vec::with_capacity(world_materials.len());
     let mut surface_layer_formats = Vec::with_capacity(world_materials.len());
-    for &material in world_materials.iter().chain(&sky_materials).chain(&smodel_materials) {
+    for &material in world_materials
+        .iter()
+        .chain(&sky_materials)
+        .chain(&smodel_materials)
+    {
         let raw_name = header_str(&load, &material.header, 0).ok_or("T6 material name missing")?;
         let name = asset_core::AssetRef::bare_name(raw_name).to_owned();
         let row = if let Some(&row) = material_rows.get(&name) {
@@ -2158,9 +2341,10 @@ fn load_world_inner(
 
     let mut map_xmodel_scene_assets = asset_world::MapXModelSceneCatalog::default();
     for &model in &script_xmodels {
-        if let (Some(name), Some(skel)) =
-            (model.name(), capture_model_skel_t6(model, |s| model_material(model, s)))
-        {
+        if let (Some(name), Some(skel)) = (
+            model.name(),
+            capture_model_skel_t6(model, |s| model_material(model, s)),
+        ) {
             map_xmodel_scene_assets.insert(
                 asset_world::MapXModelAssetKey(name.to_owned()),
                 asset_world::MapXModelSceneAsset::Captured {
@@ -2199,14 +2383,15 @@ fn load_world_inner(
                 Vec::new(),
                 Some(decoded),
             ));
-            draw.light_defs.push(asset_world::world_draw::CapturedLightDef {
-                namespace: crate::ID,
-                name: asset_core::AssetRef::decode(name),
-                attenuation_image_name: Some(image_name.to_owned()),
-                attenuation_width: Some(width),
-                attenuation_sampler: t6_sampler_state(def.header[8]),
-                lmap_lookup_start: Reader::word(&def.header, 12)? as i32,
-            });
+            draw.light_defs
+                .push(asset_world::world_draw::CapturedLightDef {
+                    namespace: crate::ID,
+                    name: asset_core::AssetRef::decode(name),
+                    attenuation_image_name: Some(image_name.to_owned()),
+                    attenuation_width: Some(width),
+                    attenuation_sampler: t6_sampler_state(def.header[8]),
+                    lmap_lookup_start: Reader::word(&def.header, 12)? as i32,
+                });
         }
     }
 
@@ -2220,7 +2405,8 @@ fn load_world_inner(
                 .asset_in(world_asset, row.at(60))
                 .ok_or("T6 reflection image missing")?;
             let decoded = Arc::new(decode_map_image(&load, image, &ipaks)?);
-            let name = header_str(&load, &image.header, IMAGE_NAME).ok_or("T6 probe name missing")?;
+            let name =
+                header_str(&load, &image.header, IMAGE_NAME).ok_or("T6 probe name missing")?;
             let index = materials.link_image(authored_image(
                 name.to_owned(),
                 5,
@@ -2233,15 +2419,16 @@ fn load_world_inner(
                 Vec::new(),
                 Some(decoded),
             ));
-            draw.reflection_probes.push(asset_world::WorldReflectionProbe {
-                image: Some(index),
-                origin: reader.xyz(row)?,
-                lighting_sh: Some([
-                    reader.xyzw(row.at(12))?,
-                    reader.xyzw(row.at(28))?,
-                    reader.xyzw(row.at(44))?,
-                ]),
-            });
+            draw.reflection_probes
+                .push(asset_world::WorldReflectionProbe {
+                    image: Some(index),
+                    origin: reader.xyz(row)?,
+                    lighting_sh: Some([
+                        reader.xyzw(row.at(12))?,
+                        reader.xyzw(row.at(28))?,
+                        reader.xyzw(row.at(44))?,
+                    ]),
+                });
         }
     }
 
@@ -2259,7 +2446,8 @@ fn load_world_inner(
                 .map(|a| decode_map_image(&load, a, &ipaks))
                 .transpose()?;
             let secondary_image = decode_map_image(&load, secondary, &ipaks)?;
-            let secondary_size = glam::UVec2::new(secondary_image.width(), secondary_image.height());
+            let secondary_size =
+                glam::UVec2::new(secondary_image.width(), secondary_image.height());
             let primary_size = primary_image
                 .as_ref()
                 .map(|img| glam::UVec2::new(img.width(), img.height()))
@@ -2304,7 +2492,11 @@ fn load_world_inner(
     sound_names.sort();
     sound_names.dedup();
     sound_loads.extend(&shared_loads);
-    let code = open_zone_reported(&path.with_file_name("code_post_gfx_mp.ff"), "t6 sound source", &mut report);
+    let code = open_zone_reported(
+        &path.with_file_name("code_post_gfx_mp.ff"),
+        "t6 sound source",
+        &mut report,
+    );
     sound_loads.extend(&code);
     let (banks, _) = crate::sound::t6_sound_banks(path);
     let (sound_catalog, _, _) = crate::sound::capture_t6_sounds(
@@ -2330,14 +2522,21 @@ fn load_world_inner(
     let light_grid = crate::world::world_t6::light_grid(&load, world_asset).ok();
     let mut smodel_lighting_samples = match &light_grid {
         Some(grid) => {
-            let palette = crate::world::world_t6::static_model_lighting_palette(&load, world_asset)?;
-            let origins = crate::world::world_t6::static_model_lighting_origins(&load, world_asset)?;
+            let palette =
+                crate::world::world_t6::static_model_lighting_palette(&load, world_asset)?;
+            let origins =
+                crate::world::world_t6::static_model_lighting_origins(&load, world_asset)?;
             let (mut authored, mut unresolved) = (Vec::new(), Vec::new());
             for (slot, origin) in origins {
                 if static_model_instances.get(slot).is_none_or(Option::is_none) {
                     continue;
                 }
-                match asset_model::model_lighting::grid_palette_lighting(&grid.view(), palette[slot], slot, origin) {
+                match asset_model::model_lighting::grid_palette_lighting(
+                    &grid.view(),
+                    palette[slot],
+                    slot,
+                    origin,
+                ) {
                     Some(sample) => authored.push(sample),
                     None => unresolved.push((slot, origin)),
                 }
@@ -2382,7 +2581,9 @@ fn load_world_inner(
         .flat_map(|zone| zone.assets.iter().map(move |asset| (zone, asset)))
         .filter(|(_, a)| a.ty == AssetType::RawFile)
         .filter_map(|(zone, a)| {
-            let name = header_str(zone, &a.header, 0)?.replace('\\', "/").to_ascii_lowercase();
+            let name = header_str(zone, &a.header, 0)?
+                .replace('\\', "/")
+                .to_ascii_lowercase();
             (name.starts_with("vision/") && name.ends_with(".vision")).then(|| {
                 let grade = (|| {
                     let data = asset_bytes(zone, &a.header)
@@ -2407,7 +2608,12 @@ fn load_world_inner(
     effect_content.impact_fx = capture_impact_table(&image_loads);
     capture_effects(&image_loads, &ipaks, &mut effect_content);
     let (mut fx, mut effect_refusals) = (asset_game::FxCatalog::default(), Vec::new());
-    common_compile::bind_t6_fx(&mut effect_content, &mut materials, &mut fx, &mut effect_refusals);
+    common_compile::bind_t6_fx(
+        &mut effect_content,
+        &mut materials,
+        &mut fx,
+        &mut effect_refusals,
+    );
 
     let world = assets::PreparedWorld {
         min: draw.stats.min,

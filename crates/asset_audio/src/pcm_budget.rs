@@ -2,7 +2,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 const PCM_LIMIT_BYTES: usize = 256 * 1024 * 1024;
 fn limit_bytes() -> usize {
-    if asset_transport::iwpack::recording() { 1024 * 1024 * 1024 } else { PCM_LIMIT_BYTES }
+    if asset_transport::iwpack::recording() {
+        1024 * 1024 * 1024
+    } else {
+        PCM_LIMIT_BYTES
+    }
 }
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);

@@ -140,8 +140,12 @@ macro_rules! native_result {
     ($body:expr) => {
         $body
     };
-    ($body:expr, result) => { $body };
-    ($body:expr, get) => { Ok($body) };
+    ($body:expr, result) => {
+        $body
+    };
+    ($body:expr, get) => {
+        Ok($body)
+    };
     ($body:expr, set) => {{
         $body;
         Ok(crate::script::Value::Undefined)

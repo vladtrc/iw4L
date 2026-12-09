@@ -114,7 +114,12 @@ pub struct FpvPoseGenerator<'a> {
 }
 
 impl FpvPoseGenerator<'_> {
-    pub fn generate(mut self) -> (FpvPoseKind, crate::presentation_anim::anim::fpv::FpvNotetracks) {
+    pub fn generate(
+        mut self,
+    ) -> (
+        FpvPoseKind,
+        crate::presentation_anim::anim::fpv::FpvNotetracks,
+    ) {
         let (_pose, notifies) = tick_equipped_fpv_with_predicted_fire(
             self.equipped,
             self.cursor,

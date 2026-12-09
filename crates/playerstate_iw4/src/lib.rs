@@ -1,8 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-mod fixed_bytes;
 mod command_identity;
+mod fixed_bytes;
 pub use command_identity::{
     ClientId, CommandSequence, FireCause, LifeSequence, MatchRng, PendingBrass, RNG_DOMAIN_SCHEME,
     RngDomain, ShotId,
@@ -32,9 +32,7 @@ pub use playerstate::{
     SPRINT_RECOVERY_MULTIPLIER, breath_hold_time_ms, eflags, get_viewmodel_weapon_index,
     mantle_flags, other_flags, pm_flags, weap_flags,
 };
-pub use seat::{
-    HITSCAN_KILL_CAM_ENTITY, SeatFocus, apply_killcam_seat, rebase_archived_timers,
-    };
+pub use seat::{HITSCAN_KILL_CAM_ENTITY, SeatFocus, apply_killcam_seat, rebase_archived_timers};
 pub use third_person::{
     CG_CAMERA_PULLBACK_BOX_HALF, CG_CAMERA_PULLBACK_CLIPMASK, CG_CAMERA_PULLBACK_Z_BIAS,
     CG_THIRD_PERSON_FOCUS_Z, CG_THIRD_PERSON_PITCH_CLAMP, CG_THIRD_PERSON_PITCH_SCALE,

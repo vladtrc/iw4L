@@ -150,14 +150,21 @@ impl AssetLinkSink for T5SoundCapture {
         count: usize,
         head: Option<Ptr>,
     ) -> ext_t5_fastfile::Result<()> {
-        self.capture_sound_list(s, list, count, head, sz::SND_ALIAS_LIST_NAME_OFF, sz::SND_ALIAS)
+        self.capture_sound_list(
+            s,
+            list,
+            count,
+            head,
+            sz::SND_ALIAS_LIST_NAME_OFF,
+            sz::SND_ALIAS,
+        )
     }
 }
 
 impl T5SoundCapture {
     fn capture_alias_row(&self, s: &ZoneStream<'_>, row: Ptr) -> CapturedAlias {
-        let ((loaded_name, streamed, file_type, file_exists, file_name, _, _), loaded) =
-            self.resolve_sound_file_binding(
+        let ((loaded_name, streamed, file_type, file_exists, file_name, _, _), loaded) = self
+            .resolve_sound_file_binding(
                 s,
                 row,
                 sz::SND_ALIAS_SOUND_FILE_OFF,
@@ -165,7 +172,8 @@ impl T5SoundCapture {
                 |_| None,
                 inspect_sound_file,
             );
-        let u16_unit = |off, denom: f32| s.u16_at(row, off).map(|v| v as f32 / denom).unwrap_or(0.0);
+        let u16_unit =
+            |off, denom: f32| s.u16_at(row, off).map(|v| v as f32 / denom).unwrap_or(0.0);
         let flags = s.u32_at(row, sz::SND_ALIAS_FLAGS_OFF).ok();
         let probability = match s.u8_at(row, sz::SND_ALIAS_PROBABILITY_OFF).ok() {
             Some(0) | None => 1.0,
@@ -189,7 +197,10 @@ impl T5SoundCapture {
             flags,
             looping: flags.map(|f| f & 1 != 0),
             probability,
-            start_delay: s.u16_at(row, sz::SND_ALIAS_START_DELAY_OFF).map(i32::from).unwrap_or(0),
+            start_delay: s
+                .u16_at(row, sz::SND_ALIAS_START_DELAY_OFF)
+                .map(i32::from)
+                .unwrap_or(0),
             distance_curve_names: s
                 .u8_at(row, 76)
                 .ok()
@@ -197,8 +208,10 @@ impl T5SoundCapture {
                 .map(|(dry, near)| [format!("t5/curve/{dry}"), format!("t5/curve/{near}")]),
             voice_priority: Some(asset_audio::VoicePriority {
                 thresholds: [
-                    s.u8_at(row, sz::SND_ALIAS_PRIORITY_MIN_THRESHOLD_OFF).unwrap_or(0),
-                    s.u8_at(row, sz::SND_ALIAS_PRIORITY_MAX_THRESHOLD_OFF).unwrap_or(0),
+                    s.u8_at(row, sz::SND_ALIAS_PRIORITY_MIN_THRESHOLD_OFF)
+                        .unwrap_or(0),
+                    s.u8_at(row, sz::SND_ALIAS_PRIORITY_MAX_THRESHOLD_OFF)
+                        .unwrap_or(0),
                 ],
                 values: [
                     s.u8_at(row, sz::SND_ALIAS_PRIORITY_MIN_OFF).unwrap_or(0),
@@ -234,7 +247,9 @@ fn inspect_sound_file(s: &ZoneStream<'_>, file: Ptr) -> InspectedSoundFile {
 }
 
 fn read_seek_table(s: &ZoneStream<'_>, asset: Ptr) -> Vec<u32> {
-    let count = s.u32_at(asset, sz::SND_ASSET_SEEK_TABLE_COUNT_OFF).unwrap_or(0) as usize;
+    let count = s
+        .u32_at(asset, sz::SND_ASSET_SEEK_TABLE_COUNT_OFF)
+        .unwrap_or(0) as usize;
     if count == 0 {
         return Vec::new();
     }

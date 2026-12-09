@@ -11,7 +11,9 @@ use render_frontend::adapters::anim::dyn_ent::{DynEntPhysClip, DynEntPhysWorld};
 use render_frontend::adapters::anim::killcam::AtlasClips;
 use render_frontend::prepare::scene::camera::SimCamera;
 use render_frontend::prepare::scene::world::WorldScene;
-use render_frontend::presentation_fx::{PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers};
+use render_frontend::presentation_fx::{
+    PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers,
+};
 
 /// Render-domain resources produced by a match install, returned from
 /// [`SessionState::enter_match_scope`] for the composition root to place into

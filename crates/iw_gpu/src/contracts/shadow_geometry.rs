@@ -1,6 +1,8 @@
-use crate::contracts::{ShadowModelSpan, ShadowWorldSpan, ShadowGeometryStreams, RetainedDrawItem, RetainedDrawKind};
-use lighting_iw4::SmodelSurfPath;
+use crate::contracts::{
+    RetainedDrawItem, RetainedDrawKind, ShadowGeometryStreams, ShadowModelSpan, ShadowWorldSpan,
+};
 use dpvs_iw4::GfxDrawSurf;
+use lighting_iw4::SmodelSurfPath;
 
 pub fn build_shadow_geometry(
     draws: &[RetainedDrawItem],
@@ -13,7 +15,9 @@ pub fn build_shadow_geometry(
     let mut packed = ShadowGeometryStreams::default();
     for (draw_index, draw) in draws.iter().enumerate() {
         match draw.kind {
-            RetainedDrawKind::World { surf, run, run_off, .. } => {
+            RetainedDrawKind::World {
+                surf, run, run_off, ..
+            } => {
                 if run > 1 {
                     let start = run_off as usize;
                     let end = start.saturating_add(usize::from(run));
@@ -44,13 +48,13 @@ pub fn build_shadow_geometry(
                     world_vertex_count,
                 );
             }
-            RetainedDrawKind::Smodel { stream: Some(SmodelSurfPath::Rigid | SmodelSurfPath::Skinned), .. } => {
+            RetainedDrawKind::Smodel {
+                stream: Some(SmodelSurfPath::Rigid | SmodelSurfPath::Skinned),
+                ..
+            } => {
                 push_smodel(&mut packed, draw_index as u32, draw, smodel_ranges);
             }
-            RetainedDrawKind::XModel {
-                surface,
-                ..
-            } => push_xmodel(
+            RetainedDrawKind::XModel { surface, .. } => push_xmodel(
                 &mut packed,
                 draw_index as u32,
                 draw.key,
@@ -58,7 +62,7 @@ pub fn build_shadow_geometry(
                 surface,
                 xmodel_ranges,
             ),
-            _ => {},
+            _ => {}
         }
     }
     packed
@@ -100,11 +104,7 @@ fn push_smodel(
             surface,
             stream: Some(SmodelSurfPath::Rigid),
             ..
-        } => (
-            &mut packed.smodel,
-            &mut packed.smodel_draw_indices,
-            surface,
-        ),
+        } => (&mut packed.smodel, &mut packed.smodel_draw_indices, surface),
         RetainedDrawKind::Smodel {
             surface,
             stream: Some(SmodelSurfPath::Skinned),

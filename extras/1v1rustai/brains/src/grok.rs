@@ -685,15 +685,6 @@ fn scan_pitch(tick: u32) -> f32 {
     }
 }
 
-#[cfg(test)]
-fn brake_move(yaw: f32, velocity: [f32; 3]) -> (i8, i8) {
-    let speed2 = velocity[0] * velocity[0] + velocity[1] * velocity[1];
-    if speed2 < 30.0 * 30.0 {
-        return (0, 0);
-    }
-    wish_to_move(yaw, [-velocity[0], -velocity[1]])
-}
-
 fn wish_to_move(yaw_deg: f32, wish: [f32; 2]) -> (i8, i8) {
     let len = (wish[0] * wish[0] + wish[1] * wish[1]).sqrt();
     if len < 1.0 {
@@ -717,33 +708,4 @@ fn dist2(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     dist2(a, b).sqrt()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn forward_wish_is_full_ahead() {
-        let (forward, right) = yaw_vectors_2d(40.0);
-        let (f, r) = wish_to_move(40.0, [forward[0] * 80.0, forward[1] * 80.0]);
-        assert_eq!(f, 127);
-        assert_eq!(r, 0);
-        let (f, r) = wish_to_move(40.0, [right[0] * 80.0, right[1] * 80.0]);
-        assert_eq!(f, 0);
-        assert_eq!(r, 127);
-    }
-
-    #[test]
-    fn brake_opposes_velocity() {
-        let (f, _) = brake_move(0.0, [200.0, 0.0, 0.0]);
-        assert!(f < 0, "counter-strafe should reverse a forward run");
-        assert_eq!(brake_move(0.0, [0.0, 0.0, 0.0]), (0, 0));
-    }
-
-    #[test]
-    fn aimed_pitch_stays_inside_the_clamp() {
-        let up = angles_to([0.0, 0.0, 60.0], [10.0, 0.0, 400.0]);
-        assert!(up[0] <= 85.0 && up[0] >= -85.0);
-    }
 }

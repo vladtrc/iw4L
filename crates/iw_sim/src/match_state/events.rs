@@ -135,7 +135,6 @@ pub enum SimEvent {
     },
 }
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimEventRow {
     pub variant: &'static str,

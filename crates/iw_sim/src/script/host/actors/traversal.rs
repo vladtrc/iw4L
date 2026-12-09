@@ -106,7 +106,8 @@ pub(super) fn clear(actor: &mut Actor) {
 pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_traversal", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter_map(|(&id, a)| a.traversal.active().then_some(id))
         .collect();
@@ -130,12 +131,7 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
             if a.anim_script_kind == Some(scripted::ControlKind::Traverse) {
                 scripted::kill_anim_script(world, id);
             }
-            clear(
-                world
-                    .round_script.actors
-                    .get_mut(&id)
-                    .unwrap(),
-            );
+            clear(world.round_script.actors.get_mut(&id).unwrap());
         }
     }
     Ok(())
@@ -145,26 +141,16 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
 /// The preview ends at the special edge's start, so accepted approach movement
 /// reaches this position rather than cutting a corner across the obstacle.
 pub(super) fn try_start(world: &mut World, id: u64, now: i32) -> Result<bool, String> {
-    if world.round_script.actors[&id]
-        .traversal
-        .running()
-    {
+    if world.round_script.actors[&id].traversal.running() {
         return Ok(true);
     }
-    let pending = world.round_script.actors[&id]
-        .traversal
-        .active();
+    let pending = world.round_script.actors[&id].traversal.active();
     let Some((from, to)) = pair(world, id) else {
         return Ok(false);
     };
     if !authored_pair(world, from, to) {
         if pending {
-            clear(
-                world
-                    .round_script.actors
-                    .get_mut(&id)
-                    .unwrap(),
-            );
+            clear(world.round_script.actors.get_mut(&id).unwrap());
         }
         return Ok(false);
     }
@@ -233,7 +219,8 @@ pub(super) fn try_start(world: &mut World, id: u64, now: i32) -> Result<bool, St
         return Ok(true);
     }
     if !world
-        .round_script.program
+        .round_script
+        .program
         .as_ref()
         .is_some_and(|p| p.names.contains_key(&module))
     {

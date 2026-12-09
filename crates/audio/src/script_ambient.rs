@@ -59,14 +59,18 @@ pub(crate) fn update_script_ambient(
         .retain(|source| source.key.slot != MAP_BED_SLOT);
     let selected = (ac130, plan.clone());
     if audio.script_ambient.target.as_ref() != Some(&selected) {
-        let same_source = audio.script_ambient.target.as_ref().is_some_and(|(mode, old)| {
-            *mode == ac130
-                && old
-                    .alias
-                    .as_ref()
-                    .zip(plan.alias.as_ref())
-                    .is_some_and(|(old, new)| old.eq_ignore_ascii_case(new))
-        });
+        let same_source = audio
+            .script_ambient
+            .target
+            .as_ref()
+            .is_some_and(|(mode, old)| {
+                *mode == ac130
+                    && old
+                        .alias
+                        .as_ref()
+                        .zip(plan.alias.as_ref())
+                        .is_some_and(|(old, new)| old.eq_ignore_ascii_case(new))
+            });
         let retained = same_source
             && audio
                 .script_ambient
@@ -81,7 +85,11 @@ pub(crate) fn update_script_ambient(
         audio.script_ambient.started = retained;
         audio.script_ambient.target = Some(selected);
     }
-    let Some(alias) = plan.alias.as_ref().filter(|_| !audio.script_ambient.started) else {
+    let Some(alias) = plan
+        .alias
+        .as_ref()
+        .filter(|_| !audio.script_ambient.started)
+    else {
         return;
     };
     let Some(bank) = audio.sound_bank.as_ref() else {

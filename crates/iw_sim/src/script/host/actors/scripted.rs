@@ -70,21 +70,20 @@ pub(super) fn owns_placement(actor: &Actor) -> bool {
 }
 
 fn now(world: &World) -> i64 {
-    world.step_request.as_ref()
+    world
+        .step_request
+        .as_ref()
         .map_or(0, |r| i64::from(crate::level_time_ms(r.tick)))
 }
 
 pub(crate) fn kill_anim_script(world: &mut World, id: u64) {
-    let thread = world
-        .round_script.actors
-        .get_mut(&id)
-        .and_then(|actor| {
-            if let Some(kind) = actor.anim_script_kind.take() {
-                actor.previous_anim_script = Some(kind);
-                actor.pending_anim_end = Some(kind);
-            }
-            actor.anim_script_thread.take()
-        });
+    let thread = world.round_script.actors.get_mut(&id).and_then(|actor| {
+        if let Some(kind) = actor.anim_script_kind.take() {
+            actor.previous_anim_script = Some(kind);
+            actor.pending_anim_end = Some(kind);
+        }
+        actor.anim_script_thread.take()
+    });
     if thread.is_some() {
         crate::script::runtime::raise(world, Value::Object(id), "killanimscript", vec![]);
     }
@@ -129,7 +128,8 @@ fn function(world: &World, args: &[Value], index: usize) -> Result<u32, String> 
         return Err(format!("parameter {index} must be a script function"));
     };
     if world
-        .round_script.program
+        .round_script
+        .program
         .as_ref()
         .is_none_or(|program| *function as usize >= program.functions.len())
     {
@@ -156,17 +156,13 @@ fn run_function(world: &mut World, id: u64, function: u32, now: i64) -> Result<u
 }
 
 pub(super) fn finish_previous(world: &mut World, id: u64, now: i64) -> Result<(), String> {
-    let Some((previous, species, custom)) = world
-        .round_script.actors
-        .get_mut(&id)
-        .map(|actor| {
-            (
-                actor.pending_anim_end.take(),
-                actor.species,
-                actor.custom_anim,
-            )
-        })
-    else {
+    let Some((previous, species, custom)) = world.round_script.actors.get_mut(&id).map(|actor| {
+        (
+            actor.pending_anim_end.take(),
+            actor.species,
+            actor.custom_anim,
+        )
+    }) else {
         return Ok(());
     };
     if previous == Some(ControlKind::Custom) {
@@ -183,7 +179,8 @@ pub(super) fn finish_previous(world: &mut World, id: u64, now: i64) -> Result<()
         };
         let entry = format!("{module}::end_script");
         let exists = world
-            .round_script.program
+            .round_script
+            .program
             .as_ref()
             .is_some_and(|program| program.names.contains_key(&entry));
         if exists {
@@ -215,24 +212,17 @@ fn custom(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, 
         None
     };
     kill_anim_script(world, id);
-    world
-        .round_script.actors
-        .get_mut(&id)
-        .unwrap()
-        .custom_anim = Some((main, end));
+    world.round_script.actors.get_mut(&id).unwrap().custom_anim = Some((main, end));
     Ok(Value::Undefined)
 }
 
 fn current(world: &World, id: u64, kind: ControlKind) -> bool {
-    world
-        .round_script.actors
-        .get(&id)
-        .is_some_and(|actor| {
-            actor
-                .scripted_control
-                .as_ref()
-                .is_some_and(|control| control.started && control.kind == kind)
-        })
+    world.round_script.actors.get(&id).is_some_and(|actor| {
+        actor
+            .scripted_control
+            .as_ref()
+            .is_some_and(|control| control.started && control.kind == kind)
+    })
 }
 
 pub(crate) fn pop(world: &mut World, id: u64) {
@@ -245,7 +235,8 @@ pub(crate) fn pop(world: &mut World, id: u64) {
 pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_scripted", "iw4l.sim").enter();
     let actors: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter_map(|(&id, actor)| actor.scripted_control.as_ref().map(|_| id))
         .collect();
@@ -297,7 +288,8 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
                 continue;
             }
             world
-                .round_script.actors
+                .round_script
+                .actors
                 .get_mut(&id)
                 .unwrap()
                 .orientation
@@ -312,7 +304,8 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
                 Species::Civilian => "animscripts/civilian/civilian_scripted::main",
             };
             world
-                .round_script.actors
+                .round_script
+                .actors
                 .get_mut(&id)
                 .unwrap()
                 .anim_script_kind = Some(kind);
@@ -365,9 +358,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
             Ok(Value::Int(i32::from(
-                world.round_script.actors[&id]
-                    .scripted_control
-                    .is_some(),
+                world.round_script.actors[&id].scripted_control.is_some(),
             )))
         },
     );

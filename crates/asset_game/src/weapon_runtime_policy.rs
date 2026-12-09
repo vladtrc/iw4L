@@ -6,7 +6,9 @@ pub enum AdsOverlayConvention {
     PlayAdsAnim,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum FpvHideMode {
     #[default]
     Surfaces,

@@ -5,16 +5,11 @@ pub const FX_SPARK_FOUNTAIN_CLUSTER_STRIDE: usize = 0x40;
 
 pub const FX_SPARK_FOUNTAIN_CLUSTER_CAPACITY: u32 = 0x40;
 
-
 pub const FX_SPARK_FOUNTAIN_MESH_CAPACITY: u32 = 0x60;
 
 pub const FX_SPARK_FOUNTAIN_CELLS: u32 = 0x40;
 
-
 pub const FX_SPARK_FOUNTAIN_SAMPLES: usize = 4;
-
-
-
 
 pub const FX_SPARK_FOUNTAIN_INTEGRATE_CELLS: u32 = 0x10;
 
@@ -42,15 +37,9 @@ pub const FX_SPARK_FOUNTAIN_HIT_TIME_EPS: f32 = f32::from_bits(0x2d2f_ebff);
 
 pub const FX_SPARK_FOUNTAIN_HIT_TIME_FOUR: f32 = 4.0;
 
-
 pub const FX_SPARK_FOUNTAIN_INDICES_PER_CELL: u32 = 18;
 
 pub const FX_SPARK_FOUNTAIN_HANDLE_NONE: u16 = 0xffff;
-
-
-
-
-
 
 pub const FX_SPARK_FOUNTAIN_DEF_SIZE: usize = 52;
 

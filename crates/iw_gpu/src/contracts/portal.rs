@@ -332,13 +332,13 @@ impl PortalView {
                         worlds: [view, 0],
                     };
                     let projection = if let Some((clip, vp, _)) = render {
-                        let Some(mut p) =
-                            crate::contracts::portal_plan::project_aperture(&opening, clip, eye, vp)
-                        else {
+                        let Some(mut p) = crate::contracts::portal_plan::project_aperture(
+                            &opening, clip, eye, vp,
+                        ) else {
                             continue;
                         };
-                        let Some(rect) =
-                            rects[view].and_then(|r| crate::contracts::portal_plan::intersect_rect(r, p.rect))
+                        let Some(rect) = rects[view]
+                            .and_then(|r| crate::contracts::portal_plan::intersect_rect(r, p.rect))
                         else {
                             continue;
                         };
@@ -592,7 +592,9 @@ impl PortalView {
             return true;
         }
         let tag = match *kind {
-            crate::contracts::RetainedDrawKind::World { surf, .. } => self.surface_tag(u32::from(surf)),
+            crate::contracts::RetainedDrawKind::World { surf, .. } => {
+                self.surface_tag(u32::from(surf))
+            }
             crate::contracts::RetainedDrawKind::Smodel {
                 owner_world_from_local,
                 ..

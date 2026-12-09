@@ -1,4 +1,6 @@
-use crate::contracts::camera_state::{Camera, NormalizedRenderTarget, Projection, RenderTargetInfo};
+use crate::contracts::camera_state::{
+    Camera, NormalizedRenderTarget, Projection, RenderTargetInfo,
+};
 
 /// Update a camera's projection from explicit target metadata, without a world
 /// or scheduler. The caller supplies whether the lens was edited.

@@ -1,6 +1,6 @@
 use crate::ClientId;
-use std::{collections::BTreeMap, sync::Arc};
 use asset_core::structured_data::{Definition, DefinitionSet, Key, Value};
+use std::{collections::BTreeMap, sync::Arc};
 
 pub const PLAYER_DATA_BUFFER_BYTES: usize = 8188;
 const PLAYER_SCHEMA: &str = "mp/playerdata.def";

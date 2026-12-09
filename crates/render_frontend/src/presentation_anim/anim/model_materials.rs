@@ -2,8 +2,8 @@ use crate::scene::TextureHandle;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use asset_material::runtime::RuntimeMaterialCatalog;
 use crate::scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
+use asset_material::runtime::RuntimeMaterialCatalog;
 
 struct ModelMaterialsOwner {
     catalog: Arc<RuntimeMaterialCatalog>,
@@ -323,12 +323,14 @@ impl ModelMaterialAdmission<'_> {
                     if projectile_materials.contains_key(&authored) {
                         continue;
                     }
-                    if let Some(material) = crate::presentation_anim::authored_lit_xmodel_pass_material(
-                        atlas,
-                        self.tess.catalog(),
-                        self.tess.material_images.as_ref(),
-                        authored,
-                    ) {
+                    if let Some(material) =
+                        crate::presentation_anim::authored_lit_xmodel_pass_material(
+                            atlas,
+                            self.tess.catalog(),
+                            self.tess.material_images.as_ref(),
+                            authored,
+                        )
+                    {
                         projectile_materials.insert(authored, material);
                     }
                 }

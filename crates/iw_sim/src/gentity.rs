@@ -1,9 +1,9 @@
+use clipmap_iw4::trace::ENTITYNUM_WORLD;
 use entity_iw4::{
     ET_ITEM, ET_MISSILE, ET_SCRIPTMOVER, EntityState, TR_LINEAR_STOP, TR_STATIONARY, Trajectory,
     evaluate_trajectory,
 };
 use playerstate_iw4::{GENTITY_SPAWN_BASE, buttons};
-use clipmap_iw4::trace::ENTITYNUM_WORLD;
 
 use crate::identities::ScriptModelId;
 
@@ -11,7 +11,9 @@ pub const GENTITY_RESERVED_COUNT: i32 = GENTITY_SPAWN_BASE;
 pub const GENTITY_REUSE_QUARANTINE_MS: i32 = 500;
 pub const GENTITY_TEMP_EVENT_LIFETIME_MS: i32 = 300;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum KernelPhase {
     AdvanceTime,
     ExpireTransientEvents,
@@ -36,7 +38,9 @@ pub const KERNEL_PHASE_ORDER: &[KernelPhase] = &[
     KernelPhase::PublishSnapshot,
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum EntityRunKind {
     ScriptMover,
     Item,
@@ -59,7 +63,10 @@ pub struct EntityRef {
 impl<'de> serde::Deserialize<'de> for EntityRef {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(serde::Deserialize)]
-        struct Row { number: i32, generation: u32 }
+        struct Row {
+            number: i32,
+            generation: u32,
+        }
         let row = Row::deserialize(deserializer)?;
         Self::from_parts(row.number, row.generation)
             .map_err(|_| serde::de::Error::custom("invalid dynamic entity reference"))

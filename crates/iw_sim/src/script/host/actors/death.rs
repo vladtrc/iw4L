@@ -134,7 +134,8 @@ pub(crate) fn begin(
         && let Some(node) = super::super::sentients::nearest::query(world, id)?
     {
         world
-            .round_script.path_nodes
+            .round_script
+            .path_nodes
             .mark_connected_dangerous(node, team, now)?;
     }
     Ok(())
@@ -171,17 +172,15 @@ fn cleanup(world: &mut World, id: u64) -> Result<(), String> {
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_death", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter_map(|(&id, actor)| actor.death.as_ref().map(|_| (actor.slot, id)))
         .collect();
     let mut ids = ids;
     ids.sort_unstable();
     for (_, id) in ids {
-        let death = world.round_script.actors[&id]
-            .death
-            .clone()
-            .unwrap();
+        let death = world.round_script.actors[&id].death.clone().unwrap();
         if !death.script_started {
             crate::script::runtime::deliver_external(world, i64::from(now));
             crate::script::runtime::run_current_threads(world, i64::from(now));

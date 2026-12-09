@@ -8,9 +8,6 @@ use crate::spot_shadow::{
     spot_shadow_view_parms,
 };
 
-
-
-
 pub const SPOT_SHADOW_MSEC: f32 = 0.001;
 
 pub const SPOT_SHADOW_TIME_WRAP: f32 = 4294967296.0;

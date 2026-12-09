@@ -46,9 +46,16 @@ impl<'de> serde::Deserialize<'de> for XSurfaceCollisionPayload {
         }
         match Row::deserialize(d)? {
             Row::Iw4(rows) => Ok(Self::Iw4(rows)),
-            Row::Unavailable { source_layout } if source_layout == "IW5 XSurface collision layout not retained" =>
-                Ok(Self::Unavailable { source_layout: "IW5 XSurface collision layout not retained" }),
-            Row::Unavailable { .. } => Err(serde::de::Error::custom("unknown surface collision payload")),
+            Row::Unavailable { source_layout }
+                if source_layout == "IW5 XSurface collision layout not retained" =>
+            {
+                Ok(Self::Unavailable {
+                    source_layout: "IW5 XSurface collision layout not retained",
+                })
+            }
+            Row::Unavailable { .. } => Err(serde::de::Error::custom(
+                "unknown surface collision payload",
+            )),
         }
     }
 }
@@ -138,7 +145,9 @@ pub struct StaticModelPlacement {
     pub flags: u8,
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub struct MapXModelAssetKey(pub String);
 impl MapXModelAssetKey {
     pub fn atlas(world: usize, native_name: &str) -> Self {

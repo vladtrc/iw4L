@@ -25,5 +25,4 @@ pub struct RespawnRules {
     pub wave_based: bool,
 }
 
-
 pub const MP_GLOBAL_INTERMISSION: &str = "mp_global_intermission";

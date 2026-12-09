@@ -84,9 +84,7 @@ pub(super) fn set_running(actor: &mut Actor, value: i32) -> Result<(), String> {
     Ok(())
 }
 fn origin(world: &mut World, id: u64) -> Result<[f32; 3], String> {
-    match world
-        .round_script.object_field(id, "origin")
-    {
+    match world.round_script.object_field(id, "origin") {
         Value::Vector(at) if at.into_iter().all(f32::is_finite) => Ok(at),
         _ => Err("arrival requires a finite actor origin".into()),
     }
@@ -144,8 +142,7 @@ fn run_to(world: &mut World, id: u64, at: [f32; 3]) -> Result<(), String> {
         .run_to
         .as_ref()
         .is_some_and(|run| {
-            run.goal.position == at
-                && run.context == Context::of(&world.round_script.actors[&id])
+            run.goal.position == at && run.context == Context::of(&world.round_script.actors[&id])
         })
     {
         return Ok(());
@@ -197,7 +194,8 @@ fn start(world: &mut World, id: u64, at: [f32; 3], yaw: f32) -> Result<(), Strin
         return Err("cover arrival requires a supported human arrival animscript".into());
     }
     let supported = world
-        .round_script.program
+        .round_script
+        .program
         .as_ref()
         .is_some_and(|p| p.names.contains_key("animscripts/cover_arrival::main"));
     if !supported {
@@ -286,7 +284,8 @@ pub(super) fn accepted(actor: &mut Actor, from: [f32; 3], to: [f32; 3]) {
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_arrival", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter_map(|(&id, a)| a.arrival.active().then_some(id))
         .collect();
@@ -310,12 +309,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             || transition.as_ref().is_some_and(|t| t.context != context)
             || run.as_ref().is_some_and(|r| r.context != context)
         {
-            clear(
-                world
-                    .round_script.actors
-                    .get_mut(&id)
-                    .unwrap(),
-            );
+            clear(world.round_script.actors.get_mut(&id).unwrap());
             continue;
         }
         if let Some(transition) = transition {
@@ -323,12 +317,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
                 let current = world.round_script.actors[&id].anim_script_kind
                     == Some(scripted::ControlKind::CoverArrival);
                 if !current || !crate::script::runtime::engine_thread_alive(world, serial) {
-                    clear(
-                        world
-                            .round_script.actors
-                            .get_mut(&id)
-                            .unwrap(),
-                    );
+                    clear(world.round_script.actors.get_mut(&id).unwrap());
                 }
             }
             continue;
@@ -341,18 +330,11 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             }
             let at = origin(world, id)?;
             if goals::contains(world, &run.goal, at)? {
-                clear(
-                    world
-                        .round_script.actors
-                        .get_mut(&id)
-                        .unwrap(),
-                );
+                clear(world.round_script.actors.get_mut(&id).unwrap());
                 crate::script::runtime::raise(world, Value::Object(id), "runto_arrived", vec![]);
                 arrived = true;
             } else {
-                let path = world.round_script.actors[&id]
-                    .navigation
-                    .clone();
+                let path = world.round_script.actors[&id].navigation.clone();
                 if !navigation::route_supported(world, id, &path, at, false) {
                     let route = navigation::supported_plan(world, id, at, &run.goal, false);
                     let runtime = &mut world.round_script;

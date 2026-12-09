@@ -13,8 +13,8 @@ use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess, HudImageLoader};
 const HUD_FULLSCREEN: &str = "hud_fullscreen";
 
 fn bind_letter(strings: &PreparedLocalizedStrings) -> Option<String> {
-    if let Some(letter) = default_mp_key_binding("+gostand")
-        .or_else(|| default_mp_key_binding("+moveup"))
+    if let Some(letter) =
+        default_mp_key_binding("+gostand").or_else(|| default_mp_key_binding("+moveup"))
     {
         return Some(letter.to_owned());
     }
@@ -43,10 +43,11 @@ pub(crate) fn update_mantle_hint(
         diag::warn_once!(Ui, "MenuCatalog is not loaded; Font_s cannot be walked");
         return;
     };
-    let Some(item) = catalog
-        .get(HUD_FULLSCREEN)
-        .and_then(|m| m.items.iter().find(|it| it.owner_draw == CG_OWNERDRAW_MANTLE))
-    else {
+    let Some(item) = catalog.get(HUD_FULLSCREEN).and_then(|m| {
+        m.items
+            .iter()
+            .find(|it| it.owner_draw == CG_OWNERDRAW_MANTLE)
+    }) else {
         diag::warn_once!(Ui, "hud_fullscreen has no ownerDraw 80 item");
         return;
     };
@@ -110,7 +111,10 @@ pub(crate) fn update_mantle_hint(
         cache: &mut hud.images,
         gpu: HudGpuAccess::from_scene(scene),
     };
-    if hud_images.load(HUD_CHROME_NAMESPACE, HINT_MANTLE_MATERIAL).is_none() {
+    if hud_images
+        .load(HUD_CHROME_NAMESPACE, HINT_MANTLE_MATERIAL)
+        .is_none()
+    {
         diag::warn_once!(
             Ui,
             "mantle hint image `{name}` is {miss}",
@@ -165,14 +169,23 @@ pub(crate) fn update_mantle_hint(
         ],
     };
     let quads = tessellate_single_font(&list, font_name, font);
-    let tex_ok = hud_images.load(HUD_CHROME_NAMESPACE, &font_material).is_some();
+    let tex_ok = hud_images
+        .load(HUD_CHROME_NAMESPACE, &font_material)
+        .is_some();
     if quads.is_empty() || !tex_ok {
         if !tex_ok && !quads.is_empty() {
-            let image = hud_images.zone_image_name(&font_material).map(str::to_owned);
-            diag::warn_once!(Ui, "{}", match image {
-                Some(image) => format!("font material `{font_material}` image `{image}` did not upload"),
-                None => format!("font material `{font_material}` has no zone atlas"),
-            });
+            let image = hud_images
+                .zone_image_name(&font_material)
+                .map(str::to_owned);
+            diag::warn_once!(
+                Ui,
+                "{}",
+                match image {
+                    Some(image) =>
+                        format!("font material `{font_material}` image `{image}` did not upload"),
+                    None => format!("font material `{font_material}` has no zone atlas"),
+                }
+            );
         }
         return;
     }

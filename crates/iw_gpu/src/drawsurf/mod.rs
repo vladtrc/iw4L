@@ -23,15 +23,15 @@ mod state;
 mod sun_effects;
 mod texture_table;
 
+pub use crate::contracts::{
+    RetainedDrawItem, RetainedDrawKind, SUN_SHADOW_CASTER_TECH, SUN_SHADOW_PARTITION_COUNT,
+    SurfaceSamplerInputs,
+};
 pub use crate::drawsurf::backend::overlay::{
     CODE_BASE_LIGHTING_COORDS, CODE_SHADOWMAP_POLYGON_OFFSET, CODE_TEXTURE_OUTDOOR,
     CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0, code_transpose_matrix_row4, code_transpose_matrix_rows,
 };
 pub use admitted::AdmittedExactPort;
-pub use crate::contracts::{
-    RetainedDrawItem, RetainedDrawKind, SUN_SHADOW_CASTER_TECH, SUN_SHADOW_PARTITION_COUNT,
-    SurfaceSamplerInputs,
-};
 pub use asset_material::runtime::{PackedCodeSamplerLane, RuntimeTextureBinding, TechType};
 pub use asset_material::runtime::{SamplerSource, SamplerTextureDimension};
 pub mod gpu_contract {
@@ -49,11 +49,9 @@ pub use gpu_prepare::{
 
 pub use colour_submit::{
     CODE_TEXTURE_FLOATZ, CODE_TEXTURE_RESOLVED_POST_SUN, CODE_TEXTURE_SHADOWMAP_SPOT,
-    CODE_TEXTURE_SHADOWMAP_SUN, ExtractedStaticGeometry, InstalledRenderWorld, PublishedRenderFrame,
-    RenderFrameData,
-    RenderWorldData, StaticGeometryIdentity, bind_group_layout_from_entries,
-    colour_ports_static,
-    vertex_layouts_from_contract,
+    CODE_TEXTURE_SHADOWMAP_SUN, ExtractedStaticGeometry, InstalledRenderWorld,
+    PublishedRenderFrame, RenderFrameData, RenderWorldData, StaticGeometryIdentity,
+    bind_group_layout_from_entries, colour_ports_static, vertex_layouts_from_contract,
 };
 pub(crate) use draw::{
     initialize_drawsurf, new_drawsurf_passes, prepare_drawsurf_assets, prepare_drawsurf_frame,
@@ -69,8 +67,8 @@ pub use state::{ChangeState0Host, ChangeState1Host, GfxPassState};
 
 pub use colour_submit::exit_clip_mode;
 
-pub use d3d9_sm3::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY, PassWgsl};
 pub use asset_material::runtime::alpha_test_fragment_entry;
+pub use d3d9_sm3::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY, PassWgsl};
 
 pub type ValidatedPassWgsl = crate::contracts::CompiledPassWgsl;
 

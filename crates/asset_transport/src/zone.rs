@@ -175,7 +175,6 @@ pub fn open_zone_shared(path: impl AsRef<Path>) -> Result<Arc<ZoneImage>, ZoneOp
         return open_zone(path).map(Arc::new);
     };
     if let Some(image) = shared_live(&key) {
-
         return Ok(image);
     }
     let flight = flight_for(&key);
@@ -184,7 +183,6 @@ pub fn open_zone_shared(path: impl AsRef<Path>) -> Result<Arc<ZoneImage>, ZoneOp
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     if let Some(image) = shared_live(&key) {
-
         return Ok(image);
     }
     let image = Arc::new(open_zone(path)?);
@@ -195,7 +193,6 @@ pub fn open_zone_shared(path: impl AsRef<Path>) -> Result<Arc<ZoneImage>, ZoneOp
 
     Ok(image)
 }
-
 
 type ZoneSourceKey = (std::path::PathBuf, u64);
 
@@ -233,7 +230,12 @@ fn flight_for(key: &ZoneSourceKey) -> Arc<Mutex<()>> {
 
 pub fn open_zone(path: impl AsRef<Path>) -> Result<ZoneImage, ZoneOpenError> {
     let path = path.as_ref();
-    crate::iwpack::note_raw_zone(path).map_err(|reason| ZoneOpenError::Io(std::io::Error::new(std::io::ErrorKind::PermissionDenied, reason)))?;
+    crate::iwpack::note_raw_zone(path).map_err(|reason| {
+        ZoneOpenError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            reason,
+        ))
+    })?;
     let result = std::fs::read(path)
         .map_err(ZoneOpenError::Io)
         .and_then(|bytes| parse_zone_image(&bytes));

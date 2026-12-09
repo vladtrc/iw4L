@@ -1,9 +1,8 @@
 use fx_iw4::{
     FxElemType, FxRandomChannel, FxTrailEmittedVert, FxTrailSegmentDrawState, FxTrailVertex,
-    elem_norm_time, sample_life_span_msec, sample_u16,
-    spark_fountain_cluster_draw_allows, spark_fountain_slot_for_handle, trail_compute_u,
-    trail_emit_index_quad, trail_emit_segment_verts, trail_uncompress_basis, vec3_length_sq,
-    vec3_normalize,
+    elem_norm_time, sample_life_span_msec, sample_u16, spark_fountain_cluster_draw_allows,
+    spark_fountain_slot_for_handle, trail_compute_u, trail_emit_index_quad,
+    trail_emit_segment_verts, trail_uncompress_basis, vec3_length_sq, vec3_normalize,
 };
 
 use crate::elem::{FX_ELEM_HANDLE_NONE, elem_slot_for_handle};
@@ -514,7 +513,7 @@ fn draw_one_elem(
                 let ctx = world_elem_draw_context(effect, elem, handle, age);
                 match resolver.model(ctx) {
                     Some(model) if model.scale != 0.0 => out.models.push(model),
-                    _ => {},
+                    _ => {}
                 }
             }
             FxElemType::OmniLight | FxElemType::SpotLight => {
@@ -547,7 +546,7 @@ fn draw_one_elem(
                 .contains(&dobj);
             out.sprites.push(sprite);
         }
-        None => {},
+        None => {}
     }
 }
 

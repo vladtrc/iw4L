@@ -11,11 +11,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
                 .map(|value| entity_id(world, value))
                 .transpose()?
                 .filter(|target| *target != id);
-            world
-                .round_script.actors
-                .get_mut(&id)
-                .unwrap()
-                .gaze_target = target;
+            world.round_script.actors.get_mut(&id).unwrap().gaze_target = target;
             perf::instant!("gsc_actor_gaze", "iw4l.sim", "actor" => id, "target" => target);
             Ok(Value::Undefined)
         },

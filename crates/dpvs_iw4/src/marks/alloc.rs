@@ -10,8 +10,6 @@ pub const FX_MARK_STAGING_TRI_STRIDE: usize = 0x0e;
 
 pub const FX_MARK_STAGING_POINT_STRIDE: usize = 0x20;
 
-
-
 pub const FX_MARKS_INIT_ALLOCED_COUNT: u32 = 0;
 
 #[inline]

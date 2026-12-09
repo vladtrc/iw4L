@@ -350,7 +350,10 @@ impl WalkScratch {
         for p in self.path.iter_mut() {
             *p = false;
         }
-        if graph.cell_count() == 0 || camera_cell >= graph.cell_count() || camera_cell >= self.path.len() {
+        if graph.cell_count() == 0
+            || camera_cell >= graph.cell_count()
+            || camera_cell >= self.path.len()
+        {
             return;
         }
 

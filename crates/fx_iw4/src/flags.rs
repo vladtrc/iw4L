@@ -2,7 +2,6 @@ pub const FX_ELEM_USE_COLLISION: i32 = 0x100;
 
 pub const FX_ELEM_DIE_ON_TOUCH: i32 = 0x200;
 
-
 pub const FX_ELEM_RUNNER_USES_RAND_ROT: i32 = 0x8;
 
 pub const FX_ELEM_VEL_LOCAL: i32 = 0x0100_0000;

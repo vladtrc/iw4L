@@ -4,8 +4,8 @@ use std::io::{Read, Seek, SeekFrom};
 use crate::{ExternalAudioCodec, ExternalAudioSource};
 
 use crate::decode_budget::{DecodeReservation, DecodeSamples};
-use crate::pcm_buffer::{PcmBuffer, PcmError};
 use crate::pcm::DecodeError;
+use crate::pcm_buffer::{PcmBuffer, PcmError};
 
 pub(crate) fn prepare(source: &ExternalAudioSource) -> Result<PcmBuffer, DecodeError> {
     let codec = source.codec;

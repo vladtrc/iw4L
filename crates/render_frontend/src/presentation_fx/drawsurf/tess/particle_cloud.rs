@@ -7,10 +7,10 @@ use fx_iw4::{
     FX_PARTICLE_CLOUD_VERTS_PER_CELL, FX_PARTICLE_SPARK_INDICES_PER_CELL,
     FX_PARTICLE_SPARK_VERTS_PER_CELL, GFX_POS_TEX_VERTEX_STRIDE, GfxParticleCloud, GfxPosTexVertex,
     MSVCRT_HOLDRAND_DEFAULT, add_particle_cloud_custom_allows, gfx_pos_tex_vertex_bytes,
-    msvcrt_rand01, particle_cloud_cell_indices,
-    particle_cloud_cell_verts, particle_cloud_cell_xyz, particle_cloud_compare_cell_radius,
-    particle_cloud_draw_counts, particle_cloud_particle_id, particle_spark_cell_indices,
-    particle_spark_cell_verts, spark_fountain_cell_indices, spark_fountain_index_count,
+    msvcrt_rand01, particle_cloud_cell_indices, particle_cloud_cell_verts, particle_cloud_cell_xyz,
+    particle_cloud_compare_cell_radius, particle_cloud_draw_counts, particle_cloud_particle_id,
+    particle_spark_cell_indices, particle_spark_cell_verts, spark_fountain_cell_indices,
+    spark_fountain_index_count,
 };
 
 use super::fx::FxPassMaterial;
@@ -36,9 +36,6 @@ pub struct FxParticleCloudPlan {
     template_vert_count: u32,
     template_index_count: u32,
     custom_live: u32,
-
-
-
 
     pub range_share: Option<Arc<Vec<(u32, u32)>>>,
 }

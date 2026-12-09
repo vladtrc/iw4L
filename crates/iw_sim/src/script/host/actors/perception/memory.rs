@@ -94,10 +94,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let id = actor_id(world, receiver)?;
             let target = target(world, args)?;
-            if !world
-                .round_script.sentients
-                .contains_key(&target)
-            {
+            if !world.round_script.sentients.contains_key(&target) {
                 return Ok(Value::Undefined);
             }
             let Value::Vector(position) =
@@ -123,10 +120,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "seerecently", |world, receiver, args| {
         let id = actor_id(world, receiver)?;
         let target = target(world, args)?;
-        if world
-            .round_script.sentients
-            .contains_key(&target)
-        {
+        if world.round_script.sentients.contains_key(&target) {
             let seconds = float(args, 1)?;
             if !seconds.is_finite() || seconds < 0.0 || seconds > i32::MAX as f32 / 1000.0 {
                 return Err(
@@ -135,9 +129,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             }
             let window = (seconds * 1000.0) as i32;
             let now = now(world);
-            if let Some(info) = world.round_script.actors[&id]
-                .sentient_info
-                .get(&target)
+            if let Some(info) = world.round_script.actors[&id].sentient_info.get(&target)
                 && info
                     .visibility_updated_at
                     .is_some_and(|time| now <= time.saturating_add(window))

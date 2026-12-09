@@ -1,4 +1,3 @@
-
 pub const FX_VIS_BLOCKER_SLOT_CAP: u32 = 0x100;
 
 pub const FX_VIS_BLOCKER_PARAM3_SCALE: f64 = 16.0;
@@ -10,8 +9,6 @@ pub const FX_DISTANCE_FADE_SCALE: f64 = 255.0;
 pub const FX_DISTANCE_FADE_BIAS: f64 = 0.5;
 
 pub const FX_VIS_BLOCKER_BYTE_TO_UNIT: f64 = f64::from_bits(0x3f70_1010_2000_0000);
-
-
 
 pub const FX_ELEM_FLAG_VIS_BLOCKER: i32 = 0x1000;
 

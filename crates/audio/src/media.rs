@@ -1,6 +1,6 @@
+pub(crate) use asset_audio::{PcmBuffer, PcmError};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-pub(crate) use asset_audio::{PcmBuffer, PcmError};
 
 #[derive(Clone, Debug)]
 pub struct LivePan {

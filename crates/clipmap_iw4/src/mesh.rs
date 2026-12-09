@@ -1,6 +1,6 @@
+use crate::trace::{ENTITYNUM_WORLD, HITTYPE_ENTITY, Trace};
 use alloc::vec::Vec;
 use libm::{fabsf, sqrtf};
-use crate::trace::{ENTITYNUM_WORLD, HITTYPE_ENTITY, Trace};
 
 use crate::TraceExtents;
 

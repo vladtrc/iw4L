@@ -9,9 +9,9 @@ use std::{
 use glam::{Mat3, Quat, Vec3};
 use serde_json::{Map, Value, json};
 
-use assets::PreparedWorld;
 use asset_material::{AuthoredMaterial, MaterialCullFace, MaterialDrawMode, TS_COLOR_MAP};
 use asset_world::StaticModelPlacement;
+use assets::PreparedWorld;
 
 const INCHES_TO_METERS: f32 = 0.0254;
 const NORMAL_DECODE_SCALE: [f32; 2] = [4.08, 4.06452];
@@ -21,10 +21,7 @@ type PlacementTrs = ([f32; 3], [f32; 4], [f32; 3]);
 fn decoded_image_top_level_rgba8(
     image: &asset_material::TextureData,
 ) -> Result<(u32, u32, Vec<u8>), String> {
-    asset_material::decode_texture_top_level_rgba8(
-        &image.texture_descriptor,
-        image.data.as_deref(),
-    )
+    asset_material::decode_texture_top_level_rgba8(&image.texture_descriptor, image.data.as_deref())
 }
 
 fn decode_dxt5nm_xy(rgba: [f32; 4]) -> [f32; 2] {
@@ -761,8 +758,8 @@ impl GltfBuilder {
         let image = if let Some(&image) = self.image_cache.get(&image_index) {
             image
         } else {
-            let (width, height, pixels) = decoded_image_top_level_rgba8(decoded)
-                .map_err(|_| "MaterialImageUnsupported")?;
+            let (width, height, pixels) =
+                decoded_image_top_level_rgba8(decoded).map_err(|_| "MaterialImageUnsupported")?;
             let file_name = format!("{}-{image_index:06}.png", safe_name(source.name.as_str()));
             let image = self.images.len();
             self.images.push(json!({

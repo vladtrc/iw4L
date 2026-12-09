@@ -1,5 +1,3 @@
-
-
 pub const SF_XMODEL_RIGID_SKINNED: u8 = 8;
 
 pub const SF_CODE_MESH: u8 = 10;
@@ -10,7 +8,18 @@ pub const SF_MARK_MESH: u8 = 0xc;
 
 pub const SF_GLASS_MESH: u8 = 0xb;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct GfxDrawSurf {
     pub packed: u64,
 }

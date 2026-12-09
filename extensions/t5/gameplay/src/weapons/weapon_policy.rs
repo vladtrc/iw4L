@@ -9,7 +9,11 @@ pub const POLICY: WeaponFamilyPolicy = WeaponFamilyPolicy {
     capture_decode: None,
     attachment_hide_tags: None,
     configuration: |content, family, selection| {
-        compile_authored_weapon_configuration(content, family, authored_name(&family.key.base, &selection.attachments))
+        compile_authored_weapon_configuration(
+            content,
+            family,
+            authored_name(&family.key.base, &selection.attachments),
+        )
     },
     attachments: None,
     semantics: compile_semantics,

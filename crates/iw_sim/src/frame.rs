@@ -5,7 +5,10 @@ use crate::carrier::SimWorld;
 use crate::gentity::{EntityRunKind, ScriptMoverGentity};
 use crate::identities::ScriptModelId;
 use crate::item::DroppedItem;
-use crate::world::{ClientId, FlatSimRows, PlayerBodyCheckpoint, PreparedSimRestore, SimRuntimeCheckpoint, SimState, Tick, blank_player_state};
+use crate::world::{
+    ClientId, FlatSimRows, PlayerBodyCheckpoint, PreparedSimRestore, SimRuntimeCheckpoint,
+    SimState, Tick, blank_player_state,
+};
 use crate::{ClientLifecycle, ProjectileState};
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -78,7 +81,9 @@ impl FlatPayloadRows {
             })
             && self.by_client.windows(2).all(|pair| pair[0].0 < pair[1].0);
         if !valid {
-            return Err(Box::new(bincode::ErrorKind::Custom("invalid payload slot rows".into())));
+            return Err(Box::new(bincode::ErrorKind::Custom(
+                "invalid payload slot rows".into(),
+            )));
         }
         Ok(())
     }
@@ -115,17 +120,30 @@ impl FrameCheckpoint {
         validate_frame_rows(state, &bodies, &world.payloads)?;
         let bytes = crate::flat_codec::encode(
             b"IWFRAME1",
-            &FrameRows { state, bodies: &bodies, payloads: &world.payloads },
-        ).map_err(|error| error.to_string())?;
-        Ok(Self { bytes: bytes.into(), runtime: world.state.checkpoint_runtime() })
+            &FrameRows {
+                state,
+                bodies: &bodies,
+                payloads: &world.payloads,
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(Self {
+            bytes: bytes.into(),
+            runtime: world.state.checkpoint_runtime(),
+        })
     }
 
     pub(crate) fn prepare(&self, world: &SimWorld) -> Result<PreparedFrameRestore, String> {
         let rows: OwnedFrameRows = crate::flat_codec::decode(b"IWFRAME1", &self.bytes)
             .map_err(|error| error.to_string())?;
         validate_frame_rows(&rows.state, &rows.bodies, &rows.payloads)?;
-        let state = world.state.prepare_restore(rows.state, &rows.bodies, &self.runtime)?;
-        Ok(PreparedFrameRestore { state, payloads: rows.payloads })
+        let state = world
+            .state
+            .prepare_restore(rows.state, &rows.bodies, &self.runtime)?;
+        Ok(PreparedFrameRestore {
+            state,
+            payloads: rows.payloads,
+        })
     }
 }
 
@@ -142,10 +160,18 @@ fn validate_frame_rows(
     bodies: &PlayerBodyCheckpoint,
     payloads: &FlatPayloadRows,
 ) -> Result<(), String> {
-    state.validate_checkpoint_rows().map_err(|error| error.to_string())?;
+    state
+        .validate_checkpoint_rows()
+        .map_err(|error| error.to_string())?;
     bodies.validate_rows().map_err(|error| error.to_string())?;
-    payloads.validate_checkpoint_rows().map_err(|error| error.to_string())?;
-    validate_payload_rows(state.checkpoint_entity_kernel(), state.checkpoint_events(), payloads)
+    payloads
+        .validate_checkpoint_rows()
+        .map_err(|error| error.to_string())?;
+    validate_payload_rows(
+        state.checkpoint_entity_kernel(),
+        state.checkpoint_events(),
+        payloads,
+    )
 }
 
 impl SimWorld {
@@ -575,7 +601,11 @@ pub(crate) fn script_mover_by_id(
     world: &SimWorld,
     id: ScriptModelId,
 ) -> Option<ScriptMoverGentity> {
-    world.payloads.movers().find(|mover| mover.id == id).copied()
+    world
+        .payloads
+        .movers()
+        .find(|mover| mover.id == id)
+        .copied()
 }
 
 pub(crate) fn clear_payload_rows(world: &mut SimWorld) {
@@ -666,7 +696,11 @@ fn script_mover_numbers_sorted(world: &SimWorld) -> Vec<i32> {
 }
 
 fn dropped_item_numbers_sorted(world: &SimWorld) -> Vec<i32> {
-    world.payloads.items().map(|item| item.state.number).collect()
+    world
+        .payloads
+        .items()
+        .map(|item| item.state.number)
+        .collect()
 }
 
 fn spawn_dropped_item(world: &mut SimWorld, item: DroppedItem) {
@@ -779,7 +813,11 @@ fn begin_script_movers_rotate_velocity_supplied(
 }
 
 pub(crate) fn validate_entity_payloads(world: &SimWorld) -> Result<(), String> {
-    validate_payload_rows(world.state.entity_kernel(), world.state.retained_missile_events(), &world.payloads)
+    validate_payload_rows(
+        world.state.entity_kernel(),
+        world.state.retained_missile_events(),
+        &world.payloads,
+    )
 }
 
 fn validate_payload_rows(
@@ -804,12 +842,16 @@ fn validate_payload_rows(
                 "entity {number}: event hold lacks one terminal missile event"
             ));
         }
-        let payload = payloads.by_number.get(number as usize).and_then(Option::as_ref).is_some_and(|payload| match occupied.kind {
-            EntityRunKind::Missile => matches!(payload, DynamicPayload::Projectile(_)),
-            EntityRunKind::Item => matches!(payload, DynamicPayload::DroppedItem(_)),
-            EntityRunKind::ScriptMover => matches!(payload, DynamicPayload::ScriptMover(_)),
-            _ => true,
-        });
+        let payload = payloads
+            .by_number
+            .get(number as usize)
+            .and_then(Option::as_ref)
+            .is_some_and(|payload| match occupied.kind {
+                EntityRunKind::Missile => matches!(payload, DynamicPayload::Projectile(_)),
+                EntityRunKind::Item => matches!(payload, DynamicPayload::DroppedItem(_)),
+                EntityRunKind::ScriptMover => matches!(payload, DynamicPayload::ScriptMover(_)),
+                _ => true,
+            });
         if matches!(
             occupied.kind,
             EntityRunKind::Missile | EntityRunKind::Item | EntityRunKind::ScriptMover

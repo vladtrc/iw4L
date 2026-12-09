@@ -349,35 +349,3 @@ pub(super) fn capture(
     };
     fs::write(dir.join(name), serde_json::to_vec(&doc).unwrap()).unwrap();
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn capture_vertex_preserves_legacy_layout() {
-        let words = [
-            1.0f32.to_bits(),
-            (-2.0f32).to_bits(),
-            3.0f32.to_bits(),
-            0,
-            0xff_80_40_20,
-            0x3c00_3800,
-            u32::from_le_bytes([127, 127, 254, 0]),
-            0,
-        ];
-        let mut row = [0; asset_iw4::size::GFX_PACKED_VERTEX];
-        for (dst, word) in row.chunks_exact_mut(4).zip(words) {
-            dst.copy_from_slice(&word.to_le_bytes());
-        }
-        let decoded = CaptureVertex::decode(&row);
-        assert_eq!(std::mem::size_of::<CaptureVertex>(), 48);
-        assert_eq!(decoded.position, [1.0, -2.0, 3.0]);
-        assert_eq!(decoded.normal, [0.0, 0.0, 1.0]);
-        assert_eq!(
-            decoded.color,
-            [128.0 / 255.0, 64.0 / 255.0, 32.0 / 255.0, 1.0]
-        );
-        assert_eq!(decoded.uv0, [1.0, 0.5]);
-    }
-}

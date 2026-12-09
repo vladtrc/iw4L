@@ -182,14 +182,7 @@ pub(crate) fn route_weapon_commands(
                         continue;
                     }
                     GiveTarget::Killstreak(name) => {
-                        grant_killstreak(
-                            name,
-                            &completions,
-                            presented,
-                            local,
-                            inbox,
-                            &mut echo,
-                        );
+                        grant_killstreak(name, &completions, presented, local, inbox, &mut echo);
                         continue;
                     }
                     GiveTarget::Camo(name) => {

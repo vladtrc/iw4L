@@ -53,7 +53,9 @@ enum ImageIndexStorage {
 }
 
 impl Default for ImageIndexStorage {
-    fn default() -> Self { Self::Source(HashMap::new()) }
+    fn default() -> Self {
+        Self::Source(HashMap::new())
+    }
 }
 
 pub struct IwdImageCandidates<'a>(ImageCandidatesBacking<'a>);
@@ -84,33 +86,51 @@ fn index_cache() -> &'static Mutex<HashMap<IndexKey, IndexBuild>> {
 
 impl IwdIndex {
     pub fn open(directory: &Path) -> Result<Arc<Self>, String> {
-        let key = (directory.to_path_buf(), installation_revision(directory), crate::iwpack::selection_id());
+        let key = (
+            directory.to_path_buf(),
+            installation_revision(directory),
+            crate::iwpack::selection_id(),
+        );
         let slot = {
-            let mut cache = index_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut cache = index_cache()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             cache.retain(|existing, _| existing.0 != key.0 || existing == &key);
             Arc::clone(cache.entry(key.clone()).or_default())
         };
-        let built = slot.get_or_init(|| {
-            if let Some(index) = cooked::open_images(directory, key.1) {
-                return Ok(Arc::new(index));
-            }
-            if crate::iwpack::selected_pack_active() {
-                return Err(format!("selected iwpack is missing image index for {}", directory.display()));
-            }
-            let index = Self::open_uncached(directory)?;
-            let ImageIndexStorage::Source(images) = &index.images else { unreachable!("native index") };
-            if cooked::store_images(directory, key.1, images, index.archives).is_some()
-                && let Some(mapped) = cooked::open_images(directory, key.1)
-            {
-                return Ok(Arc::new(mapped));
-            }
-            if crate::iwpack::recording() {
-                return Err(format!("could not publish image index for {}", directory.display()));
-            }
-            Ok(Arc::new(index))
-        }).clone();
+        let built = slot
+            .get_or_init(|| {
+                if let Some(index) = cooked::open_images(directory, key.1) {
+                    return Ok(Arc::new(index));
+                }
+                if crate::iwpack::selected_pack_active() {
+                    return Err(format!(
+                        "selected iwpack is missing image index for {}",
+                        directory.display()
+                    ));
+                }
+                let index = Self::open_uncached(directory)?;
+                let ImageIndexStorage::Source(images) = &index.images else {
+                    unreachable!("native index")
+                };
+                if cooked::store_images(directory, key.1, images, index.archives).is_some()
+                    && let Some(mapped) = cooked::open_images(directory, key.1)
+                {
+                    return Ok(Arc::new(mapped));
+                }
+                if crate::iwpack::recording() {
+                    return Err(format!(
+                        "could not publish image index for {}",
+                        directory.display()
+                    ));
+                }
+                Ok(Arc::new(index))
+            })
+            .clone();
         if built.is_err() {
-            let mut cache = index_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut cache = index_cache()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if cache.get(&key).is_some_and(|live| Arc::ptr_eq(live, &slot)) {
                 cache.remove(&key);
             }
@@ -122,7 +142,11 @@ impl IwdIndex {
         index_cache()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&(directory.to_path_buf(), installation_revision(directory), crate::iwpack::selection_id()))
+            .get(&(
+                directory.to_path_buf(),
+                installation_revision(directory),
+                crate::iwpack::selection_id(),
+            ))
             .and_then(|build| build.get())
             .is_some_and(Result::is_ok)
     }
@@ -134,8 +158,12 @@ impl IwdIndex {
     pub fn image_candidates(&self, name: &str) -> Option<IwdImageCandidates<'_>> {
         let name = name.to_ascii_lowercase();
         let candidates = match &self.images {
-            ImageIndexStorage::Source(images) => ImageCandidatesBacking::Source(images.get(&name)?.iter()),
-            ImageIndexStorage::Cooked(images) => ImageCandidatesBacking::Cooked(images.candidates(&name)?),
+            ImageIndexStorage::Source(images) => {
+                ImageCandidatesBacking::Source(images.get(&name)?.iter())
+            }
+            ImageIndexStorage::Cooked(images) => {
+                ImageCandidatesBacking::Cooked(images.candidates(&name)?)
+            }
         };
         Some(IwdImageCandidates(candidates))
     }
@@ -271,7 +299,9 @@ impl ArchiveLease {
         crate::iwpack::note_raw_archive()?;
         let key = (path.to_path_buf(), revision);
         let parked = {
-            let mut readers = parked().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut readers = parked()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let archive = readers.get_mut(&key).and_then(Vec::pop);
             if archive.is_some() {
                 PARKED_N.fetch_sub(1, Ordering::Relaxed);
@@ -289,11 +319,16 @@ impl ArchiveLease {
             zip::ZipArchive::new(std::io::BufReader::new(disk))
                 .map_err(|error| format!("cannot read {}: {error}", path.display()))?
         };
-        Ok(Self { key, archive: Some(archive) })
+        Ok(Self {
+            key,
+            archive: Some(archive),
+        })
     }
 
     fn archive_mut(&mut self) -> &mut OpenArchive {
-        self.archive.as_mut().expect("lease holds its reader until drop")
+        self.archive
+            .as_mut()
+            .expect("lease holds its reader until drop")
     }
 }
 
@@ -330,9 +365,8 @@ fn read_archive_entry(
     if expected.is_some_and(|(crc, size)| entry.crc32() != crc || entry.size() != size) {
         return Err("archive changed during its publication lifetime".into());
     }
-    read_entry_bytes(&mut entry, limit).map_err(|error| {
-        format!("cannot read IWD entry {entry_name} in {archive_path:?}: {error}")
-    })
+    read_entry_bytes(&mut entry, limit)
+        .map_err(|error| format!("cannot read IWD entry {entry_name} in {archive_path:?}: {error}"))
 }
 
 fn read_entry_bytes<R: Read>(
@@ -529,7 +563,9 @@ enum SoundIndexStorage {
 }
 
 impl Default for SoundIndexStorage {
-    fn default() -> Self { Self::Source(HashMap::new()) }
+    fn default() -> Self {
+        Self::Source(HashMap::new())
+    }
 }
 
 fn sound_key(relative: &str) -> String {
@@ -562,7 +598,10 @@ impl IwdSoundIndex {
             return Ok(index);
         }
         if crate::iwpack::selected_pack_active() {
-            return Err(format!("selected iwpack is missing sound index for {}", directory.display()));
+            return Err(format!(
+                "selected iwpack is missing sound index for {}",
+                directory.display()
+            ));
         }
         let mut archives = std::fs::read_dir(directory)
             .map_err(|e| format!("cannot read {}: {e}", directory.display()))?
@@ -592,9 +631,15 @@ impl IwdSoundIndex {
             return Ok(index);
         }
         if crate::iwpack::recording() {
-            return Err(format!("could not publish sound index for {}", directory.display()));
+            return Err(format!(
+                "could not publish sound index for {}",
+                directory.display()
+            ));
         }
-        Ok(Self { dir: directory.to_owned(), sounds: SoundIndexStorage::Source(sounds) })
+        Ok(Self {
+            dir: directory.to_owned(),
+            sounds: SoundIndexStorage::Source(sounds),
+        })
     }
 
     pub fn indexed_dir(&self) -> &Path {
@@ -646,12 +691,20 @@ impl IwdSoundIndex {
     /// Source-only audio bytes. Packed consumers use cooked PCM products.
     pub fn read_sound_source(&self, relative: &str) -> Option<Result<Vec<u8>, String>> {
         let (archive, entry) = self.sound_location(relative)?;
-        Some(read_archive_entry(&archive, entry, file_revision(&archive), None, None))
+        Some(read_archive_entry(
+            &archive,
+            entry,
+            file_revision(&archive),
+            None,
+            None,
+        ))
     }
 }
 
 pub fn installation_revision(root: &Path) -> u64 {
-    crate::iwpack::source_revision(crate::iwpack::SourceKind::Installation, root, || installation_revision_native(root))
+    crate::iwpack::source_revision(crate::iwpack::SourceKind::Installation, root, || {
+        installation_revision_native(root)
+    })
 }
 
 fn installation_revision_native(root: &Path) -> u64 {
@@ -694,7 +747,9 @@ fn installation_revision_native(root: &Path) -> u64 {
 }
 
 pub fn file_revision(path: &Path) -> u64 {
-    crate::iwpack::source_revision(crate::iwpack::SourceKind::File, path, || file_revision_native(path))
+    crate::iwpack::source_revision(crate::iwpack::SourceKind::File, path, || {
+        file_revision_native(path)
+    })
 }
 
 fn file_revision_native(path: &Path) -> u64 {

@@ -129,10 +129,14 @@ pub(crate) fn fixed_update(s: &mut EngineState) {
 pub(crate) fn update(s: &mut EngineState) {
     // Reconcile
     net::schedule::update_reconcile_begin(&s.frame, &mut s.net);
-    render_frontend::presentation_fx::system::update_latch_cgame_active(&s.frame, &s.scene, &mut s.net);
+    render_frontend::presentation_fx::system::update_latch_cgame_active(
+        &s.frame, &s.scene, &mut s.net,
+    );
     net::schedule::update_reconcile_events(&s.frame, &mut s.net);
     s.flush_net_entity_events();
-    render_frontend::presentation_fx::system::update_stamp_presentation_clock(&s.frame, &s.net, &mut s.fx);
+    render_frontend::presentation_fx::system::update_stamp_presentation_clock(
+        &s.frame, &s.net, &mut s.fx,
+    );
 
     // Input & Predict
     net::schedule::update_input(&s.frame, &mut s.net);
@@ -213,7 +217,9 @@ pub(crate) fn update(s: &mut EngineState) {
             aa,
         );
     }
-    render_frontend::presentation_fx::system::update_stamp_fx_camera_origin(&s.frame, &s.scene, &mut s.fx);
+    render_frontend::presentation_fx::system::update_stamp_fx_camera_origin(
+        &s.frame, &s.scene, &mut s.fx,
+    );
     if s.frame.in_match() {
         let aa = anim_assets!(s);
         fpv_present::run_fpv_spawn_tick_place(&s.frame, &mut s.scene, &mut s.net, &mut s.anim, aa);
@@ -258,7 +264,12 @@ pub(crate) fn update(s: &mut EngineState) {
     {
         let aa = anim_assets!(s);
         if s.frame.in_match() {
-            render_frontend::presentation_anim::prepare_fpv_and_materials(&s.scene, &s.net, &mut s.anim, aa);
+            render_frontend::presentation_anim::prepare_fpv_and_materials(
+                &s.scene,
+                &s.net,
+                &mut s.anim,
+                aa,
+            );
         }
     }
     render_frontend::schedule::update_fog_smodel_sky_plans(&s.frame, &s.net, &mut s.frontend);
@@ -451,7 +462,12 @@ pub(crate) fn update(s: &mut EngineState) {
 
     // Effects
     audio::update_eq(&s.frame, &s.net, &mut s.audio);
-    render_frontend::presentation_fx::system::update_fx_effects(&s.frame, &s.net, &mut s.audio, &mut s.fx);
+    render_frontend::presentation_fx::system::update_fx_effects(
+        &s.frame,
+        &s.net,
+        &mut s.audio,
+        &mut s.fx,
+    );
     {
         let fa = frontend_assets!(s);
         render_frontend::schedule::update_missile_present_state(

@@ -20,15 +20,22 @@ impl ProductPolicy {
 /// cache products and cannot become dependencies of serialized packed data.
 pub(crate) fn policy(kind: &str) -> Option<ProductPolicy> {
     let flags = match kind {
-        "source_manifest" | "pack_identity" | "mip_reject" | "localize"
-        | "zone_envelope" | "audio_catalog" | "audio_bank"
-        | "audio_stream" | "audio_stream_reject" | "prepared_model_geometry"
+        "source_manifest"
+        | "pack_identity"
+        | "mip_reject"
+        | "localize"
+        | "zone_envelope"
+        | "audio_catalog"
+        | "audio_bank"
+        | "audio_stream"
+        | "audio_stream_reject"
+        | "prepared_model_geometry"
         | "iwd_named" => 0,
         "material_table" | "compiled_ports" | "loaded_world" | "common_products"
         | "startup_material" | "ui_menu_catalog" => LOAD,
         "world_geometry" => ROWS | TEXELS,
-        "clip_geometry" | "light_grid" | "map_entities" | "static_draws"
-        | "gpu_materials" | "iwd_image_index" | "iwd_sound_index" => ROWS,
+        "clip_geometry" | "light_grid" | "map_entities" | "static_draws" | "gpu_materials"
+        | "iwd_image_index" | "iwd_sound_index" => ROWS,
         "typed_rows" => ROWS | TEXELS | TEXT,
         "mips" | "mip_tail" | "cubemap" | "texel_payload" => LOAD | TEXELS,
         _ => return None,

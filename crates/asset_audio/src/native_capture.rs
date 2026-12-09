@@ -306,7 +306,10 @@ macro_rules! define_native_sound_capture_glue {
         impl $Capture {
             pub fn for_zone(path: &std::path::Path) -> Self {
                 Self {
-                    common: $crate::NativeSoundCaptureState::for_zone(path, asset_core::FamilyId::new($game)),
+                    common: $crate::NativeSoundCaptureState::for_zone(
+                        path,
+                        asset_core::FamilyId::new($game),
+                    ),
                     ..Self::default()
                 }
             }
@@ -314,20 +317,38 @@ macro_rules! define_native_sound_capture_glue {
                 self.common.finish($resolve_iw5)
             }
             fn capture_sound_list(
-                &mut self, s: &$ff::ZoneStream<'_>, list: $ff::Ptr, count: usize,
-                head: Option<$ff::Ptr>, name_off: usize, row_stride: usize,
+                &mut self,
+                s: &$ff::ZoneStream<'_>,
+                list: $ff::Ptr,
+                count: usize,
+                head: Option<$ff::Ptr>,
+                name_off: usize,
+                row_stride: usize,
             ) -> $ff::Result<()> {
                 let name = name_at(s, list, name_off).unwrap_or_default();
                 let Some(arr) = head else {
-                    if count > 0 { self.common.catalog.capture_gaps += 1; }
+                    if count > 0 {
+                        self.common.catalog.capture_gaps += 1;
+                    }
                     return Ok(());
                 };
-                let aliases = (0..count).map(|i| self.capture_alias_row(s, arr.at(i * row_stride))).collect();
-                $crate::ingest_captured_aliases(&mut self.common.catalog, name, aliases, asset_core::FamilyId::new($game));
+                let aliases = (0..count)
+                    .map(|i| self.capture_alias_row(s, arr.at(i * row_stride)))
+                    .collect();
+                $crate::ingest_captured_aliases(
+                    &mut self.common.catalog,
+                    name,
+                    aliases,
+                    asset_core::FamilyId::new($game),
+                );
                 Ok(())
             }
             fn resolve_sound_file_binding(
-                &self, s: &$ff::ZoneStream<'_>, row: $ff::Ptr, sound_file_off: usize, union_off: usize,
+                &self,
+                s: &$ff::ZoneStream<'_>,
+                row: $ff::Ptr,
+                sound_file_off: usize,
+                union_off: usize,
                 extra_loaded: impl FnOnce($ff::Ptr) -> Option<String>,
                 inspect: impl FnOnce(&$ff::ZoneStream<'_>, $ff::Ptr) -> $crate::InspectedSoundFile,
             ) -> ($crate::SoundFileBinding, $crate::LoadedSoundEdge) {
@@ -337,39 +358,62 @@ macro_rules! define_native_sound_capture_glue {
                         let file = s.resolve_alias(p);
                         let key = file_key(file);
                         let u = s.ptr_at(file, union_off).ok();
-                        let loaded = self.common.file_to_loaded.get(&key).cloned().or_else(|| match u {
-                            Some($ff::ZonePtr::Offset(q)) => extra_loaded(q),
-                            _ => None,
-                        });
+                        let loaded =
+                            self.common
+                                .file_to_loaded
+                                .get(&key)
+                                .cloned()
+                                .or_else(|| match u {
+                                    Some($ff::ZonePtr::Offset(q)) => extra_loaded(q),
+                                    _ => None,
+                                });
                         let file_u_deref = match u {
                             Some($ff::ZonePtr::Offset(q)) => offset_deref_kind(s, q),
                             _ => None,
                         };
                         $crate::merge_sound_file_binding(
-                            loaded, self.common.file_to_streamed.get(&key).cloned(),
-                            inspect(s, file), zone_ptr_kind(u), file_u_deref,
+                            loaded,
+                            self.common.file_to_streamed.get(&key).cloned(),
+                            inspect(s, file),
+                            zone_ptr_kind(u),
+                            file_u_deref,
                         )
                     }
                     Some($ff::ZonePtr::Null) => (None, None, None, None, None, Some("null"), None),
                     other => (None, None, Some(0), None, None, zone_ptr_kind(other), None),
                 };
                 let edge = $crate::capture_loaded_edge(
-                    zone_ptr_kind(sound_file), binding.2, binding.5, binding.6, binding.0.as_deref(),
+                    zone_ptr_kind(sound_file),
+                    binding.2,
+                    binding.5,
+                    binding.6,
+                    binding.0.as_deref(),
                 );
                 (binding, edge)
             }
         }
-        struct $Sink { capture: $Capture, walk: $crate::SoundCaptureWalk }
+        struct $Sink {
+            capture: $Capture,
+            walk: $crate::SoundCaptureWalk,
+        }
         impl $ff::AssetSink for $Sink {
             fn set_script_strings(&mut self, _: $ff::ScriptStrings) {}
-            fn load_asset(&mut self, s: &mut $ff::ZoneStream<'_>, index: usize, ty: $ff::AssetType, slot: $ff::Ptr) -> $ff::Result<()> {
+            fn load_asset(
+                &mut self,
+                s: &mut $ff::ZoneStream<'_>,
+                index: usize,
+                ty: $ff::AssetType,
+                slot: $ff::Ptr,
+            ) -> $ff::Result<()> {
                 self.walk.begin(index, ty.name());
                 $ff::load_asset_at_observed(s, ty, slot, &mut self.capture)?;
                 self.walk.end();
                 Ok(())
             }
         }
-        fn file_key(p: $ff::Ptr) -> (u8, u32) { (p.block, p.offset) }
+        fn file_key(p: $ff::Ptr) -> (u8, u32) {
+            (p.block, p.offset)
+        }
         fn zone_ptr_kind(p: Option<$ff::ZonePtr>) -> Option<&'static str> {
             Some(match p? {
                 $ff::ZonePtr::Null => "null",
@@ -379,17 +423,32 @@ macro_rules! define_native_sound_capture_glue {
             })
         }
         fn offset_deref_kind(s: &$ff::ZoneStream<'_>, p: $ff::Ptr) -> Option<&'static str> {
-            let target = if $resolve_deref { s.resolve_alias(p) } else { p };
+            let target = if $resolve_deref {
+                s.resolve_alias(p)
+            } else {
+                p
+            };
             zone_ptr_kind(s.u32_at(target, 0).ok().map($ff::ZonePtr::decode))
         }
         fn name_at(s: &$ff::ZoneStream<'_>, parent: $ff::Ptr, field: usize) -> Option<String> {
             match s.ptr_at(parent, field).ok()? {
-                $ff::ZonePtr::Offset(q) => s.cstr(s.resolve_alias(q)).ok().filter(|s| !s.is_empty()).map(str::to_owned),
+                $ff::ZonePtr::Offset(q) => s
+                    .cstr(s.resolve_alias(q))
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
                 _ => None,
             }
         }
-        fn inspect_loaded_union(s: &$ff::ZoneStream<'_>, file: $ff::Ptr, union_off: usize, name_off: usize) -> Option<String> {
-            let Some($ff::ZonePtr::Offset(p)) = s.ptr_at(file, union_off).ok() else { return None };
+        fn inspect_loaded_union(
+            s: &$ff::ZoneStream<'_>,
+            file: $ff::Ptr,
+            union_off: usize,
+            name_off: usize,
+        ) -> Option<String> {
+            let Some($ff::ZonePtr::Offset(p)) = s.ptr_at(file, union_off).ok() else {
+                return None;
+            };
             let target = s.resolve_alias(p);
             match s.u32_at(target, 0).ok().map($ff::ZonePtr::decode) {
                 Some($ff::ZonePtr::Following | $ff::ZonePtr::Insert) => None,
@@ -397,20 +456,30 @@ macro_rules! define_native_sound_capture_glue {
             }
         }
         pub fn $loader(path: &std::path::Path) -> Result<$crate::SoundCatalog, String> {
-            let image = $crate::open_sound_capture_zone(path, asset_core::FamilyId::new($game), $display)?;
+            let image =
+                $crate::open_sound_capture_zone(path, asset_core::FamilyId::new($game), $display)?;
             let header = image.$header_fn().map_err(|e| e.to_string())?;
             let mut memory = $Memory::for_header(&header);
             let mut stream = memory.stream(&image.bytes).map_err(|e| e.to_string())?;
-            let mut sink = $Sink { capture: $Capture::for_zone(path), walk: Default::default() };
+            let mut sink = $Sink {
+                capture: $Capture::for_zone(path),
+                walk: Default::default(),
+            };
             if let Err(e) = $ff::load_zone(&mut stream, &mut sink) {
                 sink.walk.report($game, e);
             }
             Ok(sink.capture.finish())
         }
         impl $crate::NativeSoundCapture for $Capture {
-            fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
-            fn catalog_mut(&mut self) -> Option<&mut $crate::SoundCatalog> { Some(&mut self.common.catalog) }
-            fn finish(self: Box<Self>) -> Result<$crate::SoundCatalog, String> { Ok((*self).finish()) }
+            fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+                self
+            }
+            fn catalog_mut(&mut self) -> Option<&mut $crate::SoundCatalog> {
+                Some(&mut self.common.catalog)
+            }
+            fn finish(self: Box<Self>) -> Result<$crate::SoundCatalog, String> {
+                Ok((*self).finish())
+            }
         }
     };
 }

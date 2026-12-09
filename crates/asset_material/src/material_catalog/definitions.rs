@@ -11,7 +11,6 @@ pub const TS_NORMAL_MAP: u8 = 5;
 pub const TS_SPECULAR_MAP: u8 = 8;
 pub const TS_WATER_MAP: u8 = 0x0B;
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ImageVariantId {
     pub payload: u64,
@@ -544,22 +543,44 @@ impl<'a> TechsetLookup<'a> {
     pub(crate) fn new(rows: &'a [TechniqueSetFacts]) -> Self {
         let mut local = std::collections::HashMap::new();
         let mut real_with_table = std::collections::HashMap::<_, Vec<_>>::new();
-        for (index, row) in rows.iter().enumerate().filter(|(_, row)| row.name.is_real()) {
-            local.entry((row.namespace, row.name.as_str())).or_insert(index);
+        for (index, row) in rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.name.is_real())
+        {
+            local
+                .entry((row.namespace, row.name.as_str()))
+                .or_insert(index);
             if row.table.is_some() {
-                real_with_table.entry(row.name.as_str()).or_default().push(index);
+                real_with_table
+                    .entry(row.name.as_str())
+                    .or_default()
+                    .push(index);
             }
         }
-        Self { rows, local, real_with_table }
+        Self {
+            rows,
+            local,
+            real_with_table,
+        }
     }
 
     pub(crate) fn resolve(&self, key: TechsetKey<'_>) -> TechsetResolve<'a> {
         resolve_techset(
             key,
-            |name| self.local.get(&(key.namespace, name)).map(|&index| (index, &self.rows[index])),
-            |name| self.real_with_table.get(name)?.iter().copied()
-                .find(|&index| self.rows[index].namespace != key.namespace)
-                .map(|index| (index, &self.rows[index])),
+            |name| {
+                self.local
+                    .get(&(key.namespace, name))
+                    .map(|&index| (index, &self.rows[index]))
+            },
+            |name| {
+                self.real_with_table
+                    .get(name)?
+                    .iter()
+                    .copied()
+                    .find(|&index| self.rows[index].namespace != key.namespace)
+                    .map(|index| (index, &self.rows[index]))
+            },
         )
     }
 }
@@ -604,7 +625,6 @@ fn resolve_techset<'a>(
     TechsetResolve::Missing
 }
 
-
 impl MaterialDefinitions {
     pub fn note_argument_gap(&mut self, family: crate::FamilyId, key: String) {
         *self
@@ -620,13 +640,21 @@ impl MaterialDefinitions {
     ) -> TechsetResolve<'a> {
         resolve_techset(
             key,
-            |name| techsets.iter().enumerate().find(|(_, facts)| {
-                facts.namespace == key.namespace && facts.name.is_real() && facts.name.as_str() == name
-            }),
-            |name| techsets.iter().enumerate().find(|(_, facts)| {
-                facts.namespace != key.namespace && facts.name.is_real()
-                    && facts.name.as_str() == name && facts.table.is_some()
-            }),
+            |name| {
+                techsets.iter().enumerate().find(|(_, facts)| {
+                    facts.namespace == key.namespace
+                        && facts.name.is_real()
+                        && facts.name.as_str() == name
+                })
+            },
+            |name| {
+                techsets.iter().enumerate().find(|(_, facts)| {
+                    facts.namespace != key.namespace
+                        && facts.name.is_real()
+                        && facts.name.as_str() == name
+                        && facts.table.is_some()
+                })
+            },
         )
     }
 
@@ -734,19 +762,29 @@ impl MaterialDefinitions {
     }
 }
 
-
 mod cooked_layout {
     fn registered(owner: crate::FamilyId) -> Option<crate::VertexLayout> {
-        if owner == crate::IW4_VERTEX_LAYOUT.owner { return Some(crate::IW4_VERTEX_LAYOUT); }
-        crate::material_compile::compiler::compiler_for(owner).map(|compiler| compiler.vertex_layout()).filter(|layout| layout.owner == owner)
+        if owner == crate::IW4_VERTEX_LAYOUT.owner {
+            return Some(crate::IW4_VERTEX_LAYOUT);
+        }
+        crate::material_compile::compiler::compiler_for(owner)
+            .map(|compiler| compiler.vertex_layout())
+            .filter(|layout| layout.owner == owner)
     }
-    pub fn serialize<S: serde::Serializer>(layout: &crate::VertexLayout, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: serde::Serializer>(
+        layout: &crate::VertexLayout,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         if registered(layout.owner) != Some(*layout) {
-            return Err(serde::ser::Error::custom("unsupported cooked vertex layout"));
+            return Err(serde::ser::Error::custom(
+                "unsupported cooked vertex layout",
+            ));
         }
         serde::Serialize::serialize(&layout.owner, serializer)
     }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::VertexLayout, D::Error> {
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<crate::VertexLayout, D::Error> {
         let owner = <crate::FamilyId as serde::Deserialize>::deserialize(d)?;
         registered(owner).ok_or_else(|| serde::de::Error::custom("unknown cooked vertex layout"))
     }
@@ -757,16 +795,29 @@ mod fixed_slots {
         serde::Serialize::serialize(value.as_slice(), s)
     }
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; N], D::Error> {
-        <Vec<u8> as serde::Deserialize>::deserialize(d)?.try_into().map_err(|_| serde::de::Error::custom("invalid technique slots"))
+        <Vec<u8> as serde::Deserialize>::deserialize(d)?
+            .try_into()
+            .map_err(|_| serde::de::Error::custom("invalid technique slots"))
     }
 }
 mod optional_slots {
     const N: usize = asset_iw4::size::TECHNIQUE_SLOT_COUNT;
-    pub fn serialize<S: serde::Serializer>(value: &Option<[u8; N]>, s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: serde::Serializer>(
+        value: &Option<[u8; N]>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
         serde::Serialize::serialize(&value.as_ref().map(|array| array.as_slice()), s)
     }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[u8; N]>, D::Error> {
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<[u8; N]>, D::Error> {
         let value = <Option<Vec<u8>> as serde::Deserialize>::deserialize(d)?;
-        value.map(|bytes| bytes.try_into().map_err(|_| serde::de::Error::custom("invalid technique slots"))).transpose()
+        value
+            .map(|bytes| {
+                bytes
+                    .try_into()
+                    .map_err(|_| serde::de::Error::custom("invalid technique slots"))
+            })
+            .transpose()
     }
 }

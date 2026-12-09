@@ -122,8 +122,7 @@ impl ReplayState {
             .scope
             .latest()
             .is_some_and(|transition| {
-                transition.exited.is_some()
-                    && transition.entered == Some(frame::MatchScope::Absent)
+                transition.exited.is_some() && transition.entered == Some(frame::MatchScope::Absent)
             })
         {
             self.pending_arm = PendingReplayArm::default();
@@ -198,11 +197,7 @@ fn render_pov_override() -> Option<u32> {
     })
 }
 
-pub fn pre_update_pump_playback(
-    frame: &FrameState,
-    net: &mut NetState,
-    replay: &mut ReplayState,
-) {
+pub fn pre_update_pump_playback(frame: &FrameState, net: &mut NetState, replay: &mut ReplayState) {
     if !frame.in_match() {
         return;
     }
@@ -356,11 +351,7 @@ pub fn pre_update_record_received_ticks(
     }
 }
 
-pub fn fixed_record_server_tick(
-    frame: &FrameState,
-    net: &NetState,
-    replay: &mut ReplayState,
-) {
+pub fn fixed_record_server_tick(frame: &FrameState, net: &NetState, replay: &mut ReplayState) {
     if !(frame.role.runs_authority() || frame.role == RuntimeRole::Replay)
         || !frame.in_match()
         || !net::authority_should_tick(frame, net)

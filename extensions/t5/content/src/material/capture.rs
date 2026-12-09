@@ -22,14 +22,24 @@ impl NativeMaterialCatalog for MaterialCatalog {
             T5::Image => (
                 LinkKind::Image,
                 s.latest_image().and_then(|g| {
-                    self.capture_native_image(g, |p| s.cstr(p).ok(), |o, l| s.source_slice(o, l).ok())
+                    self.capture_native_image(
+                        g,
+                        |p| s.cstr(p).ok(),
+                        |o, l| s.source_slice(o, l).ok(),
+                    )
                 }),
             ),
             T5::Material => (LinkKind::Material, capture_material(self, s)),
             T5::TechniqueSet => (LinkKind::Techset, capture_technique_set(self, s)),
             _ => return,
         };
-        bind_captured_material(self, map, link_address(slot), insert_slot.map(link_address), index);
+        bind_captured_material(
+            self,
+            map,
+            link_address(slot),
+            insert_slot.map(link_address),
+            index,
+        );
     }
 
     fn t5_alias(&mut self, ty: T5, slot: Ptr, target: Ptr) {
@@ -63,23 +73,40 @@ impl NativeMaterialCatalog for MaterialCatalog {
 
     fn t5_nested_vertex_decl(&mut self, s: &ZoneStream<'_>, slot: Ptr) {
         let index = capture_vertex_decl(self, s);
-        let header = s.latest_vertex_decl().and_then(|g| g.header).map(link_address);
-        bind_captured_material(self, LinkKind::VertexDecl, link_address(slot), header, index);
+        let header = s
+            .latest_vertex_decl()
+            .and_then(|g| g.header)
+            .map(link_address);
+        bind_captured_material(
+            self,
+            LinkKind::VertexDecl,
+            link_address(slot),
+            header,
+            index,
+        );
     }
 
     fn t5_nested_vertex_decl_alias(&mut self, slot: Ptr, target: Ptr) {
-        self.links_mut()
-            .bind_alias(LinkKind::VertexDecl, link_address(slot), link_address(target));
+        self.links_mut().bind_alias(
+            LinkKind::VertexDecl,
+            link_address(slot),
+            link_address(target),
+        );
     }
 }
 
 fn capture_material(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option<usize> {
     let geometry = s.latest_material()?;
-    let name = geometry.name.and_then(|p| s.cstr(p).ok()).map(AssetRef::decode)?;
+    let name = geometry
+        .name
+        .and_then(|p| s.cstr(p).ok())
+        .map(AssetRef::decode)?;
     if name.is_reference() {
         let namespace = catalog.capture_ns();
         return catalog.materials.iter().position(|material| {
-            material.namespace == namespace && material.name.is_real() && material.name.same_name(&name)
+            material.namespace == namespace
+                && material.name.is_real()
+                && material.name.same_name(&name)
         });
     }
     let technique_set = catalog.links_mut().take_techset()?;
@@ -90,7 +117,11 @@ fn capture_material(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option
         |p, o| p.at(o),
         |p, o| s.u8_at(p, o).ok(),
         |p, o| s.u32_at(p, o).ok(),
-        |p| catalog.links().resolve(LinkKind::Image, link_address(p.at(12))),
+        |p| {
+            catalog
+                .links()
+                .resolve(LinkKind::Image, link_address(p.at(12)))
+        },
     )?;
     let constants = capture_material_constants(
         geometry.constants,
@@ -100,37 +131,39 @@ fn capture_material(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option
         |p, o| s.u32_at(p, o).ok(),
         |p, o| s.f32_at(p, o).ok(),
     )?;
-    Some(catalog.take_material_slot(AuthoredMaterial {
-        name,
-        namespace: catalog.capture_ns(),
-        technique_set_edge: technique_set_edge(&technique_set.name),
-        technique_set: technique_set.name,
-        draw_surf: geometry.draw_surf,
-        sort_key: geometry.sort_key,
-        info_game_flags: geometry.info_game_flags,
-        texture_atlas: Some(geometry.texture_atlas),
-        surface_type_bits: Some(geometry.surface_type_bits),
-        layered_surface_types: Some(geometry.layered_surface_types),
-        state_flags: geometry.state_flags,
-        camera_region: geometry.camera_region,
-        state_bits: t5_colour_keeps_prepass_depth(
-            geometry.state_bits_entry.as_ref(),
-            read_state_bits(
-                |offset| s.u32_at(geometry.state_bits?, offset).ok(),
-                geometry.state_bits_count,
+    Some(
+        catalog.take_material_slot(AuthoredMaterial {
+            name,
+            namespace: catalog.capture_ns(),
+            technique_set_edge: technique_set_edge(&technique_set.name),
+            technique_set: technique_set.name,
+            draw_surf: geometry.draw_surf,
+            sort_key: geometry.sort_key,
+            info_game_flags: geometry.info_game_flags,
+            texture_atlas: Some(geometry.texture_atlas),
+            surface_type_bits: Some(geometry.surface_type_bits),
+            layered_surface_types: Some(geometry.layered_surface_types),
+            state_flags: geometry.state_flags,
+            camera_region: geometry.camera_region,
+            state_bits: t5_colour_keeps_prepass_depth(
+                geometry.state_bits_entry.as_ref(),
+                read_state_bits(
+                    |offset| s.u32_at(geometry.state_bits?, offset).ok(),
+                    geometry.state_bits_count,
+                ),
             ),
-        ),
-        state_bits_entry: geometry
-            .state_bits_entry
-            .as_ref()
-            .map(tech_map::remap_native_state_bits_entry),
-        native_state_bits_entry: geometry.state_bits_entry.map(|e| e.to_vec()),
-        technique_table: None,
-        route: None,
-        textures,
-        constants,
-        zone: catalog.capture_zone(),
-    }))
+            state_bits_entry: geometry
+                .state_bits_entry
+                .as_ref()
+                .map(tech_map::remap_native_state_bits_entry),
+            native_state_bits_entry: geometry.state_bits_entry.map(|e| e.to_vec()),
+            technique_table: None,
+            route: None,
+            textures,
+            constants,
+            zone: catalog.capture_zone(),
+        }),
+    )
 }
 
 fn capture_technique_set(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option<usize> {
@@ -180,16 +213,25 @@ fn capture_technique_set(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> O
     ))
 }
 
-fn capture_shader(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>, kind: AssetType) -> Option<usize> {
+fn capture_shader(
+    catalog: &mut MaterialCatalog,
+    s: &ZoneStream<'_>,
+    kind: AssetType,
+) -> Option<usize> {
     let geometry = s.latest_shader()?;
     let name = geometry
         .name
         .and_then(|p| s.cstr(p).ok())
         .map(AssetRef::decode)
         .unwrap_or_else(|| AssetRef::Real(String::new()));
-    capture_native_shader(catalog, name, kind, geometry.program, geometry.program_words, |p, o| {
-        s.u32_at(p, o).ok()
-    })
+    capture_native_shader(
+        catalog,
+        name,
+        kind,
+        geometry.program,
+        geometry.program_words,
+        |p, o| s.u32_at(p, o).ok(),
+    )
 }
 
 fn capture_vertex_decl(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option<usize> {

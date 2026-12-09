@@ -15,7 +15,9 @@ use crate::weapon_content;
 use render_frontend::adapters::anim::dyn_ent::{DynEntPhysClip, DynEntPhysWorld};
 use render_frontend::prepare::scene::camera::SimCamera;
 use render_frontend::prepare::scene::world::{WorldScene, world_scene_from_draw};
-use render_frontend::presentation_fx::{PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers};
+use render_frontend::presentation_fx::{
+    PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers,
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

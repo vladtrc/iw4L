@@ -1,13 +1,15 @@
 use super::args::kind;
-use crate::script::{ArrayKey, Value};
 use crate::SimWorld as World;
+use crate::script::{ArrayKey, Value};
 
 pub fn array_values(world: &World, value: &Value) -> Result<Vec<Value>, String> {
     let Value::Array(id) = value else {
         return Err(format!("{} is not an array", kind(value)));
     };
     Ok(world
-        .round_script.vm.arrays
+        .round_script
+        .vm
+        .arrays
         .get(id)
         .ok_or("invalid array reference")?
         .values()

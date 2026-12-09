@@ -18,17 +18,33 @@ impl NativeMaterialCatalog for MaterialCatalog {
             Iw5::Image => (
                 LinkKind::Image,
                 s.latest_image().and_then(|g| {
-                    self.capture_native_image(g, |p| s.cstr(p).ok(), |o, l| s.source_slice(o, l).ok())
+                    self.capture_native_image(
+                        g,
+                        |p| s.cstr(p).ok(),
+                        |o, l| s.source_slice(o, l).ok(),
+                    )
                 }),
             ),
             Iw5::Material => (LinkKind::Material, capture_material(self, s)),
             Iw5::TechniqueSet => (LinkKind::Techset, capture_technique_set(self, s)),
             Iw5::VertexDecl => (LinkKind::VertexDecl, capture_vertex_decl(self, s)),
-            Iw5::VertexShader => (LinkKind::VertexShader, capture_shader(self, s, AssetType::VertexShader)),
-            Iw5::PixelShader => (LinkKind::PixelShader, capture_shader(self, s, AssetType::PixelShader)),
+            Iw5::VertexShader => (
+                LinkKind::VertexShader,
+                capture_shader(self, s, AssetType::VertexShader),
+            ),
+            Iw5::PixelShader => (
+                LinkKind::PixelShader,
+                capture_shader(self, s, AssetType::PixelShader),
+            ),
             _ => return,
         };
-        bind_captured_material(self, map, link_address(slot), insert_slot.map(link_address), index);
+        bind_captured_material(
+            self,
+            map,
+            link_address(slot),
+            insert_slot.map(link_address),
+            index,
+        );
     }
 
     fn iw5_alias(&mut self, ty: Iw5, slot: Ptr, target: Ptr) {
@@ -47,7 +63,10 @@ impl NativeMaterialCatalog for MaterialCatalog {
 
 fn capture_material(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option<usize> {
     let geometry = s.latest_material()?;
-    let name = geometry.name.and_then(|p| s.cstr(p).ok()).map(AssetRef::decode)?;
+    let name = geometry
+        .name
+        .and_then(|p| s.cstr(p).ok())
+        .map(AssetRef::decode)?;
     let technique_set = catalog.links_mut().take_techset()?;
     let textures = capture_material_textures(
         geometry.textures,
@@ -77,31 +96,35 @@ fn capture_material(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option
     let state_flags = s.u8_at(header, counts + 3).ok()?;
     let camera_region = s.u8_at(header, counts + 4).ok()?;
     let native_state_bits_entry = geometry.state_bits_entry;
-    Some(catalog.take_material_slot(AuthoredMaterial {
-        name,
-        namespace: catalog.capture_ns(),
-        technique_set_edge: technique_set_edge(&technique_set.name),
-        technique_set: technique_set.name,
-        draw_surf: geometry.draw_surf,
-        sort_key: geometry.sort_key,
-        info_game_flags,
-        texture_atlas: None,
-        surface_type_bits: None,
-        layered_surface_types: None,
-        state_flags,
-        camera_region,
-        state_bits: read_state_bits(
-            |offset| s.u32_at(geometry.state_bits?, offset).ok(),
-            geometry.state_bits_count,
-        ),
-        state_bits_entry: native_state_bits_entry.as_ref().map(tech_map::remap_state_bits_entry),
-        native_state_bits_entry: native_state_bits_entry.map(|e| e.to_vec()),
-        technique_table: technique_set.table.as_ref().map(Into::into),
-        route: None,
-        textures,
-        constants,
-        zone: catalog.capture_zone(),
-    }))
+    Some(
+        catalog.take_material_slot(AuthoredMaterial {
+            name,
+            namespace: catalog.capture_ns(),
+            technique_set_edge: technique_set_edge(&technique_set.name),
+            technique_set: technique_set.name,
+            draw_surf: geometry.draw_surf,
+            sort_key: geometry.sort_key,
+            info_game_flags,
+            texture_atlas: None,
+            surface_type_bits: None,
+            layered_surface_types: None,
+            state_flags,
+            camera_region,
+            state_bits: read_state_bits(
+                |offset| s.u32_at(geometry.state_bits?, offset).ok(),
+                geometry.state_bits_count,
+            ),
+            state_bits_entry: native_state_bits_entry
+                .as_ref()
+                .map(tech_map::remap_state_bits_entry),
+            native_state_bits_entry: native_state_bits_entry.map(|e| e.to_vec()),
+            technique_table: technique_set.table.as_ref().map(Into::into),
+            route: None,
+            textures,
+            constants,
+            zone: catalog.capture_zone(),
+        }),
+    )
 }
 
 fn capture_technique_set(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option<usize> {
@@ -146,12 +169,24 @@ fn capture_technique_set(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> O
     ))
 }
 
-fn capture_shader(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>, kind: AssetType) -> Option<usize> {
+fn capture_shader(
+    catalog: &mut MaterialCatalog,
+    s: &ZoneStream<'_>,
+    kind: AssetType,
+) -> Option<usize> {
     let geometry = s.latest_shader()?;
-    let name = geometry.name.and_then(|p| s.cstr(p).ok()).map(AssetRef::decode)?;
-    capture_native_shader(catalog, name, kind, geometry.program, geometry.program_words, |p, o| {
-        s.u32_at(p, o).ok()
-    })
+    let name = geometry
+        .name
+        .and_then(|p| s.cstr(p).ok())
+        .map(AssetRef::decode)?;
+    capture_native_shader(
+        catalog,
+        name,
+        kind,
+        geometry.program,
+        geometry.program_words,
+        |p, o| s.u32_at(p, o).ok(),
+    )
 }
 
 fn capture_vertex_decl(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option<usize> {
@@ -179,7 +214,9 @@ fn take_iw5_pass_argument(
     let argument_type = tech_map::remap_shader_arg_type(u16::from_le_bytes([raw[0], raw[1]]))?;
     remap_owned_shader_argument(
         owned_shader_argument(argument_type, raw, literal_words, literal_present),
-        |iw5| tech_map::remap_code_const_index(iw5).or_else(|| tech_map::leftover_iw5_code_bank(iw5)),
+        |iw5| {
+            tech_map::remap_code_const_index(iw5).or_else(|| tech_map::leftover_iw5_code_bank(iw5))
+        },
         |destination, index| {
             tech_map::remap_code_texture_index(index)
                 .map(|index| OwnedShaderArgument::CodePixelSampler { destination, index })

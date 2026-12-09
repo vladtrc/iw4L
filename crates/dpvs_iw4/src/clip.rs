@@ -2,7 +2,6 @@ use crate::aabb::MAX_CLIP_PLANES;
 
 pub const PORTAL_CLIP_PLANE_EPS: f32 = 0.001;
 
-
 pub const PORTAL_PROJECT_W_MIN: f32 = 0.125;
 
 pub type GfxMatrix = [[f32; 4]; 4];

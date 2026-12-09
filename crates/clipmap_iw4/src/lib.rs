@@ -20,8 +20,8 @@ mod xmodel_trace;
 pub use box_query::{BoxSweepError, sweep_box_capsule};
 pub use capsule_query::Hit as ConvexSweepHit;
 
-use alloc::vec::Vec;
 use crate::trace::{BrushRef, Trace, TraceShape, trace_shape};
+use alloc::vec::Vec;
 
 pub use area_entities::{
     AREA_SECTOR_COUNT, AreaBounds, AreaEntityLink, AreaEntityWorld, AreaEntityWorldError,
@@ -37,7 +37,8 @@ pub use layouts::{
 };
 pub use mesh::{
     ClipAabbNode, ClipBorder, ClipMeshRef, ClipMeshTables, ClipPartition, VERTS_PER_SEGMENT,
-    aabb_forest_roots, flatten_tri_material_index, flatten_tri_surface_flags, trace_through_mesh_into,
+    aabb_forest_roots, flatten_tri_material_index, flatten_tri_surface_flags,
+    trace_through_mesh_into,
 };
 pub use temp_box::transformed_temp_capsule_trace;
 pub use world_trace::{

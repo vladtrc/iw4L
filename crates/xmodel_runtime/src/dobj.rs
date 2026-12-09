@@ -554,7 +554,6 @@ impl DObj {
     }
 }
 
-
 pub const PLAYER_CONTROLLER_TAGS: [&str; 4] = ["back_low", "back_mid", "back_up", "pelvis"];
 
 pub fn set_angles(angles_deg: [f32; 3]) -> [f32; 4] {

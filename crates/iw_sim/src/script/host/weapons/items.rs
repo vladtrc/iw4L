@@ -109,7 +109,10 @@ pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
                 );
             }
             origin = std::array::from_fn(|i| start[i] + (end[i] - start[i]) * hit.fraction);
-            ground = i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(hit.hit_type, hit.hit_id));
+            ground = i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(
+                hit.hit_type,
+                hit.hit_id,
+            ));
             if hit.fraction < 1.0 {
                 let forward = glam::Vec3::from_array(math_iw4::angles_to_axis(angles)[0]);
                 let up = glam::Vec3::from_array(hit.normal);

@@ -1,8 +1,3 @@
-
-
-
-
-
 pub fn decode_model_lighting_sample(sample: [f32; 3]) -> [f32; 3] {
     let scaled = [
         sample[0] + sample[0],
@@ -28,10 +23,6 @@ pub fn lit_albedo(color_map: [f32; 3], vertex_color: [f32; 3]) -> [f32; 3] {
         tinted[2] * tinted[2],
     ]
 }
-
-
-
-
 
 pub const MODEL_LIGHTING_LOCAL_TILE_LOOKUP_SCALE: f32 =
     crate::expand::MODEL_LIGHTING_LOOKUP_SCALE_W;

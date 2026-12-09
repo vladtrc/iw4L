@@ -187,12 +187,18 @@ fn parse_health_summary(log: &str) -> Result<u64, String> {
 
 fn parse_material_stamp(log: &str, map: &str) -> Result<[u32; 4], String> {
     let mut seen = None;
-    for row in log.lines().filter_map(|line| line.split_once("Material stamp ").map(|(_, row)| row)) {
+    for row in log
+        .lines()
+        .filter_map(|line| line.split_once("Material stamp ").map(|(_, row)| row))
+    {
         let mut fields = row.split_whitespace();
         let mut stamp = [0u32; 4];
         for (slot, name) in stamp.iter_mut().zip(["iw4=", "iw5=", "t5=", "t6="]) {
-            *slot = fields.next().and_then(|field| field.strip_prefix(name))
-                .and_then(|number| number.parse().ok()).ok_or("invalid material stamp")?;
+            *slot = fields
+                .next()
+                .and_then(|field| field.strip_prefix(name))
+                .and_then(|number| number.parse().ok())
+                .ok_or("invalid material stamp")?;
         }
         if fields.next().is_some() || seen.is_some_and(|previous| previous != stamp) {
             return Err("inconsistent material stamp".into());
@@ -210,7 +216,9 @@ fn parse_material_stamp(log: &str, map: &str) -> Result<[u32; 4], String> {
         _ => None,
     };
     if expected.is_some_and(|expected| expected != stamp) {
-        return Err(format!("material stamp gate failed: {map} actual={stamp:?} expected={expected:?}"));
+        return Err(format!(
+            "material stamp gate failed: {map} actual={stamp:?} expected={expected:?}"
+        ));
     }
     Ok(stamp)
 }
@@ -301,8 +309,11 @@ fn capture(
     // captures use a private windowed HD profile, even when gameplay runs
     // fullscreen on a different desktop resolution.
     let settings = dir.join(format!("{file_map}.settings.cfg"));
-    fs::write(&settings, "resolution=1280x720\nfullscreen=false\nvsync=false\n")
-        .map_err(|e| format!("write golden settings: {e}"))?;
+    fs::write(
+        &settings,
+        "resolution=1280x720\nfullscreen=false\nvsync=false\n",
+    )
+    .map_err(|e| format!("write golden settings: {e}"))?;
     // Exclude the wall-clock-animated menu overlay from the world reference.
     // The ordinary screenshot queue captures the first settled world frame.
     // Authority is held on the contract tick until the settled capture exits.
@@ -327,11 +338,15 @@ fn capture(
                 .open(&log)
                 .map_err(|e| e.to_string())?,
         ));
-    cmd.env_remove("IW4L_PACK").env_remove("IW4L_PACK_STRICT").env("IW4L_PACK_DISABLE_AUTO", "1");
+    cmd.env_remove("IW4L_PACK")
+        .env_remove("IW4L_PACK_STRICT")
+        .env("IW4L_PACK_DISABLE_AUTO", "1");
     match pack_mode {
         PackMode::Use(pack, strict) => {
             cmd.env("IW4L_PACK", pack);
-            if strict { cmd.env("IW4L_PACK_STRICT", "1"); }
+            if strict {
+                cmd.env("IW4L_PACK_STRICT", "1");
+            }
         }
         PackMode::None => {}
     }
@@ -507,7 +522,10 @@ fn run_inner(root: &Path, args: &[String]) -> Result<(), String> {
                 &read_png(&reference)?,
                 &read_png(&target.join(format!("{map}.png")))?,
             )?;
-            println!("{map}: SSIM={ssim:.6} PSNR={psnr:.3} dB PipelineNotReady=0 decode_errors=0 Material stamp={:?}", evidence.material_stamp.expect("capture validated stamp"));
+            println!(
+                "{map}: SSIM={ssim:.6} PSNR={psnr:.3} dB PipelineNotReady=0 decode_errors=0 Material stamp={:?}",
+                evidence.material_stamp.expect("capture validated stamp")
+            );
             if ssim < MIN_SSIM || psnr < MIN_PSNR {
                 failed.push(map);
             }
@@ -562,19 +580,32 @@ pub fn cook_pack(root: &Path, args: &[String]) -> bool {
         let env = crate::dotenv::Env::load(root)?;
         let log = stage.join("cook.log");
         let mut command = Command::new(&bin);
-        command.current_dir(root)
+        command
+            .current_dir(root)
             .args(["cook-products", map])
             .arg(&pack)
             .env_remove("IW4L_PACK")
             .env_remove("IW4L_PACK_STRICT")
-            .stdout(Stdio::from(fs::File::create(&log).map_err(|e| e.to_string())?))
-            .stderr(Stdio::from(fs::OpenOptions::new().append(true).open(&log).map_err(|e| e.to_string())?));
+            .stdout(Stdio::from(
+                fs::File::create(&log).map_err(|e| e.to_string())?,
+            ))
+            .stderr(Stdio::from(
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(&log)
+                    .map_err(|e| e.to_string())?,
+            ));
         if let Some(games) = env.get("IW4L_GAMES") {
             command.env("IW4L_GAMES", games);
         }
-        let status = command.status().map_err(|e| format!("start CPU cooker: {e}"))?;
+        let status = command
+            .status()
+            .map_err(|e| format!("start CPU cooker: {e}"))?;
         if !status.success() {
-            return Err(format!("CPU cooker failed: {status}; diagnostics: {}", log.display()));
+            return Err(format!(
+                "CPU cooker failed: {status}; diagnostics: {}",
+                log.display()
+            ));
         }
         let verification = Command::new(&bin)
             .arg("verify-pack")
@@ -582,11 +613,20 @@ pub fn cook_pack(root: &Path, args: &[String]) -> bool {
             .current_dir(root)
             .output()
             .map_err(|e| format!("start pack verification: {e}"))?;
-        fs::write(stage.join("verify-pack.log"), [
-            verification.stdout.as_slice(), verification.stderr.as_slice(),
-        ].concat()).map_err(|e| e.to_string())?;
+        fs::write(
+            stage.join("verify-pack.log"),
+            [
+                verification.stdout.as_slice(),
+                verification.stderr.as_slice(),
+            ]
+            .concat(),
+        )
+        .map_err(|e| e.to_string())?;
         if !verification.status.success() {
-            return Err(format!("cooked pack verification failed: {}", verification.status));
+            return Err(format!(
+                "cooked pack verification failed: {}",
+                verification.status
+            ));
         }
         // The target and staging file live on the same filesystem. Linking
         // atomically refuses existing destinations, unlike an overwrite rename.

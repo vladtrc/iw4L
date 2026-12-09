@@ -7,7 +7,11 @@ pub(crate) struct TemporaryProduct(Option<PathBuf>);
 
 impl TemporaryProduct {
     pub(crate) fn create(path: PathBuf) -> io::Result<(Self, File)> {
-        let file = OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
         Ok((Self(Some(path)), file))
     }
 

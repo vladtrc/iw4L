@@ -108,9 +108,7 @@ pub(super) fn capture(load: &ZoneLoad) -> Result<BTreeMap<String, Arc<Destructib
         .collect()
 }
 
-pub(super) fn model_names(
-    definitions: &BTreeMap<String, Arc<DestructibleDef>>,
-) -> BTreeSet<&str> {
+pub(super) fn model_names(definitions: &BTreeMap<String, Arc<DestructibleDef>>) -> BTreeSet<&str> {
     definitions
         .values()
         .flat_map(|def| {

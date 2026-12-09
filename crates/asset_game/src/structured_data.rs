@@ -1,7 +1,7 @@
-use fastfile_iw4::{Ptr, ZonePtr, ZoneStream};
 use asset_core::structured_data::{
     DataType, Definition, DefinitionSet, Enum, EnumArray, EnumEntry, IndexedArray, Property, Struct,
 };
+use fastfile_iw4::{Ptr, ZonePtr, ZoneStream};
 
 fn pointer(s: &ZoneStream<'_>, p: Ptr, offset: usize) -> Result<Ptr, String> {
     match s.ptr_at(p, offset).map_err(|e| e.to_string())? {

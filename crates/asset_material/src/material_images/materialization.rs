@@ -57,7 +57,9 @@ pub(super) struct PreparedPayload {
 
 impl PreparedPayload {
     pub(super) fn cubemap(cube: DecodedCubemap) -> Self {
-        Self { data: PayloadData::Cubemap(cube) }
+        Self {
+            data: PayloadData::Cubemap(cube),
+        }
     }
     pub(super) fn mips(mips: DecodedMips) -> Self {
         Self {
@@ -240,7 +242,11 @@ fn mip_metadata(mips: &DecodedMips, wrap: WrapRecipe) -> TextureData {
     mip_metadata_with(
         mips,
         texture_format(mips.layout().storage, wrap.linear()),
-        Some(sampler_from_iw4(wrap.sampler_state, mips.layout().levels, wrap.alpha_test_color)),
+        Some(sampler_from_iw4(
+            wrap.sampler_state,
+            mips.layout().levels,
+            wrap.alpha_test_color,
+        )),
     )
 }
 

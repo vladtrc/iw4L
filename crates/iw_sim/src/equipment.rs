@@ -8,6 +8,7 @@ use crate::{
     BulletTraceQuery, ClientId, ColliderId, MASK_BULLET_WORLD, ProjectileId, Tick, TraceOutcome,
     level_time_ms,
 };
+use clipmap_iw4::trace::surface_type_from_flags;
 use entity_iw4::{
     GLASS_PROJECTILE_PANE_HOPS, GRENADE_SPIN_PITCH_MAX, GRENADE_SPIN_PITCH_MIN,
     GRENADE_SPIN_ROLL_MAX, GRENADE_SPIN_ROLL_MIN, MISSILE_GLASS_SHATTER_VEL, MissileLandAnglesIn,
@@ -15,7 +16,6 @@ use entity_iw4::{
     fire_grenade_no_draw_ms, fire_missile_apos, init_grenade_apos, init_grenade_pos,
     missile_land_angles,
 };
-use clipmap_iw4::trace::surface_type_from_flags;
 
 const SURF_TYPE_GLASS: u8 = 9;
 

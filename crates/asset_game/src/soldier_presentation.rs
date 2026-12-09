@@ -181,12 +181,13 @@ impl SoldierHead {
             .pose
             .as_ref()
             .ok_or("soldier head pose missing")?;
-        let tag = if asset_model::model_family(family).is_some_and(|policy| policy.head_shared_bones) {
-            ""
-        } else {
-            xmodel_runtime::tp_head_attach_tag(&body.skel.bone_names)
-                .ok_or("soldier head mount missing")?
-        };
+        let tag =
+            if asset_model::model_family(family).is_some_and(|policy| policy.head_shared_bones) {
+                ""
+            } else {
+                xmodel_runtime::tp_head_attach_tag(&body.skel.bone_names)
+                    .ok_or("soldier head mount missing")?
+            };
         DObj::build(&[
             (body_pose, None),
             (

@@ -24,8 +24,8 @@ use asset_iw4::snd_alias::{
 use fastfile_iw4::{AssetLinkSink, AssetType, Ptr, Result, ZonePtr, ZoneStream};
 
 use crate::FamilyId;
-use asset_core::{AssetEdge, AssetEdgeReason, ZoneOwner};
 use crate::ent_channel::{EntChannel, parse_ent_channel_file};
+use asset_core::{AssetEdge, AssetEdgeReason, ZoneOwner};
 
 pub use asset_iw4::{advance_lcg, lerp_range, pick_weighted_variant_index, unit_random};
 
@@ -255,14 +255,26 @@ impl SoundCatalog {
 
     pub(crate) fn cooked_indices_valid(&self) -> bool {
         self.by_alias.iter().all(|((family, name), &index)| {
-            self.sounds.get(index).is_some_and(|row| row.game == *family && row.name == *name)
+            self.sounds
+                .get(index)
+                .is_some_and(|row| row.game == *family && row.name == *name)
         }) && self.by_alias_ci.iter().all(|((family, name), &index)| {
-            self.sounds.get(index).is_some_and(|row| row.game == *family && row.name.eq_ignore_ascii_case(name))
+            self.sounds
+                .get(index)
+                .is_some_and(|row| row.game == *family && row.name.eq_ignore_ascii_case(name))
         }) && self.by_loaded.iter().all(|((family, name), &index)| {
-            self.loaded.get(index).is_some_and(|row| row.game == *family && row.name == *name)
-        }) && self.sounds.iter().all(|sound| sound.aliases.iter().all(|alias| {
-            alias.loaded.bound_index().is_none_or(|index| self.loaded.get(index).is_some_and(|row| row.game == sound.game))
-        }))
+            self.loaded
+                .get(index)
+                .is_some_and(|row| row.game == *family && row.name == *name)
+        }) && self.sounds.iter().all(|sound| {
+            sound.aliases.iter().all(|alias| {
+                alias.loaded.bound_index().is_none_or(|index| {
+                    self.loaded
+                        .get(index)
+                        .is_some_and(|row| row.game == sound.game)
+                })
+            })
+        })
     }
 
     pub fn publish(&mut self) {

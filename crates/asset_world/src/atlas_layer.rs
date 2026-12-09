@@ -592,12 +592,18 @@ impl WorldDraw {
 
         self.positions
             .extend(extra.positions.iter().map(|&p| frame.point_to_scene(p)));
-        self.normals
-            .extend(extra.normals.iter().copied().map(|n| frame.vector_to_scene(n)));
-        self.tangents.extend(extra.tangents.iter().copied().map(|t| {
-            let v = frame.vector_to_scene([t[0], t[1], t[2]]);
-            [v[0], v[1], v[2], t[3]]
-        }));
+        self.normals.extend(
+            extra
+                .normals
+                .iter()
+                .copied()
+                .map(|n| frame.vector_to_scene(n)),
+        );
+        self.tangents
+            .extend(extra.tangents.iter().copied().map(|t| {
+                let v = frame.vector_to_scene([t[0], t[1], t[2]]);
+                [v[0], v[1], v[2], t[3]]
+            }));
         self.colors.extend(extra.colors.iter().copied());
         self.texture_uvs.extend(extra.texture_uvs.iter().copied());
         self.lightmap_uvs.extend(extra.lightmap_uvs.iter().copied());

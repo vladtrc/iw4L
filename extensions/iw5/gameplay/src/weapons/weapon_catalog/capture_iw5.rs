@@ -1,6 +1,8 @@
 use super::*;
 use asset_material::AssetPointerIdentity;
-use ext_iw5_fastfile::{Ptr, ScriptStringMap, ScriptStrings, WeaponGeometry, ZonePtr, ZoneStream, size as sz};
+use ext_iw5_fastfile::{
+    Ptr, ScriptStringMap, ScriptStrings, WeaponGeometry, ZonePtr, ZoneStream, size as sz,
+};
 
 pub trait NativeWeaponCapture {
     fn capture_iw5(
@@ -18,10 +20,17 @@ impl NativeWeaponCapture for WeaponCatalog {
         strings: &ScriptStrings,
         fx_name_at_slot: &dyn Fn(Ptr) -> Option<String>,
     ) {
-        let Some(geometry) = stream.weapon() else { return };
-        let Some(name) = geometry.name.and_then(|p| leftover_cstr_iw5(stream, p)) else { return };
+        let Some(geometry) = stream.weapon() else {
+            return;
+        };
+        let Some(name) = geometry.name.and_then(|p| leftover_cstr_iw5(stream, p)) else {
+            return;
+        };
         let cstr = |p: Option<Ptr>| p.and_then(|ptr| leftover_cstr_iw5(stream, ptr));
-        let ptr_id = |p: Ptr| AssetPointerIdentity { block: p.block, offset: p.offset };
+        let ptr_id = |p: Ptr| AssetPointerIdentity {
+            block: p.block,
+            offset: p.offset,
+        };
         let native = CapturedWeapon::capture(stream, strings, &geometry, fx_name_at_slot);
         let sounds = leftover_iw5_sounds(stream, strings, &geometry, &native);
         let mut sz_xanims = geometry
@@ -47,8 +56,18 @@ impl NativeWeaponCapture for WeaponCatalog {
             namespace: crate::ID,
             impact_payload: None,
             alternate_weapon: cstr(geometry.alternate_weapon_name),
-            reticle_center_slot: asset_slot(stream, geometry.weap_def, sz::WEAPON_DEF_RETICLE_CENTER_OFF, 560),
-            reticle_side_slot: asset_slot(stream, geometry.weap_def, sz::WEAPON_DEF_RETICLE_SIDE_OFF, 568),
+            reticle_center_slot: asset_slot(
+                stream,
+                geometry.weap_def,
+                sz::WEAPON_DEF_RETICLE_CENTER_OFF,
+                560,
+            ),
+            reticle_side_slot: asset_slot(
+                stream,
+                geometry.weap_def,
+                sz::WEAPON_DEF_RETICLE_SIDE_OFF,
+                568,
+            ),
             name,
             weap_def: geometry.weap_def.map(ptr_id),
             display_name_key: cstr(geometry.display_name),
@@ -56,7 +75,12 @@ impl NativeWeaponCapture for WeaponCatalog {
             hud_material_edges: WeaponHudMaterialEdges::default(),
             overlay_material: leftover_iw5_overlay_name(stream, &geometry),
             overlay_image: None,
-            overlay_material_slot: asset_slot(stream, geometry.weap_def, sz::WEAPON_DEF_OVERLAY_SHADER_OFF, 1352),
+            overlay_material_slot: asset_slot(
+                stream,
+                geometry.weap_def,
+                sz::WEAPON_DEF_OVERLAY_SHADER_OFF,
+                1352,
+            ),
             attachment_assets: geometry.attachments.map(cstr).into(),
             attached_models: Default::default(),
             native_capture: WeaponNativeCapture::new(native),
@@ -65,14 +89,20 @@ impl NativeWeaponCapture for WeaponCatalog {
             pickup_icon: None,
             pickup_icon_slot: asset_slot(stream, geometry.weap_def, 508, 808),
             pickup_icon_image: None,
-            pickup_icon_ratio: geometry.weap_def.map_or(0, |b| i32_at_iw5(stream, b, 512, 816)),
-            hud_icon_ratio: geometry.weap_def.map_or(0, |b| i32_at_iw5(stream, b, 504, 800)),
+            pickup_icon_ratio: geometry
+                .weap_def
+                .map_or(0, |b| i32_at_iw5(stream, b, 512, 816)),
+            hud_icon_ratio: geometry
+                .weap_def
+                .map_or(0, |b| i32_at_iw5(stream, b, 504, 800)),
             hud_icon_image: None,
             dpad_icon: None,
             dpad_icon_image: None,
             dpad_icon_atlas: None,
             dpad_icon_ratio: 0,
-            kill_icon: geometry.kill_icon.and_then(|mat| xstring_at(stream, mat, 0, 0)),
+            kill_icon: geometry
+                .kill_icon
+                .and_then(|mat| xstring_at(stream, mat, 0, 0)),
             kill_icon_slot: geometry.kill_icon_slot.map(ptr_id),
             kill_icon_image: None,
             proj_trail: None,
@@ -86,7 +116,13 @@ impl NativeWeaponCapture for WeaponCatalog {
             hand_xmodel: cstr(geometry.hand_xmodel_name),
             clip_model: None,
             world_model: cstr(geometry.world_model_name),
-            camo_models: WeaponCamoModels { view, world, invalid_view, invalid_world, choices: Vec::new() },
+            camo_models: WeaponCamoModels {
+                view,
+                world,
+                invalid_view,
+                invalid_world,
+                choices: Vec::new(),
+            },
             skin_parent: None,
             projectile_model: cstr(geometry.projectile_model_name),
             rocket_model: cstr(geometry.rocket_model_name),
@@ -110,7 +146,11 @@ impl NativeWeaponCapture for WeaponCatalog {
 }
 
 pub(super) fn leftover_cstr_iw5(stream: &ZoneStream<'_>, ptr: Ptr) -> Option<String> {
-    stream.cstr(ptr).ok().filter(|s| !s.is_empty()).map(str::to_owned)
+    stream
+        .cstr(ptr)
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 fn xstring_at(stream: &ZoneStream<'_>, row: Ptr, x86: usize, x64: usize) -> Option<String> {
@@ -120,7 +160,12 @@ fn xstring_at(stream: &ZoneStream<'_>, row: Ptr, x86: usize, x64: usize) -> Opti
     }
 }
 
-fn material_name(stream: &ZoneStream<'_>, weap_def: Option<Ptr>, x86: usize, x64: usize) -> Option<String> {
+fn material_name(
+    stream: &ZoneStream<'_>,
+    weap_def: Option<Ptr>,
+    x86: usize,
+    x64: usize,
+) -> Option<String> {
     let mat = match stream.ptr_at(weap_def?, stream.layout(x86, x64)).ok()? {
         ZonePtr::Offset(q) => stream.resolve_alias(q),
         _ => return None,
@@ -128,14 +173,22 @@ fn material_name(stream: &ZoneStream<'_>, weap_def: Option<Ptr>, x86: usize, x64
     xstring_at(stream, mat, 0, 0)
 }
 
-fn asset_slot(stream: &ZoneStream<'_>, weap_def: Option<Ptr>, x86: usize, x64: usize) -> Option<AssetPointerIdentity> {
+fn asset_slot(
+    stream: &ZoneStream<'_>,
+    weap_def: Option<Ptr>,
+    x86: usize,
+    x64: usize,
+) -> Option<AssetPointerIdentity> {
     let body = weap_def?;
     let field = stream.layout(x86, x64);
     match stream.ptr_at(body, field).ok()? {
         ZonePtr::Null => None,
         _ => {
             let cell = body.at(field);
-            Some(AssetPointerIdentity { block: cell.block, offset: cell.offset })
+            Some(AssetPointerIdentity {
+                block: cell.block,
+                offset: cell.offset,
+            })
         }
     }
 }
@@ -147,7 +200,14 @@ fn leftover_iw5_overlay_name(stream: &ZoneStream<'_>, geometry: &WeaponGeometry)
         .flatten()
         .filter_map(|&p| leftover_cstr_iw5(stream, p))
         .find(|name| overlay_name_is_hud_iris(name))
-        .or_else(|| material_name(stream, geometry.weap_def, sz::WEAPON_DEF_OVERLAY_SHADER_OFF, 1352))
+        .or_else(|| {
+            material_name(
+                stream,
+                geometry.weap_def,
+                sz::WEAPON_DEF_OVERLAY_SHADER_OFF,
+                1352,
+            )
+        })
         .filter(|name| overlay_name_is_hud_iris(name))
 }
 
@@ -155,10 +215,15 @@ fn leftover_iw5_reticle(stream: &ZoneStream<'_>, weap_def: Option<Ptr>) -> Weapo
     WeaponReticleAssets {
         center_material: material_name(stream, weap_def, sz::WEAPON_DEF_RETICLE_CENTER_OFF, 560),
         side_material: material_name(stream, weap_def, sz::WEAPON_DEF_RETICLE_SIDE_OFF, 568),
-        center_authored: asset_slot(stream, weap_def, sz::WEAPON_DEF_RETICLE_CENTER_OFF, 560).is_some(),
+        center_authored: asset_slot(stream, weap_def, sz::WEAPON_DEF_RETICLE_CENTER_OFF, 560)
+            .is_some(),
         side_authored: asset_slot(stream, weap_def, sz::WEAPON_DEF_RETICLE_SIDE_OFF, 568).is_some(),
-        center_size: weap_def.map_or(0, |b| i32_at_iw5(stream, b, sz::WEAPON_DEF_RETICLE_CENTER_SIZE_OFF, 576)),
-        side_size: weap_def.map_or(0, |b| i32_at_iw5(stream, b, sz::WEAPON_DEF_RETICLE_SIDE_SIZE_OFF, 580)),
+        center_size: weap_def.map_or(0, |b| {
+            i32_at_iw5(stream, b, sz::WEAPON_DEF_RETICLE_CENTER_SIZE_OFF, 576)
+        }),
+        side_size: weap_def.map_or(0, |b| {
+            i32_at_iw5(stream, b, sz::WEAPON_DEF_RETICLE_SIDE_SIZE_OFF, 580)
+        }),
         ..WeaponReticleAssets::default()
     }
 }
@@ -175,7 +240,12 @@ fn snd_alias(stream: &ZoneStream<'_>, body: Ptr, x86: usize, x64: usize) -> Opti
     leftover_cstr_iw5(stream, name_ptr)
 }
 
-fn snd_ptr_kind(stream: &ZoneStream<'_>, body: Ptr, x86: usize, x64: usize) -> Option<&'static str> {
+fn snd_ptr_kind(
+    stream: &ZoneStream<'_>,
+    body: Ptr,
+    x86: usize,
+    x64: usize,
+) -> Option<&'static str> {
     Some(match stream.ptr_at(body, stream.layout(x86, x64)) {
         Ok(ZonePtr::Null) => "null",
         Ok(ZonePtr::Following) => "follow",
@@ -191,7 +261,9 @@ fn leftover_iw5_sounds(
     geometry: &WeaponGeometry,
     native: &CapturedWeapon,
 ) -> WeaponSoundAliases {
-    let Some(body) = geometry.weap_def else { return WeaponSoundAliases::default() };
+    let Some(body) = geometry.weap_def else {
+        return WeaponSoundAliases::default();
+    };
     macro_rules! iw5_sounds {
         ({ $($field:ident => ($x86:expr, $x64:expr)),* $(,)? }, { $($rest:tt)* }) => {
             WeaponSoundAliases {
@@ -275,7 +347,9 @@ fn read_iw5_combat_fx(
     geometry: &WeaponGeometry,
     fx_name_at_slot: &dyn Fn(Ptr) -> Option<String>,
 ) -> WeaponCombatFx {
-    let Some(body) = geometry.weap_def else { return WeaponCombatFx::empty(crate::ID) };
+    let Some(body) = geometry.weap_def else {
+        return WeaponCombatFx::empty(crate::ID);
+    };
     let name = |x86, x64| match stream.ptr_at(body, stream.layout(x86, x64)) {
         Ok(ZonePtr::Offset(q)) => fx_name_at_slot(stream.resolve_alias(q)),
         _ => None,
@@ -287,7 +361,8 @@ fn read_iw5_combat_fx(
         world_flash_hint: name(sz::WEAPON_DEF_WORLD_FLASH_OFF, 120),
         view_shell_eject_hint: name(sz::WEAPON_DEF_VIEW_SHELL_EJECT_OFF, 528),
         world_shell_eject_hint: name(sz::WEAPON_DEF_WORLD_SHELL_EJECT_OFF, 536),
-        last_shot_eject_pair_authored: view_last_shot_eject_hint.is_some() && world_last_shot_eject_hint.is_some(),
+        last_shot_eject_pair_authored: view_last_shot_eject_hint.is_some()
+            && world_last_shot_eject_hint.is_some(),
         view_last_shot_eject_hint,
         world_last_shot_eject_hint,
         ..WeaponCombatFx::empty(crate::ID)
@@ -316,17 +391,29 @@ pub(super) fn iw5_script_string_pairs(
     map.pairs(stream, cap)
         .filter_map(|(key_id, val_id)| {
             let key = strings.get(stream, key_id).filter(|s| !s.is_empty())?;
-            let val = strings.get(stream, val_id).filter(|s| !s.is_empty()).unwrap_or(key);
+            let val = strings
+                .get(stream, val_id)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(key);
             Some((key.to_owned(), val.to_owned()))
         })
         .collect()
 }
 
-fn read_hide_tags_iw5(stream: &ZoneStream<'_>, strings: &ScriptStrings, arr: Option<Ptr>) -> Vec<String> {
+fn read_hide_tags_iw5(
+    stream: &ZoneStream<'_>,
+    strings: &ScriptStrings,
+    arr: Option<Ptr>,
+) -> Vec<String> {
     let Some(arr) = arr else { return Vec::new() };
     (0..32usize)
         .map_while(|i| stream.u16_at(arr, i * 2).ok())
         .filter(|&id| id != 0)
-        .filter_map(|id| strings.get(stream, id).filter(|s| !s.is_empty()).map(str::to_owned))
+        .filter_map(|id| {
+            strings
+                .get(stream, id)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
         .collect()
 }

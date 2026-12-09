@@ -79,7 +79,9 @@ pub fn static_draw_rows<const N: usize>(
         return Ok(rows);
     }
     if asset_transport::iwpack::selected_pack_active() {
-        return Err(format!("selected iwpack is missing or has invalid static draws {key}; recook required"));
+        return Err(format!(
+            "selected iwpack is missing or has invalid static draws {key}; recook required"
+        ));
     }
     let mut rows = Vec::with_capacity(ranges.len());
     for (i, &(start, count)) in ranges.iter().enumerate() {

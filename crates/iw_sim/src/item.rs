@@ -629,8 +629,10 @@ pub fn advance_item(
             item.state.tr_delta = [0.0; 3];
             item.state.tr_time = 0;
             item.state.tr_duration = 0;
-            item.state.ground_entity_num =
-                i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(hit.hit_type, hit.hit_id));
+            item.state.ground_entity_num = i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(
+                hit.hit_type,
+                hit.hit_id,
+            ));
             item.state.apos_tr_type = TR_STATIONARY;
             item.state.apos_tr_base = angles;
             item.state.apos_tr_delta = [0.0; 3];

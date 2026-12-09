@@ -1,7 +1,7 @@
-use glam::prelude::*;
-use dpvs_iw4::marks::{FxAllocMarkRequest, FxMarkStagingPoint, FxMarkStagingTri};
 use crate::presentation_fx::{EntityMarkAttachment, EntityMarkRequest, EntityMarks};
 use crate::scene::camera_state::SceneVisibility;
+use dpvs_iw4::marks::{FxAllocMarkRequest, FxMarkStagingPoint, FxMarkStagingTri};
+use glam::prelude::*;
 
 use crate::prepare::scene::world::{WorldScene, WorldScriptModelInstance};
 
@@ -234,18 +234,22 @@ fn stage(
         Some(&request.material),
     )
     .and_then(|m| m.surface_type_bits);
-    let planes = dpvs_iw4::marks::mark_fragment_clip_planes(request.origin, request.axis, request.radius);
+    let planes =
+        dpvs_iw4::marks::mark_fragment_clip_planes(request.origin, request.axis, request.radius);
     let mut by_bone =
         std::collections::BTreeMap::<usize, (Vec<FxMarkStagingTri>, Vec<FxMarkStagingPoint>)>::new(
         );
-    let mut fragment = [dpvs_iw4::marks::FxWorldMarkPoint::ZERO; dpvs_iw4::marks::R_MARK_CHOP_MAX_POINTS];
+    let mut fragment =
+        [dpvs_iw4::marks::FxWorldMarkPoint::ZERO; dpvs_iw4::marks::R_MARK_CHOP_MAX_POINTS];
     for surface in skel.surfaces_for_lod(0) {
         if skel.surface_deformed.get(surface) != Some(&Some(false)) {
             continue;
         }
         let material = models.surface_material(&model_key, surface);
         let (flags, bits) = super::world_mark::receiver_allow_inputs(scene, material);
-        if !dpvs_iw4::marks::mark_include_in_world_clip(dpvs_iw4::marks::mark_allow(flags, bits, mark_bits)) {
+        if !dpvs_iw4::marks::mark_include_in_world_clip(dpvs_iw4::marks::mark_allow(
+            flags, bits, mark_bits,
+        )) {
             continue;
         }
         let Some(&(start, count)) = skel.surface_index_ranges.get(surface) else {
@@ -297,7 +301,12 @@ fn stage(
             };
             let world =
                 [p0, p1, p2].map(|p| matrix.transform_point3(Vec3::from_array(p)).to_array());
-            if dpvs_iw4::marks::mark_is_triangle_rejected(request.axis[0], world[0], world[1], world[2]) {
+            if dpvs_iw4::marks::mark_is_triangle_rejected(
+                request.axis[0],
+                world[0],
+                world[1],
+                world[2],
+            ) {
                 continue;
             }
             let n = dpvs_iw4::marks::mark_chop_world_triangle_points(

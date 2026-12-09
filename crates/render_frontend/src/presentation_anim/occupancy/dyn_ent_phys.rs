@@ -4,9 +4,9 @@ use std::sync::Arc;
 use glam::prelude::*;
 
 use crate::presentation_anim::occupancy::dyn_ent::xmodel_phys_hull;
+use crate::scene::WorldDynEntId;
 use asset_world::ClipCollision;
 use net::FrameClock;
-use crate::scene::WorldDynEntId;
 
 const GRAVITY_Z: f32 = -800.0;
 

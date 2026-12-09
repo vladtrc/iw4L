@@ -22,7 +22,9 @@ pub const TECHNIQUE_SLOT_COUNT: usize = asset_iw4::size::TECHNIQUE_SLOT_COUNT;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct MaterialAssetId(pub u16);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct SortedMaterialOrdinal(u32);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -243,7 +245,9 @@ pub struct RuntimeShaderProgram {
     pub stage: RuntimeShaderStage,
     pub name: String,
     pub program: std::sync::Arc<Vec<u8>>,
-    sm3: std::sync::OnceLock<Result<std::sync::Arc<crate::runtime::Sm3ProgramIr>, crate::runtime::Sm3IrError>>,
+    sm3: std::sync::OnceLock<
+        Result<std::sync::Arc<crate::runtime::Sm3ProgramIr>, crate::runtime::Sm3IrError>,
+    >,
 }
 
 impl RuntimeShaderProgram {
@@ -267,7 +271,8 @@ impl RuntimeShaderProgram {
     ) -> Result<std::sync::Arc<crate::runtime::Sm3ProgramIr>, crate::runtime::Sm3IrError> {
         self.sm3
             .get_or_init(|| {
-                crate::runtime::decode_sm3_program(&self.program, self.stage).map(std::sync::Arc::new)
+                crate::runtime::decode_sm3_program(&self.program, self.stage)
+                    .map(std::sync::Arc::new)
             })
             .clone()
     }
@@ -353,7 +358,10 @@ pub(crate) struct TechniqueRows<T> {
 
 impl<T> Default for TechniqueRows<T> {
     fn default() -> Self {
-        Self { slots: [u8::MAX; TECHNIQUE_SLOT_COUNT], rows: Vec::new() }
+        Self {
+            slots: [u8::MAX; TECHNIQUE_SLOT_COUNT],
+            rows: Vec::new(),
+        }
     }
 }
 
@@ -365,7 +373,8 @@ impl<T> TechniqueRows<T> {
     }
 
     pub(crate) fn get(&self, ty: TechType) -> Option<&T> {
-        self.rows.get(usize::from(*self.slots.get(usize::from(ty.0))?))
+        self.rows
+            .get(usize::from(*self.slots.get(usize::from(ty.0))?))
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
@@ -766,26 +775,46 @@ pub enum CatalogBuildError {
     },
 }
 
-
 mod slot_bytes {
-    use serde::{Deserialize, Serialize};
     use super::TECHNIQUE_SLOT_COUNT;
-    pub fn serialize<S: serde::Serializer>(value: &[u8; TECHNIQUE_SLOT_COUNT], serializer: S) -> Result<S::Ok, S::Error> {
+    use serde::{Deserialize, Serialize};
+    pub fn serialize<S: serde::Serializer>(
+        value: &[u8; TECHNIQUE_SLOT_COUNT],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         value.as_slice().serialize(serializer)
     }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<[u8; TECHNIQUE_SLOT_COUNT], D::Error> {
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<[u8; TECHNIQUE_SLOT_COUNT], D::Error> {
         let bytes = Vec::<u8>::deserialize(deserializer)?;
-        bytes.try_into().map_err(|_| serde::de::Error::custom("invalid technique slot count"))
+        bytes
+            .try_into()
+            .map_err(|_| serde::de::Error::custom("invalid technique slot count"))
     }
 }
 
 mod optional_slot_bytes {
-    use serde::{Deserialize, Serialize};
     use super::TECHNIQUE_SLOT_COUNT;
-    pub fn serialize<S: serde::Serializer>(value: &Option<[u8; TECHNIQUE_SLOT_COUNT]>, serializer: S) -> Result<S::Ok, S::Error> {
-        value.as_ref().map(|bytes| bytes.as_slice()).serialize(serializer)
+    use serde::{Deserialize, Serialize};
+    pub fn serialize<S: serde::Serializer>(
+        value: &Option<[u8; TECHNIQUE_SLOT_COUNT]>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value
+            .as_ref()
+            .map(|bytes| bytes.as_slice())
+            .serialize(serializer)
     }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<[u8; TECHNIQUE_SLOT_COUNT]>, D::Error> {
-        Option::<Vec<u8>>::deserialize(deserializer)?.map(|bytes| bytes.try_into().map_err(|_| serde::de::Error::custom("invalid technique slot count"))).transpose()
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<[u8; TECHNIQUE_SLOT_COUNT]>, D::Error> {
+        Option::<Vec<u8>>::deserialize(deserializer)?
+            .map(|bytes| {
+                bytes
+                    .try_into()
+                    .map_err(|_| serde::de::Error::custom("invalid technique slot count"))
+            })
+            .transpose()
     }
 }

@@ -6,7 +6,6 @@ pub const ROUND_LIMIT: u32 = 3;
 
 pub const TIME_LIMIT_MS: u32 = 180_000;
 
-
 pub(crate) const SPAWN_ATTACKER: &str = "mp_dd_spawn_attacker";
 
 pub(crate) const SPAWN_ATTACKER_A: &str = "mp_dd_spawn_attacker_a";

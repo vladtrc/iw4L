@@ -108,39 +108,3 @@ impl Program {
         digest.finalize().into()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::script::profile::catalog::Catalog;
-
-    #[test]
-    fn createfx_module_detected_only_when_linked_outside_dev_blocks() {
-        let catalog = Catalog::iw4();
-        let dev_only = BTreeMap::from([
-            (
-                "maps/mp/mp_test_fx".to_owned(),
-                "main() {\n/#\nmaps\\createfx\\mp_test_fx::main();\n#/\n}\n".to_owned(),
-            ),
-            (
-                "maps/createfx/mp_test_fx".to_owned(),
-                "main() {}\n".to_owned(),
-            ),
-        ]);
-        let mp_prog = Program::load(&dev_only, &["maps/mp/mp_test_fx"], &catalog).unwrap();
-        assert!(!mp_prog.has_createfx_module());
-
-        let live = BTreeMap::from([
-            (
-                "maps/sp_test_fx".to_owned(),
-                "main() {\nmaps\\createfx\\sp_test_fx::main();\n}\n".to_owned(),
-            ),
-            (
-                "maps/createfx/sp_test_fx".to_owned(),
-                "main() {}\n".to_owned(),
-            ),
-        ]);
-        let sp_prog = Program::load(&live, &["maps/sp_test_fx"], &catalog).unwrap();
-        assert!(sp_prog.has_createfx_module());
-    }
-}

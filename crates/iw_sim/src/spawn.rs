@@ -1,15 +1,13 @@
 use crate::SimWorld;
+use clipmap_iw4::trace::Trace;
 use entity_iw4::{TEAM_ALLIES, TEAM_AXIS};
 use gamemode_iw4::GameModeKind;
 use gamemode_iw4::ffa::{SPAWN_CLASSNAME, START_SPAWN_CLASSNAME};
 use movement_iw4::{CollisionBackend, GroundTraceInput};
-use clipmap_iw4::trace::Trace;
 
 use crate::bullet_collision::{MASK_PLAYER_SOLID, PLAYER_MAXS, PLAYER_MINS};
 use crate::identities::MatchRng;
 use crate::match_state::ClassDef;
-
-
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AuthoredSpawnPoint {

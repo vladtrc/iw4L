@@ -89,7 +89,6 @@ fn filter_scene_ent_into_cells_offset(
     });
 }
 
-
 pub fn scene_ent_cells(planes: &DpvsPlanes<'_>, bounds: Bounds, on_cell: &mut impl FnMut(u32)) {
     if planes.nodes.is_empty() || planes.cell_count == 0 {
         return;

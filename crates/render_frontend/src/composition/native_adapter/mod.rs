@@ -2,12 +2,12 @@ mod native_camera_extract;
 
 use frame::FrameState;
 use frame::render_runtime::ScopeBoundaries;
+use render_frontend::RenderFrontendState;
+use render_frontend::scene::RenderSceneState;
 use render_gpu::contracts::{
     capture::CaptureCompletions, device::NativeGpuHandles, layers::NativeFrameLayers,
 };
-use render_frontend::RenderFrontendState;
 use render_gpu::{NativeRenderer, NativeScenePasses, SkinSupport};
-use render_frontend::scene::RenderSceneState;
 
 use render_gpu::{NativeCaptureRequests, NativePresentedFrames, NativeTimingResults};
 
@@ -95,7 +95,11 @@ impl RenderTransfer {
         transfer_products(frontend, render, self.renderer.shared_mut());
         self.scaled_target.publish(
             render.scaled_target_snapshot.clone(),
-            scene.cameras.present.is_some().then_some(crate::scene::VIEW_ID_PRESENT),
+            scene
+                .cameras
+                .present
+                .is_some()
+                .then_some(crate::scene::VIEW_ID_PRESENT),
         );
     }
 
@@ -141,8 +145,8 @@ fn extract_gpu_load_progress(
     progress.working_not_ready = working_set.pipeline_not_ready;
 }
 
-use render_gpu::contracts::window_frame::update_window_frame;
 use render_gpu::NativeFrameState;
+use render_gpu::contracts::window_frame::update_window_frame;
 
 pub fn extract_native_window(frame: &FrameState, state: &mut NativeFrameState) {
     update_window_frame(&mut state.window, frame.window.as_ref());

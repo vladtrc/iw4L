@@ -20,10 +20,11 @@ pub struct SpawnPoint {
     pub script_destructable_area: String,
 }
 
-impl SpawnPoint {
-}
+impl SpawnPoint {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct ScriptModelId(pub(crate) u32);
 
 impl ScriptModelId {

@@ -13,8 +13,8 @@ use std::sync::Arc;
 pub(crate) use array::ArrayValues;
 pub(crate) use lifecycle::{install, install_level, reset, reset_round};
 pub(crate) use state::MatchScript;
-pub use state::{FlatVmRows, RoundScript};
 pub(crate) use state::RoundHostCheckpoint;
+pub use state::{FlatVmRows, RoundScript};
 pub use table::ScriptTable;
 
 /// Instructions one resumed thread may run before it is killed as a runaway loop.
@@ -44,7 +44,8 @@ pub(super) fn return_from(world: &mut World, function: &str, now: i64) -> usize 
     };
     let inside: Vec<_> = world
         .round_script
-        .vm.threads
+        .vm
+        .threads
         .iter()
         .filter_map(|(serial, thread)| {
             let depth = thread.frames.iter().position(|f| f.function == function)?;
@@ -62,7 +63,8 @@ pub(super) fn return_from(world: &mut World, function: &str, now: i64) -> usize 
 pub(super) fn raise(world: &mut World, receiver: Value, name: &str, args: Vec<Value>) {
     world
         .round_script
-        .vm.pending_notifies
+        .vm
+        .pending_notifies
         .push((receiver, name.into(), args));
 }
 
@@ -290,13 +292,15 @@ fn resume_suspended(world: &mut World, parent: &mut Thread, now: i64) -> Result<
         return Err(String::new());
     }
     let depth = runtime
-        .vm.pending_unwinds
+        .vm
+        .pending_unwinds
         .iter()
         .filter(|(serial, _)| *serial == parent.serial)
         .map(|(_, depth)| *depth)
         .min();
     runtime
-        .vm.pending_unwinds
+        .vm
+        .pending_unwinds
         .retain(|(serial, _)| *serial != parent.serial);
     if let Some(depth) = depth.filter(|depth| *depth < parent.frames.len()) {
         unwind(world, parent, depth, now, true);
@@ -307,7 +311,8 @@ fn resume_suspended(world: &mut World, parent: &mut Thread, now: i64) -> Result<
 fn inherit_endons(world: &mut World, parent: &Thread, serial: u64) {
     let runtime = &mut world.round_script;
     let mut inherited: Vec<_> = runtime
-        .vm.waiters
+        .vm
+        .waiters
         .iter()
         .filter_map(|waiter| {
             if waiter.thread != parent.serial {
@@ -330,7 +335,8 @@ fn inherit_endons(world: &mut World, parent: &Thread, serial: u64) {
     // Copy the current function's handlers before its enclosing calls' handlers.
     inherited.sort_by_key(|(frame, _)| std::cmp::Reverse(*frame));
     runtime
-        .vm.waiters
+        .vm
+        .waiters
         .extend(inherited.into_iter().map(|(_, waiter)| waiter));
 }
 
@@ -664,7 +670,8 @@ fn instruction(
             };
             let keys: Vec<_> = world
                 .round_script
-                .vm.arrays
+                .vm
+                .arrays
                 .get(&id)
                 .ok_or("invalid array reference")?
                 .keys()
@@ -707,7 +714,8 @@ fn instruction(
             )?;
             let value = world
                 .round_script
-                .vm.objects
+                .vm
+                .objects
                 .get(&id)
                 .ok_or("invalid object reference")?
                 .get(&field)
@@ -717,7 +725,8 @@ fn instruction(
                 let value = allocate_array(world)?;
                 world
                     .round_script
-                    .vm.objects
+                    .vm
+                    .objects
                     .get_mut(&id)
                     .unwrap()
                     .insert(field, value.clone());
@@ -734,7 +743,8 @@ fn instruction(
             let (value, field) = match &receiver {
                 Value::Array(id) => (
                     runtime
-                        .vm.arrays
+                        .vm
+                        .arrays
                         .get(id)
                         .ok_or("invalid array reference")?
                         .get(&key)
@@ -759,7 +769,8 @@ fn instruction(
                     let field = object_key(runtime, key.clone())?;
                     (
                         runtime
-                            .vm.objects
+                            .vm
+                            .objects
                             .get(id)
                             .ok_or("invalid object reference")?
                             .get(&field)
@@ -777,14 +788,16 @@ fn instruction(
                     match receiver {
                         Value::Array(id) => {
                             runtime
-                                .vm.arrays
+                                .vm
+                                .arrays
                                 .get_mut(&id)
                                 .unwrap()
                                 .insert(key, value.clone());
                         }
                         Value::Object(id) => {
                             runtime
-                                .vm.objects
+                                .vm
+                                .objects
                                 .get_mut(&id)
                                 .unwrap()
                                 .insert(field.unwrap(), value.clone());
@@ -805,7 +818,8 @@ fn instruction(
             let runtime = &mut world.round_script;
             let value = match receiver {
                 Value::Array(id) => runtime
-                    .vm.arrays
+                    .vm
+                    .arrays
                     .get(&id)
                     .ok_or("invalid array reference")?
                     .get(&key)
@@ -824,7 +838,8 @@ fn instruction(
                     }
                     let field = object_key(runtime, key)?;
                     runtime
-                        .vm.objects
+                        .vm
+                        .objects
                         .get(&id)
                         .ok_or("invalid object reference")?
                         .get(&field)
@@ -858,7 +873,8 @@ fn instruction(
             match receiver {
                 Value::Array(id) => {
                     let values = runtime
-                        .vm.arrays
+                        .vm
+                        .arrays
                         .get_mut(&id)
                         .ok_or("invalid array reference")?;
                     if value == Value::Undefined {
@@ -887,7 +903,8 @@ fn instruction(
                     }
                     let field = object_key(runtime, key)?;
                     let fields = runtime
-                        .vm.objects
+                        .vm
+                        .objects
                         .get_mut(&id)
                         .ok_or("invalid object reference")?;
                     if value == Value::Undefined {
@@ -1028,7 +1045,8 @@ fn instruction(
             thread.state = ThreadState::Queued;
             world
                 .round_script
-                .vm.buckets
+                .vm
+                .buckets
                 .entry(now)
                 .or_default()
                 .push_back(thread.serial);
@@ -1056,7 +1074,8 @@ fn instruction(
             thread.state = ThreadState::Queued;
             world
                 .round_script
-                .vm.buckets
+                .vm
+                .buckets
                 .entry(until)
                 .or_default()
                 .push_front(thread.serial);
@@ -1066,7 +1085,8 @@ fn instruction(
             let size = match &receiver {
                 Value::Array(id) => world
                     .round_script
-                    .vm.arrays
+                    .vm
+                    .arrays
                     .get(id)
                     .ok_or("invalid array reference")?
                     .len(),
@@ -1112,7 +1132,8 @@ fn instruction(
             }
             let runtime = &world.round_script;
             let fields = runtime
-                .vm.objects
+                .vm
+                .objects
                 .get(&id)
                 .ok_or("invalid script object reference")?;
             thread
@@ -1159,7 +1180,8 @@ fn instruction(
             super::host::hud::store_field(world, id, &program.symbols[field as usize], &value)?;
             let runtime = &mut world.round_script;
             let fields = runtime
-                .vm.objects
+                .vm
+                .objects
                 .get_mut(&id)
                 .ok_or("invalid script object reference")?;
             if value == Value::Undefined {
@@ -1303,7 +1325,8 @@ fn resume_now(world: &mut World, thread: &mut Thread, now: i64) {
     thread.state = ThreadState::Queued;
     world
         .round_script
-        .vm.buckets
+        .vm
+        .buckets
         .entry(now)
         .or_default()
         .push_front(thread.serial);
@@ -1429,7 +1452,8 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
         return;
     };
     if runtime
-        .vm.last_tick
+        .vm
+        .last_tick
         .is_some_and(|previous| previous.0 >= tick.0)
     {
         world.round_script.vm.fault = Some(Fault::at(
@@ -1479,7 +1503,8 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
     } else {
         world
             .round_script
-            .vm.threads
+            .vm
+            .threads
             .values()
             .filter(|thread| doomed.contains(&thread.serial))
             .map(|thread| thread.serial)
@@ -1544,7 +1569,8 @@ fn run_ready(world: &mut World, program: &Program, now: i64) {
     loop {
         let next = world
             .round_script
-            .vm.buckets
+            .vm
+            .buckets
             .get_mut(&now)
             .and_then(VecDeque::pop_front);
         let Some(serial) = next else {
@@ -1714,7 +1740,8 @@ fn report(world: &mut World, fault: &Fault) {
     );
     let runtime = &mut world.round_script;
     let hits = runtime
-        .vm.errors
+        .vm
+        .errors
         .entry((site.clone(), fault.message.clone()))
         .or_default();
     *hits += 1;
@@ -1803,7 +1830,8 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
         *remaining -= 1;
         let entries = world
             .round_script
-            .vm.arrays
+            .vm
+            .arrays
             .get(&id)
             .ok_or("invalid array reference")?
             .clone();
@@ -1825,7 +1853,8 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
             let value = copy(world, value.clone(), depth + 1, remaining)?;
             world
                 .round_script
-                .vm.arrays
+                .vm
+                .arrays
                 .get_mut(&new_id)
                 .unwrap()
                 .insert(key.clone(), value);
@@ -1839,7 +1868,8 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
 fn entity_receivers(world: &World, thread: &Thread) -> Vec<Value> {
     world
         .round_script
-        .vm.waiters
+        .vm
+        .waiters
         .iter()
         .filter(|w| w.thread == thread.serial)
         .map(|w| &w.receiver)
@@ -1964,7 +1994,10 @@ fn collect_heap(world: &mut World) {
             break;
         }
     }
-    runtime.vm.objects.retain(|id, _| marks.objects.contains(id));
+    runtime
+        .vm
+        .objects
+        .retain(|id, _| marks.objects.contains(id));
     runtime.vm.dead.retain(|id| marks.objects.contains(id));
     runtime.vm.arrays.retain(|id, _| marks.arrays.contains(id));
 }

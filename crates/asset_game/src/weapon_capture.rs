@@ -34,20 +34,31 @@ impl WeaponNativeCapture {
     }
 }
 
-
 impl serde::Serialize for WeaponNativeCapture {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let value = self.0.as_ref().map(|capture| capture.encode_cooked()).transpose().map_err(serde::ser::Error::custom)?;
+        let value = self
+            .0
+            .as_ref()
+            .map(|capture| capture.encode_cooked())
+            .transpose()
+            .map_err(serde::ser::Error::custom)?;
         serde::Serialize::serialize(&value, s)
     }
 }
 impl<'de> serde::Deserialize<'de> for WeaponNativeCapture {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let value = <Option<(asset_core::FamilyId, Vec<u8>)> as serde::Deserialize>::deserialize(d)?;
-        let capture = value.map(|(family, bytes)| {
-            let decoder = crate::weapon_policy(family).and_then(|policy| policy.capture_decode).ok_or_else(|| serde::de::Error::custom("unknown cooked weapon capture family"))?;
-            decoder(&bytes).map_err(serde::de::Error::custom)
-        }).transpose()?;
+        let value =
+            <Option<(asset_core::FamilyId, Vec<u8>)> as serde::Deserialize>::deserialize(d)?;
+        let capture = value
+            .map(|(family, bytes)| {
+                let decoder = crate::weapon_policy(family)
+                    .and_then(|policy| policy.capture_decode)
+                    .ok_or_else(|| {
+                        serde::de::Error::custom("unknown cooked weapon capture family")
+                    })?;
+                decoder(&bytes).map_err(serde::de::Error::custom)
+            })
+            .transpose()?;
         Ok(Self(capture))
     }
 }

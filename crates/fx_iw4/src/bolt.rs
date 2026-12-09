@@ -2,10 +2,6 @@ pub const FX_QUAT_TRANSFORM_SCALE: f32 = 2.0;
 
 pub const FX_BOLT_PARENT_IDENTITY_QUAT: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
-
-
-
-
 pub const FX_BOLT_INIT_LAST: i32 = 0xfe;
 
 pub const FX_BOLT_RECORD_CAPACITY: u32 = 0xff;
@@ -26,7 +22,6 @@ pub const FX_BOLT_LOST_OR: u32 = 0xff_efff;
 pub const FX_BOLT_CENTITY_LIMIT: u32 = 0x7fe;
 
 pub const FX_BOLT_VIEWMODEL_DOBJ_BASE: u32 = 0x800;
-
 
 pub const FX_BOLT_CENTITY_TELEPORT_MASK: u32 = 2;
 

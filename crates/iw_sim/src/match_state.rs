@@ -32,7 +32,8 @@ pub use events::{
 };
 pub use loadout::{
     CLASS_CATALOG_DEATHSTREAKS, CLASS_CATALOG_PERKS, ClassDef, ClassRejectReason, IW4_CAMOS,
-    LoadoutSpec, PERSONAL_CLASS_SLOTS, PersonalClass, };
+    LoadoutSpec, PERSONAL_CLASS_SLOTS, PersonalClass,
+};
 pub fn class_catalog_perk_name(id: u32) -> Option<&'static str> {
     CLASS_CATALOG_PERKS
         .get(id.checked_sub(1)? as usize)

@@ -228,7 +228,6 @@ impl PlayerAnimSources {
     pub fn leaf_binds(&self) -> Option<&PlayerAnimLeafBinds> {
         self.leaf_binds.as_ref()
     }
-
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

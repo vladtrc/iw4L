@@ -76,9 +76,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "getbarrelspinrate", |world, receiver, _| {
         let object = turret_of(world, receiver)?;
         Ok(Value::Float(
-            world.round_script.engine.turrets[&object]
-                .spin
-                .rate,
+            world.round_script.engine.turrets[&object].spin.rate,
         ))
     });
 }

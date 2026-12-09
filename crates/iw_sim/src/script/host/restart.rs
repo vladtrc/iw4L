@@ -50,7 +50,8 @@ fn detach(runtime: &RoundScript, value: &Value, depth: usize) -> Option<Detached
         | Value::Vector(_) => Some(Detached::Value(value.clone())),
         Value::Array(id) if depth < MAX_DEPTH => Some(Detached::Array(
             runtime
-                .vm.arrays
+                .vm
+                .arrays
                 .get(id)?
                 .iter()
                 .filter_map(|(key, value)| Some((key.clone(), detach(runtime, value, depth + 1)?)))
@@ -80,7 +81,8 @@ fn symbol_name(runtime: &RoundScript, id: u32) -> Option<Arc<str>> {
     let program = runtime.program.as_ref()?;
     program.symbols.get(id as usize).cloned().or_else(|| {
         runtime
-            .vm.dynamic_symbols
+            .vm
+            .dynamic_symbols
             .iter()
             .find(|(_, symbol)| **symbol == id)
             .map(|(name, _)| name.clone())
@@ -108,7 +110,8 @@ pub(crate) fn restart_level(world: &mut World, tick: crate::Tick) {
         return;
     };
     let game: Vec<(Arc<str>, Detached)> = runtime
-        .vm.objects
+        .vm
+        .objects
         .get(&1)
         .into_iter()
         .flatten()

@@ -4,8 +4,9 @@ use lighting_iw4::{
     GFX_STATIC_MODEL_INST_SIZE, GfxLightGridEntry, LIGHT_GRID_ATPOINT_EMPTY_PRIMARY,
     LIGHT_GRID_COLORS_BYTE_COUNT, LIGHT_GRID_ROW_ABSENT, LIGHT_GRID_ROW_HEADER_SIZE,
     LightGridAtPointEmptyGate, LightGridAtPointPath, LightGridEntryQuad, LightGridLookupCorner,
-    LightGridPickCorner, LightGridRowHeader, MODEL_LIGHTING_TILE_BYTES, light_grid_at_row_last_column,
-    light_grid_atapoint_return_primary, light_grid_atapoint_select_path, light_grid_axis_lerps,
+    LightGridPickCorner, LightGridRowHeader, MODEL_LIGHTING_TILE_BYTES,
+    light_grid_at_row_last_column, light_grid_atapoint_return_primary,
+    light_grid_atapoint_select_path, light_grid_axis_lerps,
     light_grid_column_before_row_start_quad, light_grid_compress_colors,
     light_grid_corner_needs_trace, light_grid_corner_weight_keeps_entry, light_grid_corner_weights,
     light_grid_default_colors_index, light_grid_empty_run_entry_quad,
@@ -96,22 +97,44 @@ impl OwnedLightGrid {
     pub fn open_cooked(key: &str) -> Option<Self> {
         let bundle = CookedBundle::open_cached("light_grid", key, 1)?;
         let meta = bundle.section(1)?;
-        let [mins0, mins1, mins2, maxs0, maxs1, maxs2, row_axis, col_axis,
-            color_count, regions, sun] = <[u32; 11]>::try_from(
-            meta.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-                .collect::<Vec<_>>()
-        ).ok()?;
+        let [
+            mins0,
+            mins1,
+            mins2,
+            maxs0,
+            maxs1,
+            maxs2,
+            row_axis,
+            col_axis,
+            color_count,
+            regions,
+            sun,
+        ] = <[u32; 11]>::try_from(
+            meta.chunks_exact(4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .collect::<Vec<_>>(),
+        )
+        .ok()?;
         if meta.len() != 44 || row_axis > 2 || col_axis > 2 || regions > 1 {
             return None;
         }
-        let mins = [u16::try_from(mins0).ok()?, u16::try_from(mins1).ok()?, u16::try_from(mins2).ok()?];
-        let maxs = [u16::try_from(maxs0).ok()?, u16::try_from(maxs1).ok()?, u16::try_from(maxs2).ok()?];
+        let mins = [
+            u16::try_from(mins0).ok()?,
+            u16::try_from(mins1).ok()?,
+            u16::try_from(mins2).ok()?,
+        ];
+        let maxs = [
+            u16::try_from(maxs0).ok()?,
+            u16::try_from(maxs1).ok()?,
+            u16::try_from(maxs2).ok()?,
+        ];
         let rows = |id| CookedRows::<u8>::from_section(&bundle, id);
         let row_data_start = rows(2)?;
         let raw_row_data = rows(3)?;
         let entries = rows(4)?;
         let colors = rows(5)?;
-        if row_data_start.len() % 2 != 0 || entries.len() % 4 != 0
+        if row_data_start.len() % 2 != 0
+            || entries.len() % 4 != 0
             || colors.len() != (color_count as usize).checked_mul(LIGHT_GRID_COLORS_BYTE_COUNT)?
         {
             return None;
@@ -120,46 +143,87 @@ impl OwnedLightGrid {
         if hero.len() % 56 != 0 {
             return None;
         }
-        let hero_lights = hero.chunks_exact(56)
+        let hero_lights = hero
+            .chunks_exact(56)
             .map(lighting_iw4::HeroOnlyLight::from_le_bytes)
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
-            mins, maxs, row_axis: row_axis as usize, col_axis: col_axis as usize,
-            color_count, has_light_regions: regions != 0, sun_primary_light_index: sun,
-            row_data_start, raw_row_data, entries, colors,
-            codec: &RGB8_LIGHT_GRID_CODEC, hero_lights,
+            mins,
+            maxs,
+            row_axis: row_axis as usize,
+            col_axis: col_axis as usize,
+            color_count,
+            has_light_regions: regions != 0,
+            sun_primary_light_index: sun,
+            row_data_start,
+            raw_row_data,
+            entries,
+            colors,
+            codec: &RGB8_LIGHT_GRID_CODEC,
+            hero_lights,
         })
     }
 
     pub fn from_stream_cached(
-        stream: &ZoneStream<'_>, grid: GfxLightGridGeometry, source: &std::path::Path,
+        stream: &ZoneStream<'_>,
+        grid: GfxLightGridGeometry,
+        source: &std::path::Path,
     ) -> Option<Self> {
         let key = (|| {
             let meta = std::fs::metadata(source).ok()?;
-            let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-            Some(asset_transport::artifact_cache::cooked_key("light_grid", &[
-                source.to_string_lossy().as_bytes(), &meta.len().to_le_bytes(),
-                &modified.as_nanos().to_le_bytes(),
-            ]))
+            let modified = meta
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            Some(asset_transport::artifact_cache::cooked_key(
+                "light_grid",
+                &[
+                    source.to_string_lossy().as_bytes(),
+                    &meta.len().to_le_bytes(),
+                    &modified.as_nanos().to_le_bytes(),
+                ],
+            ))
         })();
         if let Some(cached) = key.as_deref().and_then(Self::open_cooked) {
             return Some(cached);
         }
         let result = Self::from_stream(stream, grid)?;
         if let Some(key) = key {
-            let meta: Vec<u8> = result.mins.into_iter().chain(result.maxs)
+            let meta: Vec<u8> = result
+                .mins
+                .into_iter()
+                .chain(result.maxs)
                 .map(u32::from)
-                .chain([result.row_axis as u32, result.col_axis as u32, result.color_count,
-                    u32::from(result.has_light_regions), result.sun_primary_light_index])
-                .flat_map(u32::to_le_bytes).collect();
-            let hero = if grid.hero_light_count == 0 { &[][..] } else {
-                stream.slice_at(grid.hero_lights?, 0, grid.hero_light_count.checked_mul(56)?).ok()?
+                .chain([
+                    result.row_axis as u32,
+                    result.col_axis as u32,
+                    result.color_count,
+                    u32::from(result.has_light_regions),
+                    result.sun_primary_light_index,
+                ])
+                .flat_map(u32::to_le_bytes)
+                .collect();
+            let hero = if grid.hero_light_count == 0 {
+                &[][..]
+            } else {
+                stream
+                    .slice_at(grid.hero_lights?, 0, grid.hero_light_count.checked_mul(56)?)
+                    .ok()?
             };
-            let _ = CookedBundle::write_cached("light_grid", &key, 1, [
-                (1, meta.as_slice()), (2, result.row_data_start.as_slice()),
-                (3, result.raw_row_data.as_slice()), (4, result.entries.as_slice()),
-                (5, result.colors.as_slice()), (6, hero),
-            ]);
+            let _ = CookedBundle::write_cached(
+                "light_grid",
+                &key,
+                1,
+                [
+                    (1, meta.as_slice()),
+                    (2, result.row_data_start.as_slice()),
+                    (3, result.raw_row_data.as_slice()),
+                    (4, result.entries.as_slice()),
+                    (5, result.colors.as_slice()),
+                    (6, hero),
+                ],
+            );
         }
         Some(result)
     }
@@ -801,26 +865,29 @@ pub fn build_smodel_lighting_samples_with_sight(
     let chunks: Vec<_> = origins
         .par_chunks(chunk_size)
         .map(|chunk| {
-            let sight_clear =
-                sight_clear.map(|clear| clear as &dyn Fn([f32; 3], [f32; 3]) -> bool);
-            chunk.iter().filter_map(|&(authored_slot, lighting_origin)| {
-                let sample = sample_light_grid_with_sight(grid, lighting_origin, sight_clear).ok()?;
-                Some(SmodelLightingSample {
-                    authored_slot,
-                    lighting_origin,
-                    tile_rgba: sample.tile,
-                    colors: sample.colors,
-                    packed_lighting: [
-                        sample.compressed[0],
-                        sample.compressed[1],
-                        sample.compressed[2],
-                        0xff,
-                    ],
-                    path: sample.path,
-                    lighting_sh: sample.lighting_sh,
-                    vertex_lighting: None,
+            let sight_clear = sight_clear.map(|clear| clear as &dyn Fn([f32; 3], [f32; 3]) -> bool);
+            chunk
+                .iter()
+                .filter_map(|&(authored_slot, lighting_origin)| {
+                    let sample =
+                        sample_light_grid_with_sight(grid, lighting_origin, sight_clear).ok()?;
+                    Some(SmodelLightingSample {
+                        authored_slot,
+                        lighting_origin,
+                        tile_rgba: sample.tile,
+                        colors: sample.colors,
+                        packed_lighting: [
+                            sample.compressed[0],
+                            sample.compressed[1],
+                            sample.compressed[2],
+                            0xff,
+                        ],
+                        path: sample.path,
+                        lighting_sh: sample.lighting_sh,
+                        vertex_lighting: None,
+                    })
                 })
-            }).collect::<Vec<_>>()
+                .collect::<Vec<_>>()
         })
         .collect();
     chunks.into_iter().flatten().collect()
@@ -847,23 +914,39 @@ pub fn collect_smodel_lighting_origins(
     out
 }
 
-
 mod cooked_codec {
-    pub fn serialize<S: serde::Serializer>(codec: &&super::LightGridCodec, s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: serde::Serializer>(
+        codec: &&super::LightGridCodec,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
         serde::Serialize::serialize(codec.id, s)
     }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static super::LightGridCodec, D::Error> {
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<&'static super::LightGridCodec, D::Error> {
         let id = <String as serde::Deserialize>::deserialize(d)?;
-        if id == super::RGB8_LIGHT_GRID_CODEC.id { return Ok(&super::RGB8_LIGHT_GRID_CODEC); }
-        crate::model_families().iter().map(|(_, family)| family.light_grid).find(|codec| codec.id == id)
+        if id == super::RGB8_LIGHT_GRID_CODEC.id {
+            return Ok(&super::RGB8_LIGHT_GRID_CODEC);
+        }
+        crate::model_families()
+            .iter()
+            .map(|(_, family)| family.light_grid)
+            .find(|codec| codec.id == id)
             .ok_or_else(|| serde::de::Error::custom("unknown light-grid codec"))
     }
 }
 mod lighting_bytes {
-    pub fn serialize<S: serde::Serializer, const N: usize>(value: &[u8; N], s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: serde::Serializer, const N: usize>(
+        value: &[u8; N],
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
         serde::Serialize::serialize(value.as_slice(), s)
     }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>, const N: usize>(d: D) -> Result<[u8; N], D::Error> {
-        <Vec<u8> as serde::Deserialize>::deserialize(d)?.try_into().map_err(|_| serde::de::Error::custom("invalid model lighting row"))
+    pub fn deserialize<'de, D: serde::Deserializer<'de>, const N: usize>(
+        d: D,
+    ) -> Result<[u8; N], D::Error> {
+        <Vec<u8> as serde::Deserialize>::deserialize(d)?
+            .try_into()
+            .map_err(|_| serde::de::Error::custom("invalid model lighting row"))
     }
 }

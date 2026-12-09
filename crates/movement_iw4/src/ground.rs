@@ -1,5 +1,5 @@
-use playerstate_iw4::{ENTITYNUM_NONE, PlayerState};
 use clipmap_iw4::trace::Trace;
+use playerstate_iw4::{ENTITYNUM_NONE, PlayerState};
 
 use crate::{CollisionBackend, GroundTraceInput, MoveBounds, Pml, jump};
 

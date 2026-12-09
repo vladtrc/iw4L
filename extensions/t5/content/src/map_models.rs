@@ -7,9 +7,7 @@ use asset_material::{AssetPointerIdentity, MaterialCatalog};
 use asset_world::{
     MapXModelAssetKey, MapXModelSceneAsset, PreparedMapModels, StaticModelDrawError,
 };
-use assets::{
-    MapXModelCatalog, DestructibleInitial, link_model_placements, normalize_bomb_sites,
-};
+use assets::{DestructibleInitial, MapXModelCatalog, link_model_placements, normalize_bomb_sites};
 fn address(p: ext_t5_fastfile::Ptr) -> AssetPointerIdentity {
     AssetPointerIdentity {
         block: p.block,

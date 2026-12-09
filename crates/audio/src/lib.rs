@@ -19,8 +19,9 @@ mod weapon_sounds;
 pub use state::AudioState;
 
 pub use aliases::{
-    StepGait, footstep_aliases, gear_alias, gear_rattle_alias, land_aliases, select_cg_fire_alias, select_fire_alias, step_prefix, surface_alias_candidates,
-    };
+    StepGait, footstep_aliases, gear_alias, gear_rattle_alias, land_aliases, select_cg_fire_alias,
+    select_fire_alias, step_prefix, surface_alias_candidates,
+};
 pub use ambient::{MapAmbientBooted, SoundIwd};
 pub use clip_store::{ClipPath, ClipPathCost, ClipPrepCost, ClipStore, clip_prep_cost};
 pub use frontend::{FrontendAudio, FrontendAudioRuntime};
@@ -30,7 +31,7 @@ pub use messages::{
     SurfaceSound, ViewmodelNotetrack, ViewmodelNotetracks, WeaponSound, ent_from_number,
 };
 pub use playback::{MissingAliasGaps, SoundBank};
-pub use space::{transform_inches};
+pub use space::transform_inches;
 pub use start::{
     SoundClass, StartDecision, StartDecisions, StartFailure, StartOutcome, SuppressReason,
 };
@@ -72,8 +73,8 @@ pub use runtime::{AudioDiagnostics, AudioRuntime, AudioWorker};
 mod media;
 mod mix_bus;
 
-pub use asset_audio::{DecodeMemory, decode_memory};
 pub use asset_audio::PcmError;
+pub use asset_audio::{DecodeMemory, decode_memory};
 pub use asset_audio::{PcmMemory, pcm_memory};
 pub use pcm_stream::{PcmClock, PcmStream};
 pub use render_core::{QUANTUM, SAMPLE_RATE};

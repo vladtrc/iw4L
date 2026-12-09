@@ -1,5 +1,5 @@
-use core::cmp::Ordering;
 use crate::runtime::{CatalogBuildError, MaterialAssetId, SortedMaterialOrdinal};
+use core::cmp::Ordering;
 use std::collections::BTreeMap;
 
 type BuildSortedMaterialTableOutput = Result<

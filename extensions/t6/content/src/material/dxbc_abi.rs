@@ -1,9 +1,6 @@
 use std::collections::BTreeSet;
 
 use asset_iw4::vertex_decl as vd;
-use dxbc_sm5::wgsl::{
-    ConstantRow, PassAbi, SampleAdapter, Shader, TextureDimension, TextureSlot, VertexInput,
-};
 use asset_material::runtime::RuntimeShaderStage;
 use asset_material::runtime::argument::RuntimeArgumentBinding;
 use asset_material::runtime::sm3::{Sm3Register, Sm3RegisterFile};
@@ -12,6 +9,9 @@ use asset_material::runtime::sm3_abi::{
     SamplerTextureDimension, Semantic, VaryingBinding, VertexAttribute, routed_attributes,
 };
 use asset_material::runtime::vertex_decl::RuntimeVertexDecl;
+use dxbc_sm5::wgsl::{
+    ConstantRow, PassAbi, SampleAdapter, Shader, TextureDimension, TextureSlot, VertexInput,
+};
 
 // D3D11 binds at most 14 constant buffers, so no shader reads buffer 14.
 const SAMPLE_DECODE_ROW: ConstantRow = ConstantRow { buffer: 14, row: 0 };
@@ -19,12 +19,25 @@ const REFLECTION_PROBE_FLAG: u8 = 0x01;
 const REFLECTION_PROBE_TEXTURE: u32 = 15;
 
 pub fn dxbc_constant_rows(shader: &Shader) -> Result<Vec<ConstantRow>, PassAbiRefusal> {
-    Ok(shader.constant_rows().map_err(|_| PassAbiRefusal::InvalidProgram)?.into_iter().collect())
+    Ok(shader
+        .constant_rows()
+        .map_err(|_| PassAbiRefusal::InvalidProgram)?
+        .into_iter()
+        .collect())
 }
 
-pub fn dxbc_texture_slots(vertex: &Shader, pixel: &Shader) -> Result<Vec<TextureSlot>, PassAbiRefusal> {
-    let mut slots: BTreeSet<TextureSlot> = vertex.texture_slots().map_err(|_| PassAbiRefusal::InvalidProgram)?;
-    slots.extend(pixel.texture_slots().map_err(|_| PassAbiRefusal::InvalidProgram)?);
+pub fn dxbc_texture_slots(
+    vertex: &Shader,
+    pixel: &Shader,
+) -> Result<Vec<TextureSlot>, PassAbiRefusal> {
+    let mut slots: BTreeSet<TextureSlot> = vertex
+        .texture_slots()
+        .map_err(|_| PassAbiRefusal::InvalidProgram)?;
+    slots.extend(
+        pixel
+            .texture_slots()
+            .map_err(|_| PassAbiRefusal::InvalidProgram)?,
+    );
     Ok(slots.into_iter().collect())
 }
 
@@ -36,7 +49,10 @@ fn semantic_of(name: &str, index: u32) -> Option<Semantic> {
         "TEXCOORD" => vd::D3DDECLUSAGE_TEXCOORD,
         _ => return None,
     };
-    Some(Semantic { usage, usage_index: u8::try_from(index).ok()? })
+    Some(Semantic {
+        usage,
+        usage_index: u8::try_from(index).ok()?,
+    })
 }
 
 fn vertex_input(attribute: &VertexAttribute, register: u32, vertex_type: u8) -> VertexInput {
@@ -45,27 +61,44 @@ fn vertex_input(attribute: &VertexAttribute, register: u32, vertex_type: u8) -> 
     let (attribute_type, expression) = match attribute.layout.decl_type {
         vd::D3dDeclType::UByte4 => {
             let packed = format!("({a}.x | ({a}.y << 8u) | ({a}.z << 16u) | ({a}.w << 24u))");
-            let unit = format!("((vec3<f32>({a}.xyz) - vec3<f32>(127.0)) * ((f32({a}.w) + 192.0) / 32385.0))");
-            let expression = if attribute.semantic.usage == vd::D3DDECLUSAGE_TEXCOORD && attribute.semantic.usage_index == 0 {
+            let unit = format!(
+                "((vec3<f32>({a}.xyz) - vec3<f32>(127.0)) * ((f32({a}.w) + 192.0) / 32385.0))"
+            );
+            let expression = if attribute.semantic.usage == vd::D3DDECLUSAGE_TEXCOORD
+                && attribute.semantic.usage_index == 0
+            {
                 format!("vec4<f32>(unpack2x16float({packed}).yx, 0.0, 1.0)")
             } else {
                 // T6 decodes UNORM components >= 0.5 as negative; keep positive endpoint < 1.0.
                 let unit = format!("clamp({unit}, vec3<f32>(-1.0), vec3<f32>(1022.0 / 1023.0))");
-                format!("vec4<f32>(select({unit} * 0.5 + vec3<f32>(1.0), {unit} * 0.5, {unit} >= vec3<f32>(0.0)), 0.0)")
+                format!(
+                    "vec4<f32>(select({unit} * 0.5 + vec3<f32>(1.0), {unit} * 0.5, {unit} >= vec3<f32>(0.0)), 0.0)"
+                )
             };
             ("vec4<u32>", expression)
         }
         vd::D3dDeclType::Float4
-            if vertex_type >= 2 && attribute.semantic.usage == vd::D3DDECLUSAGE_TEXCOORD && attribute.semantic.usage_index == 1 =>
+            if vertex_type >= 2
+                && attribute.semantic.usage == vd::D3DDECLUSAGE_TEXCOORD
+                && attribute.semantic.usage_index == 1 =>
         {
             ("vec4<f32>", format!("vec4<f32>({a}.zw, 0.0, 1.0)"))
         }
-        vd::D3dDeclType::Float4 | vd::D3dDeclType::UByte4N | vd::D3dDeclType::D3dColor => ("vec4<f32>", a),
+        vd::D3dDeclType::Float4 | vd::D3dDeclType::UByte4N | vd::D3dDeclType::D3dColor => {
+            ("vec4<f32>", a)
+        }
         vd::D3dDeclType::Float3 => ("vec3<f32>", format!("vec4<f32>({a}, 1.0)")),
-        vd::D3dDeclType::Float2 | vd::D3dDeclType::Float16x2 => ("vec2<f32>", format!("vec4<f32>({a}, 0.0, 1.0)")),
+        vd::D3dDeclType::Float2 | vd::D3dDeclType::Float16x2 => {
+            ("vec2<f32>", format!("vec4<f32>({a}, 0.0, 1.0)"))
+        }
         vd::D3dDeclType::Unknown(_) => ("vec4<f32>", "vec4<f32>(0.0)".to_string()),
     };
-    VertexInput { register, location, attribute_type: attribute_type.to_string(), expression }
+    VertexInput {
+        register,
+        location,
+        attribute_type: attribute_type.to_string(),
+        expression,
+    }
 }
 
 fn constant_bindings(
@@ -78,20 +111,34 @@ fn constant_bindings(
             arguments
                 .iter()
                 .find_map(|arg| match *arg {
-                    RuntimeArgumentBinding::LiteralConstant { stage: s, destination, words }
-                        if s == stage && destination == register =>
-                    {
+                    RuntimeArgumentBinding::LiteralConstant {
+                        stage: s,
+                        destination,
+                        words,
+                    } if s == stage && destination == register => {
                         Some(ConstantSource::Literal { words })
                     }
-                    RuntimeArgumentBinding::MaterialConstant { stage: s, destination, name_hash }
-                        if s == stage && destination == register =>
-                    {
+                    RuntimeArgumentBinding::MaterialConstant {
+                        stage: s,
+                        destination,
+                        name_hash,
+                    } if s == stage && destination == register => {
                         Some(ConstantSource::Material { name_hash })
                     }
-                    RuntimeArgumentBinding::CodeConstant { stage: s, destination, index, first_row, row_count }
-                        if s == stage && register >= destination && register < destination + u16::from(row_count) =>
+                    RuntimeArgumentBinding::CodeConstant {
+                        stage: s,
+                        destination,
+                        index,
+                        first_row,
+                        row_count,
+                    } if s == stage
+                        && register >= destination
+                        && register < destination + u16::from(row_count) =>
                     {
-                        Some(ConstantSource::Code { index, row: first_row + (register - destination) as u8 })
+                        Some(ConstantSource::Code {
+                            index,
+                            row: first_row + (register - destination) as u8,
+                        })
                     }
                     _ => None,
                 })
@@ -112,11 +159,16 @@ pub fn build_dxbc_pass_abi(
     let attributes = routed_attributes(decl, vertex_type)?;
     let (mut vertex_inputs, mut used_attributes) = (Vec::new(), Vec::new());
     for element in &vertex.input.elements {
-        let semantic = semantic_of(&element.semantic, element.semantic_index)
-            .ok_or(PassAbiRefusal::VertexInputRegisterUnrouted { register: element.register })?;
+        let semantic = semantic_of(&element.semantic, element.semantic_index).ok_or(
+            PassAbiRefusal::VertexInputRegisterUnrouted {
+                register: element.register,
+            },
+        )?;
         let Some(attribute) = attributes.iter().find(|a| a.semantic == semantic) else {
             if semantic.usage == vd::D3DDECLUSAGE_POSITION {
-                return Err(PassAbiRefusal::VertexInputRegisterUnrouted { register: element.register });
+                return Err(PassAbiRefusal::VertexInputRegisterUnrouted {
+                    register: element.register,
+                });
             }
             continue;
         };
@@ -136,10 +188,15 @@ pub fn build_dxbc_pass_abi(
             let source = arguments
                 .iter()
                 .find_map(|arg| match *arg {
-                    RuntimeArgumentBinding::MaterialTexture { destination, name_hash } if destination == register => {
+                    RuntimeArgumentBinding::MaterialTexture {
+                        destination,
+                        name_hash,
+                    } if destination == register => {
                         Some(SamplerSource::MaterialTexture { name_hash })
                     }
-                    RuntimeArgumentBinding::CodeTexture { destination, index } if destination == register => {
+                    RuntimeArgumentBinding::CodeTexture { destination, index }
+                        if destination == register =>
+                    {
                         Some(SamplerSource::CodeTexture { index })
                     }
                     _ => None,
@@ -197,8 +254,14 @@ pub fn build_dxbc_pass_abi(
         })
         .collect();
     let position = VaryingBinding {
-        semantic: Semantic { usage: vd::D3DDECLUSAGE_POSITION, usage_index: 0 },
-        vertex_register: Sm3Register { file: Sm3RegisterFile::Output, index: 0 },
+        semantic: Semantic {
+            usage: vd::D3DDECLUSAGE_POSITION,
+            usage_index: 0,
+        },
+        vertex_register: Sm3Register {
+            file: Sm3RegisterFile::Output,
+            index: 0,
+        },
         pixel_register: None,
         location: 0,
     };

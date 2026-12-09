@@ -1,7 +1,9 @@
-use crate::contracts::camera_state::{Camera, CameraOutputMode, ClearColorConfig, NormalizedRenderTarget};
+use crate::contracts::camera_state::{
+    Camera, CameraOutputMode, ClearColorConfig, NormalizedRenderTarget,
+};
+use crate::resources::{present::SourceColour, wgpu};
 use frame::{pose::WorldPose, window::NativeWindowId};
 use glam::{Mat4, UVec2, UVec4};
-use crate::resources::{present::SourceColour, wgpu};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NativeMsaa {

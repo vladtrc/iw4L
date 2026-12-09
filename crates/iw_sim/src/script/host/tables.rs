@@ -1,7 +1,7 @@
 use super::args::{int, string};
 use super::entities::table_key;
-use crate::script::{StringTable, Value};
 use crate::SimWorld as World;
+use crate::script::{StringTable, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

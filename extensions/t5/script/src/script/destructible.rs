@@ -556,7 +556,11 @@ pub fn restart(world: &mut SimWorld) {
 
 pub struct DestructibleBehavior;
 impl sim::model_behaviors::ModelBehavior for DestructibleBehavior {
-    fn initialize(&self, dobj: &mut AuthorityDObjState, metadata: &sim::model_behaviors::ModelBehaviorSeed) {
+    fn initialize(
+        &self,
+        dobj: &mut AuthorityDObjState,
+        metadata: &sim::model_behaviors::ModelBehaviorSeed,
+    ) {
         if let Some(definition) = &metadata.destructible {
             install(dobj, definition.clone());
         }

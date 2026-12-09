@@ -426,7 +426,13 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
             local_life,
             Some(seat_applied),
             seat_lookup_tick,
-            local_id.and_then(|id| listen_snapshot.players.iter().find(|(client, _)| *client == id).map(|(_, ps)| ps.delta_time)),
+            local_id.and_then(|id| {
+                listen_snapshot
+                    .players
+                    .iter()
+                    .find(|(client, _)| *client == id)
+                    .map(|(_, ps)| ps.delta_time)
+            }),
         );
         ctx.arg("time_ms", i64::from(time_ms));
         ctx.arg("lifecycle", lifecycle);

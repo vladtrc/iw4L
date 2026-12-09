@@ -89,10 +89,16 @@ impl NamespaceSoundIwd {
     /// could not be restored or published. Missing optional archive roots
     /// remain explicit source gaps.
     pub fn open_for_match(trees: &NamespaceTrees) -> Result<(Self, Vec<String>), String> {
-        Self::open_with_policy(trees, crate::iwpack::selected_pack_active() || crate::iwpack::recording())
+        Self::open_with_policy(
+            trees,
+            crate::iwpack::selected_pack_active() || crate::iwpack::recording(),
+        )
     }
 
-    fn open_with_policy(trees: &NamespaceTrees, required: bool) -> Result<(Self, Vec<String>), String> {
+    fn open_with_policy(
+        trees: &NamespaceTrees,
+        required: bool,
+    ) -> Result<(Self, Vec<String>), String> {
         let mut opened = Self::default();
         let mut lines = Vec::new();
         for (ns, tree) in trees.present() {
@@ -127,7 +133,11 @@ impl NamespaceSoundIwd {
     pub fn index(&self, id: FamilyId) -> Option<&crate::iwd::IwdSoundIndex> {
         self.indices.get(&id)
     }
-    pub fn read_sound_source(&self, id: FamilyId, relative: &str) -> Option<Result<Vec<u8>, String>> {
+    pub fn read_sound_source(
+        &self,
+        id: FamilyId,
+        relative: &str,
+    ) -> Option<Result<Vec<u8>, String>> {
         self.index(id)?.read_sound_source(relative)
     }
     pub fn is_empty(&self) -> bool {

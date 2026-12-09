@@ -2,9 +2,6 @@ extern crate alloc;
 
 use alloc::string::String;
 
-
-
-
 #[must_use]
 pub fn fade_color(now: i32, start: i32, duration: i32, fade_tail: i32) -> Option<f32> {
     if start == 0 {

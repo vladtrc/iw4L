@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 use frame::FrameState;
 use frame::clock::TimeUpdateStrategy;
 use render_frontend::composition::RenderState;
-use render_gpu::{NativeCaptureRequests, RgbaFrame};
 use render_frontend::presentation_anim::RenderAnimState;
+use render_gpu::{NativeCaptureRequests, RgbaFrame};
 use replay::ReplayState;
 
 use crate::ConsoleDomain;

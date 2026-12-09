@@ -1,7 +1,7 @@
 use crate::{AccountSnapshot, PersistentDataError};
+use asset_core::structured_data::{DataType, Definition, Key, Value};
 use gamemode_iw4::progression::{PlayerProgression, RankProgression, UnlockRequirement};
 use std::sync::Arc;
-use asset_core::structured_data::{DataType, Definition, Key, Value};
 
 pub(crate) fn read_progression(
     definition: &Definition,

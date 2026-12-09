@@ -11,10 +11,8 @@ pub struct ShadowGeometryStreams {
 
     pub smodel_draw_indices: Vec<u32>,
 
-
     pub smodel_skinned: Vec<ShadowModelSpan>,
     pub smodel_skinned_draw_indices: Vec<u32>,
-
 }
 
 impl ShadowGeometryStreams {

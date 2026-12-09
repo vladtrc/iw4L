@@ -116,15 +116,11 @@ impl ExprHost for SplashExprHost<'_> {
     // The menu's onOpen setLocalVar* expressions only read the live slot, so evaluating
     // them on demand gives the value they would have stored at open.
     fn local_var_string(&self, name: &str) -> Result<Operand, ExprError> {
-        let Some(var) = self
-            .ctx
-            .menu
-            .and_then(|m| {
-                m.on_open_local_vars
-                    .iter()
-                    .find(|v| v.name.eq_ignore_ascii_case(name))
-            })
-        else {
+        let Some(var) = self.ctx.menu.and_then(|m| {
+            m.on_open_local_vars
+                .iter()
+                .find(|v| v.name.eq_ignore_ascii_case(name))
+        }) else {
             return Ok(Operand::Str(String::new()));
         };
         hud_iw4::expr::evaluate(&var.expr, self)

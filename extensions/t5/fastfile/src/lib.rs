@@ -13,7 +13,9 @@ pub mod xmodel_lod;
 mod zone;
 
 pub use asset_type::AssetType;
-pub use content::{AssetSink, AssetTable, ScriptStrings, XASSET_ENTRY_LEN, XASSET_LIST_LEN, load_zone};
+pub use content::{
+    AssetSink, AssetTable, ScriptStrings, XASSET_ENTRY_LEN, XASSET_LIST_LEN, load_zone,
+};
 pub use envelope::{
     FILE_PREAMBLE_LEN, FileHeader, FileHeaderError, MAGIC_SIGNED, MAGIC_UNSIGNED, Signing,
     ZONE_VERSION_PC, parse_file_header,
@@ -26,12 +28,13 @@ pub use size::{
     occupancy_test,
 };
 pub use zone::{
-    BLOCK_STACK_CAP, BlockType, ClipMapGeometry, ComWorldGeometry, FLAME_TABLE_MATERIAL_COUNT, FxEffectDefGeometry,
-    GfxImageGeometry, GfxLightGridGeometry, GfxLightmapImages, GfxWorldGeometry,
-    MAX_LIGHTMAP_PAGES, MAX_XFILE_COUNT, MapEntsGeometry, MaterialGeometry, PTR_SIZE, Ptr, Result,
-    ShaderGeometry, TECHNIQUE_ARGUMENT_CAP, TECHNIQUE_PASS_ROW_CAP, TechniqueArgumentGeometry,
-    TechniqueGraphGeometry, TechniquePassGeometry, TechniqueSetGeometry, VertexDeclGeometry,
-    WeaponGeometry, XAnimPartsGeometry, XFILE_BLOCK_LARGE, XFILE_BLOCK_PHYSICAL, XFILE_BLOCK_RUNTIME, XFILE_BLOCK_TEMP,
-    XFILE_BLOCK_VIRTUAL, XFILE_HEADER_LEN, XModelGeometry, ZoneError, ZoneHeader, ZonePtr,
-    ZoneStream, block_is_aliasable, parse_zone_header,
+    BLOCK_STACK_CAP, BlockType, ClipMapGeometry, ComWorldGeometry, FLAME_TABLE_MATERIAL_COUNT,
+    FxEffectDefGeometry, GfxImageGeometry, GfxLightGridGeometry, GfxLightmapImages,
+    GfxWorldGeometry, MAX_LIGHTMAP_PAGES, MAX_XFILE_COUNT, MapEntsGeometry, MaterialGeometry,
+    PTR_SIZE, Ptr, Result, ShaderGeometry, TECHNIQUE_ARGUMENT_CAP, TECHNIQUE_PASS_ROW_CAP,
+    TechniqueArgumentGeometry, TechniqueGraphGeometry, TechniquePassGeometry, TechniqueSetGeometry,
+    VertexDeclGeometry, WeaponGeometry, XAnimPartsGeometry, XFILE_BLOCK_LARGE,
+    XFILE_BLOCK_PHYSICAL, XFILE_BLOCK_RUNTIME, XFILE_BLOCK_TEMP, XFILE_BLOCK_VIRTUAL,
+    XFILE_HEADER_LEN, XModelGeometry, ZoneError, ZoneHeader, ZonePtr, ZoneStream,
+    block_is_aliasable, parse_zone_header,
 };

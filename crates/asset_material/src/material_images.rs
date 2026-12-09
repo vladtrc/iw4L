@@ -1,27 +1,27 @@
 use crate::TextureData;
 mod decode;
-mod products;
 mod materialization;
+mod products;
+use asset_transport::{IwdIndex, game_main_for_zone};
 use decode::{
     DecodedMips, PixelFormat, compressed_mip_bytes, decode_blocks, decode_gfx_image,
     decode_iwi_cubemap, decode_iwi_mips, decode_iwi_mips_with, take_rgba,
 };
 use materialization::{
-    PreparedPayload, WrapRecipe, image_bytes, pack_material_cubemap, resident_payload_bytes,
-    share_or_decode, mip_metadata_with, cubemap_metadata, wrap_mips, wrap_payload,
+    PreparedPayload, WrapRecipe, cubemap_metadata, image_bytes, mip_metadata_with,
+    pack_material_cubemap, resident_payload_bytes, share_or_decode, wrap_mips, wrap_payload,
 };
-use asset_transport::{IwdIndex, game_main_for_zone};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rayon::{ThreadPool, prelude::*};
 use wgpu_types::{TextureDataOrder, TextureDimension, TextureFormat};
 
-use asset_transport::StageHandle;
 use crate::{AuthoredImage, ImageVariantId, MaterialDefinitions, TS_NORMAL_MAP, TS_WATER_MAP};
+use asset_transport::StageHandle;
 
 #[derive(Clone, Debug, Default)]
 pub struct MaterialImageStats {
@@ -70,7 +70,11 @@ fn requested_material_slots(
 ) -> Vec<ImageRequest> {
     let mut requested = vec![None; catalog.images.len()];
     let mut order = Vec::new();
-    for material in catalog.materials.iter().filter(|material| selected(material)) {
+    for material in catalog
+        .materials
+        .iter()
+        .filter(|material| selected(material))
+    {
         let alpha_test = material
             .agreed_alpha_test_cutoff()
             .is_some_and(|cutoff| cutoff.is_some());
@@ -85,9 +89,11 @@ fn requested_material_slots(
             let Some(image) = texture.image else {
                 continue;
             };
-            if catalog.images.get(image).is_some_and(|image| {
-                image.decoded.is_some() || image.pending_decode.is_some()
-            }) {
+            if catalog
+                .images
+                .get(image)
+                .is_some_and(|image| image.decoded.is_some() || image.pending_decode.is_some())
+            {
                 continue;
             }
             let Some(slot) = requested.get_mut(image) else {
@@ -109,9 +115,16 @@ fn requested_material_slots(
         }
     }
     if catalog_order {
-        requested.into_iter().enumerate().filter_map(|(i, request)| request.map(|r| (i, r))).collect()
+        requested
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, request)| request.map(|r| (i, r)))
+            .collect()
     } else {
-        order.into_iter().filter_map(|i| requested[i].map(|request| (i, request))).collect()
+        order
+            .into_iter()
+            .filter_map(|i| requested[i].map(|request| (i, request)))
+            .collect()
     }
 }
 
@@ -197,7 +210,10 @@ pub fn decode_in_zone_builtin_images(catalog: &mut MaterialDefinitions) -> usize
         ) else {
             continue;
         };
-        let wrap = WrapRecipe::new((0, name.contains("normal"), false, false), image.use_srgb_reads);
+        let wrap = WrapRecipe::new(
+            (0, name.contains("normal"), false, false),
+            image.use_srgb_reads,
+        );
         let data = mips.take_payload();
         image.decoded = Some(Arc::new(wrap_mips(&mips, data, wrap)));
         decoded += 1;
@@ -216,12 +232,8 @@ struct PreparedImage {
 
 enum ImageOutcome {
     Decoded(PreparedImage),
-    Missing {
-        gap: String,
-    },
-    Unsupported {
-        gap: String,
-    },
+    Missing { gap: String },
+    Unsupported { gap: String },
 }
 
 type ImageRequest = (usize, (u8, bool, bool, bool));
@@ -237,7 +249,8 @@ fn decode_catalog_requests(
     if work.is_empty() {
         return Ok(MaterialImageStats::default());
     }
-    let (outcomes, archives) = decode_requests_from_trees(&catalog.images, trees, work, stage, pool)?;
+    let (outcomes, archives) =
+        decode_requests_from_trees(&catalog.images, trees, work, stage, pool)?;
     Ok(DecodedImageBatch::collect(outcomes, work.len(), archives)
         .apply_indices(catalog, clear_common_owned))
 }
@@ -255,9 +268,14 @@ fn decode_requests_from_trees(
     let mut families = std::collections::BTreeMap::<_, Vec<ImageRequest>>::new();
     for &(slot, request) in work {
         if let Some(image) = images.get(slot) {
-            families.entry(image.namespace).or_default().push((slot, request));
+            families
+                .entry(image.namespace)
+                .or_default()
+                .push((slot, request));
         } else {
-            decoded.push(ImageOutcome::Missing { gap: format!("catalog image index {slot} is out of bounds") });
+            decoded.push(ImageOutcome::Missing {
+                gap: format!("catalog image index {slot} is out of bounds"),
+            });
             stage.advance(1);
         }
     }
@@ -375,7 +393,9 @@ fn decode_one_request(
     };
     let wrap = WrapRecipe::new(request, source.use_srgb_reads);
     let name = crate::AssetRef::bare_name(source.name.as_str());
-    let variant = source.payload.is_empty()
+    let variant = source
+        .payload
+        .is_empty()
         .then(|| variant_of(index, source, name, request))
         .flatten();
     let result = if let Some(variant) = variant {
@@ -1057,8 +1077,12 @@ impl ImageDemandPlan {
         let old = self.id;
         self.id = NEXT_IMAGE_PLAN.fetch_add(1, Ordering::Relaxed);
         for image in &mut self.demands {
-            if image.pending_decode == Some(old) { image.pending_decode = Some(self.id); }
-            if image.decoded_by == Some(old) { image.decoded_by = Some(self.id); }
+            if image.pending_decode == Some(old) {
+                image.pending_decode = Some(self.id);
+            }
+            if image.decoded_by == Some(old) {
+                image.decoded_by = Some(self.id);
+            }
         }
         (old, self.id)
     }
@@ -1280,7 +1304,11 @@ impl DecodedImageBatch {
 
     // The immediate caller owns catalog indices; it need not publish pending
     // claims. Queued plans use apply instead, since merge can move the rows.
-    fn apply_indices(mut self, catalog: &mut MaterialDefinitions, clear_common_owned: bool) -> MaterialImageStats {
+    fn apply_indices(
+        mut self,
+        catalog: &mut MaterialDefinitions,
+        clear_common_owned: bool,
+    ) -> MaterialImageStats {
         for prepared in std::mem::take(&mut self.decoded) {
             let slot = &mut catalog.images[prepared.image_index];
             slot.decoded = Some(wrap_payload(&prepared.payload, prepared.wrap));
@@ -1435,6 +1463,7 @@ fn decode_inline(
     stage: &StageHandle,
     pool: &ThreadPool,
 ) -> MaterialImageStats {
-    let outcomes = decode_requests_in_parallel(&catalog.images, &IwdIndex::default(), work, stage, pool);
+    let outcomes =
+        decode_requests_in_parallel(&catalog.images, &IwdIndex::default(), work, stage, pool);
     DecodedImageBatch::collect(outcomes, work.len(), 0).apply_indices(catalog, false)
 }

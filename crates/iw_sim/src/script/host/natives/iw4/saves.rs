@@ -95,13 +95,16 @@ fn request(world: &mut World, args: &[Value], commit: bool) -> Result<i32, Strin
     };
     let suppress_print = args.len() > 3 && int(args, 3)? != 0;
     if world
-        .round_script.vm.last_tick
+        .round_script
+        .vm
+        .last_tick
         .is_none_or(|tick| tick.0 == 0)
     {
         return Err("cannot save before level time has advanced".into());
     }
     if world
-        .match_script.dvars
+        .match_script
+        .dvars
         .get("g_reloading")
         .is_some_and(|value| atoi(value) != 0)
     {

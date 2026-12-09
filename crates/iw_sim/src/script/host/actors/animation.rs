@@ -3,7 +3,8 @@ use super::*;
 pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_animation", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter_map(|(&id, actor)| {
             (actor.alive
@@ -29,12 +30,7 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
             || goals::at_movement_goal(world, id)?;
         // Override routes are built with full support checks by the arrival
         // service. A blocked request must not fall back to a different path.
-        if !running_to
-            || world.round_script.actors[&id]
-                .navigation
-                .point()
-                .is_some()
-        {
+        if !running_to || world.round_script.actors[&id].navigation.point().is_some() {
             navigation::prepare(world, id, at_goal)?;
         }
         if traversal::try_start(world, id, now)? {
@@ -45,30 +41,25 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
                 .navigation
                 .steering_point()
                 .is_some();
-        let mut kind =
-            if let Some(kind) = grenades::behavior(&world.round_script.actors[&id]) {
-                kind
-            } else if transition {
-                scripted::ControlKind::CoverArrival
-            } else if moving {
-                scripted::ControlKind::Move
-            } else if running_to {
-                scripted::ControlKind::Stop
-            } else {
-                cover::stop_behavior(world, id)?
-                    .or_else(|| combat::stationary_behavior(world, id))
-                    .unwrap_or(scripted::ControlKind::Stop)
-            };
+        let mut kind = if let Some(kind) = grenades::behavior(&world.round_script.actors[&id]) {
+            kind
+        } else if transition {
+            scripted::ControlKind::CoverArrival
+        } else if moving {
+            scripted::ControlKind::Move
+        } else if running_to {
+            scripted::ControlKind::Stop
+        } else {
+            cover::stop_behavior(world, id)?
+                .or_else(|| combat::stationary_behavior(world, id))
+                .unwrap_or(scripted::ControlKind::Stop)
+        };
         if matches!(
             kind,
             scripted::ControlKind::GrenadeReturn | scripted::ControlKind::GrenadeCower
         ) {
             moving = false;
-            world
-                .round_script.actors
-                .get_mut(&id)
-                .unwrap()
-                .navigation = Default::default();
+            world.round_script.actors.get_mut(&id).unwrap().navigation = Default::default();
         }
         let mode = {
             let runtime = &mut world.round_script;

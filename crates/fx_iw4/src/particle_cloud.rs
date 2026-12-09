@@ -4,7 +4,6 @@ use crate::vec::vec3_normalize;
 
 pub const GFX_POS_TEX_VERTEX_STRIDE: usize = 0x14;
 
-
 pub const FX_SPARK_CLOUD_HISTORY_STRIDE: usize = 0x810;
 
 pub const FX_SPARK_CLOUD_HISTORY_CAPACITY: u32 = 0x20;
@@ -27,8 +26,6 @@ pub const FX_PARTICLE_SPARK_PRIMS_PER_CELL: u32 = 6;
 pub const FX_PARTICLE_SPARK_INDICES_PER_CELL: u32 = 18;
 
 pub const FX_PARTICLE_CLOUD_FLAG_SPARK: u32 = 4;
-
-
 
 pub const FX_SPARKCLOUD_UV_V_1_3: f32 = f32::from_le_bytes([0x4c, 0xa6, 0xaa, 0x3e]);
 pub const FX_SPARKCLOUD_UV_V_2_3: f32 = f32::from_le_bytes([0xda, 0xac, 0x2a, 0x3f]);

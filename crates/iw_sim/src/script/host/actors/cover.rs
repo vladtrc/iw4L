@@ -58,9 +58,7 @@ fn eligible(world: &World, id: u64) -> bool {
             .is_none_or(|state| matches!(state.state, 1 | 2))
 }
 fn origin(world: &mut World, id: u64) -> Result<[f32; 3], String> {
-    match world
-        .round_script.object_field(id, "origin")
-    {
+    match world.round_script.object_field(id, "origin") {
         Value::Vector(at) if at.into_iter().all(f32::is_finite) => Ok(at),
         _ => Err("cover requires a finite actor origin".into()),
     }
@@ -110,10 +108,7 @@ fn faces_enemy(world: &World, index: u16, enemy: Option<[f32; 3]>) -> bool {
     let Some(enemy) = enemy else {
         return true;
     };
-    let node = world
-        .round_script.path_nodes
-        .at(index)
-        .unwrap();
+    let node = world.round_script.path_nodes.at(index).unwrap();
     let toward = Vec2::new(enemy[0] - node.origin[0], enemy[1] - node.origin[1]);
     if toward.length_squared() < node.min_use_dist_sq {
         return false;
@@ -226,11 +221,7 @@ fn select(world: &mut World, id: u64, shuffle: bool) -> Result<Value, String> {
         if !valid(world, id, index, enemy, now)? {
             continue;
         }
-        let at = world
-            .round_script.path_nodes
-            .at(index)
-            .unwrap()
-            .origin;
+        let at = world.round_script.path_nodes.at(index).unwrap().origin;
         if navigation::direct_supported(world, id, from, at, false) {
             return Ok(world.round_script.path_nodes.value(index));
         }
@@ -283,12 +274,8 @@ pub(super) fn stop_behavior(
 fn use_node(world: &mut World, id: u64, index: u16) -> Result<bool, String> {
     let now = super::super::players::now_ms(world) as i32;
     goals::update_one(world, id, now)?;
-    let region = world.round_script.actors[&id]
-        .goals
-        .code
-        .clone();
-    if matches!(world.round_script.object_field(id,"fixednode"), Value::Int(value) if value!=0)
-    {
+    let region = world.round_script.actors[&id].goals.code.clone();
+    if matches!(world.round_script.object_field(id,"fixednode"), Value::Int(value) if value!=0) {
         return Err("UseCoverNode cannot replace a fixed node".into());
     }
     let keep = {
@@ -301,7 +288,8 @@ fn use_node(world: &mut World, id: u64, index: u16) -> Result<bool, String> {
     };
     let kept_in_goal = if let (false, true, Some(old)) = keep {
         let at = world
-            .round_script.path_nodes
+            .round_script
+            .path_nodes
             .at(old)
             .ok_or("claimed node missing")?
             .origin;
@@ -320,11 +308,7 @@ fn use_node(world: &mut World, id: u64, index: u16) -> Result<bool, String> {
         return Ok(false);
     }
     let from = origin(world, id)?;
-    let at = world
-        .round_script.path_nodes
-        .at(index)
-        .unwrap()
-        .origin;
+    let at = world.round_script.path_nodes.at(index).unwrap().origin;
     let goal = node_goal(at, index);
     let Some(route) = navigation::supported_plan(world, id, from, &goal, false) else {
         return Ok(false);
@@ -352,12 +336,14 @@ fn use_node(world: &mut World, id: u64, index: u16) -> Result<bool, String> {
     }
     let arrived = at_claim(world, id)?;
     world
-        .round_script.actors
+        .round_script
+        .actors
         .get_mut(&id)
         .unwrap()
         .at_claim_node = arrived;
     world
-        .round_script.actors
+        .round_script
+        .actors
         .get_mut(&id)
         .unwrap()
         .cover
@@ -371,22 +357,16 @@ fn use_node(world: &mut World, id: u64, index: u16) -> Result<bool, String> {
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_cover", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter_map(|(&id, a)| a.cover.claim.as_ref().map(|_| id))
         .collect();
     for id in ids {
         goals::update_one(world, id, now)?;
-        let claim = world.round_script.actors[&id]
-            .cover
-            .claim
-            .clone()
-            .unwrap();
+        let claim = world.round_script.actors[&id].cover.claim.clone().unwrap();
         let current = world.round_script.actors[&id].claimed_node;
-        let region = world.round_script.actors[&id]
-            .goals
-            .code
-            .clone();
+        let region = world.round_script.actors[&id].goals.code.clone();
         let in_goal = goals::contains(world, &region, claim.goal.position)?;
         let actor = &world.round_script.actors[&id];
         let kept = actor.goals.keep_claimed || (actor.goals.keep_claimed_if_valid && in_goal);
@@ -400,7 +380,8 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         {
             let at = at_claim(world, id)?;
             world
-                .round_script.actors
+                .round_script
+                .actors
                 .get_mut(&id)
                 .unwrap()
                 .at_claim_node = at;
@@ -411,23 +392,20 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             && (!changed || kept)
             && (in_goal || actor.goals.keep_claimed);
         if !valid {
-            clear(
-                world
-                    .round_script.actors
-                    .get_mut(&id)
-                    .unwrap(),
-            );
+            clear(world.round_script.actors.get_mut(&id).unwrap());
             continue;
         }
         let at = at_claim(world, id)?;
         world
-            .round_script.actors
+            .round_script
+            .actors
             .get_mut(&id)
             .unwrap()
             .at_claim_node = at;
         if at {
             world
-                .round_script.actors
+                .round_script
+                .actors
                 .get_mut(&id)
                 .unwrap()
                 .cover
@@ -438,16 +416,9 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         }
         if !at && !claim.arrived {
             let from = origin(world, id)?;
-            let route = world.round_script.actors[&id]
-                .navigation
-                .clone();
+            let route = world.round_script.actors[&id].navigation.clone();
             if !navigation::route_supported(world, id, &route, from, false) {
-                clear(
-                    world
-                        .round_script.actors
-                        .get_mut(&id)
-                        .unwrap(),
-                );
+                clear(world.round_script.actors.get_mut(&id).unwrap());
             }
         }
     }

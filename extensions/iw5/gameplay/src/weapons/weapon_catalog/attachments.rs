@@ -47,7 +47,9 @@ pub struct AttachmentLibrary {
     pub entries: HashMap<String, Attachment>,
 }
 impl WeaponAttachmentData for AttachmentLibrary {
-    fn encode_cooked(&self) -> Result<Vec<u8>, String> { bincode::serialize(self).map_err(|e| e.to_string()) }
+    fn encode_cooked(&self) -> Result<Vec<u8>, String> {
+        bincode::serialize(self).map_err(|e| e.to_string())
+    }
     fn clone_box(&self) -> Box<dyn WeaponAttachmentData> {
         Box::new(self.clone())
     }
@@ -69,7 +71,11 @@ impl WeaponAttachmentData for AttachmentLibrary {
     }
 }
 pub const POLICY: WeaponAttachmentPolicy = WeaponAttachmentPolicy {
-    decode_cooked: |bytes| bincode::deserialize::<AttachmentLibrary>(bytes).map(|row| Box::new(row) as Box<dyn WeaponAttachmentData>).map_err(|e| e.to_string()),
+    decode_cooked: |bytes| {
+        bincode::deserialize::<AttachmentLibrary>(bytes)
+            .map(|row| Box::new(row) as Box<dyn WeaponAttachmentData>)
+            .map_err(|e| e.to_string())
+    },
     default_models,
     shared_ammo: |store, name| {
         store

@@ -1,11 +1,7 @@
 use super::super::args::{float, optional, vector};
 use super::*;
 
-fn query(
-    world: &mut crate::SimWorld,
-    args: &[Value],
-    sorted: bool,
-) -> Result<Value, String> {
+fn query(world: &mut crate::SimWorld, args: &[Value], sorted: bool) -> Result<Value, String> {
     let origin = vector(args, 0)?;
     let radius = float(args, 1)?;
     let minimum = float(args, 2)?;

@@ -59,7 +59,6 @@ impl WorldObjectSyncDecoder {
         update.apply(&mut self.state);
         self.state.clone()
     }
-
 }
 
 fn apply_pair_delta<K: Copy + Ord, V: Copy>(table: &mut Vec<(K, V)>, delta: &PairDelta<K, V>) {

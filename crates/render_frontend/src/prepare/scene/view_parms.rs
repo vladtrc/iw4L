@@ -1,4 +1,3 @@
-use render_gpu::resources::colour::Rgba;
 use crate::scene::camera_state::{ClearColorConfig, Projection, Viewport};
 pub use crate::scene::{
     LockPvsView, PortalRenderControls, PreparedSceneView, RLockPvs, RSubwindowDvar,
@@ -6,6 +5,7 @@ pub use crate::scene::{
     SmSunEnableDvar, host_clip_from_view, lens_world_from_parent_child, pack_live_view_parms,
     prepare_scene_view,
 };
+use render_gpu::resources::colour::Rgba;
 
 use glam::prelude::*;
 
@@ -103,10 +103,7 @@ pub fn stamp_prepared_scene_view(
     } else {
         camera.viewport = Some(Viewport {
             physical_position: UVec2::new(scene_viewport.x as u32, scene_viewport.y as u32),
-            physical_size: UVec2::new(
-                scene_viewport.width as u32,
-                scene_viewport.height as u32,
-            ),
+            physical_size: UVec2::new(scene_viewport.width as u32, scene_viewport.height as u32),
             depth: 0.0..1.0,
         });
     }

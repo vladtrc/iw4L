@@ -42,8 +42,8 @@ pub use occupancy::remote_body::on_centity_retired;
 pub use occupancy::{
     DynEntCellBits, DynEntPhysClip, DynEntPhysWorld, FpvPlacementRoot, GunOffset,
     MissileEffectsStore, PendingViewHurt, RemoteBodies, RemoteBodyEntry, RemoteFxBolts,
-    RemotePlayer, SessionViewmodel, capture_film_frame, occupy_fpv_scene,
-    spawn_pending_fpv, stamp_fpv_placement_matrix, sync_camera_from_presented, tick_fpv_viewmodel,
+    RemotePlayer, SessionViewmodel, capture_film_frame, occupy_fpv_scene, spawn_pending_fpv,
+    stamp_fpv_placement_matrix, sync_camera_from_presented, tick_fpv_viewmodel,
 };
 pub use state::{RenderAnimAssets, RenderAnimState};
 

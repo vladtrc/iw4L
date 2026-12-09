@@ -183,12 +183,15 @@ fn settings(world: &World) -> Settings {
     }
 }
 fn now(world: &World) -> i32 {
-    world.step_request.as_ref()
+    world
+        .step_request
+        .as_ref()
         .map_or(0, |r| crate::level_time_ms(r.tick))
 }
 fn notify(runtime: &mut RoundScript, owner: u64, name: &'static str, args: Vec<Value>) {
     runtime
-        .vm.pending_notifies
+        .vm
+        .pending_notifies
         .push((Value::Object(owner), name.into(), args));
 }
 
@@ -231,7 +234,8 @@ fn corner(
     let index = super::super::sentients::nearest::query(world, id)?;
     Ok(index.and_then(|index| {
         world
-            .round_script.path_nodes
+            .round_script
+            .path_nodes
             .at(index)
             .filter(|node| near(node))
             .map(|node| (index, node.clone()))
@@ -320,7 +324,8 @@ pub(crate) fn bullet_line(
             };
             if (1..=3).contains(&target_team) {
                 world
-                    .round_script.path_nodes
+                    .round_script
+                    .path_nodes
                     .mark_dangerous(index, target_team, now)?;
             }
             let mut v = [start[0] - end[0], start[1] - end[1]];
@@ -345,12 +350,7 @@ pub(crate) fn bullet_line(
         sup.add(shooter, plane, now, friendly);
         if !friendly {
             if sup.ignore == 0 {
-                notify(
-                    runtime,
-                    id,
-                    "suppression",
-                    vec![Value::Object(shooter)],
-                );
+                notify(runtime, id, "suppression", vec![Value::Object(shooter)]);
             } else {
                 notify(
                     runtime,
@@ -402,9 +402,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "issuppressed", |world, receiver, _| {
         let id = actor_id(world, receiver)?;
         Ok(Value::Int(i32::from(
-            world.round_script.actors[&id]
-                .suppression
-                .suppressed(),
+            world.round_script.actors[&id].suppression.suppressed(),
         )))
     });
     registry.register(
@@ -413,9 +411,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
             Ok(Value::Int(i32::from(
-                world.round_script.actors[&id]
-                    .suppression
-                    .move_suppressed(),
+                world.round_script.actors[&id].suppression.move_suppressed(),
             )))
         },
     );

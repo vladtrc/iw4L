@@ -8,7 +8,9 @@ pub const D3DRS_ALPHAFUNC: u32 = 0x19;
 
 pub const ALPHA_REF_SCALE: f32 = 255.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct AlphaTest {
     pub func: CompareFunc,
 

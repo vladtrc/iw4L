@@ -1,4 +1,3 @@
-
 pub const KILLCAM_DEFAULT_LERP_MS: i32 = 300;
 
 pub const KILLCAM_TURRET_LERP_MS: i32 = 900;

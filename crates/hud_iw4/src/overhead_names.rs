@@ -4,10 +4,7 @@ pub const OVERHEAD_TRACE_MASK: u32 = 0x0280_1001;
 
 pub const ENEMY_NAME_FADE_MS: i32 = 250;
 
-
 pub const FRIENDLY_NAME_FADE_OUT_DEFAULT_MS: i32 = 1500;
-
-
 
 pub const OVERHEAD_HEAD_LIFT: f32 = 10.0;
 

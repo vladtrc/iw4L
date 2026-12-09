@@ -1,4 +1,6 @@
-use crate::contracts::camera_state::{ClearColor, ClearColorConfig, NormalizedRenderTarget, gpu_clear_color};
+use crate::contracts::camera_state::{
+    ClearColor, ClearColorConfig, NormalizedRenderTarget, gpu_clear_color,
+};
 use crate::contracts::{
     FrameViewTarget,
     native_camera::{NativeCamera, NativeMsaa, NativeView},

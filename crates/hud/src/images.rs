@@ -1,5 +1,5 @@
-use render_gpu::resources::texture::{NativeTexture, TextureHandle, TextureUpload};
 use render_frontend::scene::{NativeDevice, NativeQueue};
+use render_gpu::resources::texture::{NativeTexture, TextureHandle, TextureUpload};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,8 +9,8 @@ use asset_game::{BloodOverlayAssets, HUD_CHROME_MENUS, MenuCatalog};
 use asset_material::{TS_2D, TS_COLOR_MAP};
 use assets::{NamespaceTrees, SessionCompass};
 use gamemode_iw4::DAMAGE_FEEDBACK_SHADER;
-use render_gpu::resources::wgpu::{Extent3d, TextureDimension, TextureFormat};
 use hud_iw4::{COMPASS_ENEMY_FIRING_PING_IMAGE, COMPASS_RADAR_LINE_IMAGE};
+use render_gpu::resources::wgpu::{Extent3d, TextureDimension, TextureFormat};
 
 pub const HUD_CHROME_NAMESPACE: FamilyId = FamilyId::IW4;
 

@@ -2,18 +2,20 @@ use frame::pose::LocalPose;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use crate::scene::{SCENE_VIEWMODEL_ENTNUM, SCENE_VIEWMODEL_FX_FLAGS, SCENE_VIEWMODEL_LEFT_ENTNUM};
 use anim_iw4::{DOBJ_RADIUS_PARENT_ROOT, compute_bounds_radius};
 use glam::prelude::*;
 use math_iw4::vec3_length;
 use net::ViewweaponAim;
-use crate::scene::{SCENE_VIEWMODEL_ENTNUM, SCENE_VIEWMODEL_FX_FLAGS, SCENE_VIEWMODEL_LEFT_ENTNUM};
 
 use crate::presentation_anim::anim::fpv::{
     AuthorityFpvCues, EquippedFpv, FpvAuthoritySample, is_predicted_fire_weap_anim,
     local_shot_identity,
 };
 use crate::presentation_anim::anim::fpv_host::{FpvPoseGenerator, FpvPoseKind};
-use crate::presentation_anim::anim::fpv_prepared::{FpvOwnerInputs, FpvWeaponSlot, FpvWeaponTable, FpvWeaponView};
+use crate::presentation_anim::anim::fpv_prepared::{
+    FpvOwnerInputs, FpvWeaponSlot, FpvWeaponTable, FpvWeaponView,
+};
 use crate::presentation_anim::anim::fpv_rig::PreparedFpvRig;
 use crate::presentation_anim::anim::scene_submission::AnimDObjSceneSubmission;
 use crate::presentation_anim::anim::viewmodel_controller::ViewmodelController;
@@ -23,14 +25,14 @@ use crate::presentation_anim::occupancy::view_kick::{
     reset_view_kick_on_life_started, sync_camera_from_presented, tick_session_view_kick,
 };
 use crate::presentation_anim::{fpv_dobj_skel_radii, viewmodel_lighting_origin};
+use crate::scene::scene_quat_from_viewmodel_axes;
+use asset_material::runtime::RuntimeMaterialCatalog;
 use hud_iw4::{
     WeaponAdsOverlayFacts, calc_crosshair_position, get_weap_reticle_zoom, tan_half_fov,
     viewweapon_drawgun, viewweapon_drawgun_skip,
 };
 use math_iw4::angle_vectors;
 use playerstate_iw4::PlayerState;
-use asset_material::runtime::RuntimeMaterialCatalog;
-use crate::scene::scene_quat_from_viewmodel_axes;
 use weapon_iw4::{
     GunRecoilResponse, PLACEMENT_ASSEMBLE_STEP_COUNT, StanceTransitionFadeGlobals, WeaponBobInputs,
     WeaponBobWaveformInputs, WeaponMovementKinematics, WeaponPlacementAssembleStep,
@@ -1209,7 +1211,10 @@ pub fn apply_fpv_placement(
     *transform = placed;
 }
 
-fn publish_fpv_notetracks(anim: &crate::presentation_anim::RenderAnimState, audio: &mut audio::AudioState) {
+fn publish_fpv_notetracks(
+    anim: &crate::presentation_anim::RenderAnimState,
+    audio: &mut audio::AudioState,
+) {
     if let Some(batch) = &anim.pending_fpv_notetracks.batch {
         audio.viewmodel_notetracks.push(batch.clone());
     }

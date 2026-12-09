@@ -110,9 +110,9 @@ impl ReticleRenderer<'_> {
         };
 
         let Some(tan_half) = self.cameras.projection().and_then(|p| match p {
-            Projection(render_frontend::scene::camera_state::ProjectionState::Perspective(persp)) => {
-                Some((persp.fov * 0.5).tan())
-            }
+            Projection(render_frontend::scene::camera_state::ProjectionState::Perspective(
+                persp,
+            )) => Some((persp.fov * 0.5).tan()),
             _ => None,
         }) else {
             self.hide();

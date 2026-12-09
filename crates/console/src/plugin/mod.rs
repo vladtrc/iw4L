@@ -6,10 +6,10 @@ use frame::input::{ButtonState, Key, KeyCode, MouseButton, NamedKey};
 use frame::window::CursorGrabMode;
 use frame::window::Window;
 use glam::prelude::*;
-use render_gpu::resources::colour::Rgba;
 use input_iw4::{SCRIPT_KEYNUM, command_names, input_cmd, key_event, key_up_command_id};
 use net::{PresentedSnapshot, frame_time_msec, key_frame_msec};
 use render_frontend::prepare::scene::world::WorldScene;
+use render_gpu::resources::colour::Rgba;
 
 use crate::{
     BINDABLE_KEYS, BindButton, ConsoleCommand, ConsoleDomain, ConsoleEditor, KeyBinds,
@@ -704,8 +704,7 @@ fn setup_console_registry(
     );
     register_if_absent(
         registry,
-        crate::CommandSpec::new("con_toggle")
-            .usage("con_toggle — open/close the overlay (debug)"),
+        crate::CommandSpec::new("con_toggle").usage("con_toggle — open/close the overlay (debug)"),
     );
     register_if_absent(
         registry,
@@ -1452,14 +1451,7 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             let rss = asset_transport::process_resident_bytes()
                 .map(|bytes| format!(" rss_mib={}", bytes >> 20))
                 .unwrap_or(String::new());
-            let facts = mark_match_facts(
-                authority,
-                clock,
-                presented,
-                local,
-                adopted,
-                client_clock,
-            );
+            let facts = mark_match_facts(authority, clock, presented, local, adopted, client_clock);
             let line = format!(
                 "benchmark-mark: pid={} seq={} ns={ns} label={label}{rss}{facts}",
                 std::process::id(),

@@ -86,7 +86,10 @@ impl ExprHost for ScorebarExprHost<'_> {
 
     fn local_var_string(&self, name: &str) -> Result<Operand, ExprError> {
         if name.eq_ignore_ascii_case("ui_team") {
-            let hosted = self.ctx.local_vars.map_or_else(String::new, |lv| lv.string(name));
+            let hosted = self
+                .ctx
+                .local_vars
+                .map_or_else(String::new, |lv| lv.string(name));
             if !hosted.is_empty() {
                 return Ok(Operand::Str(hosted));
             }

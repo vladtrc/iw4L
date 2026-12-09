@@ -1,5 +1,5 @@
-use alloc::vec::Vec;
 use crate::trace::{Trace, trace_shape_into};
+use alloc::vec::Vec;
 
 use crate::{
     BrushView, ClipLeaf, ClipMapRef, ClipMeshRef, TraceExtents, leaves_have_coll_aabb,

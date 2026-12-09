@@ -141,7 +141,11 @@ pub fn init_log(artifacts_root: &Path) -> PathBuf {
 
     let path = std::env::var_os("IW4L_LOG")
         .map(PathBuf::from)
-        .unwrap_or_else(|| artifacts_root.join("logs").join(format!("{stamp}-{}.log", std::process::id())));
+        .unwrap_or_else(|| {
+            artifacts_root
+                .join("logs")
+                .join(format!("{stamp}-{}.log", std::process::id()))
+        });
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }

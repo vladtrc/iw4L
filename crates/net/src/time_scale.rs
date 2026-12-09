@@ -15,8 +15,7 @@ pub fn apply_time_scale(frame: &FrameState, net: &NetState, clocks: &mut ClockRu
             net.authority_world
                 .as_ref()
                 .and_then(|world| world.0.slow_motion()),
-            f64::from(net.authority_clock.time_ms)
-                + clocks.fixed.overstep().as_secs_f64() * 1000.0,
+            f64::from(net.authority_clock.time_ms) + clocks.fixed.overstep().as_secs_f64() * 1000.0,
         )
     } else {
         let snapshot = net

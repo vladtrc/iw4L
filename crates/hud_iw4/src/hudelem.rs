@@ -16,9 +16,7 @@ pub const HUDELEM_ARCHIVAL_REMAPPED_TIMES: &[(usize, &str)] = &[
     (0x1c, "fontScaleStartTime"),
 ];
 
-
 pub const GAME_HUDELEM_CAPACITY: usize = 0x400;
-
 
 pub const HUDELEM_TYPE_NAMES: &[&str] = &[
     "free",
@@ -146,8 +144,6 @@ pub const WAYPOINT_CONSTANT_SIZE: i32 = 0x1;
 pub const WAYPOINT_PULSE_OFFSCREEN: i32 = 0x2;
 pub const WAYPOINT_HIDE_OFFSCREEN: i32 = 0x4;
 
-
-
 pub const ALIGN_SCREEN_HORZ_SHIFT: i32 = 4;
 
 #[must_use]
@@ -245,9 +241,6 @@ const HUD_ELEM_ORG_ANCHOR: [f32; 4] = [0.0, 0.5, 1.0, 0.0];
 const ALIGN_ORG_HORZ_SHIFT: i32 = 2;
 
 const ALIGN_ORG_FIELD: i32 = 3;
-
-
-
 
 #[must_use]
 pub const fn align_org(horz: i32, vert: i32) -> i32 {

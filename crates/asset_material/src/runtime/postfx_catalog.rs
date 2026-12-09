@@ -1,4 +1,7 @@
-use super::{MaterialRefusal, PortId, RemapResolution, RuntimeMaterial, RuntimeMaterialCatalog, RuntimeTechnique, RuntimeTechniqueSetId, TechType};
+use super::{
+    MaterialRefusal, PortId, RemapResolution, RuntimeMaterial, RuntimeMaterialCatalog,
+    RuntimeTechnique, RuntimeTechniqueSetId, TechType,
+};
 
 pub const WATER_SHEETING_MATERIAL: &str = "watersheeting_color_distort_blur";
 pub const ALTERNATE_FILM_MATERIAL: &str = "postfx_color2";

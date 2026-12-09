@@ -6,7 +6,6 @@ pub const MODEL_LIGHTING_TILE_TEXELS: usize = 64;
 
 pub const MODEL_LIGHTING_TILE_BYTES: usize = MODEL_LIGHTING_TILE_TEXELS * 4;
 
-
 pub const LIGHT_GRID_EXPAND_SHELL_TO_TEXEL: [u8; MODEL_LIGHTING_TILE_TEXELS] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0, 3, 21, 22, 12, 15,
     23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 40, 43, 33, 34, 52, 55, 35, 36, 37, 38, 39, 40, 41, 42,
@@ -22,13 +21,11 @@ pub struct ModelLightingExpandPitch {
     pub slice_minus_3_rows: i32,
 }
 
-
 pub const MODEL_LIGHTING_COORD_BIAS: f64 = 2.0;
 
 pub const MODEL_LIGHTING_INV_ATLAS_WIDTH: f64 = 0.00390625;
 
 pub const MODEL_LIGHTING_VOLUME_W: f32 = 0.5;
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelLightingPackedCoords {
@@ -98,14 +95,25 @@ pub struct ModelLightingAtlasDims {
     pub image_height: u32,
 }
 
-pub fn model_lighting_atlas_dims(max_client_views: u32, static_slots: u32) -> Option<ModelLightingAtlasDims> {
-    if max_client_views == 0 { return None; }
+pub fn model_lighting_atlas_dims(
+    max_client_views: u32,
+    static_slots: u32,
+) -> Option<ModelLightingAtlasDims> {
+    if max_client_views == 0 {
+        return None;
+    }
     let xmodel_entry_limit = max_client_views.checked_mul(1024)?;
     // Entry zero remains reserved. Static tiles never move while the world
     // is installed; the dynamic cache owns an independent tail.
-    let static_required = static_slots.checked_add(1)?.max(MODEL_LIGHTING_SMODEL_ENTRY_LIMIT_FLOOR);
-    let total_entry_limit = xmodel_entry_limit.checked_add(static_required)?.checked_next_power_of_two()?;
-    if total_entry_limit > u16::MAX as u32 { return None; }
+    let static_required = static_slots
+        .checked_add(1)?
+        .max(MODEL_LIGHTING_SMODEL_ENTRY_LIMIT_FLOOR);
+    let total_entry_limit = xmodel_entry_limit
+        .checked_add(static_required)?
+        .checked_next_power_of_two()?;
+    if total_entry_limit > u16::MAX as u32 {
+        return None;
+    }
     Some(ModelLightingAtlasDims {
         max_client_views,
         xmodel_entry_limit,
@@ -124,11 +132,9 @@ pub struct ModelLightingCapExceeded {
 
 pub const CONST_SRC_CODE_BASE_LIGHTING_COORDS: u8 = 0x3A;
 
-
 pub const TEXTURE_SRC_CODE_MODEL_LIGHTING: u8 = 0x3;
 
 pub const TEXTURE_SRC_CODE_LIGHT_ATTENUATION: u8 = 0xD;
-
 
 pub const MODEL_LIGHTING_LOOKUP_SCALE_U: f32 = 0.005859375;
 

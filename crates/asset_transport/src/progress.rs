@@ -719,7 +719,6 @@ impl LoadProgress {
             })
             .collect()
     }
-
 }
 
 /// A producer's write end of one stage.

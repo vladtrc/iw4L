@@ -213,7 +213,6 @@ impl OwnedFxVisual {
             _ => None,
         }
     }
-
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

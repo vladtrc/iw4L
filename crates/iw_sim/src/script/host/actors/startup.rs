@@ -22,7 +22,8 @@ fn run_entry(world: &mut World, id: u64, entry: &str, now: i64) -> Result<(), St
         .map_err(|error| error.to_string())?;
     let runtime = &world.round_script;
     if let Some(((site, message), _)) = runtime
-        .vm.errors
+        .vm
+        .errors
         .iter()
         .find(|(key, hits)| errors.get(*key) != Some(*hits))
     {

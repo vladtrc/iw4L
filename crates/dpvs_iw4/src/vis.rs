@@ -30,7 +30,9 @@ impl<'a> VisBits<'a> {
             .is_some_and(|w| (*w & (1u32 << bit)) != 0)
     }
 
-    pub fn as_words(&self) -> &[u32] { self.words }
+    pub fn as_words(&self) -> &[u32] {
+        self.words
+    }
 
     pub fn count_ones(&self) -> u32 {
         self.words.iter().map(|w| w.count_ones()).sum()

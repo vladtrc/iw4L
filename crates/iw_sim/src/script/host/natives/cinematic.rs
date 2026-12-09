@@ -1,7 +1,7 @@
 use crate::ScriptCinematic;
+use crate::SimWorld as World;
 use crate::script::host::args::string;
 use crate::script::{Namespace, NativeRegistry, Value};
-use crate::SimWorld as World;
 
 fn play(world: &mut World, args: &[Value], looped: bool) -> Result<Value, String> {
     if args.len() != 1 {
@@ -17,7 +17,8 @@ fn play(world: &mut World, args: &[Value], looped: bool) -> Result<Value, String
         return Err("cinematic requires a video stem".into());
     }
     let fullscreen = world
-        .match_script.dvars
+        .match_script
+        .dvars
         .get("cg_cinematicfullscreen")
         .is_none_or(|v| v != "0");
     let runtime = &mut world.round_script;

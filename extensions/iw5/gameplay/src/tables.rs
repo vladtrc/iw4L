@@ -14,7 +14,12 @@ pub(crate) fn capture_if(
 ) -> Option<asset_game::CapturedStringTable> {
     asset_game::capture_string_table(
         header,
-        [s.layout(4, 8), s.layout(8, 12), s.layout(12, 16), s.layout(ext_iw5_fastfile::size::STRING_TABLE_CELL, 16)],
+        [
+            s.layout(4, 8),
+            s.layout(8, 12),
+            s.layout(12, 16),
+            s.layout(ext_iw5_fastfile::size::STRING_TABLE_CELL, 16),
+        ],
         |p, at| match s.ptr_at(p, at).ok()? {
             ext_iw5_fastfile::ZonePtr::Offset(p) => Some(s.resolve_alias(p)),
             _ => None,

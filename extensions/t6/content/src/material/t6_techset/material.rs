@@ -16,9 +16,16 @@ impl T6MaterialBindings<'_> {
         draw: T6Draw,
         report: &mut Vec<String>,
     ) -> Result<usize, &'static str> {
-        let Self { textures, mut constants, state } = self;
+        let Self {
+            textures,
+            mut constants,
+            state,
+        } = self;
         let namespace = asset_core::FamilyId::new("t6");
-        let seed = catalog.materials.get(source).ok_or("T6 source material missing")?;
+        let seed = catalog
+            .materials
+            .get(source)
+            .ok_or("T6 source material missing")?;
         if seed.namespace != namespace {
             return Err("T6 source material has wrong family");
         }
@@ -35,7 +42,9 @@ impl T6MaterialBindings<'_> {
             .slots
             .iter()
             .enumerate()
-            .filter_map(|(slot, tech)| (bindings.entries[slot] != u8::MAX).then_some(tech.as_ref()?.source_selection?.slot))
+            .filter_map(|(slot, tech)| {
+                (bindings.entries[slot] != u8::MAX).then_some(tech.as_ref()?.source_selection?.slot)
+            })
             .collect();
         let selected_techniques: Vec<_> = selected_sources
             .into_iter()
@@ -66,11 +75,18 @@ impl T6MaterialBindings<'_> {
                     .iter()
                     .find_map(|alias| textures.iter().find(|t| t.name_hash == *alias))
                 {
-                    return T6Texture { name_hash: hash, ..texture.clone() };
+                    return T6Texture {
+                        name_hash: hash,
+                        ..texture.clone()
+                    };
                 }
                 let (image, rgba) = match hash {
-                    NORMAL_MAP_HASH | ARM_NORMAL_MAP_HASH => ("$t6_flat_normal", [128, 128, 255, 255]),
-                    SPECULAR_MAP_HASH | ARM_SPECULAR_MAP_HASH | FLOAT_Z_HASH => ("$t6_black", [0, 0, 0, 0]),
+                    NORMAL_MAP_HASH | ARM_NORMAL_MAP_HASH => {
+                        ("$t6_flat_normal", [128, 128, 255, 255])
+                    }
+                    SPECULAR_MAP_HASH | ARM_SPECULAR_MAP_HASH | FLOAT_Z_HASH => {
+                        ("$t6_black", [0, 0, 0, 0])
+                    }
                     _ => ("$t6_white", [255; 4]),
                 };
                 T6Texture {
@@ -100,7 +116,10 @@ impl T6MaterialBindings<'_> {
             }
         }
         for pass in selected_techniques.iter().flat_map(|t| &t.passes) {
-            for kind in [argument_type::MATERIAL_VERTEX_CONST, argument_type::MATERIAL_PIXEL_CONST] {
+            for kind in [
+                argument_type::MATERIAL_VERTEX_CONST,
+                argument_type::MATERIAL_PIXEL_CONST,
+            ] {
                 let rows: BTreeSet<(u32, u32)> = pass
                     .arguments
                     .iter()
@@ -109,7 +128,9 @@ impl T6MaterialBindings<'_> {
                     .collect();
                 for (buffer, row) in rows {
                     let in_row = material_arguments_in_row(&pass.arguments, kind, buffer, row);
-                    let Some(hash) = packed_row_hash(&in_row) else { continue };
+                    let Some(hash) = packed_row_hash(&in_row) else {
+                        continue;
+                    };
                     if constants.iter().any(|c| c.name_hash == hash) {
                         continue;
                     }

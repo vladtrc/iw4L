@@ -36,7 +36,10 @@ fn parse_cli_options(
 /// Pure preflight for startup pack selection. The updater still owns its
 /// helper flags and the real CLI parser applies game-mode state exactly once.
 pub(crate) fn startup_pack_zone() -> String {
-    let mut args = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).peekable();
+    let mut args = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .peekable();
     if args.peek().is_some_and(|arg| arg == "--iw4l-updated") {
         args.next();
     }
@@ -47,7 +50,9 @@ pub(crate) fn startup_pack_zone() -> String {
 }
 
 /// Extract the host game mode without mutating global runtime state.
-fn extract_gametype_flag(args: Vec<String>) -> Result<(Vec<String>, Option<sim::HostGameModeSelection>), String> {
+fn extract_gametype_flag(
+    args: Vec<String>,
+) -> Result<(Vec<String>, Option<sim::HostGameModeSelection>), String> {
     let mut out = Vec::new();
     let mut kind = None;
     let mut iter = args.into_iter();

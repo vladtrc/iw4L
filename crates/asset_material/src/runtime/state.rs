@@ -40,7 +40,9 @@ impl DrawBlendComponent {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, Hash, Debug, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum DrawBlend {
     #[default]
     Opaque,
@@ -93,7 +95,9 @@ impl DrawBlend {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct UnsupportedStateFields {
     pub unknown_blend_factor: bool,
     pub unknown_blend_operation: bool,
@@ -106,7 +110,9 @@ impl UnsupportedStateFields {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct AuthoredStateFields {
     pub non_add_blend: bool,
     pub independent_alpha_blend: bool,

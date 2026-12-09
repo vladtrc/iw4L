@@ -1,8 +1,8 @@
-use asset_core::collections::HashMap;
 use super::{
     AdmittedPortFacts, ExecutablePassView, PortId, RuntimeArgumentBinding, RuntimeMaterialCatalog,
     RuntimePass, RuntimeProgramIdentity, RuntimeShaderPair, TechType,
 };
+use asset_core::collections::HashMap;
 
 type MaterialPassIdentityMap = HashMap<
     (
@@ -70,7 +70,8 @@ impl CookedProgramPort {
             super::derive_wgpu_pass_layout(&abi).ok()?
         };
         Some(RuntimeProgramPort {
-            id, pair,
+            id,
+            pair,
             custom_sampler_flags: pass.custom_sampler_flags,
             t5_custom_sampler_flags: pass.t5_custom_sampler_flags,
             arguments: pass.arguments.clone(),
@@ -101,11 +102,14 @@ impl RuntimeProgramPort {
             super::uber::classify_uber_class(vertex_name, pixel_name, vertex_type, &abi);
         let (module, wgpu_layout) = if let Some(class) = uber_class {
             let module = std::sync::Arc::new(super::CompiledPassWgsl::from_native(
-                super::uber::uber_pass_wgsl(class)));
+                super::uber::uber_pass_wgsl(class),
+            ));
             let layout = super::uber_wgpu_pass_layout(class);
             (module, layout)
         } else {
-            let module = programs.lower(&abi).map_err(ProgramRegistryError::Lowering)?;
+            let module = programs
+                .lower(&abi)
+                .map_err(ProgramRegistryError::Lowering)?;
             super::shader_wgsl::validate_wgsl(&module.source)
                 .map_err(ProgramRegistryError::Wgsl)?;
             let module = super::CompiledPassWgsl::from_native(std::sync::Arc::new(module));
@@ -116,10 +120,18 @@ impl RuntimeProgramPort {
         let clipped = [
             d3d9_sm3::ExitClipMode::ClipDistance,
             d3d9_sm3::ExitClipMode::FragmentDiscard,
-        ].map(|mode| programs.lower_exit_clip(&abi, mode).ok()
-            .filter(|module| super::shader_wgsl::validate_wgsl(&module.source).is_ok())
-            .map(|module| super::CompiledShaderVariant::new(
-                super::CompiledPassWgsl::from_native(std::sync::Arc::new(module)))));
+        ]
+        .map(|mode| {
+            programs
+                .lower_exit_clip(&abi, mode)
+                .ok()
+                .filter(|module| super::shader_wgsl::validate_wgsl(&module.source).is_ok())
+                .map(|module| {
+                    super::CompiledShaderVariant::new(super::CompiledPassWgsl::from_native(
+                        std::sync::Arc::new(module),
+                    ))
+                })
+        });
         Ok(Self {
             id,
             pair,
@@ -303,8 +315,10 @@ impl RuntimeProgramRegistry {
     }
 
     pub fn from_ports(mut admitted: Vec<RuntimeProgramPort>) -> Result<Self, ProgramRegistryError> {
-        let mut by_id: HashMap<PortId, usize> =
-            HashMap::with_capacity_and_hasher(admitted.len(), asset_core::collections::StableHasher);
+        let mut by_id: HashMap<PortId, usize> = HashMap::with_capacity_and_hasher(
+            admitted.len(),
+            asset_core::collections::StableHasher,
+        );
         for (index, port) in admitted.iter().enumerate() {
             if let Some(&existing) = by_id.get(&port.id) {
                 let other = &admitted[existing];
@@ -326,12 +340,17 @@ impl RuntimeProgramRegistry {
         let mut shared_ports = 0usize;
         for module in admitted.iter_mut().map(|port| &mut port.module) {
             // Restored sources already share the immutable pack mapping.
-            if module.is_mapped() { continue; }
+            if module.is_mapped() {
+                continue;
+            }
             use std::hash::{Hash, Hasher};
             let mut hash = std::collections::hash_map::DefaultHasher::new();
             module.source().hash(&mut hash);
             let candidates = modules.entry(hash.finish()).or_default();
-            if let Some(shared) = candidates.iter().find(|shared| std::sync::Arc::as_ref(shared) == module.as_ref()) {
+            if let Some(shared) = candidates
+                .iter()
+                .find(|shared| std::sync::Arc::as_ref(shared) == module.as_ref())
+            {
                 shared_bytes += module.source().len();
                 shared_ports += 1;
                 *module = std::sync::Arc::clone(shared);

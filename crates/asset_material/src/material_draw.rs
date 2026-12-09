@@ -36,7 +36,6 @@ impl MaterialDrawMode {
         }
         Self::Opaque
     }
-
 }
 
 pub fn alpha_test_cutoff_from_state_bits(load_bits: [u32; 2]) -> Option<f32> {
@@ -45,7 +44,6 @@ pub fn alpha_test_cutoff_from_state_bits(load_bits: [u32; 2]) -> Option<f32> {
         asset_iw4::Gfxs0AlphaTest::GreaterThanZero | asset_iw4::Gfxs0AlphaTest::LessThan128 => 0.01,
     })
 }
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorMapTransform {

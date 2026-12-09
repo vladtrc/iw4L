@@ -3,7 +3,6 @@ use sim::{ClientId, ClientSnapshotMeta, Snapshot};
 
 use crate::transport::wire::{WireError, WireReader, WireWriter};
 
-
 pub const SCORES_REQUEST_MS: i32 = 2000;
 
 #[derive(Clone, Debug, Default)]

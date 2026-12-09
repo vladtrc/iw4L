@@ -100,13 +100,20 @@ impl RestartIdentity {
         use sha2::{Digest, Sha256};
         let mut digest = Sha256::new();
         digest.update(b"IWRESTART1");
-        bincode::DefaultOptions::new().with_fixint_encoding().serialize_into(
-            &mut digest,
-            &(
-                &plan.entities, &plan.path_nodes, &plan.path_visibility, &plan.keys,
-                &plan.absent_effects, &plan.tables,
-            ),
-        ).map_err(|error| error.to_string())?;
+        bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .serialize_into(
+                &mut digest,
+                &(
+                    &plan.entities,
+                    &plan.path_nodes,
+                    &plan.path_visibility,
+                    &plan.keys,
+                    &plan.absent_effects,
+                    &plan.tables,
+                ),
+            )
+            .map_err(|error| error.to_string())?;
         Ok(digest.finalize().into())
     }
 
@@ -123,15 +130,24 @@ impl RoundBindingIdentity {
         Ok(Self {
             program: round.program.as_ref().map(|program| program.fingerprint()),
             profile: round.profile,
-            restart: round.restart.as_deref().map(RestartIdentity::capture).transpose()?,
+            restart: round
+                .restart
+                .as_deref()
+                .map(RestartIdentity::capture)
+                .transpose()?,
         })
     }
 
-    fn prepare(&self, live: &RoundScript) -> Result<Option<Arc<host::restart::RestartPlan>>, String> {
+    fn prepare(
+        &self,
+        live: &RoundScript,
+    ) -> Result<Option<Arc<host::restart::RestartPlan>>, String> {
         if self.program != live.program.as_ref().map(|program| program.fingerprint())
             || self.profile != live.profile
         {
-            return Err("checkpoint program or runtime profile differs from installed bindings".into());
+            return Err(
+                "checkpoint program or runtime profile differs from installed bindings".into(),
+            );
         }
         match (&self.restart, &live.restart) {
             (None, None) => Ok(None),
@@ -266,7 +282,9 @@ mod thread_rows {
         let mut seq = serializer.serialize_seq(Some(rows.len()))?;
         for pair in rows {
             if *pair.0 != pair.1.serial {
-                return Err(serde::ser::Error::custom("VM row thread identity is invalid"));
+                return Err(serde::ser::Error::custom(
+                    "VM row thread identity is invalid",
+                ));
             }
             seq.serialize_element(&pair)?;
         }
@@ -277,7 +295,9 @@ mod thread_rows {
         let mut rows = Rows::new();
         for (id, thread) in Vec::<(u64, crate::script::Thread)>::deserialize(deserializer)? {
             if id != thread.serial || rows.insert(id, thread).is_some() {
-                return Err(serde::de::Error::custom("VM row thread identity is invalid"));
+                return Err(serde::de::Error::custom(
+                    "VM row thread identity is invalid",
+                ));
             }
         }
         Ok(rows)
@@ -286,10 +306,13 @@ mod thread_rows {
 
 impl RoundScript {
     pub fn encode_vm_rows(&self) -> Result<Vec<u8>, bincode::Error> {
-        crate::flat_codec::encode(b"IWVMR001", &(
-            self.program.as_ref().map(|program| program.fingerprint()),
-            &self.vm,
-        ))
+        crate::flat_codec::encode(
+            b"IWVMR001",
+            &(
+                self.program.as_ref().map(|program| program.fingerprint()),
+                &self.vm,
+            ),
+        )
     }
 
     pub fn restore_vm_rows(&mut self, bytes: &[u8]) -> Result<(), String> {
@@ -298,10 +321,16 @@ impl RoundScript {
         if program != self.program.as_ref().map(|program| program.fingerprint()) {
             return Err("VM row program identity differs from installed program".into());
         }
-        if rows.threads.values().any(|thread| thread.frames.iter().any(|frame| {
-            self.program.as_ref().and_then(|program| program.functions.get(frame.function))
-                .is_none_or(|function| frame.pc > function.code.len() || frame.stack_base > thread.stack.len())
-        })) {
+        if rows.threads.values().any(|thread| {
+            thread.frames.iter().any(|frame| {
+                self.program
+                    .as_ref()
+                    .and_then(|program| program.functions.get(frame.function))
+                    .is_none_or(|function| {
+                        frame.pc > function.code.len() || frame.stack_base > thread.stack.len()
+                    })
+            })
+        }) {
             return Err("VM row frame is outside the installed program".into());
         }
         self.vm = rows;

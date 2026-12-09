@@ -1059,9 +1059,11 @@ fn native_assign_mesh_materials(
     let material_sflags: Vec<_> = out.materials.iter().map(|m| m.surface_flags).collect();
     let material_cflags: Vec<_> = out.materials.iter().map(|m| m.content_flags).collect();
     mesh.tri_surface_flags =
-        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_sflags, g.tri_count).into();
+        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_sflags, g.tri_count)
+            .into();
     mesh.tri_content_flags =
-        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_cflags, g.tri_count).into();
+        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_cflags, g.tri_count)
+            .into();
     out.tri_material_index =
         clipmap_iw4::flatten_tri_material_index(&leaves, &partitions, g.tri_count);
 }

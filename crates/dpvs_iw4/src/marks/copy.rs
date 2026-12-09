@@ -1,4 +1,6 @@
-use crate::marks::{FX_POINT_GROUP_STRIDE, FX_TRI_GROUP_STRIDE, FxMarkStagingPoint, FxMarkStagingTri};
+use crate::marks::{
+    FX_POINT_GROUP_STRIDE, FX_TRI_GROUP_STRIDE, FxMarkStagingPoint, FxMarkStagingTri,
+};
 
 const _: () = assert!(core::mem::size_of::<FxTriGroup>() == FX_TRI_GROUP_STRIDE);
 const _: () = assert!(core::mem::size_of::<FxPointGroup>() == FX_POINT_GROUP_STRIDE);

@@ -1,10 +1,10 @@
 use frame::pose::LocalPose;
 use std::collections::HashMap;
 
+use crate::presentation_fx::FxWorldColorImages;
 use asset_game::FlameStreamView;
 use fx_iw4::{FX_TRAIL_TANGENT_PACKED, FxSpriteAtlasUv, trail_pack_normal, trail_pack_texcoord};
 use glam::prelude::*;
-use crate::presentation_fx::FxWorldColorImages;
 
 use crate::adapters::fx::system::{FxCodeMeshBind, code_mesh_bind};
 use crate::assemble::drawsurf::MaterialGeneration;

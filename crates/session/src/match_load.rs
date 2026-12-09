@@ -19,14 +19,16 @@ pub(crate) fn approve_map_load(frame: &mut FrameState, session: &mut crate::Sess
         .cloned()
         .collect();
     for approved in approved {
-        session.load_runtime.queue_resolution(assets::PendingMapResolution {
-            approved,
-            identity: identity.clone(),
-            role: frame.role,
-            dvars: frame.ui_menu_dvars.clone(),
-            server_families: frame.asset_families.clone(),
-            progress: LoadProgress::new(),
-        });
+        session
+            .load_runtime
+            .queue_resolution(assets::PendingMapResolution {
+                approved,
+                identity: identity.clone(),
+                role: frame.role,
+                dvars: frame.ui_menu_dvars.clone(),
+                server_families: frame.asset_families.clone(),
+                progress: LoadProgress::new(),
+            });
     }
 }
 
@@ -63,7 +65,8 @@ pub struct LoadTaskRuntime {
 
 impl LoadTaskRuntime {
     pub fn start(&mut self, frame: &mut FrameState, session: &mut crate::SessionState) {
-        if self.task.is_some() || self.resolution.is_some()
+        if self.task.is_some()
+            || self.resolution.is_some()
             || frame.lifecycle.scope != frame::MatchScope::Loading
             || frame.retiring.busy()
         {
@@ -74,9 +77,16 @@ impl LoadTaskRuntime {
             let zone = pending.approved.zone.clone();
             let progress = pending.progress.clone();
             session.load_runtime.mark_resolving();
-            session.load_runtime.ensure_process(match_key, &zone, &progress);
+            session
+                .load_runtime
+                .ensure_process(match_key, &zone, &progress);
             let task = assets::spawn_load(async move { pending.resolve() });
-            self.resolution = Some(ResolveTask { task, match_key, zone, progress });
+            self.resolution = Some(ResolveTask {
+                task,
+                match_key,
+                zone,
+                progress,
+            });
             return;
         }
         let Some(request) = session.load_runtime.request.as_ref() else {
@@ -116,19 +126,21 @@ impl LoadTaskRuntime {
             .map(|identity| asset_transport::GamesRoot(identity.games_root.clone()));
         let atlas = atlas_load(games.as_ref(), request.merged.as_ref());
         let merged = request.merged.clone();
-        session.load_runtime.ensure_process(match_key, &zone, &cancel_handle);
+        session
+            .load_runtime
+            .ensure_process(match_key, &zone, &cancel_handle);
         session.merged_map = merged.clone();
         let task = assets::spawn_load(async move {
             match load_prepared_match_with_atlas(
-                    zone_ff,
-                    common_mp,
-                    progress.clone(),
-                    families.clone(),
-                    atlas,
-                    profile,
-                    games,
-                    &zone,
-                )
+                zone_ff,
+                common_mp,
+                progress.clone(),
+                families.clone(),
+                atlas,
+                profile,
+                games,
+                &zone,
+            )
             .await
             {
                 MatchLoadOutcome::Ready(mut prepared) => {
@@ -193,7 +205,11 @@ impl LoadTaskRuntime {
             let outcome = match polled {
                 Ok(None) => return,
                 Ok(Some(outcome)) => outcome,
-                Err(panic) => Err(load_panic_failure(resolution.match_key, &resolution.zone, panic.as_ref())),
+                Err(panic) => Err(load_panic_failure(
+                    resolution.match_key,
+                    &resolution.zone,
+                    panic.as_ref(),
+                )),
             };
             let resolution = self.resolution.take().expect("resolution task");
             session.load_runtime.finish_walk();
@@ -221,7 +237,11 @@ impl LoadTaskRuntime {
         let outcome = match polled {
             Ok(None) => return,
             Ok(Some(outcome)) => outcome,
-            Err(panic) => Err(load_panic_failure(task.match_key, &task.zone, panic.as_ref())),
+            Err(panic) => Err(load_panic_failure(
+                task.match_key,
+                &task.zone,
+                panic.as_ref(),
+            )),
         };
 
         let task = self.task.take().expect("load task");
@@ -277,7 +297,11 @@ impl LoadTaskRuntime {
     }
 }
 
-fn load_panic_failure(match_key: frame::MatchKey, zone: &str, panic: &(dyn std::any::Any + Send)) -> MapLoadFailed {
+fn load_panic_failure(
+    match_key: frame::MatchKey,
+    zone: &str,
+    panic: &(dyn std::any::Any + Send),
+) -> MapLoadFailed {
     let message = panic
         .downcast_ref::<&str>()
         .copied()

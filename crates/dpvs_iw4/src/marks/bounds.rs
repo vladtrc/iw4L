@@ -1,4 +1,3 @@
-
 #[inline]
 pub fn mark_sphere_hits_bounds(
     origin: [f32; 3],

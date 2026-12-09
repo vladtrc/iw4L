@@ -2,8 +2,8 @@ use crate::bullet_collision::{LinkedBrushCollisionBrush, PLAYER_MAXS, PLAYER_MIN
 use crate::world::{
     SimBrush, SimClipBsp, SimClipMesh, clip_move_to_bmodels, clip_move_to_model_brushes, clip_trace,
 };
-use movement_iw4::{CollisionBackend, GroundTraceInput};
 use clipmap_iw4::trace::Trace;
+use movement_iw4::{CollisionBackend, GroundTraceInput};
 
 pub struct PlayerBodyClip {
     pub entnum: u16,

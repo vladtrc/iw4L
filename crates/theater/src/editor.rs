@@ -1056,11 +1056,13 @@ fn update_camera(
             }
         }
         CameraMode::Chase => {
-            let Some(pose) = render_frontend::presentation_anim::occupancy::third_person::third_person_camera(
-                presented,
-                sim::ClientId(state.project.player),
-                collision.0.as_deref(),
-            ) else {
+            let Some(pose) =
+                render_frontend::presentation_anim::occupancy::third_person::third_person_camera(
+                    presented,
+                    sim::ClientId(state.project.player),
+                    collision.0.as_deref(),
+                )
+            else {
                 return;
             };
             render_frontend::scene::transform_from_iw_view(pose)
@@ -1697,11 +1699,13 @@ impl PreviewCaptureRuntime {
                     if let Some(parent) = path.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
-                    capture.push(render_frontend::composition::diag::capture::CaptureRequest {
-                        path: path.clone(),
-                        exit_after_capture: false,
-                        any_screen: false,
-                    });
+                    capture.push(
+                        render_frontend::composition::diag::capture::CaptureRequest {
+                            path: path.clone(),
+                            exit_after_capture: false,
+                            any_screen: false,
+                        },
+                    );
                 }
                 clean.queued = true;
             } else if clean.queued && capture.owed_at_exit() == (0, 0) {
@@ -1731,11 +1735,13 @@ impl PreviewCaptureRuntime {
         if let Some(recording) = recorder.0.as_ref() {
             if !console_open && self.previous.as_deref() != Some(recording.path()) {
                 let path = recording.path().to_path_buf();
-                capture.push(render_frontend::composition::diag::capture::CaptureRequest {
-                    path: path.with_extension("png"),
-                    exit_after_capture: false,
-                    any_screen: false,
-                });
+                capture.push(
+                    render_frontend::composition::diag::capture::CaptureRequest {
+                        path: path.with_extension("png"),
+                        exit_after_capture: false,
+                        any_screen: false,
+                    },
+                );
                 self.previous = Some(path);
             }
         } else {
@@ -1748,11 +1754,13 @@ impl PreviewCaptureRuntime {
             {
                 let path = replay::resolve_playback_path(&identity.artifacts, "LATEST");
                 if path.is_file() {
-                    capture.push(render_frontend::composition::diag::capture::CaptureRequest {
-                        path: path.with_extension("png"),
-                        exit_after_capture: false,
-                        any_screen: false,
-                    });
+                    capture.push(
+                        render_frontend::composition::diag::capture::CaptureRequest {
+                            path: path.with_extension("png"),
+                            exit_after_capture: false,
+                            any_screen: false,
+                        },
+                    );
                 }
             }
         }

@@ -98,17 +98,42 @@ const FLOAT_Z_HASH: u32 = 0x666c_745a;
 const ARM_SPECULAR_MAP_HASH: u32 = 0x8c29_7e80;
 
 pub const T6_TECHNIQUE_TYPE_NAMES: [&str; 36] = [
-    "depth prepass", "build shadowmap depth", "unlit", "emissive",
-    "lit", "lit sun", "lit sun shadow", "lit spot", "lit spot shadow",
-    "lit spot square", "lit spot square shadow", "lit spot round", "lit spot round shadow",
-    "lit omni", "lit omni shadow", "lit dlight glight", "lit sun dlight glight",
-    "lit sun shadow dlight glight", "lit spot dlight glight", "lit spot shadow dlight glight",
-    "lit spot square dlight glight", "lit spot square shadow dlight glight",
-    "lit spot round dlight glight", "lit spot round shadow dlight glight",
-    "lit omni dlight glight", "lit omni shadow dlight glight",
-    "light spot", "light omni", "fakelight normal", "fakelight view",
-    "sunlight preview", "case texture", "solid wireframe", "shaded wireframe",
-    "debug bumpmap", "debug performance",
+    "depth prepass",
+    "build shadowmap depth",
+    "unlit",
+    "emissive",
+    "lit",
+    "lit sun",
+    "lit sun shadow",
+    "lit spot",
+    "lit spot shadow",
+    "lit spot square",
+    "lit spot square shadow",
+    "lit spot round",
+    "lit spot round shadow",
+    "lit omni",
+    "lit omni shadow",
+    "lit dlight glight",
+    "lit sun dlight glight",
+    "lit sun shadow dlight glight",
+    "lit spot dlight glight",
+    "lit spot shadow dlight glight",
+    "lit spot square dlight glight",
+    "lit spot square shadow dlight glight",
+    "lit spot round dlight glight",
+    "lit spot round shadow dlight glight",
+    "lit omni dlight glight",
+    "lit omni shadow dlight glight",
+    "light spot",
+    "light omni",
+    "fakelight normal",
+    "fakelight view",
+    "sunlight preview",
+    "case texture",
+    "solid wireframe",
+    "shaded wireframe",
+    "debug bumpmap",
+    "debug performance",
 ];
 
 fn t6_techniques_for_iw4_slot(iw4: &str) -> Vec<usize> {
@@ -122,7 +147,12 @@ fn t6_techniques_for_iw4_slot(iw4: &str) -> Vec<usize> {
     }
     if name.starts_with("lit") && !name.contains("instanced") {
         names.push("lit");
-        names.extend(T6_TECHNIQUE_TYPE_NAMES.iter().copied().filter(|t6| t6.starts_with("lit")));
+        names.extend(
+            T6_TECHNIQUE_TYPE_NAMES
+                .iter()
+                .copied()
+                .filter(|t6| t6.starts_with("lit")),
+        );
     }
     names
         .into_iter()
@@ -186,7 +216,9 @@ pub struct T6StateBindings {
 impl T6MaterialState {
     pub fn first_bits(&self, source_slot: usize) -> Option<[u32; 2]> {
         let &base = self.entries.get(source_slot)?;
-        (base != u8::MAX).then(|| self.rows.get(usize::from(base)).copied()).flatten()
+        (base != u8::MAX)
+            .then(|| self.rows.get(usize::from(base)).copied())
+            .flatten()
     }
 
     pub fn bind_techniques(&self, graph: &OwnedTechniqueGraph) -> T6StateBindings {
@@ -200,10 +232,16 @@ impl T6MaterialState {
                 .source_selection
                 .filter(|s| s.namespace == asset_core::FamilyId::new("t6"))
             else {
-                refusals.push(format!("technique slot {target_slot}: source selection missing"));
+                refusals.push(format!(
+                    "technique slot {target_slot}: source selection missing"
+                ));
                 continue;
             };
-            let base = self.entries.get(usize::from(selection.slot)).copied().unwrap_or(u8::MAX);
+            let base = self
+                .entries
+                .get(usize::from(selection.slot))
+                .copied()
+                .unwrap_or(u8::MAX);
             if base == u8::MAX {
                 refusals.push(format!(
                     "technique slot {target_slot}: source slot {} has no state entry",
@@ -223,11 +261,13 @@ impl T6MaterialState {
                 continue;
             };
             if selection.policy == TechniqueSelectionPolicy::DepthToColourCompatibility {
-                let adapted = u8::try_from(rows.len())
-                    .ok()
-                    .filter(|&b| b != u8::MAX && rows.len().checked_add(passes).is_some_and(|e| e <= 256));
+                let adapted = u8::try_from(rows.len()).ok().filter(|&b| {
+                    b != u8::MAX && rows.len().checked_add(passes).is_some_and(|e| e <= 256)
+                });
                 let Some(adapted_base) = adapted else {
-                    refusals.push(format!("technique slot {target_slot}: adapted state table capacity exceeded"));
+                    refusals.push(format!(
+                        "technique slot {target_slot}: adapted state table capacity exceeded"
+                    ));
                     continue;
                 };
                 rows.extend(
@@ -240,7 +280,11 @@ impl T6MaterialState {
                 entries[target_slot] = base;
             }
         }
-        T6StateBindings { entries, rows, refusals }
+        T6StateBindings {
+            entries,
+            rows,
+            refusals,
+        }
     }
 }
 
@@ -315,7 +359,10 @@ fn variable_at(reflection: &Reflection, row: ConstantRow) -> Option<(&str, u32)>
         .bindings
         .iter()
         .find(|b| b.kind == BindingKind::ConstantBuffer && b.bind_point == row.buffer)?;
-    let buffer = reflection.constant_buffers.iter().find(|b| b.name == binding.name)?;
+    let buffer = reflection
+        .constant_buffers
+        .iter()
+        .find(|b| b.name == binding.name)?;
     let at = row.row * 16;
     buffer
         .variables
@@ -342,7 +389,11 @@ enum Tier {
 fn code_tier(index: u16) -> Tier {
     let world = iw4_code_const_index("WORLD_MATRIX0").unwrap_or(u16::MAX);
     let last = iw4_code_const_index("INVERSE_TRANSPOSE_WORLD_VIEW_PROJECTION_MATRIX2").unwrap_or(0);
-    if (world..=last).contains(&index) { Tier::Primitive } else { Tier::Object }
+    if (world..=last).contains(&index) {
+        Tier::Primitive
+    } else {
+        Tier::Object
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -354,8 +405,14 @@ enum Stage {
 impl Stage {
     fn material_const(self, destination: u16, name_hash: u32) -> OwnedShaderArgument {
         match self {
-            Self::Vertex => OwnedShaderArgument::MaterialVertexConstant { destination, name_hash },
-            Self::Pixel => OwnedShaderArgument::MaterialPixelConstant { destination, name_hash },
+            Self::Vertex => OwnedShaderArgument::MaterialVertexConstant {
+                destination,
+                name_hash,
+            },
+            Self::Pixel => OwnedShaderArgument::MaterialPixelConstant {
+                destination,
+                name_hash,
+            },
         }
     }
     fn literal(self, destination: u16, words: Option<[u32; 4]>) -> OwnedShaderArgument {
@@ -366,8 +423,18 @@ impl Stage {
     }
     fn code_const(self, destination: u16, index: u16, first_row: u8) -> OwnedShaderArgument {
         match self {
-            Self::Vertex => OwnedShaderArgument::CodeVertexConstant { destination, index, first_row, row_count: 1 },
-            Self::Pixel => OwnedShaderArgument::CodePixelConstant { destination, index, first_row, row_count: 1 },
+            Self::Vertex => OwnedShaderArgument::CodeVertexConstant {
+                destination,
+                index,
+                first_row,
+                row_count: 1,
+            },
+            Self::Pixel => OwnedShaderArgument::CodePixelConstant {
+                destination,
+                index,
+                first_row,
+                row_count: 1,
+            },
         }
     }
 }
@@ -390,20 +457,30 @@ fn material_arguments_in_row(
 }
 
 fn fnv_fold(seed: u32, bytes: impl IntoIterator<Item = u8>) -> u32 {
-    bytes.into_iter().fold(seed, |h, b| (h ^ u32::from(b)).wrapping_mul(FNV_PRIME))
+    bytes
+        .into_iter()
+        .fold(seed, |h, b| (h ^ u32::from(b)).wrapping_mul(FNV_PRIME))
 }
 
 fn packed_row_hash(arguments: &[&T6Argument]) -> Option<u32> {
     let packed = arguments.len() > 1 || arguments.iter().any(|a| a.offset % 16 != 0 || a.size < 16);
     packed.then(|| {
         arguments.iter().fold(FNV_OFFSET, |hash, a| {
-            fnv_fold(hash, [a.def, u32::from(a.offset % 16), u32::from(a.size)].into_iter().flat_map(u32::to_le_bytes))
+            fnv_fold(
+                hash,
+                [a.def, u32::from(a.offset % 16), u32::from(a.size)]
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes),
+            )
         })
     })
 }
 
 pub fn weapon_parameter_hash(index: u8) -> u32 {
-    fnv_fold(FNV_OFFSET, b"$t6_weapon_param".iter().copied().chain([index]))
+    fnv_fold(
+        FNV_OFFSET,
+        b"$t6_weapon_param".iter().copied().chain([index]),
+    )
 }
 
 fn constant_argument(
@@ -416,8 +493,16 @@ fn constant_argument(
 ) -> (Tier, OwnedShaderArgument) {
     use argument_type as t;
     let (material_kind, literal_kind, code_kind) = match stage {
-        Stage::Vertex => (t::MATERIAL_VERTEX_CONST, t::LITERAL_VERTEX_CONST, t::CODE_VERTEX_CONST),
-        Stage::Pixel => (t::MATERIAL_PIXEL_CONST, t::LITERAL_PIXEL_CONST, t::CODE_PIXEL_CONST),
+        Stage::Vertex => (
+            t::MATERIAL_VERTEX_CONST,
+            t::LITERAL_VERTEX_CONST,
+            t::CODE_VERTEX_CONST,
+        ),
+        Stage::Pixel => (
+            t::MATERIAL_PIXEL_CONST,
+            t::LITERAL_PIXEL_CONST,
+            t::CODE_PIXEL_CONST,
+        ),
     };
     let covering = arguments.iter().find(|a| {
         [material_kind, literal_kind, code_kind].contains(&a.kind)
@@ -431,7 +516,9 @@ fn constant_argument(
             let name_hash = packed_row_hash(&in_row).unwrap_or(a.def);
             return (Tier::Stable, stage.material_const(destination, name_hash));
         }
-        Some(a) if a.kind == literal_kind => return (Tier::Stable, stage.literal(destination, a.literal)),
+        Some(a) if a.kind == literal_kind => {
+            return (Tier::Stable, stage.literal(destination, a.literal));
+        }
         _ => {}
     }
     let Some((name, first)) = variable_at(reflection, row) else {
@@ -443,18 +530,30 @@ fn constant_argument(
         .and_then(|s| s.parse::<u8>().ok())
         .filter(|&i| i < 10)
     {
-        return (Tier::Stable, stage.material_const(destination, weapon_parameter_hash(index)));
+        return (
+            Tier::Stable,
+            stage.material_const(destination, weapon_parameter_hash(index)),
+        );
     }
     match engine_value(name) {
-        EngineValue::T6Code(index) => (code_tier(index), stage.code_const(destination, index, (row.row - first) as u8)),
+        EngineValue::T6Code(index) => (
+            code_tier(index),
+            stage.code_const(destination, index, (row.row - first) as u8),
+        ),
         EngineValue::Code(code) => match iw4_code_const_index(code) {
-            Some(index) => (code_tier(index), stage.code_const(destination, index, (row.row - first) as u8)),
+            Some(index) => (
+                code_tier(index),
+                stage.code_const(destination, index, (row.row - first) as u8),
+            ),
             None => {
                 gaps.insert(format!("{name}: no IW4 {code}"));
                 (Tier::Stable, stage.literal(destination, Some([0; 4])))
             }
         },
-        EngineValue::Literal(value) => (Tier::Stable, stage.literal(destination, Some(value.map(f32::to_bits)))),
+        EngineValue::Literal(value) => (
+            Tier::Stable,
+            stage.literal(destination, Some(value.map(f32::to_bits))),
+        ),
     }
 }
 
@@ -473,7 +572,10 @@ fn sampler_argument(
     if let Some(a) = bound.filter(|a| a.kind == t::MATERIAL_PIXEL_SAMPLER) {
         return Some((
             Tier::Stable,
-            OwnedShaderArgument::MaterialPixelSampler { destination, name_hash: a.def },
+            OwnedShaderArgument::MaterialPixelSampler {
+                destination,
+                name_hash: a.def,
+            },
         ));
     }
     let name = texture_name(reflection, slot.texture).unwrap_or("");
@@ -493,15 +595,25 @@ fn sampler_argument(
     } else if lower.contains("floatz") {
         return Some((
             Tier::Stable,
-            OwnedShaderArgument::MaterialPixelSampler { destination, name_hash: FLOAT_Z_HASH },
+            OwnedShaderArgument::MaterialPixelSampler {
+                destination,
+                name_hash: FLOAT_Z_HASH,
+            },
         ));
     } else {
         gaps.insert(format!("t{} {name}", slot.texture));
-        if slot.dimension == TextureDimension::D2 { "WHITE" } else { "BLACK" }
+        if slot.dimension == TextureDimension::D2 {
+            "WHITE"
+        } else {
+            "BLACK"
+        }
     };
     Some((
         Tier::Object,
-        OwnedShaderArgument::CodePixelSampler { destination, index: iw4_code_texture_index(code)? },
+        OwnedShaderArgument::CodePixelSampler {
+            destination,
+            index: iw4_code_texture_index(code)?,
+        },
     ))
 }
 
@@ -573,23 +685,39 @@ impl NativeTechniqueSets for MaterialCatalog {
         gaps: &mut BTreeSet<String>,
         namespace: asset_core::FamilyId,
     ) -> Result<OwnedMaterialPass, String> {
-        let vertex = Shader::parse(&pass.vertex).map_err(|e| format!("{}: {e}", pass.vertex_name))?;
+        let vertex =
+            Shader::parse(&pass.vertex).map_err(|e| format!("{}: {e}", pass.vertex_name))?;
         let pixel = Shader::parse(&pass.pixel).map_err(|e| format!("{}: {e}", pass.pixel_name))?;
         let rows = |shader: &Shader| -> Result<Vec<ConstantRow>, String> {
-            Ok(shader.constant_rows().map_err(|e| e.to_string())?.into_iter().collect())
+            Ok(shader
+                .constant_rows()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .collect())
         };
         let mut arguments = Vec::new();
         for (stage, shader) in [(Stage::Vertex, &vertex), (Stage::Pixel, &pixel)] {
             for (destination, row) in (0u16..).zip(rows(shader)?) {
-                arguments.push(constant_argument(stage, destination, row, &shader.reflection, &pass.arguments, gaps));
+                arguments.push(constant_argument(
+                    stage,
+                    destination,
+                    row,
+                    &shader.reflection,
+                    &pass.arguments,
+                    gaps,
+                ));
             }
         }
-        let samples_decoded_texture = pixel.texture_slots().map_err(|e| e.to_string())?.iter().any(|slot| {
-            texture_name(&pixel.reflection, slot.texture).is_some_and(|name| {
-                let n = name.to_ascii_lowercase();
-                n.contains("modellighting") || n.contains("reflectionprobe")
-            })
-        });
+        let samples_decoded_texture = pixel
+            .texture_slots()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .any(|slot| {
+                texture_name(&pixel.reflection, slot.texture).is_some_and(|name| {
+                    let n = name.to_ascii_lowercase();
+                    n.contains("modellighting") || n.contains("reflectionprobe")
+                })
+            });
         if samples_decoded_texture {
             arguments.push((
                 Tier::Object,
@@ -604,26 +732,55 @@ impl NativeTechniqueSets for MaterialCatalog {
         let mut slots = vertex.texture_slots().map_err(|e| e.to_string())?;
         slots.extend(pixel.texture_slots().map_err(|e| e.to_string())?);
         for (destination, slot) in (0u16..).zip(slots) {
-            arguments.extend(sampler_argument(destination, slot, &pixel.reflection, &pass.arguments, gaps));
+            arguments.extend(sampler_argument(
+                destination,
+                slot,
+                &pixel.reflection,
+                &pass.arguments,
+                gaps,
+            ));
         }
         arguments.sort_by_key(|(tier, _)| *tier);
         let count = |tier| arguments.iter().filter(|(t, _)| *t == tier).count() as u8;
-        let (per_prim, per_obj, stable) = (count(Tier::Primitive), count(Tier::Object), count(Tier::Stable));
-        let shader_ref = |this: &mut Self, name: &str, kind, program: &[u8], offset: u32| OwnedShaderRef {
-            pointer_identity: AssetPointerIdentity { block: u8::MAX, offset },
-            shader: Some(this.link_shader(AuthoredShader {
-                namespace,
-                name: AssetRef::Real(name.to_owned()),
-                kind,
-                program: std::sync::Arc::new(program.to_vec()),
-            })),
-        };
+        let (per_prim, per_obj, stable) = (
+            count(Tier::Primitive),
+            count(Tier::Object),
+            count(Tier::Stable),
+        );
+        let shader_ref =
+            |this: &mut Self, name: &str, kind, program: &[u8], offset: u32| OwnedShaderRef {
+                pointer_identity: AssetPointerIdentity {
+                    block: u8::MAX,
+                    offset,
+                },
+                shader: Some(this.link_shader(AuthoredShader {
+                    namespace,
+                    name: AssetRef::Real(name.to_owned()),
+                    kind,
+                    program: std::sync::Arc::new(program.to_vec()),
+                })),
+            };
         Ok(OwnedMaterialPass {
             pass_index,
-            vertex_decl_identity: AssetPointerIdentity { block: u8::MAX, offset: vertex_decl as u32 },
+            vertex_decl_identity: AssetPointerIdentity {
+                block: u8::MAX,
+                offset: vertex_decl as u32,
+            },
             vertex_decl: Some(vertex_decl),
-            vertex_shader: shader_ref(self, &pass.vertex_name, AssetType::VertexShader, &pass.vertex, 0),
-            pixel_shader: shader_ref(self, &pass.pixel_name, AssetType::PixelShader, &pass.pixel, 1),
+            vertex_shader: shader_ref(
+                self,
+                &pass.vertex_name,
+                AssetType::VertexShader,
+                &pass.vertex,
+                0,
+            ),
+            pixel_shader: shader_ref(
+                self,
+                &pass.pixel_name,
+                AssetType::PixelShader,
+                &pass.pixel,
+                1,
+            ),
             per_prim_arg_count: per_prim,
             per_obj_arg_count: per_obj,
             stable_arg_count: stable,
@@ -652,11 +809,17 @@ impl NativeTechniqueSets for MaterialCatalog {
             };
             let passes: &Result<Vec<OwnedMaterialPass>, String> =
                 compiled.entry(selection.slot).or_insert_with(|| {
-                    let technique = set.techniques[usize::from(selection.slot)].as_ref().unwrap();
+                    let technique = set.techniques[usize::from(selection.slot)]
+                        .as_ref()
+                        .unwrap();
                     (0u8..)
                         .zip(&technique.passes)
                         .map(|(index, pass)| {
-                            let lr = if layered { &pass.layer_routing[..] } else { &[] };
+                            let lr = if layered {
+                                &pass.layer_routing[..]
+                            } else {
+                                &[]
+                            };
                             let vertex_decl = self.link_vertex_decl(t6_vertex_decl(lr));
                             self.t6_pass(pass, index, vertex_decl, &mut gaps, namespace)
                         })
@@ -670,7 +833,11 @@ impl NativeTechniqueSets for MaterialCatalog {
                     table.max_pass_count = table.max_pass_count.max(passes.len() as u16);
                     slots[iw4_slot] = Some(OwnedTechnique {
                         source_selection: Some(selection),
-                        flags: if layered { asset_iw4::vertex_decl::TECHNIQUE_FLAG_VERTEX_TYPE_FROM_SURFACE } else { 0 },
+                        flags: if layered {
+                            asset_iw4::vertex_decl::TECHNIQUE_FLAG_VERTEX_TYPE_FROM_SURFACE
+                        } else {
+                            0
+                        },
                         passes: passes.clone(),
                         body_scanned: true,
                     });
@@ -690,7 +857,10 @@ impl NativeTechniqueSets for MaterialCatalog {
             table.slots.count_ones()
         ));
         if !gaps.is_empty() {
-            report.push(format!("t6 techset {}: no IW4 source for {:?}", set.name, gaps));
+            report.push(format!(
+                "t6 techset {}: no IW4 source for {:?}",
+                set.name, gaps
+            ));
         }
         table.model_lighting_const =
             Some(asset_material::material_catalog::graph_slots_bind_model_lighting_const(&slots));
@@ -703,7 +873,11 @@ impl NativeTechniqueSets for MaterialCatalog {
             namespace,
             name: AssetRef::Real(draw.technique_set_name(&set.name)),
             table: Some(table),
-            world_vert_format: if layered { T6_LAYER_WORLD_VERT_FORMAT } else { 0 },
+            world_vert_format: if layered {
+                T6_LAYER_WORLD_VERT_FORMAT
+            } else {
+                0
+            },
             zone: Default::default(),
             has_source_techniques: false,
             fallback_table: None,

@@ -1,7 +1,7 @@
 use frame::FrameState;
-use render_gpu::resources::colour::Rgba;
 use render_frontend::scene::camera_state::ClearColorConfig;
 use render_frontend::scene::{OverlayCameraSlot, RenderSceneState, SceneCameras};
+use render_gpu::resources::colour::Rgba;
 use std::time::Duration;
 
 use async_task::Task;
@@ -426,7 +426,8 @@ impl LoadingRuntime {
             return;
         }
         let screen = session.loading_screen.as_ref().expect("loading screen");
-        self.canvas.refresh(screen, session.load_runtime.process.as_ref());
+        self.canvas
+            .refresh(screen, session.load_runtime.process.as_ref());
         let Some(window) = frame.window.as_ref().map(|runtime| &runtime.window) else {
             ui.native_ui
                 .set(crate::native_ui::UiCanvasSlot::Loading, None);

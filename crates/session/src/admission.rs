@@ -115,9 +115,7 @@ pub fn drive_class_select_screen(
         // Local preparation can be finished long before the session says this
         // client may continue. That wait is the load's own row, so the table
         // can say what is holding it rather than showing everything green.
-        if world_installed
-            && let Some(load) = session.load_runtime.process.as_mut()
-        {
+        if world_installed && let Some(load) = session.load_runtime.process.as_mut() {
             load.await_admission();
         }
         return;

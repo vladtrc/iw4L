@@ -197,7 +197,8 @@ impl CollisionScene {
             tracemask: mask,
         };
         let space = SceneCollision::of(&self.content, &self.world_objects);
-        let mut hit = space.trace_static(input, ignore_glass, clipmap_iw4::trace::TraceShape::Capsule);
+        let mut hit =
+            space.trace_static(input, ignore_glass, clipmap_iw4::trace::TraceShape::Capsule);
         if !space.skips_dynamic(start) {
             hit = clip_move_to_bmodels(
                 hit,
@@ -473,7 +474,10 @@ impl NativePlacement {
         }
     }
 
-    pub(crate) fn hit_to_native(self, mut hit: clipmap_iw4::trace::Trace) -> clipmap_iw4::trace::Trace {
+    pub(crate) fn hit_to_native(
+        self,
+        mut hit: clipmap_iw4::trace::Trace,
+    ) -> clipmap_iw4::trace::Trace {
         hit.normal = self.frame.vector_to_local(hit.normal);
         hit.endpos = asset_core::world_frame::LocalPoint::new(
             self.world,
