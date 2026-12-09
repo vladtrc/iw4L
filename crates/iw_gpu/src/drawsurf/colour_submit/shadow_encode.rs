@@ -70,6 +70,7 @@ pub(super) fn record_shadowmap_draws<'a>(
     encoder: &mut CommandEncoder,
     inputs: ShadowPassInputs<'_>,
     draws: impl IntoIterator<Item = &'a PreparedExactDraw>,
+    direct_draws: &'a [PreparedExactDraw],
     label: &'static str,
 ) -> ShadowRecordResult {
     let ShadowPassInputs {
@@ -159,6 +160,100 @@ pub(super) fn record_shadowmap_draws<'a>(
         .iter();
     let mut draws = draws.into_iter();
     let mut draw_index = 0;
+    let mut emit_draw =
+        |draw: &'a PreparedExactDraw,
+         indirect: Option<(&SunIndirect<'_>, &super::gpu_cull::SunGroup)>| {
+            let Some(gpu_pipeline) = registry.ready(draw.pipeline) else {
+                diag::warn_once!(World, "shadow pipeline not ready");
+                return;
+            };
+            let (Some(constant_base), Some(constants_bind)) = (draw.constant_base, constants_bind)
+            else {
+                diag::warn_once!(World, "shadow constant arena missing");
+                return;
+            };
+            let Some(mesh) = geometry.mesh(draw.tess, draw.ring_epoch) else {
+                diag::warn_once!(World, "shadow tess kind unsupported");
+                return;
+            };
+            let (Some(vertex), Some(index)) = (mesh.vertex, mesh.index) else {
+                diag::warn_once!(World, "shadow tess buffer missing");
+                return;
+            };
+            let bind_changed = bound_pipeline != Some(draw.pipeline)
+                || bound_tess != Some(draw.tess)
+                || bound_epoch != Some(draw.ring_epoch);
+            let depth_changed = bound_depth != Some((draw.depth_min, draw.depth_max));
+            let slice = draw.slice_clip.as_deref();
+            if bind_changed {
+                pass.set_pipeline(gpu_pipeline);
+                pass.set_vertex_buffer(0, vertex.slice(..));
+                if let Some(lighting) = mesh.lighting {
+                    pass.set_vertex_buffer(1, lighting.slice(..));
+                }
+                if draw.tess == ExactTessBind::World
+                    && let Some(effect) = geometry.world_effect
+                {
+                    pass.set_vertex_buffer(2, effect.slice(..));
+                }
+                if draw.tess == ExactTessBind::World
+                    && let Some(layer) = geometry.world_layer
+                {
+                    pass.set_vertex_buffer(1, layer.slice(..));
+                }
+                pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+                bound_pipeline = Some(draw.pipeline);
+                bound_tess = Some(draw.tess);
+                bound_epoch = Some(draw.ring_epoch);
+            }
+
+            if depth_changed {
+                pass.set_viewport(
+                    vp.x as f32,
+                    vp.y as f32,
+                    vp.width as f32,
+                    vp.height as f32,
+                    draw.depth_min,
+                    draw.depth_max,
+                );
+                bound_depth = Some((draw.depth_min, draw.depth_max));
+            }
+            if bound_slice != slice {
+                if let Some(group) = draw.slice_clip.as_deref() {
+                    pass.set_bind_group(2, Some(group), &[]);
+                }
+                bound_slice = slice;
+            }
+            if !constants_bound {
+                pass.set_bind_group(0, Some(constants_bind), &[]);
+                constants_bound = true;
+            }
+            let Some(textures_bind) = textures_bind.get(draw.texture_chunk as usize) else {
+                diag::warn_once!(World, "shadow texture chunk missing");
+                return;
+            };
+            if bound_textures != Some(draw.texture_chunk) {
+                pass.set_bind_group(1, Some(*textures_bind), &[]);
+                bound_textures = Some(draw.texture_chunk);
+            }
+            if let Some((lane, group)) = indirect {
+                pass.multi_draw_indexed_indirect_count(
+                    lane.buffer,
+                    u64::from(group.first) * 20,
+                    lane.counts,
+                    u64::from(group.first) * 4,
+                    group.count,
+                );
+                indexed = indexed.saturating_add(group.count);
+            } else {
+                pass.draw_indexed(
+                    draw.start..draw.start.saturating_add(draw.count),
+                    0,
+                    constant_base..constant_base.saturating_add(1),
+                );
+                indexed = indexed.saturating_add(1);
+            }
+        };
     while let Some(draw) = draws.next() {
         let index = draw_index;
         draw_index += 1;
@@ -182,97 +277,12 @@ pub(super) fn record_shadowmap_draws<'a>(
         } else {
             None
         };
-        let Some(gpu_pipeline) = registry.ready(draw.pipeline) else {
-            diag::warn_once!(World, "shadow pipeline not ready");
-            continue;
-        };
-        let (Some(constant_base), Some(constants_bind)) = (draw.constant_base, constants_bind)
-        else {
-            diag::warn_once!(World, "shadow constant arena missing");
-            continue;
-        };
-        let Some(mesh) = geometry.mesh(draw.tess, draw.ring_epoch) else {
-            diag::warn_once!(World, "shadow tess kind unsupported");
-            continue;
-        };
-        let (vertex, index) = (mesh.vertex, mesh.index);
-        let (Some(vertex), Some(index)) = (vertex, index) else {
-            diag::warn_once!(World, "shadow tess buffer missing");
-            continue;
-        };
-        let bind_changed = bound_pipeline != Some(draw.pipeline)
-            || bound_tess != Some(draw.tess)
-            || bound_epoch != Some(draw.ring_epoch);
-        let depth_changed = bound_depth != Some((draw.depth_min, draw.depth_max));
-        let slice = draw.slice_clip.as_deref();
-        if bind_changed {
-            pass.set_pipeline(gpu_pipeline);
-            pass.set_vertex_buffer(0, vertex.slice(..));
-            if let Some(lighting) = mesh.lighting {
-                pass.set_vertex_buffer(1, lighting.slice(..));
-            }
-            if draw.tess == ExactTessBind::World
-                && let Some(effect) = geometry.world_effect
-            {
-                pass.set_vertex_buffer(2, effect.slice(..));
-            }
-            if draw.tess == ExactTessBind::World
-                && let Some(layer) = geometry.world_layer
-            {
-                pass.set_vertex_buffer(1, layer.slice(..));
-            }
-            pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
-            bound_pipeline = Some(draw.pipeline);
-            bound_tess = Some(draw.tess);
-            bound_epoch = Some(draw.ring_epoch);
-        }
-
-        if depth_changed {
-            pass.set_viewport(
-                vp.x as f32,
-                vp.y as f32,
-                vp.width as f32,
-                vp.height as f32,
-                draw.depth_min,
-                draw.depth_max,
-            );
-            bound_depth = Some((draw.depth_min, draw.depth_max));
-        }
-        if bound_slice != slice {
-            if let Some(group) = draw.slice_clip.as_deref() {
-                pass.set_bind_group(2, Some(group), &[]);
-            }
-            bound_slice = slice;
-        }
-        if !constants_bound {
-            pass.set_bind_group(0, Some(constants_bind), &[]);
-            constants_bound = true;
-        }
-        let Some(textures_bind) = textures_bind.get(draw.texture_chunk as usize) else {
-            diag::warn_once!(World, "shadow texture chunk missing");
-            continue;
-        };
-        if bound_textures != Some(draw.texture_chunk) {
-            pass.set_bind_group(1, Some(*textures_bind), &[]);
-            bound_textures = Some(draw.texture_chunk);
-        }
-        if let Some((lane, group)) = indirect {
-            pass.multi_draw_indexed_indirect_count(
-                lane.buffer,
-                u64::from(group.first) * 20,
-                lane.counts,
-                u64::from(group.first) * 4,
-                group.count,
-            );
-            indexed = indexed.saturating_add(group.count);
-        } else {
-            pass.draw_indexed(
-                draw.start..draw.start.saturating_add(draw.count),
-                0,
-                constant_base..constant_base.saturating_add(1),
-            );
-            indexed = indexed.saturating_add(1);
-        }
+        emit_draw(draw, indirect);
+    }
+    // Emit optional direct dynamic draws (e.g. moving XModels) in the same render pass
+    // so static GPU-culled sun rows never rebuild or re-upload when dynamic casters move.
+    for draw in direct_draws {
+        emit_draw(draw, None);
     }
     drop(pass);
     result.indexed = indexed;

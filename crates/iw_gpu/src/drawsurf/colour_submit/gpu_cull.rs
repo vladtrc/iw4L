@@ -1,7 +1,6 @@
 use super::PreparedExactDraw;
-use crate::contracts::NativeDevice;
+use crate::contracts::{NativeDevice, NativeQueue};
 use glam::Mat4;
-use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages,
@@ -428,7 +427,6 @@ pub(super) struct CameraCull<'a> {
 
 pub(super) struct SunDrawList<'a> {
     pub(super) world: &'a [PreparedExactDraw],
-    pub(super) dynamic: &'a [PreparedExactDraw],
     pub(super) smodel: &'a [PreparedExactDraw],
     pub(super) revision: u64,
     pub(super) clip: Mat4,
@@ -511,29 +509,10 @@ fn storage(device: &NativeDevice, label: &'static str, bytes: u64, extra: Buffer
     })
 }
 
-/// Encode the upload in the same command buffer as its consumer. In the
-/// exceptional shadow-refusal path the camera may be republished after the
-/// first dispatch; queue writes would otherwise overwrite the first uniform.
-fn upload(device: &NativeDevice, encoder: &mut CommandEncoder, target: &Buffer, bytes: &[u8]) {
-    upload_at(device, encoder, target, 0, bytes);
-}
-
-fn upload_at(
-    device: &NativeDevice,
-    encoder: &mut CommandEncoder,
-    target: &Buffer,
-    offset: u64,
-    bytes: &[u8],
-) {
-    if bytes.is_empty() {
-        return;
+fn upload(queue: &NativeQueue, target: &Buffer, bytes: &[u8]) {
+    if !bytes.is_empty() {
+        queue.write_buffer(target, 0, bytes);
     }
-    let input = device.create_buffer_init(&BufferInitDescriptor {
-        label: Some("frustum_cull_upload"),
-        contents: bytes,
-        usage: BufferUsages::COPY_SRC,
-    });
-    encoder.copy_buffer_to_buffer(&input, 0, target, offset, bytes.len() as u64);
 }
 
 impl GpuFrustumCuller {
@@ -647,7 +626,7 @@ impl GpuFrustumCuller {
         &mut self,
         camera: &CameraCull<'_>,
         device: &NativeDevice,
-        encoder: &mut CommandEncoder,
+        queue: &NativeQueue,
     ) {
         if self.camera_bounds_revision == Some(camera.revision) {
             return;
@@ -691,23 +670,17 @@ impl GpuFrustumCuller {
             staging.extend(camera.draws[range.clone()].iter().map(CameraRow::from_draw));
         }
         if !staging.is_empty() {
-            let buffer = device.create_buffer_init(&BufferInitDescriptor {
-                label: Some("camera_bounds_upload"),
-                contents: bytemuck::cast_slice(staging),
-                usage: BufferUsages::COPY_SRC,
-            });
-            let stride = std::mem::size_of::<CameraRow>() as u64;
-            let mut offset = 0;
+            let bytes: &[u8] = bytemuck::cast_slice(staging);
+            let stride = std::mem::size_of::<CameraRow>();
+            let mut offset = 0usize;
             for range in ranges.iter() {
-                let bytes = range.len() as u64 * stride;
-                encoder.copy_buffer_to_buffer(
-                    &buffer,
-                    offset,
+                let len = range.len() * stride;
+                queue.write_buffer(
                     &pipe.camera_bounds,
-                    range.start as u64 * stride,
-                    bytes,
+                    (range.start * stride) as u64,
+                    &bytes[offset..offset + len],
                 );
-                offset += bytes;
+                offset += len;
             }
         }
         self.camera_bounds_revision = Some(camera.revision);
@@ -717,7 +690,7 @@ impl GpuFrustumCuller {
         &mut self,
         lod: &crate::contracts::ModelLodFrame,
         device: &NativeDevice,
-        encoder: &mut CommandEncoder,
+        queue: &NativeQueue,
     ) -> Option<()> {
         if self
             .lod_source
@@ -738,12 +711,7 @@ impl GpuFrustumCuller {
             self.cached_bg = None;
         }
         let owners: Vec<GpuLodOwner> = lod.owners.iter().copied().map(Into::into).collect();
-        upload(
-            device,
-            encoder,
-            &pipe.lod_owners,
-            bytemuck::cast_slice(&owners),
-        );
+        upload(queue, &pipe.lod_owners, bytemuck::cast_slice(&owners));
         self.lod_source = Some(std::sync::Arc::clone(&lod.owners));
         self.lod_revision = self.lod_revision.wrapping_add(1);
         Some(())
@@ -753,7 +721,7 @@ impl GpuFrustumCuller {
         &mut self,
         sun: &SunCull<'_>,
         device: &NativeDevice,
-        encoder: &mut CommandEncoder,
+        queue: &NativeQueue,
     ) -> Option<SunStamp> {
         if sun.lists.iter().all(Option::is_none) {
             return None;
@@ -775,7 +743,7 @@ impl GpuFrustumCuller {
                 group_offsets[partition] = groups.len();
                 if let Some(list) = list {
                     // Each GPU group must share every bound render state.
-                    for lane in [list.world, list.dynamic, list.smodel] {
+                    for lane in [list.world, list.smodel] {
                         let mut previous = None;
                         for draw in lane {
                             let first = u32::try_from(rows.len()).ok()?;
@@ -858,13 +826,8 @@ impl GpuFrustumCuller {
                 );
                 self.cached_bg = None;
             }
-            upload(device, encoder, &pipe.sun_rows, bytemuck::cast_slice(&rows));
-            upload(
-                device,
-                encoder,
-                &pipe.sun_groups,
-                bytemuck::cast_slice(&groups),
-            );
+            upload(queue, &pipe.sun_rows, bytemuck::cast_slice(&rows));
+            upload(queue, &pipe.sun_groups, bytemuck::cast_slice(&groups));
             self.sun_offsets = offsets;
             self.sun_group_offsets = group_offsets;
             self.sun_groups = groups;
@@ -872,7 +835,7 @@ impl GpuFrustumCuller {
             self.last_sun = None;
         }
         let lod = if let Some(lod) = sun.lod {
-            self.prepare_lod(lod, device, encoder)?;
+            self.prepare_lod(lod, device, queue)?;
             Some((
                 self.lod_revision,
                 lod.eye.map(|v| v.map(f32::to_bits)),
@@ -900,6 +863,7 @@ impl GpuFrustumCuller {
         camera: Option<CameraCull<'_>>,
         sun: Option<SunCull<'_>>,
         device: &NativeDevice,
+        queue: &NativeQueue,
         encoder: &mut CommandEncoder,
     ) -> Option<SunIndirectViews<'a>> {
         let camera = camera.filter(|camera| !camera.draws.is_empty());
@@ -928,7 +892,7 @@ impl GpuFrustumCuller {
         if let Some(camera) = camera.as_ref() {
             let matrix = camera.clip.to_cols_array().map(f32::to_bits);
             let lod_stamp = camera.lod.map(|lod| {
-                self.prepare_lod(lod, device, encoder)
+                self.prepare_lod(lod, device, queue)
                     .expect("camera model LOD table exceeds storage limit");
                 (
                     self.lod_revision,
@@ -947,7 +911,7 @@ impl GpuFrustumCuller {
                         || planes.as_slice() != camera.authored_planes
                 })
             {
-                self.prepare_camera(camera, device, encoder);
+                self.prepare_camera(camera, device, queue);
                 uniform.camera_count = camera.draws.len() as u32;
                 uniform.planes[..6].copy_from_slice(&extract_frustum_planes(camera.clip));
                 if let Some(lod) = camera.lod {
@@ -979,7 +943,7 @@ impl GpuFrustumCuller {
         }
         let sun_stamp = sun
             .as_ref()
-            .and_then(|sun| self.prepare_sun(sun, device, encoder));
+            .and_then(|sun| self.prepare_sun(sun, device, queue));
         if let Some(stamp) = sun_stamp {
             if self.last_sun != Some(stamp) {
                 uniform.sun_count = self.sun_groups.len() as u32;
@@ -1012,7 +976,7 @@ impl GpuFrustumCuller {
         let pipe = self.pipeline.as_ref().expect("cull pipeline");
         let total = uniform.camera_count + uniform.sun_count;
         if total != 0 {
-            upload(device, encoder, &pipe.uniform, bytemuck::bytes_of(&uniform));
+            upload(queue, &pipe.uniform, bytemuck::bytes_of(&uniform));
             let camera_args = camera
                 .as_ref()
                 .map_or(&pipe.dummy_camera_args, |camera| camera.args);

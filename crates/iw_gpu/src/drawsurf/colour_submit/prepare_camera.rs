@@ -5,18 +5,16 @@ use super::{
     ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache, ExtractedColourRefs,
     ExtractedRenderFrameProducts, FrameProduct, FrameProductKind, FrameProductStatus, Mat4,
     MaterialDrawExecutor, MaterialExecView, MaterialGenerationId, MaterialRefusal, NativeDevice,
-    NativeMsaa, NativeQueue, NativeView, PrepareTextureTables, PreparedColourRow,
-    PreparedExactDraw, PublishedRenderFrame, RetainedDrawKind, RuntimeUploadedImageRegistry,
-    SCENE_DEPTH_FORMAT, SceneDepthTexture, SceneGpuBuffers, SceneTextureTables,
-    ShadowSubmitScratch, ShadowTextureTable, ShadowmapSpotGpu, ShadowmapSunGpu, TableEpoch, Vec3,
-    Vec4, ViewTarget, as_u32, colour_plan_key, colour_row_at, exec_tables, floatz,
-    is_viewmodel_colour_draw, pack_view_globals, plan_colour_draw,
-    publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view, spot_rt_for_light,
-    spot_shadow_view_missing, sun_shadow_view_missing, world_geometry_key,
+    NativeMsaa, NativeQueue, NativeView, PreparedColourRow, PreparedExactDraw,
+    PublishedRenderFrame, RetainedDrawKind, RuntimeUploadedImageRegistry, SCENE_DEPTH_FORMAT,
+    SceneDepthTexture, SceneGpuBuffers, SceneTextureTable, ShadowSubmitScratch, ShadowTextureTable,
+    ShadowmapSpotGpu, ShadowmapSunGpu, TableEpoch, Vec3, Vec4, ViewTarget, as_u32, colour_plan_key,
+    colour_row_at, exec_tables, floatz, is_viewmodel_colour_draw, pack_view_globals,
+    plan_colour_draw, publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view,
+    spot_rt_for_light, spot_shadow_view_missing, sun_shadow_view_missing, world_geometry_key,
 };
 use crate::contracts::native_camera::{FrameCamera, NativeFrameViews};
 use dpvs_iw4::GfxDrawSurf;
-use std::hash::{Hash, Hasher};
 
 fn run_colour_lanes(camera: CameraLane<'_>, shadow: ShadowLane<'_>) {
     let _prepare = perf::span!("colour_prepare", "iw4l.render");
@@ -88,18 +86,8 @@ pub(super) struct CameraLane<'a> {
     pub binding_cache: &'a mut ExactColourBindingCache,
     pub camera_scene: &'a mut SceneGpuBuffers,
     pub scratch: &'a mut ColourSubmitScratch,
-    pub texture_table: &'a mut SceneTextureTables,
+    pub texture_table: &'a mut SceneTextureTable,
     pub cam: &'a mut CameraPrepareState,
-}
-
-fn spot_shadow_binding_hash(products: &ExtractedRenderFrameProducts) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let spot = products.0.product(FrameProductKind::SpotShadow);
-    for slot in &spot.spot_slots {
-        slot.emitted.light_index.hash(&mut hasher);
-        slot.emitted.plan.render_target_id.hash(&mut hasher);
-    }
-    hasher.finish()
 }
 
 pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
@@ -329,7 +317,9 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let mut executor = std::mem::take(&mut scratch.executor);
     executor.begin_list();
 
+    let table_clear_epoch = texture_table.clear_epoch();
     let mut exact_prepare = ExactPrepare {
+        is_scene: true,
         portal_view: None,
         slice_plane: None,
         instance: 0,
@@ -344,11 +334,9 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         uploaded,
         spot_shadow_select: None,
         sampler_table,
-        textures: PrepareTextureTables::Scene {
-            cached: &mut binding_cache.textures,
-            tables: &mut texture_table.0,
-        },
-        scene: Some(camera_scene),
+        cached_textures: &mut binding_cache.textures[0],
+        texture_table: &mut texture_table.0,
+        scene: camera_scene,
     };
 
     let resident_epoch = ResidentCameraEpoch {
@@ -362,11 +350,10 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         world_run_revision: products.0.world_run_revision,
         smodel_index_count: geometry.static_identity.smodel_index_count,
         gpu_model_lod: plan_key.gpu_model_lod,
-        replaced_revision: uploaded.replaced_revision(),
+        table_clear_epoch,
         format: prepare_target.color,
         samples,
         sun_ready: sun_shadow_view_ready,
-        spot_hash: spot_shadow_binding_hash(products),
     };
 
     let mut row_ctx = RowPrepCtx {
@@ -393,24 +380,22 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let mut ready_draws = 0u32;
     let mut refused_draws = 0u32;
 
+    let mut rebuilt_static_prefix = false;
     if !portal_active {
-        let views_rev = uploaded.views_revision();
+        let published_rev = uploaded.published_revision();
         let need_static_rebuild = static_plan_rebuilt
             || scratch
                 .resident_epoch
                 .as_ref()
-                .is_none_or(|held| !held.same(&resident_epoch))
-            || (scratch.resident_refused > 0 && scratch.resident_views_rev != views_rev);
+                .is_none_or(|held| !held.same(&resident_epoch));
         if need_static_rebuild {
             let _rebuild = perf::span!("camera_static_rebuild", "iw4l.render");
-            exact_prepare
-                .scene
-                .as_deref_mut()
-                .expect("camera scene")
-                .reset_static_draws();
+            exact_prepare.scene.reset_static_draws();
             exact_prepare.static_draw_mode = true;
-            scratch.resident_draws.clear();
+            scratch.resident_opaque.clear();
+            scratch.resident_blended.clear();
             scratch.resident_flat_rows.clear();
+            scratch.resident_pending_rows.clear();
             scratch.resident_ready = 0;
             scratch.resident_refused = 0;
             let mut row_buf = Vec::new();
@@ -424,33 +409,92 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
                     &mut row_buf,
                     &mut viewmodel_prepared,
                 );
-                if outcome.all_structured && !outcome.was_viewmodel {
-                    scratch
-                        .resident_draws
-                        .extend(row_buf.drain(..).map(|draw| (row_ref.primary, draw)));
-                    scratch.resident_ready = scratch.resident_ready.saturating_add(outcome.ready);
+                if outcome.refused > 0 {
+                    scratch.resident_pending_rows.push(row_ref);
                     scratch.resident_refused =
                         scratch.resident_refused.saturating_add(outcome.refused);
+                } else if outcome.all_structured
+                    && !outcome.was_viewmodel
+                    && !outcome.used_spot_shadow
+                {
+                    for draw in row_buf.drain(..) {
+                        if is_static_opaque_draw(&draw) {
+                            scratch.resident_opaque.push(draw);
+                        } else {
+                            scratch.resident_blended.push((row_ref.primary, draw));
+                        }
+                    }
+                    scratch.resident_ready = scratch.resident_ready.saturating_add(outcome.ready);
                 } else {
                     scratch.resident_flat_rows.push(row_ref);
                 }
             }
-            exact_prepare
-                .scene
-                .as_deref_mut()
-                .expect("camera scene")
-                .finalize_static_draws();
+            super::coalesce_exact_draws(&mut scratch.resident_opaque);
+            exact_prepare.scene.finalize_static_draws();
             scratch.resident_epoch = Some(resident_epoch);
-            scratch.resident_views_rev = views_rev;
+            scratch.resident_published_rev = published_rev;
+            rebuilt_static_prefix = true;
+        } else if !scratch.resident_pending_rows.is_empty()
+            && scratch.resident_published_rev != published_rev
+        {
+            // Incrementally admit previously-refused static rows once newly published
+            // textures arrive, instead of rebuilding all ~3,800 static draws.
+            exact_prepare.static_draw_mode = true;
+            let pending = std::mem::take(&mut scratch.resident_pending_rows);
+            let mut still_pending = Vec::new();
+            let mut added_opaque = false;
+            let mut added_blended = false;
+            let mut new_refused = 0u32;
+            let mut row_buf = Vec::new();
+            for row_ref in pending {
+                row_buf.clear();
+                let outcome = prepare_single_row(
+                    &mut row_ctx,
+                    &mut exact_prepare,
+                    &mut executor,
+                    row_ref,
+                    &mut row_buf,
+                    &mut viewmodel_prepared,
+                );
+                if outcome.refused > 0 {
+                    still_pending.push(row_ref);
+                    new_refused = new_refused.saturating_add(outcome.refused);
+                } else if outcome.all_structured
+                    && !outcome.was_viewmodel
+                    && !outcome.used_spot_shadow
+                {
+                    for draw in row_buf.drain(..) {
+                        if is_static_opaque_draw(&draw) {
+                            scratch.resident_opaque.push(draw);
+                            added_opaque = true;
+                        } else {
+                            scratch.resident_blended.push((row_ref.primary, draw));
+                            added_blended = true;
+                        }
+                    }
+                    scratch.resident_ready = scratch.resident_ready.saturating_add(outcome.ready);
+                } else {
+                    scratch.resident_flat_rows.push(row_ref);
+                }
+            }
+            scratch.resident_pending_rows = still_pending;
+            scratch.resident_refused = new_refused;
+            scratch.resident_published_rev = published_rev;
+            if added_opaque {
+                super::coalesce_exact_draws(&mut scratch.resident_opaque);
+                rebuilt_static_prefix = true;
+            }
+            if added_blended {
+                scratch
+                    .resident_blended
+                    .sort_by_key(|(primary, _)| *primary);
+            }
+            exact_prepare.scene.finalize_static_draws();
         }
         ready_draws = ready_draws.saturating_add(scratch.resident_ready);
         refused_draws = refused_draws.saturating_add(scratch.resident_refused);
 
-        exact_prepare
-            .scene
-            .as_deref_mut()
-            .expect("camera scene")
-            .begin_frame();
+        exact_prepare.scene.begin_frame();
         exact_prepare.static_draw_mode = false;
 
         let mut row_buf = Vec::new();
@@ -474,11 +518,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         }
     } else {
         // Portal frames unfold views dynamically; run all rows through dynamic path.
-        exact_prepare
-            .scene
-            .as_deref_mut()
-            .expect("camera scene")
-            .begin_frame();
+        exact_prepare.scene.begin_frame();
         exact_prepare.static_draw_mode = false;
         let mut row_buf = Vec::new();
         for &row_ref in colour_plan
@@ -547,35 +587,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         }
     }
 
-    // Merge sorted static resident draws and sorted dynamic draws in primary_sort_key order.
-    let mut prepared = std::mem::take(&mut scratch.next_prepared);
-    prepared.clear();
-    if !portal_active {
-        if !scratch.resident_flat_rows.is_empty() {
-            dynamic_prepared.sort_by_key(|(primary, _)| *primary);
-        }
-        prepared.reserve(
-            scratch.resident_draws.len() + dynamic_prepared.len() + viewmodel_prepared.len(),
-        );
-        let static_slice = &scratch.resident_draws;
-        let mut si = 0usize;
-        for (dyn_primary, dyn_draw) in dynamic_prepared.drain(..) {
-            while si < static_slice.len() && static_slice[si].0 <= dyn_primary {
-                prepared.push(static_slice[si].1.clone());
-                si += 1;
-            }
-            prepared.push(dyn_draw);
-        }
-        while si < static_slice.len() {
-            prepared.push(static_slice[si].1.clone());
-            si += 1;
-        }
-    } else {
-        prepared.reserve(dynamic_prepared.len() + viewmodel_prepared.len());
-        prepared.extend(dynamic_prepared.drain(..).map(|(_, draw)| draw));
-    }
-    prepared.append(&mut viewmodel_prepared);
-
     cam.active = true;
     cam.needs_floatz = needs_floatz;
     cam.needs_resolved_scene = needs_resolved_scene;
@@ -583,30 +594,85 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     cam.refused_draws = refused_draws;
     cam.pipeline_not_ready = 0;
 
-    super::coalesce_exact_draws(&mut prepared);
-    let unchanged = !portal_active
-        && prepared.len() == scratch.prepared.len()
-        && prepared
-            .iter()
-            .zip(&scratch.prepared)
-            .all(|(a, b)| a.same_submission(b));
-    if !unchanged {
-        scratch.bounds_delta_from = Some(scratch.prepared_revision);
-        scratch.changed_bounds.clear();
-        scratch
-            .changed_bounds
-            .extend(prepared.iter().enumerate().filter_map(|(i, next)| {
+    let mut next_tail = std::mem::take(&mut scratch.next_prepared);
+    next_tail.clear();
+    if !portal_active {
+        if !scratch.resident_flat_rows.is_empty() {
+            dynamic_prepared.sort_by_key(|(primary, _)| *primary);
+        }
+        // Keep the coalesced static opaque prefix in place in `scratch.prepared[0..static_len]`
+        // so normal frames never clone, re-coalesce, or shift indices of ~3,600 static draws.
+        let static_len = scratch.resident_opaque.len();
+        let prefix_intact = !rebuilt_static_prefix
+            && scratch.prepared_static_prefix_len == static_len
+            && scratch.prepared.len() >= static_len;
+
+        next_tail.reserve(
+            scratch.resident_blended.len() + dynamic_prepared.len() + viewmodel_prepared.len(),
+        );
+        let blended_slice = &scratch.resident_blended;
+        let mut bi = 0usize;
+        for (dyn_primary, dyn_draw) in dynamic_prepared.drain(..) {
+            while bi < blended_slice.len() && blended_slice[bi].0 <= dyn_primary {
+                next_tail.push(blended_slice[bi].1.clone());
+                bi += 1;
+            }
+            next_tail.push(dyn_draw);
+        }
+        while bi < blended_slice.len() {
+            next_tail.push(blended_slice[bi].1.clone());
+            bi += 1;
+        }
+        next_tail.append(&mut viewmodel_prepared);
+        super::coalesce_exact_draws(&mut next_tail);
+
+        if !prefix_intact {
+            scratch.prepared.clear();
+            scratch.prepared.reserve(static_len + next_tail.len());
+            scratch
+                .prepared
+                .extend(scratch.resident_opaque.iter().cloned());
+            scratch.prepared.append(&mut next_tail);
+            scratch.prepared_static_prefix_len = static_len;
+            scratch.bounds_delta_from = None;
+            scratch.changed_bounds.clear();
+            scratch.prepared_revision = scratch.prepared_revision.wrapping_add(1);
+        } else {
+            let old_tail = &scratch.prepared[static_len..];
+            let unchanged = old_tail.len() == next_tail.len()
+                && old_tail
+                    .iter()
+                    .zip(&next_tail)
+                    .all(|(a, b)| a.same_submission(b));
+            if !unchanged {
+                scratch.bounds_delta_from = Some(scratch.prepared_revision);
+                scratch.changed_bounds.clear();
                 scratch
-                    .prepared
-                    .get(i)
-                    .is_none_or(|old| !next.same_cull_geometry(old))
-                    .then_some(i)
-            }));
-        std::mem::swap(&mut prepared, &mut scratch.prepared);
+                    .changed_bounds
+                    .extend(next_tail.iter().enumerate().filter_map(|(i, next)| {
+                        old_tail
+                            .get(i)
+                            .is_none_or(|old| !next.same_cull_geometry(old))
+                            .then_some(static_len + i)
+                    }));
+                scratch.prepared.truncate(static_len);
+                scratch.prepared.append(&mut next_tail);
+                scratch.prepared_revision = scratch.prepared_revision.wrapping_add(1);
+            }
+        }
+    } else {
+        next_tail.reserve(dynamic_prepared.len() + viewmodel_prepared.len());
+        next_tail.extend(dynamic_prepared.drain(..).map(|(_, draw)| draw));
+        next_tail.append(&mut viewmodel_prepared);
+        super::coalesce_exact_draws(&mut next_tail);
+        std::mem::swap(&mut next_tail, &mut scratch.prepared);
+        scratch.prepared_static_prefix_len = 0;
+        scratch.bounds_delta_from = None;
+        scratch.changed_bounds.clear();
         scratch.prepared_revision = scratch.prepared_revision.wrapping_add(1);
     }
-    prepared.clear();
-    scratch.next_prepared = prepared;
+    next_tail.clear();
+    scratch.next_prepared = next_tail;
     scratch.dynamic_prepared = dynamic_prepared;
     scratch.viewmodel_prepared = viewmodel_prepared;
     scratch.colour_plan = Some(colour_plan);
@@ -633,6 +699,19 @@ struct RowOutcome {
     refused: u32,
     all_structured: bool,
     was_viewmodel: bool,
+    used_spot_shadow: bool,
+}
+
+fn is_static_opaque_draw(draw: &PreparedExactDraw) -> bool {
+    if draw.after_scene_resolve {
+        return false;
+    }
+    let s1 = draw.state.apply_change_state_1_host();
+    let s0 = draw.state.apply_change_state_0_host(false);
+    s1.depth_write
+        && s1.depth_test_enable
+        && s1.polyoffset_level == 0
+        && s0.blend.blend_state().is_none()
 }
 
 fn prepare_single_row(
@@ -648,6 +727,7 @@ fn prepare_single_row(
         refused: 0,
         all_structured: true,
         was_viewmodel: false,
+        used_spot_shadow: false,
     };
     let planned = ctx.plan.row(id);
     let Some(row) = colour_row_at(
@@ -792,6 +872,9 @@ fn prepare_single_row(
                 outcome.was_viewmodel = true;
             }
             let dependencies = super::ShadowProductDependencies::from_execution(execution);
+            if dependencies.spot {
+                outcome.used_spot_shadow = true;
+            }
             let spot_select = if dependencies.spot {
                 let light = GfxDrawSurf { packed: item.key }.scene_light_index();
                 spot_rt_for_light(ctx.products, light)
@@ -966,7 +1049,7 @@ impl CameraTargetSetup<'_> {
 
 pub(super) struct ColourBindingEpochs<'w> {
     binding_cache: &'w mut ExactColourBindingCache,
-    texture_table: &'w mut SceneTextureTables,
+    texture_table: &'w mut SceneTextureTable,
     scratch: &'w mut ColourSubmitScratch,
     shadow_binding: &'w mut ExactShadowBindingCache,
     shadow_table: &'w mut ShadowTextureTable,
@@ -1253,7 +1336,7 @@ fn attach_variant_geometry(
 
 fn open_scene_table_epoch(
     binding_cache: &mut ExactColourBindingCache,
-    scene_tables: &mut SceneTextureTables,
+    scene_table: &mut SceneTextureTable,
     scratch: &mut ColourSubmitScratch,
     uploaded: &RuntimeUploadedImageRegistry,
     generation: MaterialGenerationId,
@@ -1262,16 +1345,14 @@ fn open_scene_table_epoch(
         generation,
         replaced_revision: uploaded.replaced_revision(),
     };
-    for table in &mut scene_tables.0 {
-        table.open_epoch(epoch);
-    }
+    scene_table.open_epoch(epoch, uploaded);
     if scratch.prepared_scene_epoch.generation != generation {
         let revision = scratch.prepared_revision.wrapping_add(1);
         *scratch = Default::default();
         scratch.prepared_revision = revision;
     }
     scratch.prepared_scene_epoch = epoch;
-    binding_cache.open_epoch(generation, uploaded.views_revision());
+    binding_cache.open_epoch(generation, scene_table.clear_epoch());
 }
 
 struct ResidentCameraEpoch {
@@ -1281,11 +1362,10 @@ struct ResidentCameraEpoch {
     world_run_revision: u64,
     smodel_index_count: usize,
     gpu_model_lod: bool,
-    replaced_revision: u64,
+    table_clear_epoch: u64,
     format: wgpu::TextureFormat,
     samples: u32,
     sun_ready: bool,
-    spot_hash: u64,
 }
 
 impl ResidentCameraEpoch {
@@ -1295,11 +1375,10 @@ impl ResidentCameraEpoch {
             && self.world_run_revision == other.world_run_revision
             && self.smodel_index_count == other.smodel_index_count
             && self.gpu_model_lod == other.gpu_model_lod
-            && self.replaced_revision == other.replaced_revision
+            && self.table_clear_epoch == other.table_clear_epoch
             && self.format == other.format
             && self.samples == other.samples
             && self.sun_ready == other.sun_ready
-            && self.spot_hash == other.spot_hash
             && self
                 .roots
                 .iter()
@@ -1317,6 +1396,7 @@ pub(crate) struct ColourSubmitScratch {
     executor: MaterialDrawExecutor,
 
     pub(super) prepared: Vec<PreparedExactDraw>,
+    prepared_static_prefix_len: usize,
     next_prepared: Vec<PreparedExactDraw>,
     dynamic_prepared: Vec<(u8, PreparedExactDraw)>,
     viewmodel_prepared: Vec<PreparedExactDraw>,
@@ -1329,9 +1409,11 @@ pub(crate) struct ColourSubmitScratch {
 
     colour_plan: Option<ColourPlan>,
     resident_epoch: Option<ResidentCameraEpoch>,
-    resident_views_rev: u64,
-    resident_draws: Vec<(u8, PreparedExactDraw)>,
+    resident_published_rev: u64,
+    resident_opaque: Vec<PreparedExactDraw>,
+    resident_blended: Vec<(u8, PreparedExactDraw)>,
     resident_flat_rows: Vec<ColourPlanRowRef>,
+    resident_pending_rows: Vec<ColourPlanRowRef>,
     resident_ready: u32,
     resident_refused: u32,
 

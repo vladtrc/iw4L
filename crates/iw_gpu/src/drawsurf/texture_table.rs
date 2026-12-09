@@ -6,7 +6,9 @@ use super::gpu_contract::{
     TEXTURE_TABLE_2D_CAPACITY, TEXTURE_TABLE_3D_CAPACITY, TEXTURE_TABLE_CUBE_CAPACITY,
     TEXTURE_TABLE_SAMPLER_CAPACITY,
 };
-use super::gpu_resources::{DecodedSampler, UploadedTextureBind, UploadedTextureIdentity};
+use super::gpu_resources::{
+    DecodedSampler, RuntimeUploadedImageRegistry, UploadedTextureBind, UploadedTextureIdentity,
+};
 use asset_material::runtime::{MaterialGenerationId, SamplerTextureDimension};
 use d3d9_sm3::{TEXTURE_TABLE_BINDING_2D, TEXTURE_TABLE_BINDING_3D, TEXTURE_TABLE_BINDING_CUBE};
 use std::collections::HashMap;
@@ -119,19 +121,19 @@ impl TextureTableLimits {
         self,
         textures: &[UploadedTextureBind],
     ) -> Result<(), TextureTableRefusal> {
-        let mut unique_views: [Vec<wgpu::TextureView>; 3] = Default::default();
+        let mut unique_ids: [Vec<UploadedTextureIdentity>; 3] = Default::default();
         let mut unique_samplers = Vec::<SamplerKey>::new();
         for lane in textures {
             let lane_i = dimension_lane(lane.dimension);
-            if !unique_views[lane_i].contains(&lane.view) {
+            if !unique_ids[lane_i].contains(&lane.identity) {
                 let cap = self.texture(lane.dimension);
-                if 1 + unique_views[lane_i].len() >= cap as usize {
+                if 1 + unique_ids[lane_i].len() >= cap as usize {
                     return Err(TextureTableRefusal::TexturesFull {
                         dimension: lane.dimension,
                         capacity: cap,
                     });
                 }
-                unique_views[lane_i].push(lane.view.clone());
+                unique_ids[lane_i].push(lane.identity);
             }
             let key = SamplerKey::from(&lane.sampler);
             if !unique_samplers.contains(&key) {
@@ -191,6 +193,7 @@ struct Placeholders {
 #[derive(Default)]
 pub(super) struct TextureTableChunks {
     epoch: TableEpoch,
+    clear_epoch: u64,
     tables: Vec<ExactTextureTable>,
 }
 
@@ -198,7 +201,7 @@ pub(super) struct TextureTableChunks {
 pub(super) struct ShadowTextureTable(pub TextureTableChunks);
 
 #[derive(Default)]
-pub(super) struct SceneTextureTables(pub [TextureTableChunks; 4]);
+pub(super) struct SceneTextureTable(pub TextureTableChunks);
 
 impl Deref for ShadowTextureTable {
     type Target = TextureTableChunks;
@@ -214,22 +217,18 @@ impl DerefMut for ShadowTextureTable {
     }
 }
 
-impl Deref for SceneTextureTables {
-    type Target = [TextureTableChunks; 4];
+impl Deref for SceneTextureTable {
+    type Target = TextureTableChunks;
 
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl DerefMut for SceneTextureTables {
+impl DerefMut for SceneTextureTable {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
-}
-
-pub(super) fn scene_table_index(after_scene_resolve: bool, srgb_write: bool) -> usize {
-    usize::from(after_scene_resolve) * 2 + usize::from(srgb_write)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -243,7 +242,8 @@ pub(super) struct TableEpoch {
 pub(super) struct ExactTextureTable {
     epoch: TableEpoch,
     views: [Vec<wgpu::TextureView>; 3],
-    view_index: HashMap<(usize, wgpu::TextureView), u16>,
+    identities: [Vec<Option<UploadedTextureIdentity>>; 3],
+    identity_index: HashMap<(usize, UploadedTextureIdentity), u16>,
 
     sun_shadow_indices: Vec<u16>,
     samplers: Vec<wgpu::Sampler>,
@@ -263,29 +263,60 @@ const fn dimension_lane(dimension: SamplerTextureDimension) -> usize {
 }
 
 impl ExactTextureTable {
-    pub fn open_epoch(&mut self, epoch: TableEpoch) {
-        if self.epoch == epoch {
-            return;
-        }
+    pub fn clear_for_epoch(&mut self, epoch: TableEpoch) {
         self.epoch = epoch;
         for lane in &mut self.views {
             lane.clear();
         }
-        self.view_index.clear();
+        for lane in &mut self.identities {
+            lane.clear();
+        }
+        self.identity_index.clear();
         self.sun_shadow_indices.clear();
         self.samplers.clear();
         self.sampler_index.clear();
         self.binds = None;
     }
 
+    /// Refresh existing slots in-place when texture views are replaced (e.g. high-mip
+    /// streaming or target resize) so numeric slot addresses stay immutable.
+    /// Returns `false` if a resident identity is no longer available and requires a full clear.
+    pub fn refresh_in_place(
+        &mut self,
+        epoch: TableEpoch,
+        uploaded: &RuntimeUploadedImageRegistry,
+    ) -> bool {
+        let mut any_changed = false;
+        for (lane_views, lane_ids) in self.views.iter_mut().zip(self.identities.iter()) {
+            for (view, id) in lane_views.iter_mut().zip(lane_ids.iter()) {
+                let Some(identity) = *id else {
+                    continue;
+                };
+                let Some(current) = uploaded.current_view_for_identity(identity) else {
+                    return false;
+                };
+                if view != current {
+                    *view = current.clone();
+                    any_changed = true;
+                }
+            }
+        }
+        if any_changed {
+            self.binds = None;
+        }
+        self.epoch = epoch;
+        true
+    }
+
     fn fits(&self, limits: TextureTableLimits, textures: &[UploadedTextureBind]) -> bool {
-        let mut new_views: [Vec<(usize, wgpu::TextureView)>; 3] = Default::default();
+        let mut new_ids: [Vec<UploadedTextureIdentity>; 3] = Default::default();
         let mut new_samplers = Vec::<SamplerKey>::new();
         for lane in textures {
             let lane_i = dimension_lane(lane.dimension);
-            let key = (lane_i, lane.view.clone());
-            if !self.view_index.contains_key(&key) && !new_views[lane_i].contains(&key) {
-                new_views[lane_i].push(key);
+            let key = (lane_i, lane.identity);
+            if !self.identity_index.contains_key(&key) && !new_ids[lane_i].contains(&lane.identity)
+            {
+                new_ids[lane_i].push(lane.identity);
             }
             let key = SamplerKey::from(&lane.sampler);
             if !self.sampler_index.contains_key(&key) && !new_samplers.contains(&key) {
@@ -298,7 +329,7 @@ impl ExactTextureTable {
                 1 => SamplerTextureDimension::Cube,
                 _ => SamplerTextureDimension::D3,
             };
-            self.views[lane].len().max(1) + new_views[lane].len()
+            self.views[lane].len().max(1) + new_ids[lane].len()
                 <= limits.texture(dimension) as usize
         }) && self.samplers.len().max(1) + new_samplers.len() <= limits.samplers as usize
     }
@@ -311,9 +342,15 @@ impl ExactTextureTable {
     ) -> Result<u32, TextureTableRefusal> {
         self.ensure_placeholders(device);
         let lane_i = dimension_lane(lane.dimension);
-        let view_key = (lane_i, lane.view.clone());
-        let texture = match self.view_index.get(&view_key) {
-            Some(&index) => index,
+        let id_key = (lane_i, lane.identity);
+        let texture = match self.identity_index.get(&id_key) {
+            Some(&index) => {
+                if self.views[lane_i][usize::from(index)] != lane.view {
+                    self.views[lane_i][usize::from(index)] = lane.view.clone();
+                    self.binds = None;
+                }
+                index
+            }
             None => {
                 let cap = limits.texture(lane.dimension);
                 let index = u32::try_from(self.views[lane_i].len()).expect("table index fits u32");
@@ -324,8 +361,9 @@ impl ExactTextureTable {
                     });
                 }
                 let index = u16::try_from(index).expect("capacities fit the 16-bit slot half");
-                self.views[lane_i].push(view_key.1.clone());
-                self.view_index.insert(view_key, index);
+                self.views[lane_i].push(lane.view.clone());
+                self.identities[lane_i].push(Some(lane.identity));
+                self.identity_index.insert(id_key, index);
                 if lane.identity == UploadedTextureIdentity::Code(super::CODE_TEXTURE_SHADOWMAP_SUN)
                 {
                     self.sun_shadow_indices.push(index);
@@ -513,9 +551,15 @@ impl ExactTextureTable {
                 }),
             }
         });
-        for (lane, view) in self.views.iter_mut().zip(placeholders.views.iter()) {
+        for ((lane, ids), view) in self
+            .views
+            .iter_mut()
+            .zip(self.identities.iter_mut())
+            .zip(placeholders.views.iter())
+        {
             if lane.is_empty() {
                 lane.push(view.clone());
+                ids.push(None);
             }
         }
         if self.samplers.is_empty() {
@@ -529,14 +573,39 @@ impl TextureTableChunks {
         self.epoch
     }
 
-    pub fn open_epoch(&mut self, epoch: TableEpoch) {
-        if self.epoch != epoch {
-            self.epoch = epoch;
-            self.tables.clear();
+    pub fn clear_epoch(&self) -> u64 {
+        self.clear_epoch
+    }
+
+    pub fn open_epoch(&mut self, epoch: TableEpoch, uploaded: &RuntimeUploadedImageRegistry) {
+        if self.epoch == epoch && !self.tables.is_empty() {
+            return;
         }
+        let mut need_clear = self.epoch.generation != epoch.generation || self.tables.is_empty();
+        if !need_clear {
+            for table in &mut self.tables {
+                if !table.refresh_in_place(epoch, uploaded) {
+                    need_clear = true;
+                    break;
+                }
+            }
+        }
+        if need_clear {
+            self.epoch = epoch;
+            self.clear_epoch = self.clear_epoch.wrapping_add(1);
+            self.tables.clear();
+            let mut table = ExactTextureTable::default();
+            table.clear_for_epoch(epoch);
+            self.tables.push(table);
+        } else {
+            self.epoch = epoch;
+        }
+    }
+
+    fn ensure_non_empty(&mut self) {
         if self.tables.is_empty() {
             let mut table = ExactTextureTable::default();
-            table.open_epoch(epoch);
+            table.clear_for_epoch(self.epoch);
             self.tables.push(table);
         }
     }
@@ -546,7 +615,7 @@ impl TextureTableChunks {
         device: &NativeDevice,
         textures: &[UploadedTextureBind],
     ) -> Result<BoundTextureSlots, TextureTableRefusal> {
-        self.open_epoch(self.epoch);
+        self.ensure_non_empty();
         let limits = TextureTableLimits::from_wgpu(&device.wgpu_device().limits());
         limits.check_single_draw(textures)?;
         if let Some(chunk) = self
@@ -564,7 +633,7 @@ impl TextureTableChunks {
             });
         }
         let mut table = ExactTextureTable::default();
-        table.open_epoch(self.epoch);
+        table.clear_for_epoch(self.epoch);
         let words = textures
             .iter()
             .map(|lane| table.slot_word(device, limits, lane))
@@ -582,7 +651,7 @@ impl TextureTableChunks {
         registry: &super::exact_pipeline::ExactPipelineRegistry,
         layout: &crate::resources::pipeline::BindingLayout,
     ) -> Vec<&TextureTableBinds> {
-        self.open_epoch(self.epoch);
+        self.ensure_non_empty();
         self.tables
             .iter_mut()
             .map(|table| table.binds(device, registry, layout))

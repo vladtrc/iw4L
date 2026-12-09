@@ -94,6 +94,8 @@ pub struct RuntimeUploadedImageRegistry {
 
     views_revision: u64,
 
+    published_revision: u64,
+
     replaced_revision: u64,
     pub material_images: Vec<Option<Result<UploadedTextureView, UploadedViewRefusal>>>,
     pub tail_pending: std::sync::Arc<Vec<std::sync::atomic::AtomicBool>>,
@@ -132,8 +134,8 @@ impl ViewChange {
 }
 
 impl RuntimeUploadedImageRegistry {
-    pub(crate) fn views_revision(&self) -> u64 {
-        self.views_revision
+    pub(crate) fn published_revision(&self) -> u64 {
+        self.published_revision
     }
 
     pub(crate) fn replaced_revision(&self) -> u64 {
@@ -145,11 +147,70 @@ impl RuntimeUploadedImageRegistry {
             ViewChange::None => {}
             ViewChange::Published => {
                 self.views_revision = self.views_revision.wrapping_add(1);
+                self.published_revision = self.published_revision.wrapping_add(1);
             }
             ViewChange::Replaced => {
                 self.views_revision = self.views_revision.wrapping_add(1);
                 self.replaced_revision = self.replaced_revision.wrapping_add(1);
             }
+        }
+    }
+
+    pub(crate) fn current_view_for_identity(
+        &self,
+        identity: UploadedTextureIdentity,
+    ) -> Option<&TextureView> {
+        match identity {
+            UploadedTextureIdentity::Material(id) => self
+                .material_images
+                .get(id.0 as usize)
+                .and_then(Option::as_ref)
+                .and_then(|res| res.as_ref().ok())
+                .map(|v| &v.view),
+            UploadedTextureIdentity::Code(index) => {
+                if index == crate::drawsurf::CODE_TEXTURE_RESOLVED_POST_SUN {
+                    self.resolved_post_sun
+                        .as_ref()
+                        .and_then(|r| r.as_ref().ok())
+                } else if index == crate::drawsurf::CODE_TEXTURE_FLOATZ {
+                    self.float_z.as_ref().and_then(|r| r.as_ref().ok())
+                } else if index == crate::drawsurf::CODE_TEXTURE_SHADOWMAP_SUN {
+                    self.sun_shadow.as_ref().and_then(|r| r.as_ref().ok())
+                } else if index == u32::from(lighting_iw4::TEXTURE_SRC_CODE_MODEL_LIGHTING) {
+                    self.model_lighting.as_ref().and_then(|r| r.as_ref().ok())
+                } else {
+                    None
+                }
+            }
+            UploadedTextureIdentity::SpotShadowRt(rt) => match rt {
+                lighting_iw4::GFX_SPOT_SHADOW_RT_LARGE => {
+                    self.spot_shadow_rt10.as_ref().and_then(|r| r.as_ref().ok())
+                }
+                lighting_iw4::GFX_SPOT_SHADOW_RT_SMALL => {
+                    self.spot_shadow_rt11.as_ref().and_then(|r| r.as_ref().ok())
+                }
+                _ => None,
+            },
+            UploadedTextureIdentity::ReflectionProbe(id) => self
+                .reflection_probes
+                .get(usize::from(id.0))
+                .and_then(Option::as_ref)
+                .and_then(|r| r.as_ref().ok()),
+            UploadedTextureIdentity::PrimaryLightmap(id) => self
+                .lightmaps
+                .get(usize::from(id.0))
+                .and_then(Option::as_ref)
+                .and_then(|p| p.primary.as_ref().ok()),
+            UploadedTextureIdentity::SecondaryLightmap(id) => self
+                .lightmaps
+                .get(usize::from(id.0))
+                .and_then(Option::as_ref)
+                .and_then(|p| p.secondary.as_ref().ok()),
+            UploadedTextureIdentity::SecondaryBLightmap(id) => self
+                .lightmaps
+                .get(usize::from(id.0))
+                .and_then(Option::as_ref)
+                .and_then(|p| p.secondary_b.as_ref().ok()),
         }
     }
 
@@ -195,17 +256,20 @@ pub(crate) fn prepare_uploaded_image_registry(
     if registry.device.as_ref() != Some(device) {
         let generation = registry.device_generation.wrapping_add(1);
         let views = registry.views_revision.wrapping_add(1);
+        let published = registry.published_revision.wrapping_add(1);
         let replaced = registry.replaced_revision.wrapping_add(1);
         *registry = RuntimeUploadedImageRegistry::default();
         registry.device = Some(device.clone());
         registry.device_generation = generation;
         registry.views_revision = views;
+        registry.published_revision = published;
         registry.replaced_revision = replaced;
     }
     let Some(handles) = handles else {
         if registry.source_handles.is_some() {
-            let (views, replaced, generation) = (
+            let (views, published, replaced, generation) = (
                 registry.views_revision,
+                registry.published_revision,
                 registry.replaced_revision,
                 registry.device_generation,
             );
@@ -213,6 +277,7 @@ pub(crate) fn prepare_uploaded_image_registry(
             registry.device = Some(device.clone());
             registry.device_generation = generation;
             registry.views_revision = views.wrapping_add(1);
+            registry.published_revision = published.wrapping_add(1);
             registry.replaced_revision = replaced.wrapping_add(1);
         }
         return;
@@ -274,15 +339,34 @@ pub(crate) fn prepare_uploaded_image_registry(
             || registry.reflection_probes != reflection_probes
             || registry.lightmaps != lightmaps;
         if changed {
-            let change = if registry.source_handles.is_some() {
-                ViewChange::Replaced
-            } else {
-                ViewChange::Published
-            };
+            let newly_published = registry.source_handles.is_none()
+                || material_images.iter().enumerate().any(|(i, slot)| {
+                    slot.as_ref().is_some_and(Result::is_ok)
+                        && !registry
+                            .material_images
+                            .get(i)
+                            .and_then(Option::as_ref)
+                            .is_some_and(Result::is_ok)
+                })
+                || reflection_probes.iter().enumerate().any(|(i, slot)| {
+                    slot.as_ref().is_some_and(Result::is_ok)
+                        && !registry
+                            .reflection_probes
+                            .get(i)
+                            .and_then(Option::as_ref)
+                            .is_some_and(Result::is_ok)
+                })
+                || lightmaps.len() > registry.lightmaps.len();
+            let replaced = registry.source_handles.is_some();
             registry.material_images = material_images;
             registry.reflection_probes = reflection_probes;
             registry.lightmaps = lightmaps;
-            registry.note(change);
+            if replaced {
+                registry.note(ViewChange::Replaced);
+            }
+            if newly_published {
+                registry.note(ViewChange::Published);
+            }
         }
         registry.tail_pending = std::sync::Arc::new(
             handles

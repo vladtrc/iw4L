@@ -36,10 +36,9 @@ pub(super) struct ColourPassRecorder<'w> {
     indirect: &'w mut super::indirect::ExactIndirectDraws,
     gpu_cull: &'w mut super::gpu_cull::GpuFrustumCuller,
     compact: &'w mut super::indirect_compact::GpuIndirectCompactor,
-    hiz: &'w mut super::hiz::HiZCuller,
     floatz: &'w mut ExactFloatZResolve,
     resolved_scene: &'w super::super::resolved_scene::ResolvedScene,
-    texture_table: &'w mut SceneTextureTables,
+    texture_table: &'w mut SceneTextureTable,
 }
 
 impl ColourFrameSource<'_> {
@@ -100,7 +99,7 @@ impl ColourPassRecorder<'_> {
         portal: bool,
         clip: Option<glam::Mat4>,
         bindings: &ColourPassBindings,
-    ) -> Option<std::ops::Range<usize>> {
+    ) {
         let revision = self.scratch.prepared_revision;
         if self.scratch.recorded_revision != Some(revision) {
             if !portal {
@@ -113,13 +112,6 @@ impl ColourPassRecorder<'_> {
             self.scratch.recorded_dependencies = deps;
             self.scratch.recorded_revision = Some(revision);
         }
-        let hiz_range =
-            clip.and_then(|_| self.hiz.opaque_block(prepared, revision, bindings.pipeline));
-        if hiz_range.is_some() {
-            // Hi-Z mutates the indirect visibility after the frustum pass.
-            self.gpu_cull.invalidate_visibility();
-            self.compact.invalidate();
-        }
         self.indirect.publish(
             prepared,
             revision,
@@ -127,7 +119,6 @@ impl ColourPassRecorder<'_> {
             &bindings.device,
             &bindings.queue,
         );
-        hiz_range
     }
 
     fn record(
@@ -161,11 +152,7 @@ impl ColourPassRecorder<'_> {
             && shadow.shadow_binding.generation == extracted.world.generation
             && bindings.camera_scene.generation == extracted.world.generation
             && shadow.shadow_table.epoch() == shadow_epoch
-            && self
-                .texture_table
-                .0
-                .iter()
-                .all(|table| table.epoch() == scene_epoch);
+            && self.texture_table.epoch() == scene_epoch;
         if !table_epoch_ok {
             diag::error!(
                 World,
@@ -174,10 +161,7 @@ impl ColourPassRecorder<'_> {
                 bindings.binding_cache.generation,
                 shadow.shadow_binding.generation,
                 bindings.camera_scene.generation,
-                self.texture_table
-                    .0
-                    .each_ref()
-                    .map(TextureTableChunks::epoch),
+                self.texture_table.epoch(),
                 shadow.shadow_table.epoch(),
             );
             return;
@@ -201,9 +185,9 @@ impl ColourPassRecorder<'_> {
         let cull_clip = exec_frame.clip_from_world.filter(|_| !portal);
         let first_record = self.scratch.recorded_revision != Some(self.scratch.prepared_revision);
         let mut prepared = camera_ready.then(|| std::mem::take(&mut self.scratch.prepared));
-        let hiz_range = prepared
-            .as_mut()
-            .and_then(|rows| self.publish_camera(rows, portal, cull_clip, &bindings));
+        if let Some(rows) = prepared.as_mut() {
+            self.publish_camera(rows, portal, cull_clip, &bindings);
+        }
         let camera_cull = prepared.as_ref().and_then(|rows| {
             let (args, clip) = self.indirect.buffer().zip(cull_clip)?;
             Some(super::gpu_cull::CameraCull {
@@ -231,6 +215,7 @@ impl ColourPassRecorder<'_> {
             camera_cull,
             Some(sun_cull),
             &bindings.device,
+            &bindings.queue,
             context.command_encoder(),
         );
         let shadow_prepare::ShadowSubmitResult {
@@ -255,7 +240,6 @@ impl ColourPassRecorder<'_> {
             });
         }
         let Some(prepared) = prepared else {
-            self.hiz.invalidate_history();
             return;
         };
         let target = view.target.as_ref().expect("camera target checked");
@@ -276,7 +260,6 @@ impl ColourPassRecorder<'_> {
                 World,
                 "camera frame refused: required shadow content unavailable"
             );
-            self.hiz.invalidate_history();
             self.gpu_cull.invalidate_visibility();
             self.compact.invalidate();
             self.scratch.recorded_revision = None;
@@ -318,9 +301,8 @@ impl ColourPassRecorder<'_> {
             };
             let table_layout = bindings.texture_layout();
             let table_binds =
-                self.texture_table.0.each_mut().map(|table| {
-                    table.scene_binds(&bindings.device, &bindings.registry, table_layout)
-                });
+                self.texture_table
+                    .scene_binds(&bindings.device, &bindings.registry, table_layout);
 
             let diagnostics = context.diagnostic_recorder();
             let diagnostics = diagnostics.as_deref();
@@ -345,79 +327,6 @@ impl ColourPassRecorder<'_> {
                 }
                 true
             };
-            // Previous depth is a hint only. Rasterize predicted-visible
-            // opaque rows into private attachments, retest every predicted
-            // miss, and submit the real camera exactly once in original order.
-            let history_generation = extracted.world.generation.get();
-            let history_format = target.main_texture_format();
-            if let (Some(range), Some(clip), Some(args)) =
-                (hiz_range.as_ref(), cull_clip, self.indirect.buffer())
-            {
-                if self.hiz.predict(
-                    &prepared,
-                    revision,
-                    range,
-                    bindings.pipeline,
-                    history_generation,
-                    depth,
-                    history_format,
-                    args,
-                    &bindings.device,
-                    encoder,
-                ) {
-                    // Prediction has already written the first-pass visibility.
-                    // Compact that exact set before recording the depth source;
-                    // fixed-count scratch submission would validate every
-                    // candidate, including those the GPU rejected.
-                    let scratch_compacted = self
-                        .compact
-                        .dispatch(
-                            &prepared,
-                            revision,
-                            args,
-                            clip,
-                            &bindings.device,
-                            &bindings.queue,
-                            encoder,
-                        )
-                        .then(|| self.compact.view())
-                        .flatten();
-                    let scratch_depth = {
-                        let (scratch_depth, scratch_target, scratch_effect) =
-                            self.hiz.prepass_targets();
-                        let input = ColourPassInputs {
-                            depth: &scratch_depth,
-                            effect_depth: scratch_effect,
-                            compacted: scratch_compacted,
-                            ..colour_input
-                        };
-                        let _ = self.scratch.retained_pass_runs.record_range(
-                            false,
-                            None,
-                            &input,
-                            encoder,
-                            &scratch_target,
-                            [table_binds[0].as_slice(), table_binds[1].as_slice()],
-                            &prepared,
-                            "hiz predicted visible",
-                            range.clone(),
-                        );
-                        scratch_depth
-                    };
-                    self.hiz.retest(
-                        range,
-                        clip,
-                        colour_input.viewport,
-                        &scratch_depth,
-                        args,
-                        &bindings.device,
-                        encoder,
-                    );
-                    // The second pass restored disoccluded candidates in
-                    // the source buffer. Recompact after that dispatch.
-                    self.compact.invalidate();
-                }
-            }
             let compacted = if let (Some(args), Some(clip)) = (self.indirect.buffer(), cull_clip) {
                 self.compact
                     .dispatch(
@@ -459,19 +368,6 @@ impl ColourPassRecorder<'_> {
                 }
                 span.end(encoder);
             }
-            if let (Some(_), Some(clip)) = (hiz_range.as_ref(), cull_clip) {
-                self.hiz.capture_history(
-                    clip,
-                    colour_input.viewport,
-                    history_generation,
-                    depth,
-                    history_format,
-                    &bindings.device,
-                    encoder,
-                );
-            } else {
-                self.hiz.invalidate_history();
-            }
             gpu_span.end(encoder);
             if resolve_failures > 0 {
                 refused_draws = refused_draws.saturating_add(resolve_failures);
@@ -480,8 +376,6 @@ impl ColourPassRecorder<'_> {
             if output.encode_not_ready > 0 {
                 pipeline_not_ready = pipeline_not_ready.saturating_add(output.encode_not_ready);
             }
-        } else {
-            self.hiz.invalidate_history();
         }
         *accounting.working_set = crate::ColourWorkingSet {
             hits: ready_draws.saturating_add(refused_draws),
@@ -542,7 +436,6 @@ pub(super) fn draw_exact_colour(
         indirect: &mut state.indirect,
         gpu_cull: &mut state.gpu_cull,
         compact: &mut state.compact,
-        hiz: &mut state.hiz,
         floatz: shared.floatz.as_mut().expect("native depth resolve"),
         resolved_scene: &state.resolved_scene,
         texture_table: &mut state.texture_table,

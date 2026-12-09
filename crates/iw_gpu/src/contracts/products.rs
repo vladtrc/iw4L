@@ -170,8 +170,6 @@ pub struct FrameProduct {
     pub camera_static: Option<Arc<FrameProduct>>,
     pub camera_material_rows:
         Vec<Result<asset_material::runtime::MaterialPassRows, MaterialRefusal>>,
-    pub camera_code_owners: Vec<CameraCodeOwner>,
-    pub camera_code_owner_ids: Vec<Option<u32>>,
 
     pub sun_near_n: usize,
 
@@ -195,18 +193,10 @@ pub struct FrameProduct {
     pub has_codemesh: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct CameraCodeOwner {
-    pub representative: u32,
-    pub constant_mask: u128,
-}
-
 pub struct CameraProductRow<'a> {
     pub item: &'a RetainedDrawItem,
     pub tech: Option<TechType>,
     pub material: Option<&'a Result<asset_material::runtime::MaterialPassRows, MaterialRefusal>>,
-    pub code_owner: Option<(FrameProductKind, u32)>,
-    pub static_row: Option<(FrameProductKind, u32)>,
 }
 
 impl FrameProduct {
@@ -219,8 +209,6 @@ impl FrameProduct {
         self.ordered_draws.clear();
         self.camera_static = None;
         self.camera_material_rows.clear();
-        self.camera_code_owners.clear();
-        self.camera_code_owner_ids.clear();
         self.sun_near_n = 0;
         self.sun_packed = None;
         self.sun_static = None;
@@ -256,13 +244,6 @@ impl FrameProduct {
             item: table.ordered_draws.get(row)?,
             tech: table.draw_tech.get(row).copied(),
             material: table.camera_material_rows.get(row),
-            code_owner: table
-                .camera_code_owner_ids
-                .get(row)
-                .copied()
-                .flatten()
-                .map(|id| (table.kind, id)),
-            static_row: (index < n).then_some((table.kind, row as u32)),
         })
     }
 
@@ -399,8 +380,6 @@ impl FrameProduct {
             ordered_draws: Vec::new(),
             camera_static: None,
             camera_material_rows: Vec::new(),
-            camera_code_owners: Vec::new(),
-            camera_code_owner_ids: Vec::new(),
             sun_near_n: 0,
             sun_packed: None,
             sun_static: None,

@@ -20,8 +20,8 @@ use wgpu::{
 
 use super::ExtractedRenderFrameProducts;
 use super::backend::{
-    ModelIndexRingCopyRefuse, ModelIndexStream, SmodelRigidFlush, draw_spot_shadow_map,
-    draw_sun_shadow_map_forced, prim_args_from_world_flush, prim_args_u32_index_span,
+    SmodelRigidFlush, draw_spot_shadow_map, draw_sun_shadow_map_forced,
+    prim_args_from_world_flush, prim_args_u32_index_span,
 };
 use super::exact_pipeline::{
     ExactModuleSource, ExactPipelinePlan, ExactPipelineRegistry, ExactPipelineSlot,
@@ -30,7 +30,7 @@ use super::floatz::{self, ExactFloatZResolve};
 use super::gpu_contract::{
     WgpuBindLayoutEntry, WgpuBindingKind, WgpuShaderVisibility, WgpuVertexFormat,
 };
-use super::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers};
+use super::gpu_prepare::ConstantPackRefusal;
 use super::gpu_resources::{
     RuntimeUploadedImageRegistry, SamplerTable, TextureBindRefusal, TextureImageTables,
 };
@@ -44,7 +44,7 @@ use super::shadowmap_sun_gpu::{
 };
 use super::state::{ChangeState0Host, ChangeState1Host, GfxPassState};
 use super::texture_table::{
-    self, SceneTextureTables, ShadowTextureTable, TableEpoch, TextureTableChunks,
+    self, SceneTextureTable, ShadowTextureTable, TableEpoch, TextureTableChunks,
     TextureTableRefusal,
 };
 use super::{PASS_FRAGMENT_ENTRY, alpha_test_fragment_entry};
@@ -85,7 +85,6 @@ use shadow_prepare::SunStaticPreparation;
 mod geometry;
 use geometry::ExactColourGeometry;
 mod gpu_cull;
-mod hiz;
 mod indirect;
 mod indirect_compact;
 mod pipeline;
@@ -213,7 +212,7 @@ use scene_buffers::{
 
 mod binding;
 pub(in crate::drawsurf) use binding::BoundTextureSlots;
-use binding::{BoundTextureKey, ColourBindingLanes};
+use binding::BoundTextureKey;
 pub(super) use binding::{ExactColourBindingCache, ExactShadowBindingCache};
 
 #[derive(Default)]
@@ -840,8 +839,6 @@ struct PreparedExactDraw {
     pipeline: ExactPipelineSlot,
     port: PortId,
 
-    constants: Option<Arc<PassConstantBuffers>>,
-
     constant_base: Option<u32>,
 
     texture_slots: Arc<[u32]>,
@@ -994,7 +991,6 @@ impl ExactPrepare<'_> {
         &mut self,
         executable: ExecutablePassView<'_>,
         surface: super::SurfaceSamplerInputs,
-        after_scene_resolve: bool,
     ) -> Result<BoundTextureSlots, GpuSubmitRefusal> {
         let port_gpu = self
             .pipeline_res
@@ -1012,69 +1008,35 @@ impl ExactPrepare<'_> {
             },
             spot_shadow_select: self.spot_shadow_select,
         };
-        let scene_index = texture_table::scene_table_index(
-            after_scene_resolve,
-            GfxPassState::from_prepared(executable.state).srgb_write_enable(),
-        );
-        let extracted = self.extracted;
-        let uploaded = self.uploaded;
-        let sampler_table = self.sampler_table;
-        let spot_shadow_select = self.spot_shadow_select;
-        let device = self.device;
-        let resolve =
-            |table: &mut TextureTableChunks| -> Result<BoundTextureSlots, GpuSubmitRefusal> {
-                let images = TextureImageTables::new(
-                    &extracted.world.image_handles,
-                    extracted.world.generation,
-                    uploaded,
-                )
-                .map_err(GpuSubmitRefusal::TextureBind)?;
-                let textures = images
-                    .resolve(
-                        &port_gpu.port,
-                        executable,
-                        surface,
-                        sampler_table,
-                        spot_shadow_select,
-                    )
-                    .map_err(GpuSubmitRefusal::TextureBind)?;
-                table
-                    .slot_words(device, &textures)
-                    .map_err(GpuSubmitRefusal::TextureTable)
-            };
-        match &mut self.textures {
-            PrepareTextureTables::Scene { cached, tables } => {
-                if let Some(slots) = cached[scene_index].get(&key) {
-                    return Ok(slots.clone());
-                }
-                let slots = resolve(&mut tables[scene_index])?;
-                cached[scene_index].insert(key, slots.clone());
-                Ok(slots)
-            }
-            PrepareTextureTables::Shadow { cached, table } => {
-                if let Some(slots) = cached.get(&key) {
-                    return Ok(slots.clone());
-                }
-                let resolved = resolve(table)?;
-                cached.insert(key, resolved.clone());
-                Ok(resolved)
-            }
+        if let Some(slots) = self.cached_textures.get(&key) {
+            return Ok(slots.clone());
         }
+        let images = TextureImageTables::new(
+            &self.extracted.world.image_handles,
+            self.extracted.world.generation,
+            self.uploaded,
+        )
+        .map_err(GpuSubmitRefusal::TextureBind)?;
+        let textures = images
+            .resolve(
+                &port_gpu.port,
+                executable,
+                surface,
+                self.sampler_table,
+                self.spot_shadow_select,
+            )
+            .map_err(GpuSubmitRefusal::TextureBind)?;
+        let resolved = self
+            .texture_table
+            .slot_words(self.device, &textures)
+            .map_err(GpuSubmitRefusal::TextureTable)?;
+        self.cached_textures.insert(key, resolved.clone());
+        Ok(resolved)
     }
 }
 
-enum PrepareTextureTables<'a> {
-    Scene {
-        cached: &'a mut ColourBindingLanes,
-        tables: &'a mut [TextureTableChunks; 4],
-    },
-    Shadow {
-        cached: &'a mut HashMap<BoundTextureKey, BoundTextureSlots>,
-        table: &'a mut TextureTableChunks,
-    },
-}
-
 struct ExactPrepare<'a> {
+    is_scene: bool,
     portal_view: Option<u8>,
     slice_plane: Option<[f64; 4]>,
     instance: u16,
@@ -1092,9 +1054,10 @@ struct ExactPrepare<'a> {
     spot_shadow_select: Option<u8>,
     sampler_table: &'a SamplerTable,
 
-    textures: PrepareTextureTables<'a>,
+    cached_textures: &'a mut HashMap<BoundTextureKey, BoundTextureSlots>,
+    texture_table: &'a mut TextureTableChunks,
 
-    scene: Option<&'a mut SceneGpuBuffers>,
+    scene: &'a mut SceneGpuBuffers,
 }
 
 #[derive(Clone, Copy)]
@@ -1340,15 +1303,9 @@ fn same_texture_slots(prev: &PreparedExactDraw, next: &PreparedExactDraw) -> boo
 }
 
 fn same_packed_constants(prev: &PreparedExactDraw, next: &PreparedExactDraw) -> bool {
-    match (&prev.constants, &next.constants) {
-        (Some(left), Some(right)) => Arc::ptr_eq(left, right) || left == right,
-        (None, None) => {
-            prev.constant_base.is_some()
-                && prev.constant_base == next.constant_base
-                && prev.portal_tag == next.portal_tag
-        }
-        _ => false,
-    }
+    prev.constant_base.is_some()
+        && prev.constant_base == next.constant_base
+        && prev.portal_tag == next.portal_tag
 }
 
 fn coalesce_indexed_runs<T>(
@@ -1693,7 +1650,7 @@ impl ExactPrepare<'_> {
     ) -> Result<usize, GpuSubmitRefusal> {
         let execution = executor.execution();
         let surface = item.surface_samplers;
-        let after_scene_resolve = matches!(self.textures, PrepareTextureTables::Scene { .. })
+        let after_scene_resolve = self.is_scene
             && (item.camera_region == Some(asset_iw4::CAMERA_REGION_EMISSIVE)
                 || matches!(item.kind, RetainedDrawKind::CodeMesh { .. })
                 || matches!(item.kind, RetainedDrawKind::Glass { .. })
@@ -1910,8 +1867,7 @@ impl ExactPrepare<'_> {
                     return Err(GpuSubmitRefusal::PipelineMissing);
                 };
                 let port_gpu = &pipeline_res.ports[port_index];
-                let bound_textures =
-                    self.bind_hit_textures(executable, surface, after_scene_resolve)?;
+                let bound_textures = self.bind_hit_textures(executable, surface)?;
                 let BoundTextureSlots {
                     chunk: texture_chunk,
                     words: texture_slots,
@@ -1920,48 +1876,42 @@ impl ExactPrepare<'_> {
                 if !structured {
                     self.last_all_structured = false;
                 }
-                let (constants, constant_base) = if let Some(scene) = self.scene.as_deref_mut() {
-                    if structured {
-                        let mat_const_base = scene
-                            .intern_material_constants(&port_gpu.port, executable)
-                            .map_err(GpuSubmitRefusal::ConstantPack)?;
-                        let mat_slot_base = scene.intern_material_slots(&texture_slots);
-                        let exec_frame = &self.extracted.frame.exec_frame;
-                        let instance = build_draw_instance(
-                            &kind,
-                            key,
-                            exec_frame.inv_image_height,
-                            !target.forward_z && exec_frame.viewmodel_clip_from_world.is_some(),
-                            if target.forward_z {
-                                0
-                            } else {
-                                exec_frame.primary_lights.len()
-                            },
-                            mat_const_base,
-                            mat_slot_base,
-                        );
-                        let draw_id = if self.static_draw_mode {
-                            scene.push_static_draw(instance)
-                        } else {
-                            scene.push_dynamic_draw(instance)
-                        };
-                        (None, Some(draw_id))
-                    } else if self.static_draw_mode {
-                        // Non-structured shader on a static row: caller tracks it as flat fallback
-                        // and re-packs it per frame on the dynamic path.
-                        (None, None)
-                    } else {
-                        let base = scene
-                            .push_dynamic_flat(&port_gpu.port, executable, &texture_slots)
-                            .map_err(GpuSubmitRefusal::ConstantPack)?;
-                        (None, Some(base))
-                    }
-                } else {
-                    let packed = port_gpu
-                        .port
-                        .pack_hit(executable)
+                let constant_base = if structured {
+                    let mat_const_base = self
+                        .scene
+                        .intern_material_constants(&port_gpu.port, executable)
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
-                    (Some(Arc::new(packed)), None)
+                    let mat_slot_base = self.scene.intern_material_slots(&texture_slots);
+                    let exec_frame = &self.extracted.frame.exec_frame;
+                    let instance = build_draw_instance(
+                        &kind,
+                        key,
+                        exec_frame.inv_image_height,
+                        !target.forward_z && exec_frame.viewmodel_clip_from_world.is_some(),
+                        if target.forward_z {
+                            0
+                        } else {
+                            exec_frame.primary_lights.len()
+                        },
+                        mat_const_base,
+                        mat_slot_base,
+                    );
+                    let draw_id = if self.static_draw_mode {
+                        self.scene.push_static_draw(instance)
+                    } else {
+                        self.scene.push_dynamic_draw(instance)
+                    };
+                    Some(draw_id)
+                } else if self.static_draw_mode {
+                    // Non-structured shader on a static row: caller tracks it as flat fallback
+                    // and re-packs it per frame on the dynamic path.
+                    None
+                } else {
+                    let base = self
+                        .scene
+                        .push_dynamic_flat(&port_gpu.port, executable, &texture_slots)
+                        .map_err(GpuSubmitRefusal::ConstantPack)?;
+                    Some(base)
                 };
                 let portal_tag = self
                     .portal_view
@@ -1985,7 +1935,6 @@ impl ExactPrepare<'_> {
                     after_scene_resolve,
                     pipeline,
                     port: executable.port,
-                    constants,
                     constant_base,
                     texture_slots,
                     texture_chunk,
@@ -2069,7 +2018,7 @@ struct ColourState {
     binding_cache: ExactColourBindingCache,
     shadow_binding: ExactShadowBindingCache,
     shadow_table: ShadowTextureTable,
-    texture_table: SceneTextureTables,
+    texture_table: SceneTextureTable,
     kicked: ExactPipelineKickCache,
     registry: ExactPipelineRegistry,
     camera_scene: SceneGpuBuffers,
@@ -2083,7 +2032,6 @@ struct ColourState {
     indirect: indirect::ExactIndirectDraws,
     gpu_cull: gpu_cull::GpuFrustumCuller,
     compact: indirect_compact::GpuIndirectCompactor,
-    hiz: hiz::HiZCuller,
     static_draws: SunStaticPreparation,
 }
 

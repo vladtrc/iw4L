@@ -153,6 +153,19 @@ fn select_configuration(
         .copied()
         .find(|mode| caps.present_modes.contains(mode))
         .ok_or("no compatible present mode")?;
+    let frame_latency = if present_mode == PresentMode::Mailbox {
+        settings.frame_latency.max(3)
+    } else {
+        settings.frame_latency.max(1)
+    };
+    diag::info!(
+        World,
+        "surface configure: requested={:?} selected={:?} available={:?} latency={}",
+        settings.present_mode,
+        present_mode,
+        caps.present_modes,
+        frame_latency,
+    );
     let alternate = format.add_srgb_suffix();
     Ok(SurfaceConfiguration {
         usage: TextureUsages::RENDER_ATTACHMENT,
@@ -160,7 +173,7 @@ fn select_configuration(
         width: settings.width,
         height: settings.height,
         present_mode,
-        desired_maximum_frame_latency: settings.frame_latency.max(1),
+        desired_maximum_frame_latency: frame_latency,
         alpha_mode,
         view_formats: if alternate == format {
             vec![]

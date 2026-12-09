@@ -122,44 +122,13 @@ impl RetainedPassRuns {
         input: &ColourPassInputs<'_>,
         encoder: &mut CommandEncoder,
         target: &ColourSurface<'_>,
-        binds: [&[&BindGroup]; 2],
+        binds: &[&BindGroup],
         draws: &[PreparedExactDraw],
         label: &'static str,
-    ) -> ColourRecordResult {
-        self.record_range(
-            late,
-            revision,
-            input,
-            encoder,
-            target,
-            binds,
-            draws,
-            label,
-            0..usize::MAX,
-        )
-    }
-
-    pub(super) fn record_range(
-        &self,
-        late: bool,
-        revision: Option<u64>,
-        input: &ColourPassInputs<'_>,
-        encoder: &mut CommandEncoder,
-        target: &ColourSurface<'_>,
-        binds: [&[&BindGroup]; 2],
-        draws: &[PreparedExactDraw],
-        label: &'static str,
-        range: std::ops::Range<usize>,
     ) -> ColourRecordResult {
         let mut result = ColourRecordResult::default();
         for (group, run) in self.phases[usize::from(late)].iter().enumerate() {
-            let mut rows = run
-                .rows
-                .iter()
-                .copied()
-                .filter(|row| range.contains(row))
-                .peekable();
-            if rows.peek().is_none() {
+            if run.rows.is_empty() {
                 continue;
             }
             let identity = revision.map(|revision| (revision, late, group));
@@ -169,7 +138,7 @@ impl RetainedPassRuns {
                 target,
                 binds,
                 run.srgb,
-                rows.map(|row| &draws[row]),
+                run.rows.iter().map(|&row| &draws[row]),
                 label,
                 identity,
             ));
@@ -182,7 +151,7 @@ pub(super) fn record_colour_pass<'a>(
     input: &ColourPassInputs<'_>,
     encoder: &mut CommandEncoder,
     target: &ColourSurface<'_>,
-    textures_bind: [&[&BindGroup]; 2],
+    textures_bind: &[&BindGroup],
     draws: impl IntoIterator<Item = &'a PreparedExactDraw>,
     label: &'static str,
 ) -> ColourRecordResult {
@@ -213,7 +182,7 @@ fn record_colour_group<'a>(
     input: &ColourPassInputs<'_>,
     encoder: &mut CommandEncoder,
     target: &ColourSurface<'_>,
-    textures_bind: [&[&BindGroup]; 2],
+    textures_bind: &[&BindGroup],
     srgb_write: bool,
     draws: impl IntoIterator<Item = &'a PreparedExactDraw>,
     label: &'static str,
@@ -247,14 +216,7 @@ fn record_colour_group<'a>(
         depth_slice: None,
     };
     let _ = retained;
-    record_colour_run(
-        input,
-        encoder,
-        attachment,
-        textures_bind[usize::from(srgb_write)],
-        draws,
-        label,
-    )
+    record_colour_run(input, encoder, attachment, textures_bind, draws, label)
 }
 
 fn record_colour_run<'a>(

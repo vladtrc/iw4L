@@ -17,15 +17,6 @@ pub struct GfxDrawPrimArgs {
 
 pub const DYNAMIC_INDEX_BUFFER_CAPACITY: u32 = 0x100000;
 
-pub fn copy_u32_indices_into_ring(dest: &mut Vec<u32>, base_index: u32, source: &[u32]) {
-    let start = base_index as usize;
-    let end = start.saturating_add(source.len());
-    if dest.len() < end {
-        dest.resize(end, 0);
-    }
-    dest[start..end].copy_from_slice(source);
-}
-
 pub fn copy_u16_indices_into_ring(dest: &mut Vec<u16>, base_index: u32, source: &[u16]) {
     let start = base_index as usize;
     let end = start.saturating_add(source.len());

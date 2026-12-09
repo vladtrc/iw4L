@@ -1,12 +1,9 @@
+use crate::contracts::NativeDevice;
 use lighting_iw4::{GFX_SPOT_SHADOW_RT_LARGE, GFX_SPOT_SHADOW_RT_SMALL, spot_shadow_gpu_extent};
-use crate::contracts::{NativeDevice, NativeQueue};
-use wgpu::{Buffer, Texture, TextureView};
 use wgpu::{
-    Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
-    TextureViewDescriptor,
+    Extent3d, Texture, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
+    TextureView, TextureViewDescriptor,
 };
-
-use super::shadowmap_sun_gpu::upload_shadow_index_epochs;
 
 pub const SHADOWMAP_SPOT_COLOR_FORMAT: TextureFormat = TextureFormat::R32Float;
 
@@ -30,10 +27,6 @@ pub(super) struct ShadowmapSpotGpu {
     rt10: Option<SpotGpuTarget>,
     rt11: Option<SpotGpuTarget>,
     clear_pipeline: Option<wgpu::RenderPipeline>,
-    smodel_index_epochs: [Vec<Buffer>; lighting_iw4::SPOT_SHADOW_SM_LIGHT_CAP],
-    smodel_index_epoch_bytes: [Vec<u64>; lighting_iw4::SPOT_SHADOW_SM_LIGHT_CAP],
-    xmodel_index_epochs: [Vec<Buffer>; lighting_iw4::SPOT_SHADOW_SM_LIGHT_CAP],
-    xmodel_index_epoch_bytes: [Vec<u64>; lighting_iw4::SPOT_SHADOW_SM_LIGHT_CAP],
 }
 
 impl ShadowmapSpotGpu {
@@ -55,48 +48,6 @@ impl ShadowmapSpotGpu {
             GFX_SPOT_SHADOW_RT_SMALL => self.rt11.as_ref().map(|t| &t.depth_view),
             _ => None,
         }
-    }
-
-    pub(super) fn upload_smodel_index_epochs(
-        &mut self,
-        slot_index: u32,
-        device: &NativeDevice,
-        queue: &NativeQueue,
-        epochs: &[Vec<u32>],
-    ) -> Vec<Buffer> {
-        let slot = usize::try_from(slot_index)
-            .ok()
-            .filter(|&slot| slot < lighting_iw4::SPOT_SHADOW_SM_LIGHT_CAP)
-            .expect("emitted spot-shadow slot is in the slot table");
-        upload_shadow_index_epochs(
-            &mut self.smodel_index_epochs[slot],
-            &mut self.smodel_index_epoch_bytes[slot],
-            device,
-            queue,
-            epochs,
-            "iw4_shadowmap_spot_smodel_index_epoch",
-        )
-    }
-
-    pub(super) fn upload_xmodel_index_epochs(
-        &mut self,
-        slot_index: u32,
-        device: &NativeDevice,
-        queue: &NativeQueue,
-        epochs: &[Vec<u32>],
-    ) -> Vec<Buffer> {
-        let slot = usize::try_from(slot_index)
-            .ok()
-            .filter(|&slot| slot < lighting_iw4::SPOT_SHADOW_SM_LIGHT_CAP)
-            .expect("emitted spot-shadow slot is in the slot table");
-        upload_shadow_index_epochs(
-            &mut self.xmodel_index_epochs[slot],
-            &mut self.xmodel_index_epoch_bytes[slot],
-            device,
-            queue,
-            epochs,
-            "iw4_shadowmap_spot_xmodel_index_epoch",
-        )
     }
 }
 

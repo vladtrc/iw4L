@@ -5,9 +5,8 @@ use super::{
     Arc, BTreeMap, Buffer, ExactColourGeometry, ExactColourPipeline, ExactPipelineRegistry,
     ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache, ExactTessBind, ExtractedColourRefs,
     FrameProduct, FrameProductKind, GPU_SPAN_SPOT, GPU_SPAN_SUN, HashMap, MaterialDrawExecutor,
-    MaterialExecView, MaterialGenerationId, ModelIndexRingCopyRefuse, ModelIndexStream,
-    NativeDevice, NativeQueue, PrepareTextureTables, PreparedExactDraw, PublishedRenderFrame,
-    RenderContext, RetainedDrawItem, RetainedDrawKind, RuntimeCodeSources,
+    MaterialExecView, MaterialGenerationId, NativeDevice, NativeQueue, PreparedExactDraw,
+    PublishedRenderFrame, RenderContext, RetainedDrawItem, RetainedDrawKind, RuntimeCodeSources,
     RuntimeUploadedImageRegistry, SHADOWMAP_SPOT_COLOR_FORMAT, SHADOWMAP_SPOT_DEPTH_FORMAT,
     SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT, SamplerTable, SceneGpuBuffers,
     ShadowTextureTable, ShadowmapSpotGpu, ShadowmapSunGpu, SmodelRigidFlush, TableEpoch, TechType,
@@ -32,9 +31,9 @@ pub(super) fn open_shadow_table_epoch(
         generation,
         replaced_revision: uploaded.replaced_revision(),
     };
-    shadow_table.open_epoch(epoch);
+    shadow_table.open_epoch(epoch, uploaded);
     scratch.prepared_shadow_epoch = epoch;
-    binding_cache.open_epoch(generation, uploaded.views_revision());
+    binding_cache.open_epoch(generation, shadow_table.clear_epoch());
 }
 
 #[derive(Default)]
@@ -46,8 +45,7 @@ struct ShadowExecScratch {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ShadowCacheKey {
     generation: MaterialGenerationId,
-    views_revision: u64,
-    replaced_revision: u64,
+    table_clear_epoch: u64,
     list_digest: u64,
     draw_count: usize,
     xmodel_topology: u64,
@@ -58,7 +56,7 @@ struct ShadowCacheKey {
 fn shadow_cache_key(
     kind: FrameProductKind,
     geometry: &ExactColourGeometry,
-    uploaded: &RuntimeUploadedImageRegistry,
+    table_clear_epoch: u64,
     products: &ExtractedRenderFrameProducts,
     extra: u64,
 ) -> Option<ShadowCacheKey> {
@@ -90,8 +88,7 @@ fn shadow_cache_key(
     }
     Some(ShadowCacheKey {
         generation: geometry.generation,
-        views_revision: uploaded.views_revision(),
-        replaced_revision: uploaded.replaced_revision(),
+        table_clear_epoch,
         list_digest: product.list_digest,
         draw_count,
         xmodel_topology: geometry.xmodel.uploaded_topology,
@@ -240,45 +237,18 @@ fn shadow_flush_owner<'a>(
     Ok((item, tech))
 }
 
-fn emit_local_rigid_shadow_flush(
-    source_indices: &[u32],
-    hit_start: u32,
-    hit_count: u32,
-    stream: &mut ModelIndexStream,
-    family: &'static str,
-) -> Result<(u32, u32, u32), String> {
-    if hit_count == 0 {
-        return Err(format!("{family}DynamicFlushEmpty"));
-    }
-    if !hit_count.is_multiple_of(3) {
-        return Err(format!("{family}DynamicIndexCountNotTriangles"));
-    }
-    let start = hit_start as usize;
-    let end = start.saturating_add(hit_count as usize);
-    let indices = source_indices
-        .get(start..end)
-        .ok_or_else(|| format!("{family}DynamicIndexSourceMissing"))?;
-    let (epoch, append) =
-        stream
-            .append_indices(indices)
-            .map_err(|ModelIndexRingCopyRefuse::ExceedsCapacity| {
-                format!("{family}RingExceedsCapacity")
-            })?;
-    Ok((epoch, append.base_index, hit_count))
-}
-
 #[derive(Default)]
 pub(super) struct SunStaticPreparation {
     generation: Option<u64>,
     root_product: Option<Arc<FrameProduct>>,
-    replaced_revision: u64,
+    table_clear_epoch: u64,
     views_revision: u64,
     incomplete: bool,
     refused: u32,
     world_draws: Vec<PreparedExactDraw>,
     smodel_draws: Vec<PreparedExactDraw>,
     dynamic_draws: [Vec<PreparedExactDraw>; 2],
-    revisions: [u64; 2],
+    static_revision: u64,
 }
 
 impl SunStaticPreparation {
@@ -286,11 +256,11 @@ impl SunStaticPreparation {
         &mut self,
         generation: u64,
         root: &Arc<FrameProduct>,
-        replaced_revision: u64,
+        table_clear_epoch: u64,
         views_revision: u64,
     ) -> bool {
         let changed = self.generation != Some(generation)
-            || self.replaced_revision != replaced_revision
+            || self.table_clear_epoch != table_clear_epoch
             || self
                 .root_product
                 .as_ref()
@@ -299,11 +269,9 @@ impl SunStaticPreparation {
         if changed {
             self.generation = Some(generation);
             self.root_product = Some(Arc::clone(root));
-            self.replaced_revision = replaced_revision;
+            self.table_clear_epoch = table_clear_epoch;
             self.views_revision = views_revision;
-            for rev in &mut self.revisions {
-                *rev = rev.wrapping_add(1);
-            }
+            self.static_revision = self.static_revision.wrapping_add(1);
         }
         changed
     }
@@ -461,19 +429,10 @@ impl ShadowPassContext<'_, '_> {
         draw_indices: &[u32],
         source_indices: &[u32],
         draw_offset: usize,
-        mut stream: Option<&mut ModelIndexStream>,
         out: &mut Vec<PreparedExactDraw>,
     ) {
         for (owner, entry) in entries.iter().enumerate() {
-            let span = if let Some(stream) = stream.as_deref_mut() {
-                emit_local_rigid_shadow_flush(
-                    source_indices,
-                    entry.index_start,
-                    entry.index_count,
-                    stream,
-                    kind.family(),
-                )
-            } else if draw_indices.get(owner).is_none() {
+            let span = if draw_indices.get(owner).is_none() {
                 Err("SunModelOwnerMissing".into())
             } else {
                 sun_model_index_span(source_indices.len(), entry.index_start, entry.index_count)
@@ -548,8 +507,6 @@ struct PreparedSpotSlot {
     envelope: crate::drawsurf::backend::SpotShadowMapPass,
     color_view: TextureView,
     depth_view: TextureView,
-    smodel_index_epochs: Vec<Buffer>,
-    xmodel_index_epochs: Vec<Buffer>,
     draw_range: std::ops::Range<usize>,
     content: Option<SpotShadowContent>,
     cached_hit: bool,
@@ -577,9 +534,7 @@ struct SpotShadowContent {
     // animation; copying/sorting each light's vertex set cost more than the GPU work.
     xmodel_revision: Option<(u64, u64)>,
     skin_jobs: Vec<crate::contracts::skinning::PackedSkinJob>,
-    image_revision: (u64, u64),
-    smodel_indices: Vec<Vec<u32>>,
-    xmodel_indices: Vec<Vec<u32>>,
+    table_clear_epoch: u64,
     draws: Vec<PreparedExactDraw>,
 }
 
@@ -593,7 +548,7 @@ fn viewports_overlap(
 fn same_spot_draw(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
     a.pipeline == b.pipeline
         && a.port == b.port
-        && a.constants == b.constants
+        && a.constant_base == b.constant_base
         && a.texture_slots == b.texture_slots
         && a.start == b.start
         && a.count == b.count
@@ -616,9 +571,7 @@ impl SpotShadowContent {
             && self.generation == other.generation
             && Arc::ptr_eq(&self.geometry, &other.geometry)
             && self.xmodel_revision == other.xmodel_revision
-            && self.image_revision == other.image_revision
-            && self.smodel_indices == other.smodel_indices
-            && self.xmodel_indices == other.xmodel_indices
+            && self.table_clear_epoch == other.table_clear_epoch
             && self.skin_jobs.len() == other.skin_jobs.len()
             && self.skin_jobs.iter().zip(&other.skin_jobs).all(|(a, b)| {
                 a.shape.id() == b.shape.id()
@@ -710,7 +663,6 @@ struct ShadowPrepareInput<'a> {
     pipeline: &'a ExactColourPipeline,
     registry: &'a ExactPipelineRegistry,
     device: &'a NativeDevice,
-    queue: &'a NativeQueue,
     uploaded: &'a RuntimeUploadedImageRegistry,
 }
 
@@ -724,6 +676,7 @@ impl<'a> ShadowPrepareInput<'a> {
         scene: &'b mut SceneGpuBuffers,
     ) -> ExactPrepare<'b> {
         ExactPrepare {
+            is_scene: false,
             portal_view: None,
             slice_plane: None,
             instance: 0,
@@ -738,8 +691,9 @@ impl<'a> ShadowPrepareInput<'a> {
             uploaded: self.uploaded,
             spot_shadow_select: None,
             sampler_table,
-            textures: PrepareTextureTables::Shadow { cached, table },
-            scene: Some(scene),
+            cached_textures: cached,
+            texture_table: table,
+            scene,
         }
     }
 
@@ -773,6 +727,7 @@ impl<'a> ShadowPrepareInput<'a> {
             )
         });
 
+        let table_clear_epoch = shadow_table.clear_epoch();
         shadow_exec.executor.begin_list();
         let view = exec_tables(extracted).map(|(catalog, prepared_table)| {
             MaterialExecView::camera(catalog, prepared_table, &extracted.frame.exec_frame)
@@ -836,7 +791,7 @@ impl<'a> ShadowPrepareInput<'a> {
                 envelope.viewport,
                 view_parms,
                 extracted,
-                self.uploaded,
+                table_clear_epoch,
                 spot,
                 work,
                 &slot.packed,
@@ -869,8 +824,6 @@ impl<'a> ShadowPrepareInput<'a> {
                     envelope,
                     color_view,
                     depth_view,
-                    smodel_index_epochs: Vec::new(),
-                    xmodel_index_epochs: Vec::new(),
                     draw_range: 0..0,
                 });
                 continue;
@@ -884,28 +837,22 @@ impl<'a> ShadowPrepareInput<'a> {
                 0,
                 &mut all_prepared,
             );
-            let mut xmodel_stream = ModelIndexStream::new();
             ctx.prepare_model_flushes(
                 ShadowFlushKind::XModel,
                 &slot.packed.xmodel,
                 &slot.packed.xmodel_draw_indices,
                 &extracted.frame.xmodel_indices,
                 0,
-                Some(&mut xmodel_stream),
                 &mut all_prepared,
             );
-            let xmodel_epochs = xmodel_stream.finish();
-            let mut smodel_stream = ModelIndexStream::new();
             ctx.prepare_model_flushes(
                 ShadowFlushKind::Smodel,
                 &slot.packed.smodel,
                 &slot.packed.smodel_draw_indices,
                 extracted.world.static_geometry.smodel_indices.as_slice(),
                 0,
-                Some(&mut smodel_stream),
                 &mut all_prepared,
             );
-            let smodel_epochs = smodel_stream.finish();
             ctx.prepare_skinned_flushes(
                 &work.smodel_skinned_flushes,
                 &slot.packed.smodel_skinned_draw_indices,
@@ -919,18 +866,6 @@ impl<'a> ShadowPrepareInput<'a> {
             for draw in &mut all_prepared[start..end] {
                 prepare_shadow_slice(draw, clip, self.device, &mut ctx.prepare.slice_groups);
             }
-            let smodel_index_epochs = shadowmap.upload_smodel_index_epochs(
-                emitted.slot_index,
-                self.device,
-                self.queue,
-                &smodel_epochs,
-            );
-            let xmodel_index_epochs = shadowmap.upload_xmodel_index_epochs(
-                emitted.slot_index,
-                self.device,
-                self.queue,
-                &xmodel_epochs,
-            );
             let draws = &all_prepared[start..end];
             let has_xmodel = draws.iter().any(|draw| draw.tess == ExactTessBind::XModel);
             let content = (ctx.miss == miss_before
@@ -957,12 +892,7 @@ impl<'a> ShadowPrepareInput<'a> {
                 } else {
                     Vec::new()
                 },
-                image_revision: (
-                    self.uploaded.views_revision(),
-                    self.uploaded.replaced_revision(),
-                ),
-                smodel_indices: smodel_epochs,
-                xmodel_indices: xmodel_epochs,
+                table_clear_epoch,
                 draws: draws.to_vec(),
             });
             prepared_slots.push(PreparedSpotSlot {
@@ -973,8 +903,6 @@ impl<'a> ShadowPrepareInput<'a> {
                 envelope,
                 color_view,
                 depth_view,
-                smodel_index_epochs,
-                xmodel_index_epochs,
                 draw_range: start..end,
             });
         }
@@ -1056,6 +984,7 @@ impl<'a> ShadowPrepareInput<'a> {
                 &shadow_exec.code_sources,
             ))
         });
+        let table_clear_epoch = shadow_table.clear_epoch();
         let mut ctx = ShadowPassContext {
             prepare: self.exact_prepare(
                 extracted,
@@ -1088,14 +1017,10 @@ impl<'a> ShadowPrepareInput<'a> {
         if static_draws.needs_rebuild(
             generation,
             root,
-            self.uploaded.replaced_revision(),
-            self.uploaded.views_revision(),
+            table_clear_epoch,
+            self.uploaded.published_revision(),
         ) {
-            ctx.prepare
-                .scene
-                .as_deref_mut()
-                .expect("shadow scene")
-                .reset_static_draws();
+            ctx.prepare.scene.reset_static_draws();
             ctx.prepare.static_draw_mode = true;
             ctx.product = static_product;
             let miss_before = ctx.miss;
@@ -1125,7 +1050,6 @@ impl<'a> ShadowPrepareInput<'a> {
                 &static_packed.smodel_draw_indices,
                 extracted.world.static_geometry.smodel_indices.as_slice(),
                 0,
-                None,
                 &mut smodel,
             );
             ctx.prepare_skinned_flushes(
@@ -1136,22 +1060,14 @@ impl<'a> ShadowPrepareInput<'a> {
                 0,
                 &mut smodel,
             );
-            ctx.prepare
-                .scene
-                .as_deref_mut()
-                .expect("shadow scene")
-                .finalize_static_draws();
+            ctx.prepare.scene.finalize_static_draws();
             let static_miss = ctx.miss.saturating_sub(miss_before);
             static_draws.replace(world, smodel, static_miss, static_miss != 0);
             ctx.miss = miss_before;
             ctx.prepare.static_draw_mode = false;
         }
         // Begin per-frame dynamic draws AFTER any static rebuild finalized static_draw_reserved.
-        ctx.prepare
-            .scene
-            .as_deref_mut()
-            .expect("shadow scene")
-            .begin_frame();
+        ctx.prepare.scene.begin_frame();
 
         for partition in 0..crate::drawsurf::SUN_SHADOW_PARTITION_COUNT {
             let pi = partition as usize;
@@ -1199,7 +1115,6 @@ impl<'a> ShadowPrepareInput<'a> {
                 &packed.smodel_draw_indices,
                 extracted.world.static_geometry.smodel_indices.as_slice(),
                 draw_offset,
-                None,
                 &mut dynamic_draws,
             );
             ctx.prepare_skinned_flushes(
@@ -1216,7 +1131,6 @@ impl<'a> ShadowPrepareInput<'a> {
                     &packed.xmodel_draw_indices,
                     &extracted.frame.xmodel_indices,
                     0,
-                    None,
                     &mut dynamic_draws,
                 );
                 ctx.prepare_skinned_flushes(
@@ -1246,14 +1160,6 @@ impl<'a> ShadowPrepareInput<'a> {
                     &mut ctx.prepare.slice_groups,
                 );
             }
-            if static_draws.dynamic_draws[pi].len() != dynamic_draws.len()
-                || !static_draws.dynamic_draws[pi]
-                    .iter()
-                    .zip(&dynamic_draws)
-                    .all(|(a, b)| a.first_instance() == b.first_instance() && a.same_submission(b))
-            {
-                static_draws.revisions[pi] = static_draws.revisions[pi].wrapping_add(1);
-            }
             static_draws.dynamic_draws[pi] = dynamic_draws;
             partitions.push(PreparedSunPartition {
                 pi,
@@ -1281,7 +1187,7 @@ fn spot_slot_input_hash(
     viewport: crate::contracts::SunShadowViewport,
     view_parms: &lighting_iw4::SpotShadowViewParms,
     extracted: ExtractedColourRefs<'_>,
-    uploaded: &RuntimeUploadedImageRegistry,
+    table_clear_epoch: u64,
     spot: &FrameProduct,
     work: &crate::drawsurf::backend::ShadowDrawListWork,
     packed: &crate::contracts::ShadowGeometryStreams,
@@ -1299,8 +1205,7 @@ fn spot_slot_input_hash(
     }
     extracted.frame.generation.get().hash(&mut h);
     Arc::as_ptr(&extracted.world.static_geometry).hash(&mut h);
-    uploaded.views_revision().hash(&mut h);
-    uploaded.replaced_revision().hash(&mut h);
+    table_clear_epoch.hash(&mut h);
     spot.code_sampler_mask.hash(&mut h);
     spot.ordered_draws.len().hash(&mut h);
     packed.world.len().hash(&mut h);
@@ -1346,6 +1251,7 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
             lane.scratch.cached_sun = None;
         }
     }
+    let table_clear_epoch = lane.shadow_table.clear_epoch();
     let sun_key = if sun_resized {
         None
     } else {
@@ -1353,7 +1259,7 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
             shadow_cache_key(
                 FrameProductKind::SunShadow,
                 lane.geometry,
-                lane.uploaded,
+                table_clear_epoch,
                 products,
                 hash,
             )
@@ -1376,7 +1282,7 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
             shadow_cache_key(
                 FrameProductKind::SpotShadow,
                 lane.geometry,
-                lane.uploaded,
+                table_clear_epoch,
                 products,
                 extracted.frame.exec_frame.spot_receivers.len() as u64,
             )
@@ -1418,7 +1324,6 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
         pipeline: lane.pipeline,
         registry: lane.registry,
         device: lane.device,
-        queue: lane.queue,
         uploaded: lane.uploaded,
     };
     let scratch = &mut *lane.scratch;
@@ -1526,6 +1431,7 @@ impl ShadowRecorder<'_> {
         encoder: &mut wgpu::CommandEncoder,
         target: ShadowPassTarget<'_>,
         draws: impl IntoIterator<Item = &'a PreparedExactDraw>,
+        direct_draws: &'a [PreparedExactDraw],
     ) -> u32 {
         record_shadowmap_draws(
             encoder,
@@ -1549,6 +1455,7 @@ impl ShadowRecorder<'_> {
                 sun_indirect: target.sun_indirect,
             },
             draws,
+            direct_draws,
             target.label,
         )
         .indexed
@@ -1628,8 +1535,8 @@ impl ShadowRecorder<'_> {
                 skinned,
                 encoder,
                 ShadowPassTarget {
-                    smodel_indices: &slot.smodel_index_epochs,
-                    xmodel_indices: &slot.xmodel_index_epochs,
+                    smodel_indices: self.geometry.smodel_index.as_slice(),
+                    xmodel_indices: self.geometry.xmodel_index_epochs(),
                     constants_bind: shadow_scene.view_bind_group(slot.view_slot),
                     textures_bind: &table_binds,
                     color_view: &slot.color_view,
@@ -1646,6 +1553,7 @@ impl ShadowRecorder<'_> {
                     label: "iw4_shadowmap_spot_slot",
                 },
                 &draws[..live],
+                &[],
             );
             if slot_indexed as usize == live
                 && let Some(content) = slot.content.take()
@@ -1687,11 +1595,8 @@ impl ShadowRecorder<'_> {
             };
         }
         if indirect.is_none()
-            && work.partitions.iter().any(|part| {
-                !static_draws.world_draws.is_empty()
-                    || !static_draws.dynamic_draws[part.pi].is_empty()
-                    || !static_draws.smodel_draws.is_empty()
-            })
+            && !work.partitions.is_empty()
+            && (!static_draws.world_draws.is_empty() || !static_draws.smodel_draws.is_empty())
         {
             diag::warn_once!(World, "resident sun indirect commands unavailable");
             return SunShadowSubmit::refused();
@@ -1740,8 +1645,8 @@ impl ShadowRecorder<'_> {
                     static_draws
                         .world_draws
                         .iter()
-                        .chain(static_draws.dynamic_draws[part.pi].iter())
                         .chain(static_draws.smodel_draws.iter()),
+                    &static_draws.dynamic_draws[part.pi],
                 );
                 indexed = indexed.saturating_add(part_indexed);
             }
@@ -1768,9 +1673,8 @@ impl ShadowSubmitScratch {
                 .find(|part| part.pi == pi)?;
             Some(super::gpu_cull::SunDrawList {
                 world: &static_draws.world_draws,
-                dynamic: &static_draws.dynamic_draws[pi],
                 smodel: &static_draws.smodel_draws,
-                revision: static_draws.revisions[pi],
+                revision: static_draws.static_revision,
                 clip: part.clip,
                 authored_planes: part.authored_planes,
             })

@@ -1,8 +1,7 @@
-use crate::contracts::{NativeDevice, NativeQueue};
-use wgpu::{Buffer, Texture, TextureView};
+use crate::contracts::NativeDevice;
 use wgpu::{
-    BufferDescriptor, BufferUsages, Extent3d, TextureDescriptor, TextureDimension, TextureFormat,
-    TextureUsages, TextureViewDescriptor,
+    Extent3d, Texture, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
+    TextureView, TextureViewDescriptor,
 };
 
 use super::backend::partition::D3dScissorRect;
@@ -94,43 +93,6 @@ pub(super) fn ensure_shadowmap_sun_target(
         height,
     });
     (Some(color_view), true)
-}
-
-pub(super) fn upload_shadow_index_epochs(
-    buffers: &mut Vec<Buffer>,
-    capacities: &mut Vec<u64>,
-    device: &NativeDevice,
-    queue: &NativeQueue,
-    epochs: &[Vec<u32>],
-    label: &'static str,
-) -> Vec<Buffer> {
-    buffers.truncate(buffers.len().min(epochs.len()));
-    capacities.truncate(capacities.len().min(epochs.len()));
-    let mut uploaded = Vec::with_capacity(epochs.len());
-    for (i, indices) in epochs.iter().enumerate() {
-        let bytes = (indices.len() * 4) as u64;
-        if buffers.len() <= i {
-            buffers.push(device.wgpu_device().create_buffer(&BufferDescriptor {
-                label: Some(label),
-                size: bytes.max(4),
-                usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-            capacities.push(bytes.max(4));
-        } else if capacities[i] < bytes {
-            buffers[i] = device.wgpu_device().create_buffer(&BufferDescriptor {
-                label: Some(label),
-                size: bytes,
-                usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            capacities[i] = bytes;
-        }
-        let buf = &buffers[i];
-        queue.write_buffer(buf, 0, bytemuck::cast_slice(indices));
-        uploaded.push(buf.clone());
-    }
-    uploaded
 }
 
 pub fn scissor_xywh(scissor: D3dScissorRect) -> (u32, u32, u32, u32) {

@@ -1576,34 +1576,6 @@ fn execute_camera_products(
                 )
             })
             .collect();
-        let mut owners = HashMap::default();
-        for (row, (item, material)) in root
-            .ordered_draws
-            .iter()
-            .zip(&root.camera_material_rows)
-            .enumerate()
-        {
-            let id = item
-                .camera_code_owner()
-                .zip(material.as_ref().ok())
-                .map(|(key, material)| {
-                    let id = *owners.entry(key).or_insert_with(|| {
-                        let id = u32::try_from(root.camera_code_owners.len())
-                            .expect("camera code owner count");
-                        root.camera_code_owners.push(
-                            render_gpu::contracts::products::CameraCodeOwner {
-                                representative: u32::try_from(row).expect("camera row count"),
-                                constant_mask: 0,
-                            },
-                        );
-                        id
-                    });
-                    root.camera_code_owners[id as usize].constant_mask |=
-                        material.code_constant_mask;
-                    id
-                });
-            root.camera_code_owner_ids.push(id);
-        }
         *resident = Some(Arc::new(root));
     }
     if previous.camera_payload_revision == payload

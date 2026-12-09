@@ -190,54 +190,7 @@ pub struct RetainedDrawItem {
 
 /// The immutable inputs of draw-specific code constants, independent of
 /// material/technique and geometry surface. The camera adds its view each frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct CameraCodeOwnerKey {
-    kind: u8,
-    placement: u32,
-    world: [u32; 16],
-    lighting_handle: u32,
-    packed_lighting: Option<[u8; 4]>,
-    reflection_probe: Option<crate::contracts::geometry::SurfaceReflectionProbeId>,
-    scene_light: u8,
-}
-
 impl RetainedDrawItem {
-    pub fn camera_code_owner(&self) -> Option<CameraCodeOwnerKey> {
-        let (kind, placement, world, lighting_handle, packed_lighting) = match self.kind {
-            RetainedDrawKind::World {
-                world_from_local, ..
-            } => (0, 0, world_from_local, 0, None),
-            RetainedDrawKind::Smodel {
-                placement,
-                world_from_local,
-                lighting_handle,
-                packed_lighting,
-                stream,
-                ..
-            } => (
-                1,
-                placement,
-                if stream == Some(lighting_iw4::SmodelSurfPath::Skinned) {
-                    Mat4::IDENTITY
-                } else {
-                    world_from_local
-                },
-                lighting_handle,
-                packed_lighting,
-            ),
-            _ => return None,
-        };
-        Some(CameraCodeOwnerKey {
-            kind,
-            placement,
-            world: world.to_cols_array().map(f32::to_bits),
-            lighting_handle,
-            packed_lighting,
-            reflection_probe: self.surface_samplers.reflection_probe,
-            scene_light: dpvs_iw4::GfxDrawSurf { packed: self.key }.scene_light_index(),
-        })
-    }
-
     #[must_use]
     pub const fn host_sort_key(&self) -> (u32, u32, u32) {
         (

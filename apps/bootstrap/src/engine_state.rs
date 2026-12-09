@@ -92,7 +92,10 @@ impl EngineState {
         };
         for event in events.retired {
             audio::on_centity_retired(&mut self.audio, event);
-            render_frontend::presentation_anim::occupancy::remote_body::on_centity_retired(&mut self.anim, &event);
+            render_frontend::presentation_anim::occupancy::remote_body::on_centity_retired(
+                &mut self.anim,
+                &event,
+            );
             render_frontend::adapters::fx::system::on_centity_retired(&event, &mut self.fx);
         }
         for event in events.event_sounds {
@@ -326,7 +329,9 @@ pub fn init_default_runtime(state: &mut EngineState, mut window: WindowPlugin) {
     let gpu_owner = NativeGpuOwner(gpu);
     state.scene.set_gpu(&gpu_owner.0);
     if let Some(transfer) = state.render_transfer.as_mut() {
-        transfer.initialize(render_frontend::scene::NativeGpuHandles::from(gpu_owner.0.as_ref()));
+        transfer.initialize(render_frontend::scene::NativeGpuHandles::from(
+            gpu_owner.0.as_ref(),
+        ));
     }
     state.gpu = Some(gpu_owner);
     state.config.pipelined_rendering = pipelined_rendering();
@@ -352,7 +357,7 @@ fn pipelined_rendering() -> bool {
 const FRAME_LATENCY_ENV: &str = "IW4L_FRAME_LATENCY";
 
 pub(crate) fn frame_latency() -> u32 {
-    const DEFAULT: u32 = if cfg!(target_os = "macos") { 2 } else { 1 };
+    const DEFAULT: u32 = 2;
     static FRAMES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *FRAMES.get_or_init(|| {
         let Some(asked) = std::env::var_os(FRAME_LATENCY_ENV) else {
