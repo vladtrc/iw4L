@@ -1,9 +1,9 @@
+use frame::JournalCursor;
 use frame::controller::{GamepadRumbleRequest, Gamepads, RumbleQueue};
-use frame::{EventJournal, JournalCursor};
 
 use crate::ambient::{
-    CreateFxOneshotEmitters, LoadingAudio, MapAmbientBooted, MapSources, PreparedMatchAudio,
-    ResidentSoundBank, SessionMapScriptSound, SoundBankCompose, SoundBankNamespace, SoundIwd,
+    CreateFxOneshotEmitters, LoadingAudio, MapAmbientBooted, MapSources, PendingSoundBank,
+    PreparedMatchAudio, SessionMapScriptSound, SoundBankNamespace, SoundIwd,
 };
 use crate::backend::AudioScope;
 use crate::breath::{BreathAudio, BreathSources};
@@ -48,8 +48,7 @@ pub struct AudioState {
 
     // Loading-scoped
     pub loading_audio: LoadingAudio,
-    pub(crate) resident_sound_bank: ResidentSoundBank,
-    pub(crate) sound_bank_compose: Option<SoundBankCompose>,
+    pub(crate) pending_sound_bank: Option<PendingSoundBank>,
     pub prepared_match_audio: Option<PreparedMatchAudio>,
     pub(crate) staged_match_audio: Option<PreparedMatchAudio>,
 
@@ -85,19 +84,18 @@ pub struct AudioState {
     pub(crate) channel_audio_mix: ChannelAudioMix,
     pub(crate) sound_time_scale: SoundTimeScale,
 
-    // Timeline-scoped message journals
-    pub alias_commands: EventJournal<AliasCommand>,
-    pub footsteps: EventJournal<Footstep>,
-    pub weapon_sounds: EventJournal<WeaponSound>,
-    pub bound_weapon_sounds: EventJournal<BoundWeaponSound>,
-    pub viewmodel_notetracks: EventJournal<ViewmodelNotetracks>,
-    pub land_sounds: EventJournal<LandSound>,
-    pub flame_fires: EventJournal<FlameFire>,
-    pub(crate) play_rumbles: EventJournal<PlayRumble>,
-    pub(crate) script_rumbles: EventJournal<ScriptRumbleRequest>,
+    // Timeline-scoped message queues
+    pub alias_commands: Vec<AliasCommand>,
+    pub footsteps: Vec<Footstep>,
+    pub weapon_sounds: Vec<WeaponSound>,
+    pub bound_weapon_sounds: Vec<BoundWeaponSound>,
+    pub viewmodel_notetracks: Vec<ViewmodelNotetracks>,
+    pub land_sounds: Vec<LandSound>,
+    pub flame_fires: Vec<FlameFire>,
+    pub(crate) play_rumbles: Vec<PlayRumble>,
+    pub(crate) script_rumbles: Vec<ScriptRumbleRequest>,
 
     // Journal reader cursors
-    pub(crate) svc_local_sound_cursor: JournalCursor,
     pub(crate) svc_script_audio_eq_cursor: JournalCursor,
     pub(crate) svc_script_audio_mix_cursor: JournalCursor,
     pub(crate) svc_script_audio_music_cursor: JournalCursor,
@@ -106,16 +104,6 @@ pub struct AudioState {
     pub(crate) svc_script_audio_room_cursor: JournalCursor,
     pub(crate) life_ended_breath_cursor: JournalCursor,
     pub(crate) life_ended_shellshock_cursor: JournalCursor,
-    pub(crate) test_rumble_cursor: JournalCursor,
-    pub(crate) alias_cursor: JournalCursor,
-    pub(crate) footstep_cursor: JournalCursor,
-    pub(crate) weapon_sound_cursor: JournalCursor,
-    pub(crate) bound_weapon_sound_cursor: JournalCursor,
-    pub(crate) viewmodel_notetrack_cursor: JournalCursor,
-    pub(crate) land_sound_cursor: JournalCursor,
-    pub(crate) flame_fire_cursor: JournalCursor,
-    pub(crate) play_rumble_cursor: JournalCursor,
-    pub(crate) script_rumble_cursor: JournalCursor,
 }
 
 impl AudioState {
@@ -136,8 +124,7 @@ impl AudioState {
             menu_sources: MenuSources::default(),
             frontend_cue_feedback: CueFeedback::default(),
             loading_audio: LoadingAudio::default(),
-            resident_sound_bank: ResidentSoundBank::default(),
-            sound_bank_compose: None,
+            pending_sound_bank: None,
             prepared_match_audio: None,
             staged_match_audio: None,
             sound_iwd: None,
@@ -168,16 +155,15 @@ impl AudioState {
             script_audio_mix: ScriptAudioMix::default(),
             channel_audio_mix: ChannelAudioMix::default(),
             sound_time_scale: SoundTimeScale::default(),
-            alias_commands: EventJournal::default(),
-            footsteps: EventJournal::default(),
-            weapon_sounds: EventJournal::default(),
-            bound_weapon_sounds: EventJournal::default(),
-            viewmodel_notetracks: EventJournal::default(),
-            land_sounds: EventJournal::default(),
-            flame_fires: EventJournal::default(),
-            play_rumbles: EventJournal::default(),
-            script_rumbles: EventJournal::default(),
-            svc_local_sound_cursor: JournalCursor::default(),
+            alias_commands: Vec::default(),
+            footsteps: Vec::default(),
+            weapon_sounds: Vec::default(),
+            bound_weapon_sounds: Vec::default(),
+            viewmodel_notetracks: Vec::default(),
+            land_sounds: Vec::default(),
+            flame_fires: Vec::default(),
+            play_rumbles: Vec::default(),
+            script_rumbles: Vec::default(),
             svc_script_audio_eq_cursor: JournalCursor::default(),
             svc_script_audio_mix_cursor: JournalCursor::default(),
             svc_script_audio_music_cursor: JournalCursor::default(),
@@ -186,29 +172,7 @@ impl AudioState {
             svc_script_audio_room_cursor: JournalCursor::default(),
             life_ended_breath_cursor: JournalCursor::default(),
             life_ended_shellshock_cursor: JournalCursor::default(),
-            test_rumble_cursor: JournalCursor::default(),
-            alias_cursor: JournalCursor::default(),
-            footstep_cursor: JournalCursor::default(),
-            weapon_sound_cursor: JournalCursor::default(),
-            bound_weapon_sound_cursor: JournalCursor::default(),
-            viewmodel_notetrack_cursor: JournalCursor::default(),
-            land_sound_cursor: JournalCursor::default(),
-            flame_fire_cursor: JournalCursor::default(),
-            play_rumble_cursor: JournalCursor::default(),
-            script_rumble_cursor: JournalCursor::default(),
         }
-    }
-
-    pub fn advance_journals(&mut self) {
-        self.alias_commands.advance();
-        self.footsteps.advance();
-        self.weapon_sounds.advance();
-        self.bound_weapon_sounds.advance();
-        self.viewmodel_notetracks.advance();
-        self.land_sounds.advance();
-        self.flame_fires.advance();
-        self.play_rumbles.advance();
-        self.script_rumbles.advance();
     }
 
     pub fn prepared_match_audio_key(&self) -> Option<frame::MatchKey> {
@@ -225,8 +189,7 @@ impl AudioState {
 
     pub fn exit_loading_scope(&mut self) {
         self.loading_audio = LoadingAudio::default();
-        self.resident_sound_bank = ResidentSoundBank::default();
-        self.sound_bank_compose = None;
+        self.pending_sound_bank = None;
         self.prepared_match_audio = None;
     }
 

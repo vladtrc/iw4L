@@ -1,6 +1,6 @@
 use asset_material::MaterialCatalog;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MapCompassDeclaration {
     pub material: Option<String>,
 
@@ -33,18 +33,15 @@ impl MapCompassSource {
         self.decl.script = Some(name.to_owned());
     }
 
-    pub fn capture_iw5(&mut self, name: &str, compressed_stack: &[u8]) {
+    /// Accept an already decoded material name from a family-specific source.
+    pub fn capture_material(&mut self, name: &str, read: impl FnOnce() -> Option<String>) {
         if self.decl.material.is_some() {
             return;
         }
-        let Ok(stack) = asset_transport::inflate_zlib(compressed_stack) else {
-            return;
-        };
-        let Some(material) = iw5_minimap_literal(&stack) else {
-            return;
-        };
-        self.decl.material = Some(material.to_owned());
-        self.decl.script = Some(name.to_owned());
+        if let Some(material) = read() {
+            self.decl.material = Some(material);
+            self.decl.script = Some(name.to_owned());
+        }
     }
 
     pub fn resolve(mut self, materials: &MaterialCatalog) -> MapCompassDeclaration {
@@ -92,16 +89,6 @@ fn strip_gsc_comments(script: &str) -> String {
         }
     }
     out
-}
-
-// Compiled IW5 map scripts keep the minimap name only as a stack
-// literal; the call itself is a token id, so the literal's prefix is the
-// anchor. `resolve` rejects a name that is not a material in the zone.
-fn iw5_minimap_literal(stack: &[u8]) -> Option<&str> {
-    const PREFIX: &[u8] = b"compass_map_";
-    let start = stack.windows(PREFIX.len()).position(|w| w == PREFIX)?;
-    let len = stack[start..].iter().position(|&b| b == 0)?;
-    std::str::from_utf8(&stack[start..start + len]).ok()
 }
 
 pub fn compass_max_range(script: &str) -> Option<f32> {

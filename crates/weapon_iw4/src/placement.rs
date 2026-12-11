@@ -52,7 +52,7 @@ pub struct WeaponStanceStaticOfsInputs {
     pub night_vision_wear_time: i32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponMovementOfsInputs {
     pub stand_move: [f32; 3],
 
@@ -109,7 +109,7 @@ pub struct WeaponBobInputs {
     pub ads_bob_factor: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponIdleInputs {
     pub ads_idle_amount: f32,
 
@@ -313,11 +313,6 @@ pub fn weapon_bob_apply_ads_attenuation(
     bob.pitch *= scale;
     bob.yaw *= scale;
     bob.roll *= scale;
-}
-
-#[inline]
-pub fn weapon_bob_set_waveform(state: &mut WeaponPlacementState, waveform: WeaponBobState) {
-    state.bob = waveform;
 }
 
 pub fn calculate_weapon_movement_bob(
@@ -818,10 +813,6 @@ pub fn weapon_placement_assemble(
     let origin = weapon_placement_apply_origin(state, ps);
 
     WeaponPlacementContribution { origin, angles }
-}
-
-pub fn weapon_placement_jump_land_ofs() -> [f32; 3] {
-    panic!("jump/land gun path is not modelled; eye bob is the first-person view offset");
 }
 
 pub const DUAL_WIELD_VIEW_MODEL_OFFSET_LEFT_SCALE: f32 = 2.0;

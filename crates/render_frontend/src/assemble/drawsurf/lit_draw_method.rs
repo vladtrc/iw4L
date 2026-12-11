@@ -1,4 +1,4 @@
-use super::setup::TechType;
+use super::TechType;
 
 #[derive(Clone, Debug, Default)]
 pub struct MapPrimaryLightTypes {
@@ -41,9 +41,6 @@ impl SunShadowReceivers {
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct SpotShadowMapLights(pub Vec<u8>);
-
 pub fn with_scene_light_index(packed: u64, scene_light_index: u8) -> u64 {
     let mut fields = dpvs_iw4::unpack(dpvs_iw4::GfxDrawSurf { packed });
     fields.scene_light_index = scene_light_index;
@@ -56,7 +53,6 @@ pub fn colour_lit_technique(
     light_types: &[u8],
     dfog: bool,
     sun_shadow_map: SunShadowReceivers,
-    spot_shadowed: &[u8],
 ) -> TechType {
     if base.0 != lighting_iw4::GFX_DRAW_METHOD_LIT_BEGIN {
         return base;
@@ -76,7 +72,7 @@ pub fn colour_lit_technique(
     };
     let has_shadow_map = match gfx_light_type {
         lighting_iw4::GFX_LIGHT_TYPE_DIR => sun_shadow_map.shadows(fields.scene_light_index),
-        lighting_iw4::GFX_LIGHT_TYPE_SPOT => spot_shadowed.contains(&fields.scene_light_index),
+        lighting_iw4::GFX_LIGHT_TYPE_SPOT => true,
         _ => false,
     };
     TechType(lighting_iw4::lit_tech_type(

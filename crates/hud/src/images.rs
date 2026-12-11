@@ -1,5 +1,5 @@
-use gpu_core::texture::{NativeTexture, TextureHandle, TextureUpload};
-use render_scene::{NativeDevice, NativeQueue};
+use render_frontend::scene::{NativeDevice, NativeQueue};
+use render_gpu::resources::texture::{NativeTexture, TextureHandle, TextureUpload};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,8 +9,8 @@ use asset_game::{BloodOverlayAssets, HUD_CHROME_MENUS, MenuCatalog};
 use asset_material::{TS_2D, TS_COLOR_MAP};
 use assets::{NamespaceTrees, SessionCompass};
 use gamemode_iw4::DAMAGE_FEEDBACK_SHADER;
-use gpu_core::wgpu::{Extent3d, TextureDimension, TextureFormat};
 use hud_iw4::{COMPASS_ENEMY_FIRING_PING_IMAGE, COMPASS_RADAR_LINE_IMAGE};
+use render_gpu::resources::wgpu::{Extent3d, TextureDimension, TextureFormat};
 
 pub const HUD_CHROME_NAMESPACE: FamilyId = FamilyId::IW4;
 
@@ -62,7 +62,7 @@ fn iwd_key(ns: FamilyId, name: &str, sampling: HudSampling, sampler: Option<u8>)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BloodMaterialBinding {
     pub assets: BloodOverlayAssets,
-    pub state: render_material::CompiledPassState,
+    pub state: asset_material::runtime::CompiledPassState,
     pub color_sampler: u8,
     pub mask_sampler: u8,
 }
@@ -124,7 +124,7 @@ pub struct HudImages {
     zone_rgba: HashMap<String, (u32, u32, Arc<Vec<u8>>)>,
     zone_image_name: HashMap<String, String>,
     material_images: HashMap<String, String>,
-    zone_states: HashMap<String, Option<render_material::CompiledPassState>>,
+    zone_states: HashMap<String, Option<asset_material::runtime::CompiledPassState>>,
     zone_srgb_reads: HashMap<String, bool>,
     zone_samplers: HashMap<String, u8>,
     blood_plan: Option<Result<BloodMaterialBinding, String>>,
@@ -132,6 +132,7 @@ pub struct HudImages {
     zone_identity: Option<(asset_game::ImageProductRevision, asset_core::RuntimeProfile)>,
     zone_uploaded: bool,
     iwd_warmed: bool,
+    vector_font: crate::vector_font::VectorFontAtlas,
 }
 
 /// Device and queue access for the native HUD texture publication.
@@ -141,7 +142,7 @@ pub struct HudGpuAccess<'w> {
 }
 
 impl<'w> HudGpuAccess<'w> {
-    pub fn from_scene(scene: &'w render_scene::RenderSceneState) -> Self {
+    pub fn from_scene(scene: &'w render_frontend::scene::RenderSceneState) -> Self {
         Self {
             gpu: scene.gpu.as_ref().map(|g| (&g.device, &g.queue)),
         }
@@ -149,6 +150,10 @@ impl<'w> HudGpuAccess<'w> {
 
     pub(crate) fn device(&self) -> Option<&NativeDevice> {
         self.gpu.map(|(device, _)| device)
+    }
+
+    pub(crate) fn queue(&self) -> Option<&NativeQueue> {
+        self.gpu.map(|(_, queue)| queue)
     }
 
     pub(crate) fn upload(
@@ -160,18 +165,37 @@ impl<'w> HudGpuAccess<'w> {
         sampler: Option<u8>,
     ) -> Option<TextureHandle> {
         let (device, queue) = self.gpu?;
-        let data = asset_material::TextureData::new(
+        let enhance = crate::upscale2d::hud_2d_upscale_enabled()
+            && sampling == HudSampling::Color
+            && (width > 1 || height > 1);
+        let (up_w, up_h, mip_levels, upload_bytes) = if enhance {
+            let mut src = rgba;
+            crate::upscale2d::rgb_bleed_transparent(width, height, &mut src);
+            let scale = crate::upscale2d::load_time_upscale_factor(width, height);
+            let (w, h, mut pixels) = if scale > 1 {
+                crate::upscale2d::upscale_diag_ewa_catmull(width, height, &src, scale)
+            } else {
+                (width, height, src)
+            };
+            crate::upscale2d::rgb_bleed_transparent(w, h, &mut pixels);
+            let (levels, chain) = crate::upscale2d::build_rgba_mip_chain(w, h, &pixels, true);
+            (w, h, levels, chain)
+        } else {
+            (width, height, 1, rgba)
+        };
+        let mut data = asset_material::TextureData::new_uninit(
             Extent3d {
-                width,
-                height,
+                width: up_w,
+                height: up_h,
                 depth_or_array_layers: 1,
             },
             TextureDimension::D2,
-            rgba,
             sampling.texture_format(),
             false,
         );
-        Some(NativeTexture::upload(
+        data.texture_descriptor.mip_level_count = mip_levels;
+        data.data = Some(upload_bytes.into());
+        Some(NativeTexture::upload_shared(
             device.wgpu_device(),
             queue,
             TextureUpload {
@@ -179,7 +203,8 @@ impl<'w> HudGpuAccess<'w> {
                 data: data.data,
                 data_order: data.data_order,
                 view: data.texture_view_descriptor,
-                sampler: sampler.map(|state| asset_material::sampler_from_iw4(state, 1, false)),
+                sampler: sampler
+                    .map(|state| asset_material::sampler_from_iw4(state, mip_levels, false)),
                 retain_cpu: false,
             },
         ))
@@ -366,7 +391,7 @@ impl HudImages {
         &self,
         ns: FamilyId,
         name: &str,
-    ) -> Option<render_material::CompiledPassState> {
+    ) -> Option<asset_material::runtime::CompiledPassState> {
         if ns == HUD_CHROME_NAMESPACE {
             self.zone_states.get(&cache_key(name)).copied().flatten()
         } else {
@@ -398,6 +423,14 @@ impl HudImages {
         } else {
             "no games root is set"
         }
+    }
+
+    pub(crate) fn resolve_vector_glyph(
+        &mut self,
+        vg: crate::draw2d::VectorGlyphQuad,
+        gpu: &HudGpuAccess,
+    ) -> Option<(TextureHandle, [[f32; 2]; 4], [[f32; 2]; 4])> {
+        self.vector_font.resolve(vg, gpu)
     }
 
     pub(crate) fn get_native(
@@ -472,8 +505,7 @@ impl HudImages {
         } else {
             self.decode_iwd_rgba(ns, name)
         };
-        let uploaded =
-            decoded.and_then(|(w, h, rgba)| gpu.upload(w, h, rgba, sampling, sampler));
+        let uploaded = decoded.and_then(|(w, h, rgba)| gpu.upload(w, h, rgba, sampling, sampler));
         self.native_images.insert(key, uploaded.clone());
         uploaded
     }

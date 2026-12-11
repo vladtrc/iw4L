@@ -4,7 +4,7 @@ pub const FX_ELEM_DEF_STRIDE: usize = 0xFC;
 
 pub const FX_EFFECT_DEF_SIZE: usize = 0x20;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FxElemDefView {
     pub flags: i32,
 
@@ -56,7 +56,7 @@ pub struct FxElemDefView {
     pub emit_dist_variance: [f32; 2],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FxEffectDefView {
     pub flags: i32,
 
@@ -212,13 +212,4 @@ pub fn effect_def_view(bytes: &[u8]) -> Option<FxEffectDefView> {
         one_shot_count: i32::from_le_bytes(bytes[0x14..0x18].try_into().ok()?),
         emission_count: i32::from_le_bytes(bytes[0x18..0x1c].try_into().ok()?),
     })
-}
-
-pub fn elem_def_gravity_accel_z(view: &FxElemDefView, u01: f32) -> f32 {
-    let authored = view.gravity_base + view.gravity_amplitude * clamp01(u01);
-    crate::gravity::elem_gravity_accel_z(authored)
-}
-
-fn clamp01(x: f32) -> f32 {
-    x.clamp(0.0, 1.0)
 }

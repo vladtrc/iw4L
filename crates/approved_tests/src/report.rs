@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -344,9 +345,30 @@ impl Assertions {
     }
 }
 
+// A pack cooker can replace latest.log after the game has opened its own log.
+fn game_log(run_dir: &Path) -> Option<PathBuf> {
+    let output = std::fs::File::open(run_dir.join("child_stdout.txt")).ok()?;
+    for line in BufReader::new(output).lines() {
+        let line = line.ok()?;
+        let Some((_, message)) = line.trim_start().split_once(' ') else {
+            continue;
+        };
+        let Some(path) = message.strip_prefix("log: ") else {
+            continue;
+        };
+        let path = path
+            .strip_suffix(')')
+            .and_then(|s| s.rsplit_once(" ("))
+            .map_or(path, |(path, _)| path);
+        return Some(run_dir.join(path));
+    }
+    None
+}
+
 pub fn finish(run_dir: &Path, manifest: &mut Value, phases: &[Phase], outcome: &Outcome) -> bool {
     let child = run_dir.join("iw4l-artifacts");
-    let (log, unphased) = read_log(&child.join("logs/latest.log"));
+    let log_path = game_log(run_dir).unwrap_or_else(|| child.join("logs/latest.log"));
+    let (log, unphased) = read_log(&log_path);
     let marks = &outcome.marks;
     let lifecycle = &outcome.lifecycle;
     let map_b = manifest["maps"]["b"].as_str().unwrap_or("").to_owned();
@@ -797,7 +819,7 @@ pub fn finish(run_dir: &Path, manifest: &mut Value, phases: &[Phase], outcome: &
 
     manifest["artifacts"] = json!({
         "captures": captures,
-        "log": child.join("logs/latest.log").display().to_string(),
+        "log": log_path.display().to_string(),
         "perf_run": perf_run(&child.join("runs")).map(|p| p.display().to_string()),
         "child_stdout": run_dir.join("child_stdout.txt").display().to_string(),
         "child_stderr": run_dir.join("child_stderr.txt").display().to_string(),

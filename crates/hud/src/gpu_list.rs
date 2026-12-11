@@ -2,13 +2,13 @@ use std::hash::{Hash, Hasher};
 
 use crate::draw2d::{DRAW2D_QUAD_INDICES, Draw2dQuad};
 use crate::images::{HudGpuAccess, HudImages};
-use gpu_core::texture::TextureHandle;
+use render_gpu::resources::texture::TextureHandle;
 
-pub use render_contracts::hud_frame::{
+pub use render_gpu::contracts::hud_frame::{
     HudTessBatch, HudTessTechnique, HudTessVertex, ShellshockScreen,
 };
 
-pub type HudTessGpuFrame = render_scene::SceneValue<render_contracts::hud_frame::HudTessGpuFrame>;
+pub use render_gpu::contracts::hud_frame::HudTessGpuFrame;
 
 fn append_packed(frame: &mut HudTessGpuFrame, packed: &PackedList) {
     let vert_base = frame.vertices.len() as u16;
@@ -194,41 +194,6 @@ impl HudRasterCache {
     }
 }
 
-/// What the HUD tess flush systems' own bodies cost this frame.
-///
-/// Taken inside the functions, not off the gap between two systems: a gap is
-/// the executor's to fill — `.chain()` fixes the order of the HUD systems and
-/// promises nothing about what runs between them — so it measures the schedule
-/// rather than the HUD.
-static BODY_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static JOBS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-/// Charge the scope it is held in to the frame's HUD tess total.
-#[must_use = "the body is timed until this is dropped"]
-pub struct TessBody(std::time::Instant);
-
-impl TessBody {
-    pub fn open() -> Self {
-        Self(std::time::Instant::now())
-    }
-}
-
-impl Drop for TessBody {
-    fn drop(&mut self) {
-        BODY_NS.fetch_add(
-            self.0.elapsed().as_nanos() as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-    }
-}
-
-/// The frame's total and job count, reset for the next frame.
-pub fn take_tess_body_cost() -> (f32, u32) {
-    let ns = BODY_NS.swap(0, std::sync::atomic::Ordering::Relaxed);
-    let jobs = JOBS.swap(0, std::sync::atomic::Ordering::Relaxed);
-    (ns as f32 / 1e6, jobs)
-}
-
 pub(crate) struct HudTessWriter<'w> {
     pub(crate) surface: &'w crate::surface::Hud2dSurface,
     pub(crate) hud_images: &'w mut HudImages,
@@ -238,9 +203,11 @@ pub(crate) struct HudTessWriter<'w> {
 
 impl HudTessWriter<'_> {
     pub(crate) fn begin_frame(&mut self) {
-        let shellshock_screen = self.frame.shellshock_screen;
-        *self.frame = HudTessGpuFrame::default();
-        self.frame.shellshock_screen = shellshock_screen;
+        self.frame.clear_geometry();
+        self.frame.surface_w = 0.0;
+        self.frame.surface_h = 0.0;
+        self.frame.visible = false;
+        self.frame.saved_screen_sequence = 0;
         if self.surface.is_ready() {
             self.frame.surface_w = self.surface.width();
             self.frame.surface_h = self.surface.height();
@@ -268,7 +235,6 @@ impl HudTessWriter<'_> {
         let surface = &*self.surface;
         let surface_w = surface.width();
         let surface_h = surface.height();
-        JOBS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         match job {
             TessJob::None => {
                 if !latch.hidden && !latch.packed.vertices.is_empty() {
@@ -349,7 +315,7 @@ fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
 
 struct Prepared {
     texture: TextureHandle,
-    state: Option<render_material::CompiledPassState>,
+    state: Option<asset_material::runtime::CompiledPassState>,
     quad: Draw2dQuad,
 }
 
@@ -378,7 +344,30 @@ pub fn present_list(input: PresentInput<'_>) -> usize {
         return 0;
     }
     let mut prepared = Vec::with_capacity(quads.len());
+    let use_vector_text = crate::upscale2d::hud_2d_upscale_enabled();
     for quad in quads {
+        if use_vector_text
+            && let Some(vg) = quad.vector_glyph
+            && let Some((texture, xy, st)) = hud_images.resolve_vector_glyph(vg, gpu)
+        {
+            let mut resolved = quad.clone();
+            resolved.xy = xy;
+            resolved.st = st;
+            let Some(clipped) = clip_aa_quad(&resolved) else {
+                continue;
+            };
+            let state = if vg.glow_radius_px > 0 {
+                hud_images.material_state(clipped.material_namespace, &clipped.material)
+            } else {
+                None
+            };
+            prepared.push(Prepared {
+                texture,
+                state,
+                quad: clipped,
+            });
+            continue;
+        }
         let Some(clipped) = clip_aa_quad(quad) else {
             continue;
         };
@@ -480,7 +469,7 @@ pub(crate) fn pack_splatter_alt(
     quad: &Draw2dQuad,
     color: TextureHandle,
     mask: TextureHandle,
-    state: render_material::CompiledPassState,
+    state: asset_material::runtime::CompiledPassState,
 ) -> PackedList {
     let mut packed = PackedList::default();
     packed.vertices.extend(pack_quad_verts(quad));
@@ -521,36 +510,4 @@ pub(crate) fn pack_modulate(quad: &Draw2dQuad, image: TextureHandle) -> PackedLi
         vertex_count: 4,
     });
     packed
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sprite_uv_preserves_corner_order_for_rotation_and_flip() {
-        assert_eq!(
-            sprite_uv(0, false, false),
-            [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
-        );
-        assert_eq!(
-            sprite_uv(1, false, false),
-            [[0., 1.], [0., 0.], [1., 0.], [1., 1.]]
-        );
-        assert_eq!(
-            sprite_uv(4, true, true),
-            [[1., 1.], [0., 1.], [0., 0.], [1., 0.]]
-        );
-    }
-
-    #[test]
-    fn raster_cache_drops_retained_lists_on_hide() {
-        let mut cache = HudRasterCache::default();
-        cache.compass.last_fp = 42;
-        cache.compass.last_shown = 6;
-        cache.mark_hidden();
-        assert_eq!(cache.compass.last_fp, 0);
-        assert_eq!(cache.compass.last_shown, 0);
-        assert!(cache.compass.packed.is_empty());
-    }
 }

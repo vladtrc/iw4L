@@ -1,6 +1,6 @@
 use asset_core::{AssetEdge, FxSpace, TracerSpace};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponCombatFx {
     pub view_flash: AssetEdge<FxSpace>,
     pub view_flash_hint: Option<String>,
@@ -77,14 +77,6 @@ impl WeaponCombatFx {
         }
     }
 
-    pub fn flash_edge(&self, player_view: bool) -> AssetEdge<FxSpace> {
-        if player_view {
-            self.view_flash
-        } else {
-            self.world_flash
-        }
-    }
-
     pub fn view_shell_eject_present(&self) -> Option<crate::FxName<'_>> {
         self.present_bound(self.view_shell_eject, &self.view_shell_eject_hint)
     }
@@ -122,26 +114,6 @@ impl WeaponCombatFx {
             self.last_shot_eject_present(player_view)
         } else {
             self.brass_present(player_view)
-        }
-    }
-
-    pub fn brass_edge(&self, player_view: bool) -> AssetEdge<FxSpace> {
-        if player_view {
-            self.view_shell_eject
-        } else {
-            self.world_shell_eject
-        }
-    }
-
-    pub fn brass_edge_for_event(&self, player_view: bool, last_shot: bool) -> AssetEdge<FxSpace> {
-        if last_shot && self.last_shot_eject_pair_authored() {
-            if player_view {
-                self.view_last_shot_eject
-            } else {
-                self.world_last_shot_eject
-            }
-        } else {
-            self.brass_edge(player_view)
         }
     }
 

@@ -1,8 +1,8 @@
 use frame::FrameState;
 use frame::controller::GamepadButton;
 use frame::input::KeyCode;
-use gpu_core::wgpu as rr;
-use render_scene::RenderSceneState;
+use render_frontend::scene::RenderSceneState;
+use render_gpu::resources::wgpu as rr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -399,14 +399,14 @@ pub(crate) fn tick(
     let skip = !c.console_was_open
         && !console.state.open
         && skippable
-        && (frame
-            .input_frame
-            .keys
-            .any_just_pressed([KeyCode::Escape, KeyCode::Enter, KeyCode::Space])
-            || frame
-                .gamepads
-                .iter()
-                .any(|p| p.any_just_pressed([GamepadButton::South, GamepadButton::Start])));
+        && (frame.input_frame.keys.any_just_pressed([
+            KeyCode::Escape,
+            KeyCode::Enter,
+            KeyCode::Space,
+        ]) || frame
+            .gamepads
+            .iter()
+            .any(|p| p.any_just_pressed([GamepadButton::South, GamepadButton::Start])));
     c.console_was_open = console.state.open;
 
     let raw_now = if let Some(clock) = c.clock.clone() {
@@ -633,11 +633,7 @@ pub(crate) fn start_load_cinematic(
 
 // Publish separately from decoder ticks, so stopping a stream also clears the
 // layer on that frame (even when no decoder resource exists).
-pub(crate) fn publish_video(
-    playing: Option<&Cinematic>,
-    frame: &FrameState,
-    ui: &mut NativeUi,
-) {
+pub(crate) fn publish_video(playing: Option<&Cinematic>, frame: &FrameState, ui: &mut NativeUi) {
     let Some(playing) = playing.filter(|p| p.fullscreen) else {
         ui.set(ui::native_ui::UiCanvasSlot::Video, None);
         return;

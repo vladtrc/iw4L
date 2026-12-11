@@ -24,14 +24,12 @@ use asset_iw4::snd_alias::{
 use fastfile_iw4::{AssetLinkSink, AssetType, Ptr, Result, ZonePtr, ZoneStream};
 
 use crate::FamilyId;
-use crate::asset_graph::{AssetEdge, AssetEdgeCensus, AssetEdgeReason, ZoneOwner};
 use crate::ent_channel::{EntChannel, parse_ent_channel_file};
+use asset_core::{AssetEdge, AssetEdgeReason, ZoneOwner};
 
 pub use asset_iw4::{advance_lcg, lerp_range, pick_weighted_variant_index, unit_random};
 
-pub type LoadedSoundEdge = crate::asset_graph::AssetEdge<crate::asset_graph::LoadedSoundSpace>;
-
-pub type LoadedSoundEdgeReason = AssetEdgeReason;
+pub type LoadedSoundEdge = asset_core::AssetEdge<asset_core::LoadedSoundSpace>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SoundAliasKey {
@@ -62,7 +60,7 @@ fn ns_of(game: FamilyId) -> FamilyId {
     game
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct SoundCatalog {
     pub(crate) sounds: Vec<CapturedSound>,
     pub(crate) loaded: Vec<LoadedSoundPcm>,
@@ -80,25 +78,36 @@ pub struct SoundCatalog {
     by_alias_ci: HashMap<(FamilyId, String), usize>,
     by_loaded: HashMap<(FamilyId, String), usize>,
 
+    #[serde(skip)]
     file_to_loaded: HashMap<(u8, u32), String>,
 
+    #[serde(skip)]
     file_to_streamed: HashMap<(u8, u32), (String, String)>,
 
+    #[serde(skip)]
     loaded_by_ptr: HashMap<(u8, u32), String>,
 
+    #[serde(skip)]
     curve_by_ptr: HashMap<(u8, u32), String>,
+    #[serde(skip)]
     last_loaded_name: Option<String>,
+    #[serde(skip)]
     last_curve_name: Option<String>,
+    #[serde(skip)]
     capture_game: Option<FamilyId>,
     pub capture_gaps: usize,
 
     pub alias_flags_missing: usize,
 
     pub curve_capture_gaps: usize,
+    #[serde(skip)]
     capture_zone: ZoneOwner,
 
+    #[serde(skip)]
     revision: u64,
+    #[serde(skip)]
     playback: Vec<Option<Vec<crate::AliasPlaybackPolicy>>>,
+    #[serde(skip)]
     selection_weights: Vec<Vec<f32>>,
 }
 
@@ -152,11 +161,6 @@ impl SoundCatalog {
         self.resolve_curve_knots();
         self.resolve_ent_channels();
         self.publish();
-    }
-
-    pub fn absorb_missing_aliases(&mut self, other: SoundCatalog) {
-        self.absorb_missing_aliases_unresolved(other);
-        self.finalize();
     }
 
     pub fn absorb_missing_aliases_unresolved(&mut self, mut other: SoundCatalog) {
@@ -247,6 +251,30 @@ impl SoundCatalog {
         variant: usize,
     ) -> Option<&crate::AliasPlaybackPolicy> {
         self.playback.get(index)?.as_ref()?.get(variant)
+    }
+
+    pub(crate) fn cooked_indices_valid(&self) -> bool {
+        self.by_alias.iter().all(|((family, name), &index)| {
+            self.sounds
+                .get(index)
+                .is_some_and(|row| row.game == *family && row.name == *name)
+        }) && self.by_alias_ci.iter().all(|((family, name), &index)| {
+            self.sounds
+                .get(index)
+                .is_some_and(|row| row.game == *family && row.name.eq_ignore_ascii_case(name))
+        }) && self.by_loaded.iter().all(|((family, name), &index)| {
+            self.loaded
+                .get(index)
+                .is_some_and(|row| row.game == *family && row.name == *name)
+        }) && self.sounds.iter().all(|sound| {
+            sound.aliases.iter().all(|alias| {
+                alias.loaded.bound_index().is_none_or(|index| {
+                    self.loaded
+                        .get(index)
+                        .is_some_and(|row| row.game == sound.game)
+                })
+            })
+        })
     }
 
     pub fn publish(&mut self) {
@@ -409,39 +437,6 @@ impl SoundCatalog {
         }
     }
 
-    pub fn loaded_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for sound in &self.sounds {
-            for row in &sound.aliases {
-                census.push(row.loaded);
-            }
-        }
-        census
-    }
-
-    pub fn loaded_unresolved_hints(&self) -> Vec<&str> {
-        self.sounds
-            .iter()
-            .filter(|sound| sound.aliases.iter().any(|row| row.loaded.is_unresolved()))
-            .map(|sound| sound.name.as_str())
-            .collect()
-    }
-
-    pub fn loaded_unresolved_reason_counts(&self) -> (usize, usize) {
-        let mut temp = 0;
-        let mut miss = 0;
-        for sound in &self.sounds {
-            for row in &sound.aliases {
-                match row.loaded {
-                    AssetEdge::Unresolved(AssetEdgeReason::TempFieldNotAliasable) => temp += 1,
-                    AssetEdge::Unresolved(AssetEdgeReason::CatalogMiss) => miss += 1,
-                    _ => {}
-                }
-            }
-        }
-        (temp, miss)
-    }
-
     pub fn pcm_at(&self, index: usize) -> Option<&LoadedSoundPcm> {
         self.loaded.get(index)
     }
@@ -580,13 +575,6 @@ impl SoundCatalog {
 
     pub fn namespace_of_alias(&self, index: usize) -> Option<FamilyId> {
         self.sounds.get(index).map(|s| ns_of(s.game))
-    }
-
-    pub fn zone_of_alias(&self, index: usize) -> ZoneOwner {
-        self.sounds
-            .get(index)
-            .map(|s| s.zone)
-            .unwrap_or(asset_core::ZoneOwner::UNKNOWN)
     }
 
     fn loaded_name_for_offset(&self, s: &ZoneStream<'_>, p: Ptr) -> Option<String> {
@@ -802,30 +790,6 @@ impl SoundCatalog {
     fn offset_deref_kind(s: &ZoneStream<'_>, p: Ptr) -> Option<&'static str> {
         let v = s.u32_at(p, 0).ok()?;
         zone_ptr_kind(Some(ZonePtr::decode(v)))
-    }
-
-    pub fn pcm_for_variant(
-        &self,
-        ns: FamilyId,
-        alias: &str,
-        variant: usize,
-    ) -> Option<&LoadedSoundPcm> {
-        let sound = self.sound_in(ns, alias)?;
-        let row = sound.aliases.get(variant)?;
-        row.loaded
-            .bound_index()
-            .and_then(|index| self.pcm_at(index))
-    }
-
-    pub fn streamed_for_variant(
-        &self,
-        ns: FamilyId,
-        alias: &str,
-        variant: usize,
-    ) -> Option<(FamilyId, String, String)> {
-        let sound = self.sound_in(ns, alias)?;
-        let row = sound.aliases.get(variant)?;
-        self.streamed_from_row(ns, row)
     }
 
     pub fn streamed_for_variant_at(

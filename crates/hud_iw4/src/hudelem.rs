@@ -16,11 +16,7 @@ pub const HUDELEM_ARCHIVAL_REMAPPED_TIMES: &[(usize, &str)] = &[
     (0x1c, "fontScaleStartTime"),
 ];
 
-pub const GAME_HUDELEM_STRIDE: usize = 0xb4;
-
 pub const GAME_HUDELEM_CAPACITY: usize = 0x400;
-
-pub const GAME_HUDELEM_ARCHIVED: usize = 0xb0;
 
 pub const HUDELEM_TYPE_NAMES: &[&str] = &[
     "free",
@@ -53,7 +49,7 @@ pub mod flags {
     pub const LOWRESBACKGROUND: i32 = 0x100;
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HudElem {
     pub elem_type: i32,
     pub y: f32,
@@ -147,10 +143,6 @@ pub const HE_TYPE_WAYPOINT: i32 = 13;
 pub const WAYPOINT_CONSTANT_SIZE: i32 = 0x1;
 pub const WAYPOINT_PULSE_OFFSCREEN: i32 = 0x2;
 pub const WAYPOINT_HIDE_OFFSCREEN: i32 = 0x4;
-
-pub const HORZ_ALIGN_CENTER: i32 = 2;
-
-pub const VERT_ALIGN_MIDDLE: i32 = 2;
 
 pub const ALIGN_SCREEN_HORZ_SHIFT: i32 = 4;
 
@@ -249,12 +241,6 @@ const HUD_ELEM_ORG_ANCHOR: [f32; 4] = [0.0, 0.5, 1.0, 0.0];
 const ALIGN_ORG_HORZ_SHIFT: i32 = 2;
 
 const ALIGN_ORG_FIELD: i32 = 3;
-
-pub const ORG_LEADING: i32 = 0;
-
-pub const ORG_MIDDLE: i32 = 1;
-
-pub const ORG_TRAILING: i32 = 2;
 
 #[must_use]
 pub const fn align_org(horz: i32, vert: i32) -> i32 {

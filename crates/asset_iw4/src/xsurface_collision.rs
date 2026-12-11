@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct XSurfaceCollisionNode {
     pub mins: [u16; 3],
 
@@ -9,7 +9,7 @@ pub struct XSurfaceCollisionNode {
     pub child_count: u16,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct XSurfaceCollisionLeaf {
     pub triangle_begin_index: u16,
 }

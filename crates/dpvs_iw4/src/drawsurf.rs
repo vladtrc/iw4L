@@ -1,7 +1,3 @@
-pub const MAX_DRAWSURFS: usize = 16384;
-
-pub const SF_XMODEL_RIGID: u8 = 7;
-
 pub const SF_XMODEL_RIGID_SKINNED: u8 = 8;
 
 pub const SF_CODE_MESH: u8 = 10;
@@ -12,7 +8,18 @@ pub const SF_MARK_MESH: u8 = 0xc;
 
 pub const SF_GLASS_MESH: u8 = 0xb;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct GfxDrawSurf {
     pub packed: u64,
 }
@@ -107,12 +114,6 @@ pub fn unpack(surf: GfxDrawSurf) -> GfxDrawSurfFields {
     }
 }
 
-pub fn with_object_id(base: GfxDrawSurf, object_id: u16) -> GfxDrawSurf {
-    GfxDrawSurf {
-        packed: (base.packed & !0xffff) | u64::from(object_id),
-    }
-}
-
 pub fn with_primary_light_index(base: GfxDrawSurf, primary_light_index: u8) -> GfxDrawSurf {
     GfxDrawSurf {
         packed: (base.packed & !(0xffu64 << 45)) | (u64::from(primary_light_index) << 45),
@@ -123,10 +124,6 @@ pub fn with_reflection_probe_index(base: GfxDrawSurf, reflection_probe_index: u8
     GfxDrawSurf {
         packed: (base.packed & !(0xffu64 << 16)) | (u64::from(reflection_probe_index) << 16),
     }
-}
-
-pub fn pack_xmodel_rigid_draw_surf(material_baked: GfxDrawSurf, object_id: u16) -> GfxDrawSurf {
-    pack_xmodel_draw_surf(material_baked, object_id, SF_XMODEL_RIGID)
 }
 
 pub fn pack_xmodel_rigid_skinned_draw_surf(
@@ -217,17 +214,4 @@ pub fn pack_glass_mesh_draw_surf(
 
 pub fn sort_keys(keys: &mut [GfxDrawSurf]) {
     keys.sort_unstable_by_key(|k| k.packed);
-}
-
-pub fn material_rebind_count(sorted: &[GfxDrawSurf]) -> usize {
-    let mut count = 0usize;
-    let mut prev: Option<u16> = None;
-    for k in sorted {
-        let m = k.material_sorted_index();
-        if prev != Some(m) {
-            count += 1;
-            prev = Some(m);
-        }
-    }
-    count
 }

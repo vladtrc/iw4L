@@ -1,5 +1,5 @@
 use alloc::vec::Vec;
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponCarry {
     pub ammo_clip: i32,
 

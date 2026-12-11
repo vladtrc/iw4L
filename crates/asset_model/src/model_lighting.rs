@@ -1,11 +1,12 @@
+use asset_transport::cooked_bundle::{CookedBundle, CookedRows};
 use fastfile_iw4::{GfxLightGridGeometry, GfxWorldGeometry, ZoneStream};
 use lighting_iw4::{
     GFX_STATIC_MODEL_INST_SIZE, GfxLightGridEntry, LIGHT_GRID_ATPOINT_EMPTY_PRIMARY,
-    LIGHT_GRID_COLORS_BYTE_COUNT, LIGHT_GRID_COMPRESS_DIRS, LIGHT_GRID_ROW_ABSENT,
-    LIGHT_GRID_ROW_HEADER_SIZE, LightGridAtPointEmptyGate, LightGridAtPointPath,
-    LightGridEntryQuad, LightGridLookupCorner, LightGridPickCorner, LightGridRowHeader,
-    MODEL_LIGHTING_TILE_BYTES, decode_model_lighting_sample, light_grid_at_row_last_column,
-    light_grid_atapoint_return_primary, light_grid_atapoint_select_path, light_grid_axis_lerps,
+    LIGHT_GRID_COLORS_BYTE_COUNT, LIGHT_GRID_ROW_ABSENT, LIGHT_GRID_ROW_HEADER_SIZE,
+    LightGridAtPointEmptyGate, LightGridAtPointPath, LightGridEntryQuad, LightGridLookupCorner,
+    LightGridPickCorner, LightGridRowHeader, MODEL_LIGHTING_TILE_BYTES,
+    light_grid_at_row_last_column, light_grid_atapoint_return_primary,
+    light_grid_atapoint_select_path, light_grid_axis_lerps,
     light_grid_column_before_row_start_quad, light_grid_compress_colors,
     light_grid_corner_needs_trace, light_grid_corner_weight_keeps_entry, light_grid_corner_weights,
     light_grid_default_colors_index, light_grid_empty_run_entry_quad,
@@ -16,7 +17,6 @@ use lighting_iw4::{
     light_grid_pick_row_rle_cells, light_grid_primary_light_sun_band,
     light_grid_rle_advance_to_column, light_grid_row_contains_cell, light_grid_sample_cell,
     light_grid_solid_run_entry_quad, light_grid_solid_run_z_base, lighting_origin_from_inst_bytes,
-    lit_albedo, lit_fragment_color, lit_sun_lighting, model_lighting_local_tile_nearest_index,
 };
 
 type ShPacker = Option<fn(&[[f32; 3]; 9]) -> [[f32; 4]; 3]>;
@@ -54,7 +54,7 @@ pub const RGB8_LIGHT_GRID_CODEC: LightGridCodec = LightGridCodec {
     pack_sh: None,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnedLightGrid {
     pub mins: [u16; 3],
     pub maxs: [u16; 3],
@@ -65,10 +65,11 @@ pub struct OwnedLightGrid {
     pub has_light_regions: bool,
 
     pub sun_primary_light_index: u32,
-    pub row_data_start: Vec<u8>,
-    pub raw_row_data: Vec<u8>,
-    pub entries: Vec<u8>,
-    pub colors: Vec<u8>,
+    pub row_data_start: CookedRows<u8>,
+    pub raw_row_data: CookedRows<u8>,
+    pub entries: CookedRows<u8>,
+    pub colors: CookedRows<u8>,
+    #[serde(with = "cooked_codec")]
     pub codec: &'static LightGridCodec,
     pub hero_lights: Vec<lighting_iw4::HeroOnlyLight>,
 }
@@ -89,6 +90,142 @@ impl OwnedLightGrid {
             codec: self.codec,
             color_count: self.color_count,
         }
+    }
+
+    /// Persist the native grid as independent mapped sections. The metadata
+    /// is self-contained; opening it needs no ZoneStream or pointer fixups.
+    pub fn open_cooked(key: &str) -> Option<Self> {
+        let bundle = CookedBundle::open_cached("light_grid", key, 1)?;
+        let meta = bundle.section(1)?;
+        let [
+            mins0,
+            mins1,
+            mins2,
+            maxs0,
+            maxs1,
+            maxs2,
+            row_axis,
+            col_axis,
+            color_count,
+            regions,
+            sun,
+        ] = <[u32; 11]>::try_from(
+            meta.chunks_exact(4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .collect::<Vec<_>>(),
+        )
+        .ok()?;
+        if meta.len() != 44 || row_axis > 2 || col_axis > 2 || regions > 1 {
+            return None;
+        }
+        let mins = [
+            u16::try_from(mins0).ok()?,
+            u16::try_from(mins1).ok()?,
+            u16::try_from(mins2).ok()?,
+        ];
+        let maxs = [
+            u16::try_from(maxs0).ok()?,
+            u16::try_from(maxs1).ok()?,
+            u16::try_from(maxs2).ok()?,
+        ];
+        let rows = |id| CookedRows::<u8>::from_section(&bundle, id);
+        let row_data_start = rows(2)?;
+        let raw_row_data = rows(3)?;
+        let entries = rows(4)?;
+        let colors = rows(5)?;
+        if row_data_start.len() % 2 != 0
+            || entries.len() % 4 != 0
+            || colors.len() != (color_count as usize).checked_mul(LIGHT_GRID_COLORS_BYTE_COUNT)?
+        {
+            return None;
+        }
+        let hero = bundle.section(6)?;
+        if hero.len() % 56 != 0 {
+            return None;
+        }
+        let hero_lights = hero
+            .chunks_exact(56)
+            .map(lighting_iw4::HeroOnlyLight::from_le_bytes)
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            mins,
+            maxs,
+            row_axis: row_axis as usize,
+            col_axis: col_axis as usize,
+            color_count,
+            has_light_regions: regions != 0,
+            sun_primary_light_index: sun,
+            row_data_start,
+            raw_row_data,
+            entries,
+            colors,
+            codec: &RGB8_LIGHT_GRID_CODEC,
+            hero_lights,
+        })
+    }
+
+    pub fn from_stream_cached(
+        stream: &ZoneStream<'_>,
+        grid: GfxLightGridGeometry,
+        source: &std::path::Path,
+    ) -> Option<Self> {
+        let key = (|| {
+            let meta = std::fs::metadata(source).ok()?;
+            let modified = meta
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            Some(asset_transport::artifact_cache::cooked_key(
+                "light_grid",
+                &[
+                    source.to_string_lossy().as_bytes(),
+                    &meta.len().to_le_bytes(),
+                    &modified.as_nanos().to_le_bytes(),
+                ],
+            ))
+        })();
+        if let Some(cached) = key.as_deref().and_then(Self::open_cooked) {
+            return Some(cached);
+        }
+        let result = Self::from_stream(stream, grid)?;
+        if let Some(key) = key {
+            let meta: Vec<u8> = result
+                .mins
+                .into_iter()
+                .chain(result.maxs)
+                .map(u32::from)
+                .chain([
+                    result.row_axis as u32,
+                    result.col_axis as u32,
+                    result.color_count,
+                    u32::from(result.has_light_regions),
+                    result.sun_primary_light_index,
+                ])
+                .flat_map(u32::to_le_bytes)
+                .collect();
+            let hero = if grid.hero_light_count == 0 {
+                &[][..]
+            } else {
+                stream
+                    .slice_at(grid.hero_lights?, 0, grid.hero_light_count.checked_mul(56)?)
+                    .ok()?
+            };
+            let _ = CookedBundle::write_cached(
+                "light_grid",
+                &key,
+                1,
+                [
+                    (1, meta.as_slice()),
+                    (2, result.row_data_start.as_slice()),
+                    (3, result.raw_row_data.as_slice()),
+                    (4, result.entries.as_slice()),
+                    (5, result.colors.as_slice()),
+                    (6, hero),
+                ],
+            );
+        }
+        Some(result)
     }
 
     pub fn from_stream(stream: &ZoneStream<'_>, grid: GfxLightGridGeometry) -> Option<Self> {
@@ -137,10 +274,10 @@ impl OwnedLightGrid {
             color_count: grid.color_count as u32,
             has_light_regions: grid.has_light_regions,
             sun_primary_light_index: grid.sun_primary_light_index,
-            row_data_start,
-            raw_row_data,
-            entries,
-            colors,
+            row_data_start: row_data_start.into(),
+            raw_row_data: raw_row_data.into(),
+            entries: entries.into(),
+            colors: colors.into(),
             codec: &RGB8_LIGHT_GRID_CODEC,
         })
     }
@@ -186,43 +323,6 @@ impl GridView<'_> {
         let start = (index as usize).checked_mul(stride)?;
         self.colors.get(start..start.checked_add(stride)?)
     }
-}
-
-pub fn grid_view_from_geometry<'a>(
-    stream: &'a ZoneStream<'_>,
-    grid: GfxLightGridGeometry,
-) -> Option<GridView<'a>> {
-    if grid.row_axis > 2 || grid.col_axis > 2 {
-        return None;
-    }
-    let (Some(row_data_start), Some(raw_row_data), Some(entries), Some(colors)) = (
-        grid.row_data_start,
-        grid.raw_row_data,
-        grid.entries,
-        grid.colors,
-    ) else {
-        return None;
-    };
-    Some(GridView {
-        mins: grid.mins,
-        maxs: grid.maxs,
-        row_axis: grid.row_axis as usize,
-        col_axis: grid.col_axis as usize,
-        has_light_regions: grid.has_light_regions,
-        sun_primary_light_index: grid.sun_primary_light_index,
-        row_data_start: stream
-            .slice_at(row_data_start, 0, grid.row_count * 2)
-            .ok()?,
-        raw_row_data: stream
-            .slice_at(raw_row_data, 0, grid.raw_row_data_size)
-            .ok()?,
-        entries: stream.slice_at(entries, 0, grid.entry_count * 4).ok()?,
-        codec: &RGB8_LIGHT_GRID_CODEC,
-        colors: stream
-            .slice_at(colors, 0, grid.color_count * LIGHT_GRID_COLORS_BYTE_COUNT)
-            .ok()?,
-        color_count: grid.color_count as u32,
-    })
 }
 
 enum RowRleOutcome {
@@ -350,25 +450,9 @@ pub enum BlockedReason {
 #[derive(Clone, Debug)]
 pub struct SampledLighting {
     pub live_corners: usize,
-    pub weights: [f32; 8],
     pub path: LightGridAtPointPath,
-    pub sample_count: u32,
-    pub matching_primary: f32,
-    pub traced_influence: f32,
-    pub total: f32,
     pub picked_primary: u8,
-
     pub picked_before_remap: u8,
-
-    pub corner_primaries: [Option<u8>; 8],
-
-    pub needs_trace_flag: bool,
-
-    pub corners_needing_sight: u8,
-
-    pub corners_sight_cleared: u8,
-
-    pub corners_sight_suppressed: u8,
     pub colors: [u8; LIGHT_GRID_COLORS_BYTE_COUNT],
     pub compressed: [u8; 3],
     pub tile: [u8; MODEL_LIGHTING_TILE_BYTES],
@@ -395,23 +479,6 @@ pub fn sample_light_grid_with_sight(
         None,
         &[],
     )
-}
-
-pub fn sample_light_grid_with_lookup_fallback(
-    grid: &GridView<'_>,
-    pos: [f32; 3],
-    lookup_fallback: u8,
-) -> Result<SampledLighting, BlockedReason> {
-    sample_light_grid_at(grid, pos, None, lookup_fallback, None, &[])
-}
-
-pub fn sample_light_grid_with_tweaks(
-    grid: &GridView<'_>,
-    pos: [f32; 3],
-    lookup_fallback: u8,
-    tweaks: Option<lighting_iw4::LightGridTweaks>,
-) -> Result<SampledLighting, BlockedReason> {
-    sample_light_grid_at(grid, pos, None, lookup_fallback, tweaks, &[])
 }
 
 pub fn sample_light_grid_with_hero_lights(
@@ -450,7 +517,6 @@ fn sample_light_grid_at(
             BlockedReason::UnmodelledRowBranch
         });
     };
-    let needs_trace_flag = !(low_quad.clear_needs_trace || high_quad.clear_needs_trace);
     let slots = light_grid_pick_merge_entry_quads(low_quad, high_quad);
 
     let mut entries: [Option<GfxLightGridEntry>; 8] = [None; 8];
@@ -464,9 +530,6 @@ fn sample_light_grid_at(
     }
 
     let baked_visibility = grid.codec.baked_visibility;
-    let mut corners_needing_sight = 0u8;
-    let mut corners_sight_cleared = 0u8;
-    let mut corners_sight_suppressed = 0u8;
     let corners: [LightGridPickCorner; 8] = core::array::from_fn(|i| {
         let entry = entries[i];
         let needs_trace = if baked_visibility {
@@ -481,8 +544,7 @@ fn sample_light_grid_at(
         let is_valid_if_traced = if !asks {
             false
         } else {
-            corners_needing_sight = corners_needing_sight.saturating_add(1);
-            let valid = match sight_clear {
+            match sight_clear {
                 Some(clear) => light_grid_isvalid_sample(
                     cell,
                     i as u32,
@@ -494,13 +556,7 @@ fn sample_light_grid_at(
                 .unwrap_or(false),
 
                 None => false,
-            };
-            if valid {
-                corners_sight_cleared = corners_sight_cleared.saturating_add(1);
-            } else {
-                corners_sight_suppressed = corners_sight_suppressed.saturating_add(1);
             }
-            valid
         };
         LightGridPickCorner {
             primary_light: entry.map(|entry| entry.primary_light_index),
@@ -693,19 +749,9 @@ fn sample_light_grid_at(
 
     Ok(SampledLighting {
         live_corners: live.len(),
-        weights,
         path,
-        sample_count: accum.count,
-        matching_primary: buckets.matching_primary,
-        traced_influence: buckets.traced_influence,
-        total: buckets.total,
         picked_primary: light_grid_atapoint_return_primary(path, selected_primary),
         picked_before_remap: picked.primary_light,
-        corner_primaries: core::array::from_fn(|i| corners[i].primary_light),
-        needs_trace_flag,
-        corners_needing_sight,
-        corners_sight_cleared,
-        corners_sight_suppressed,
         colors,
         compressed: [compressed.r, compressed.g, compressed.b],
         tile,
@@ -760,20 +806,14 @@ fn linear_light_grid_tile(
     tile
 }
 
-pub fn tile_corners_match_compress(tile: &[u8; MODEL_LIGHTING_TILE_BYTES], colors: &[u8]) -> bool {
-    const CORNER_TEXELS: [usize; 8] = [0, 3, 12, 15, 48, 51, 60, 63];
-    CORNER_TEXELS.iter().enumerate().all(|(i, &texel)| {
-        let source = LIGHT_GRID_COMPRESS_DIRS[i] * 3;
-        tile[texel * 4..texel * 4 + 3] == colors[source..source + 3]
-    })
-}
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SmodelLightingSample {
     pub authored_slot: usize,
     pub lighting_origin: [f32; 3],
 
+    #[serde(with = "lighting_bytes")]
     pub tile_rgba: [u8; MODEL_LIGHTING_TILE_BYTES],
+    #[serde(with = "lighting_bytes")]
     pub colors: [u8; LIGHT_GRID_COLORS_BYTE_COUNT],
 
     pub packed_lighting: [u8; 4],
@@ -811,260 +851,46 @@ pub fn grid_palette_lighting(
     })
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SmodelLightingCensus {
-    pub candidates: usize,
-    pub lit: usize,
-    pub blocked_unmodelled_row: usize,
-    pub blocked_truncated: usize,
-    pub blocked_no_live_corner: usize,
-
-    pub corners_sight_suppressed: usize,
-
-    pub corners_needing_sight: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LitFragmentTileCensus {
-    pub tiles: usize,
-    pub lum_min: f32,
-    pub lum_max: f32,
-    pub lum_mean: f32,
-}
-
-pub fn mean_tile_rgba01(tile: &[u8; MODEL_LIGHTING_TILE_BYTES]) -> [f32; 3] {
-    let texels = MODEL_LIGHTING_TILE_BYTES / 4;
-    let mut sum = [0.0f32; 3];
-    for i in 0..texels {
-        let o = i * 4;
-        sum[0] += f32::from(tile[o]) / 255.0;
-        sum[1] += f32::from(tile[o + 1]) / 255.0;
-        sum[2] += f32::from(tile[o + 2]) / 255.0;
-    }
-    let n = texels as f32;
-    [sum[0] / n, sum[1] / n, sum[2] / n]
-}
-
-pub fn lit_fragment_mid_grey_from_tile(tile: &[u8; MODEL_LIGHTING_TILE_BYTES]) -> [f32; 3] {
-    let sample = mean_tile_rgba01(tile);
-    let light = decode_model_lighting_sample(sample);
-    let albedo = lit_albedo([0.5, 0.5, 0.5], [1.0, 1.0, 1.0]);
-    lit_fragment_color(albedo, light, [0.0, 0.0, 0.0])
-}
-
-pub fn lit_fragment_white_from_tile(tile: &[u8; MODEL_LIGHTING_TILE_BYTES]) -> [f32; 3] {
-    let sample = mean_tile_rgba01(tile);
-    let light = decode_model_lighting_sample(sample);
-    let albedo = lit_albedo([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]);
-    lit_fragment_color(albedo, light, [0.0, 0.0, 0.0])
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TileChromaSpan {
-    pub texels: usize,
-    pub red_dominant: usize,
-    pub blue_dominant: usize,
-    pub min_r_minus_b: i16,
-    pub max_r_minus_b: i16,
-    pub alpha: u8,
-}
-
-pub fn tile_chroma_span(tile: &[u8; MODEL_LIGHTING_TILE_BYTES]) -> TileChromaSpan {
-    let texels = MODEL_LIGHTING_TILE_BYTES / 4;
-    let mut red_dominant = 0usize;
-    let mut blue_dominant = 0usize;
-    let mut min_r_minus_b = i16::MAX;
-    let mut max_r_minus_b = i16::MIN;
-    for i in 0..texels {
-        let o = i * 4;
-        let r = i16::from(tile[o]);
-        let b = i16::from(tile[o + 2]);
-        let d = r - b;
-        min_r_minus_b = min_r_minus_b.min(d);
-        max_r_minus_b = max_r_minus_b.max(d);
-        if r > b {
-            red_dominant += 1;
-        } else if b > r {
-            blue_dominant += 1;
-        }
-    }
-    TileChromaSpan {
-        texels,
-        red_dominant,
-        blue_dominant,
-        min_r_minus_b,
-        max_r_minus_b,
-        alpha: tile[3],
-    }
-}
-
-pub fn lit_fragment_white_from_tile_texel(
-    tile: &[u8; MODEL_LIGHTING_TILE_BYTES],
-    texel: usize,
-) -> Option<[f32; 3]> {
-    let o = texel.checked_mul(4)?;
-    if o + 3 >= tile.len() {
-        return None;
-    }
-    let sample = [
-        f32::from(tile[o]) / 255.0,
-        f32::from(tile[o + 1]) / 255.0,
-        f32::from(tile[o + 2]) / 255.0,
-    ];
-    let light = decode_model_lighting_sample(sample);
-    let albedo = lit_albedo([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]);
-    Some(lit_fragment_color(albedo, light, [0.0, 0.0, 0.0]))
-}
-
-pub fn lit_fragment_white_from_tile_normal(
-    tile: &[u8; MODEL_LIGHTING_TILE_BYTES],
-    normal: [f32; 3],
-) -> Option<[f32; 3]> {
-    let index = model_lighting_local_tile_nearest_index(normal)?;
-    lit_fragment_white_from_tile_texel(tile, index)
-}
-
-pub fn lit_fragment_white_sun_add(
-    tile: &[u8; MODEL_LIGHTING_TILE_BYTES],
-    light_diffuse_rgb: [f32; 3],
-    n_dot_l_sat: f32,
-) -> [f32; 3] {
-    let sample = mean_tile_rgba01(tile);
-    let ambient = decode_model_lighting_sample(sample);
-    let alpha = f32::from(tile[3]) / 255.0;
-    let lighting = lit_sun_lighting(ambient, alpha, n_dot_l_sat, light_diffuse_rgb);
-    let albedo = lit_albedo([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]);
-    lit_fragment_color(albedo, lighting, [0.0, 0.0, 0.0])
-}
-
-pub fn census_lit_fragment_tiles(
-    samples: &[SmodelLightingSample],
-) -> Option<LitFragmentTileCensus> {
-    if samples.is_empty() {
-        return None;
-    }
-    let mut lum_min = f32::INFINITY;
-    let mut lum_max = 0.0f32;
-    let mut lum_sum = 0.0f32;
-    for sample in samples {
-        let rgb = lit_fragment_mid_grey_from_tile(&sample.tile_rgba);
-        let lum = rgb[0] + rgb[1] + rgb[2];
-        lum_min = lum_min.min(lum);
-        lum_max = lum_max.max(lum);
-        lum_sum += lum;
-    }
-    let n = samples.len() as f32;
-    Some(LitFragmentTileCensus {
-        tiles: samples.len(),
-        lum_min,
-        lum_max,
-        lum_mean: lum_sum / n,
-    })
-}
-
-impl SmodelLightingCensus {
-    fn absorb(&mut self, other: Self) {
-        self.lit += other.lit;
-        self.blocked_unmodelled_row += other.blocked_unmodelled_row;
-        self.blocked_truncated += other.blocked_truncated;
-        self.blocked_no_live_corner += other.blocked_no_live_corner;
-        self.corners_sight_suppressed += other.corners_sight_suppressed;
-        self.corners_needing_sight += other.corners_needing_sight;
-    }
-
-    fn record_block(&mut self, reason: BlockedReason) {
-        match reason {
-            BlockedReason::UnmodelledRowBranch => self.blocked_unmodelled_row += 1,
-            BlockedReason::TruncatedZoneData => self.blocked_truncated += 1,
-            BlockedReason::NoLiveCorner => self.blocked_no_live_corner += 1,
-        }
-    }
-}
-
-pub fn build_smodel_lighting_samples(
-    grid: &GridView<'_>,
-    origins: &[(usize, [f32; 3])],
-) -> (Vec<SmodelLightingSample>, SmodelLightingCensus) {
-    build_smodel_lighting_samples_with_sight(grid, origins, None)
-}
-
 pub fn build_smodel_lighting_samples_with_sight(
     grid: &GridView<'_>,
     origins: &[(usize, [f32; 3])],
     sight_clear: Option<&(dyn Fn([f32; 3], [f32; 3]) -> bool + Sync)>,
-) -> (Vec<SmodelLightingSample>, SmodelLightingCensus) {
-    let mut census = SmodelLightingCensus {
-        candidates: origins.len(),
-        ..SmodelLightingCensus::default()
-    };
-    if origins.is_empty() {
-        return (Vec::new(), census);
-    }
-
+) -> Vec<SmodelLightingSample> {
     use rayon::prelude::*;
 
-    let worker_count = rayon::current_num_threads().max(1);
-    let chunk_size = origins.len().div_ceil(worker_count);
-
-    let per_chunk: Vec<_> = origins
+    if origins.is_empty() {
+        return Vec::new();
+    }
+    let chunk_size = origins.len().div_ceil(rayon::current_num_threads().max(1));
+    let chunks: Vec<_> = origins
         .par_chunks(chunk_size)
         .map(|chunk| {
-            let mut tiles = Vec::with_capacity(chunk.len());
-            let mut census = SmodelLightingCensus::default();
-            for &(authored_slot, lighting_origin) in chunk {
-                let sight_clear =
-                    sight_clear.map(|clear| clear as &dyn Fn([f32; 3], [f32; 3]) -> bool);
-                match sample_light_grid_with_sight(grid, lighting_origin, sight_clear) {
-                    Ok(sample) => {
-                        census.lit += 1;
-                        census.corners_needing_sight +=
-                            usize::from(sample.corners_needing_sight);
-                        census.corners_sight_suppressed +=
-                            usize::from(sample.corners_sight_suppressed);
-                        tiles.push(SmodelLightingSample {
-                            authored_slot,
-                            lighting_origin,
-                            tile_rgba: sample.tile,
-                            colors: sample.colors,
-                            packed_lighting: [
-                                sample.compressed[0],
-                                sample.compressed[1],
-                                sample.compressed[2],
-                                0xff,
-                            ],
-                            path: sample.path,
-                            lighting_sh: sample.lighting_sh,
-                            vertex_lighting: None,
-                        });
-                    }
-                    Err(reason) => census.record_block(reason),
-                }
-            }
-            (tiles, census)
+            let sight_clear = sight_clear.map(|clear| clear as &dyn Fn([f32; 3], [f32; 3]) -> bool);
+            chunk
+                .iter()
+                .filter_map(|&(authored_slot, lighting_origin)| {
+                    let sample =
+                        sample_light_grid_with_sight(grid, lighting_origin, sight_clear).ok()?;
+                    Some(SmodelLightingSample {
+                        authored_slot,
+                        lighting_origin,
+                        tile_rgba: sample.tile,
+                        colors: sample.colors,
+                        packed_lighting: [
+                            sample.compressed[0],
+                            sample.compressed[1],
+                            sample.compressed[2],
+                            0xff,
+                        ],
+                        path: sample.path,
+                        lighting_sh: sample.lighting_sh,
+                        vertex_lighting: None,
+                    })
+                })
+                .collect::<Vec<_>>()
         })
         .collect();
-    let mut tiles = Vec::new();
-    for (chunk_tiles, chunk_census) in per_chunk {
-        tiles.extend(chunk_tiles);
-        census.absorb(chunk_census);
-    }
-    (tiles, census)
-}
-
-pub fn packed_lighting_for_origins(
-    grid: &GridView<'_>,
-    origins: &[[f32; 3]],
-    sight_clear: Option<&(dyn Fn([f32; 3], [f32; 3]) -> bool + Sync)>,
-) -> (Vec<Option<[u8; 4]>>, SmodelLightingCensus) {
-    let indexed: Vec<(usize, [f32; 3])> = origins.iter().copied().enumerate().collect();
-    let (tiles, census) = build_smodel_lighting_samples_with_sight(grid, &indexed, sight_clear);
-    let mut packed = vec![None; origins.len()];
-    for tile in tiles {
-        if let Some(slot) = packed.get_mut(tile.authored_slot) {
-            *slot = Some(tile.packed_lighting);
-        }
-    }
-    (packed, census)
+    chunks.into_iter().flatten().collect()
 }
 
 pub fn collect_smodel_lighting_origins(
@@ -1088,20 +914,39 @@ pub fn collect_smodel_lighting_origins(
     out
 }
 
-pub fn build_smodel_lighting_samples_from_world(
-    stream: &ZoneStream<'_>,
-    world: GfxWorldGeometry,
-) -> Option<(Vec<SmodelLightingSample>, SmodelLightingCensus)> {
-    let owned = OwnedLightGrid::from_stream(stream, world.light_grid)?;
-    let origins = collect_smodel_lighting_origins(stream, world);
-    if origins.is_empty() {
-        return Some((
-            Vec::new(),
-            SmodelLightingCensus {
-                candidates: 0,
-                ..SmodelLightingCensus::default()
-            },
-        ));
+mod cooked_codec {
+    pub fn serialize<S: serde::Serializer>(
+        codec: &&super::LightGridCodec,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(codec.id, s)
     }
-    Some(build_smodel_lighting_samples(&owned.view(), &origins))
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<&'static super::LightGridCodec, D::Error> {
+        let id = <String as serde::Deserialize>::deserialize(d)?;
+        if id == super::RGB8_LIGHT_GRID_CODEC.id {
+            return Ok(&super::RGB8_LIGHT_GRID_CODEC);
+        }
+        crate::model_families()
+            .iter()
+            .map(|(_, family)| family.light_grid)
+            .find(|codec| codec.id == id)
+            .ok_or_else(|| serde::de::Error::custom("unknown light-grid codec"))
+    }
+}
+mod lighting_bytes {
+    pub fn serialize<S: serde::Serializer, const N: usize>(
+        value: &[u8; N],
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(value.as_slice(), s)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>, const N: usize>(
+        d: D,
+    ) -> Result<[u8; N], D::Error> {
+        <Vec<u8> as serde::Deserialize>::deserialize(d)?
+            .try_into()
+            .map_err(|_| serde::de::Error::custom("invalid model lighting row"))
+    }
 }

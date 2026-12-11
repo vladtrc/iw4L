@@ -131,10 +131,7 @@ pub(crate) fn load_profile(
     profile.path = Some(path);
 }
 
-pub(crate) fn save_profile(
-    session: &session::SessionState,
-    ui: &mut crate::UiState,
-) {
+pub(crate) fn save_profile(session: &session::SessionState, ui: &mut crate::UiState) {
     let Some(frontend) = session.frontend_content.as_ref() else {
         return;
     };

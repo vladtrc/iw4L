@@ -62,31 +62,25 @@ pub use atlas::{
     sprite_atlas_uv,
 };
 pub use beam::{
-    FX_BEAM_ADD_CAP, FX_BEAM_CLIP_DZ_AND, FX_BEAM_CLIP_PLANE_Z1, FX_BEAM_CLIP_T_MAX,
-    FX_BEAM_CLIP_W_BIAS, FX_BEAM_FLAT_DELTA_MIN_LEN_SQ, FX_BEAM_MAX_SEGMENTS,
-    FX_BEAM_VIEWER_SHUFFLE0, FX_BEAM_VIEWER_SHUFFLE1, FX_BEAM_VIEWER_SHUFFLE2,
-    FX_BEAM_VIEWER_SHUFFLE3, FX_BEAM_WIGGLE, FX_CREATE_CLIP_ZNEAR, FX_INFINITE_PERSPECTIVE_K,
-    FX_TRACER_FIRST_PERSON_MAX_WIDTH, FX_TRACER_MIN_DIST, FxBeamTess, FxBeamVert,
-    beam_clip_against_plane, beam_clip_pair_z_planes, beam_color_rgba, beam_flat_basis,
+    FX_BEAM_ADD_CAP, FX_BEAM_CLIP_PLANE_Z1, FX_BEAM_CLIP_T_MAX, FX_BEAM_CLIP_W_BIAS,
+    FX_BEAM_FLAT_DELTA_MIN_LEN_SQ, FX_BEAM_MAX_SEGMENTS, FX_BEAM_WIGGLE, FX_CREATE_CLIP_ZNEAR,
+    FX_INFINITE_PERSPECTIVE_K, FX_TRACER_FIRST_PERSON_MAX_WIDTH, FX_TRACER_MIN_DIST, FxBeamTess,
+    FxBeamVert, beam_clip_against_plane, beam_clip_pair_z_planes, beam_color_rgba, beam_flat_basis,
     beam_generate_verts, beam_index_count, beam_perp_from_flat, beam_sample_color,
-    beam_segment_count, beam_vert_count, beam_viewer_pshufb, create_clip_matrix,
-    generate_beam_get_flat_delta, infinite_perspective_matrix, mat4_mul, mat4_mul_vec4,
-    matrix_for_viewer,
+    beam_segment_count, beam_vert_count, create_clip_matrix, generate_beam_get_flat_delta,
+    infinite_perspective_matrix, mat4_mul, mat4_mul_vec4, matrix_for_viewer,
 };
 pub use bolt::{
-    FX_BOLT_BONE_MASK, FX_BOLT_BONE_SHIFT, FX_BOLT_CENTITY_LIMIT, FX_BOLT_CENTITY_STRIDE,
-    FX_BOLT_CENTITY_TELEPORT_MASK, FX_BOLT_DOBJ_MASK, FX_BOLT_FREE_NONE, FX_BOLT_HANDLE_NONE,
-    FX_BOLT_INIT_LAST, FX_BOLT_LOST_OR, FX_BOLT_PARENT_DWORDS, FX_BOLT_PARENT_IDENTITY_QUAT,
-    FX_BOLT_RECORD_CAPACITY, FX_BOLT_RECORD_OFF_PACKED, FX_BOLT_RECORD_OFF_PARENT,
-    FX_BOLT_RECORD_STRIDE, FX_BOLT_TELEPORT_SHIFT, FX_BOLT_VIEWMODEL_DOBJ_BASE,
-    FX_QUAT_TRANSFORM_SCALE, FxGetBoneOrientationRoute, FxUpdateEffectBolt,
-    begin_iterating_over_effects_exclusive, bolt_alloc, bolt_bone,
+    FX_BOLT_BONE_MASK, FX_BOLT_BONE_SHIFT, FX_BOLT_CENTITY_LIMIT, FX_BOLT_CENTITY_TELEPORT_MASK,
+    FX_BOLT_DOBJ_MASK, FX_BOLT_FREE_NONE, FX_BOLT_HANDLE_NONE, FX_BOLT_INIT_LAST, FX_BOLT_LOST_OR,
+    FX_BOLT_PARENT_IDENTITY_QUAT, FX_BOLT_RECORD_CAPACITY, FX_BOLT_TELEPORT_SHIFT,
+    FX_BOLT_VIEWMODEL_DOBJ_BASE, FX_QUAT_TRANSFORM_SCALE, FxGetBoneOrientationRoute,
+    FxUpdateEffectBolt, begin_iterating_over_effects_exclusive, bolt_alloc, bolt_bone,
     bolt_centity_teleport_for_compare, bolt_compose_orientation, bolt_dobj, bolt_handle_is_none,
     bolt_init_next_index, bolt_init_parent_orientation, bolt_mark_lost, bolt_pack,
-    bolt_record_index_from_byte_delta, bolt_spawn_teleport_bit, bolt_teleport_bit,
-    end_iterating_over_effects, end_iterating_runs_gc, get_bone_orientation_route, quat_mul,
-    quat_transform_vec, stop_effect_has_owned, stop_effect_non_recursive_allows,
-    update_effect_bolt,
+    bolt_spawn_teleport_bit, bolt_teleport_bit, end_iterating_over_effects, end_iterating_runs_gc,
+    get_bone_orientation_route, quat_mul, quat_transform_vec, stop_effect_has_owned,
+    stop_effect_non_recursive_allows, update_effect_bolt,
 };
 pub use collide::{
     FX_COLLIDE_SUBSTEP_MS, FX_COLLISION_REFLECT_SCALE, FX_IMPACT_CHILD_MIN_SPEED_SQ,
@@ -96,26 +90,25 @@ pub use collide::{
     trace_mask,
 };
 pub use cull::{
-    FX_ELEM_FLAG_CULL_DRAW_5_PLANES, cull_cloud_plane_count, cull_cloud_radius,
-    cull_elem_for_spawn_allows, cull_elem_sphere, cull_sphere, elem_light_color_rgb,
+    FX_ELEM_FLAG_CULL_DRAW_5_PLANES, cull_cloud_plane_count, cull_cloud_radius, cull_elem_sphere,
+    cull_sphere, elem_light_color_rgb,
 };
 pub use draw::{FX_DRAW_ELEM_HANDLER_PRESENT, FxElemType, draw_elem_handler_present};
 pub use effect_def::FxEffectDef;
 pub use elem::{FX_ELEM_AT_REST_NONE, FxElem};
 pub use elem_def::FxElemDef;
 pub use emit::{
-    FX_ELEM_EMIT_ORIENT_AXIS, FX_EMIT_CRT_RAND_SCALE, FX_EMIT_DIST_TO_RESIDUAL,
-    FX_EMIT_RESIDUAL_ROUND_BIAS, FX_EMIT_RESIDUAL_TO_DIST, FX_EMIT_SPAWN_CAP, FxEmitSchedule,
-    FxEmitSegment, FxEmitSpawn, emit_dist_range, emit_lerp_origin, emit_pack_residual,
-    emit_unpack_residual_start,
+    FX_ELEM_EMIT_ORIENT_AXIS, FX_EMIT_DIST_TO_RESIDUAL, FX_EMIT_RESIDUAL_ROUND_BIAS,
+    FX_EMIT_RESIDUAL_TO_DIST, FX_EMIT_SPAWN_CAP, FxEmitSchedule, FxEmitSegment, FxEmitSpawn,
+    emit_dist_range, emit_lerp_origin, emit_pack_residual, emit_unpack_residual_start,
 };
 pub use flags::{
     FX_ELEM_DIE_ON_TOUCH, FX_ELEM_RUN_MASK, FX_ELEM_RUN_RELATIVE_TO_EFFECT,
     FX_ELEM_RUN_RELATIVE_TO_OFFSET, FX_ELEM_RUN_RELATIVE_TO_SPAWN, FX_ELEM_RUNNER_USES_RAND_ROT,
-    FX_ELEM_SPAWN_FRUSTUM_CULL, FX_ELEM_UPDATE_HAS_VEL_GRAPH, FX_ELEM_USE_COLLISION,
-    FX_ELEM_USE_MODEL_PHYSICS, FX_ELEM_VEL_LOCAL, FX_ELEM_VEL_WORLD, elem_dies_on_touch,
-    elem_run_mode, elem_skips_position_update, elem_spawn_frustum_cull,
-    elem_update_has_velocity_graph, elem_uses_collision, elem_uses_vel_local, elem_uses_vel_world,
+    FX_ELEM_UPDATE_HAS_VEL_GRAPH, FX_ELEM_USE_COLLISION, FX_ELEM_USE_MODEL_PHYSICS,
+    FX_ELEM_VEL_LOCAL, FX_ELEM_VEL_WORLD, elem_dies_on_touch, elem_run_mode,
+    elem_skips_position_update, elem_update_has_velocity_graph, elem_uses_collision,
+    elem_uses_vel_local, elem_uses_vel_world,
 };
 pub use glass::{
     FX_GLASS_AVEL_HALF, FX_GLASS_DEF, FX_GLASS_DYN_AVEL, FX_GLASS_DYN_FALL_TIME,
@@ -128,22 +121,20 @@ pub use glass::{
     FX_GLASS_STATE_AREA_X2, FX_GLASS_STATE_CRACK_DATA_COUNT, FX_GLASS_STATE_DEF_INDEX,
     FX_GLASS_STATE_FAN_DATA_COUNT, FX_GLASS_STATE_FLAGS, FX_GLASS_STATE_GEO_DATA_START,
     FX_GLASS_STATE_HOLE_DATA_COUNT, FX_GLASS_STATE_INIT_INDEX, FX_GLASS_STATE_SUPPORT_MASK,
-    FX_GLASS_STATE_VERT_COUNT, FX_GLASS_TRACE_INTERVAL_MSEC, FX_GLASS_VERT_SCALE,
-    FxGlassIntactVert, FxGlassResetPiece, FxGlassSlabVert, FxGlassVertXform,
-    glass_ballistic_origin, glass_clear_in_use, glass_def_color_rgba, glass_def_tex_vecs,
-    glass_dynamics_avel, glass_dynamics_fall_time, glass_dynamics_init_row,
-    glass_dynamics_phys_obj, glass_dynamics_software_launch, glass_dynamics_vel, glass_emit_slab,
-    glass_free_piece, glass_geo_vert, glass_in_use_mask, glass_in_use_word, glass_init_origin,
-    glass_intact_verts, glass_is_in_use, glass_last_trace_tick, glass_pack_geo_vert,
+    FX_GLASS_STATE_VERT_COUNT, FX_GLASS_VERT_SCALE, FxGlassIntactVert, FxGlassResetPiece,
+    FxGlassSlabVert, FxGlassVertXform, glass_ballistic_origin, glass_clear_in_use,
+    glass_def_color_rgba, glass_def_tex_vecs, glass_dynamics_avel, glass_dynamics_fall_time,
+    glass_dynamics_init_row, glass_dynamics_phys_obj, glass_dynamics_software_launch,
+    glass_dynamics_vel, glass_emit_slab, glass_free_piece, glass_geo_vert, glass_in_use_mask,
+    glass_in_use_word, glass_intact_verts, glass_is_in_use, glass_pack_geo_vert,
     glass_piece_tex_vecs, glass_piece_verts, glass_place_next_free, glass_place_origin,
     glass_place_quat, glass_place_radius, glass_place_set_next_free, glass_place_set_origin,
     glass_place_set_quat, glass_reset_copy_geo, glass_reset_copy_piece, glass_reset_free_list,
-    glass_set_in_use, glass_slab_counts, glass_software_rotate_quat, glass_software_trace_due,
-    glass_state_area_x2, glass_state_crack_count, glass_state_def_index, glass_state_fan_count,
-    glass_state_flags, glass_state_geo_span, glass_state_geo_start, glass_state_hole_count,
-    glass_state_init_index, glass_state_set_flags, glass_state_set_geo_start,
-    glass_state_set_support_mask, glass_state_support_mask, glass_state_vert_count,
-    glass_trace_phase, unit_quat_to_axis,
+    glass_set_in_use, glass_slab_counts, glass_software_rotate_quat, glass_state_area_x2,
+    glass_state_crack_count, glass_state_def_index, glass_state_fan_count, glass_state_flags,
+    glass_state_geo_span, glass_state_geo_start, glass_state_hole_count, glass_state_init_index,
+    glass_state_set_flags, glass_state_set_geo_start, glass_state_set_support_mask,
+    glass_state_support_mask, glass_state_vert_count, unit_quat_to_axis,
 };
 pub use glass_crack::{
     FX_GLASS_CRACK_BRANCH_MAX, FX_GLASS_CRACK_EDGE_MAX, FX_GLASS_CRACK_LOOP_MAX,
@@ -172,11 +163,11 @@ pub use glass_shatter::{
     FX_GLASS_SHATTER_FX_32, FX_GLASS_SHATTER_FX_64, FX_GLASS_SHATTER_FX_PER_FRAME,
     FX_GLASS_SHATTER_FX_PIECE, FX_GLASS_SHATTER_TWO_PI, FX_GLASS_SPLIT_OP_CAP,
     FX_GLASS_STATE_FLAG_CHILD_CLEAR, FX_GLASS_STATE_FLAG_DAMAGED, FX_GLASS_STATE_FLAG_SIMPLE,
-    glass_centroid, glass_cross3, glass_fringe_cap, glass_interior_branch_count, glass_launch_avel,
+    glass_cross3, glass_fringe_cap, glass_interior_branch_count, glass_launch_avel,
     glass_launch_dir, glass_lerp_range, glass_life_fade, glass_loop_area_x2,
     glass_needs_size_split, glass_normalize3, glass_piece_speed_scale, glass_recenter_offset,
     glass_scale_color_alpha, glass_shard_size_cap, glass_shatter_fx_fallback,
-    glass_shatter_fx_name, glass_shatter_rand, glass_splitmix64, glass_support_frac,
+    glass_shatter_fx_name, glass_splitmix64, glass_support_frac,
 };
 pub use gravity::{
     FX_GRAVITY, elem_gravity_accel_z, elem_gravity_accel_z_sampled, sample_gravity_authored,
@@ -184,13 +175,13 @@ pub use gravity::{
 pub use impact::{
     FX_IMPACT_ENTRY_SIZE, FX_IMPACT_EXIT_SURFACE_FLAG, FX_IMPACT_FLESH_COUNT,
     FX_IMPACT_NONFLESH_COUNT, FX_IMPACT_TABLE_ROWS, FX_SURF_TYPE_FLESH, FxImpactEntry,
-    FxImpactTable, ImpactType, flesh_effect_index, flesh_hit_flags, impact_entry_cell_offset,
-    impact_table_row, surface_type_index,
+    FxImpactTable, ImpactType, flesh_effect_index, flesh_hit_flags, impact_table_row,
+    surface_type_index,
 };
 pub use integrate::{
     FX_SPARKCLOUD_HISTORY_FAR_MS, FX_SPARKCLOUD_HISTORY_NEAR_MS, FxElemVec3Range,
-    integrate_velocity_graph, integrate_velocity_graph_sampled, particle_cloud_cell_count,
-    sample_vel_graph_at_age, sample_vel_graph_at_age_sampled, sparkcloud_history_lookback_ms,
+    integrate_velocity_graph, integrate_velocity_graph_sampled, sample_vel_graph_at_age_sampled,
+    sparkcloud_history_lookback_ms,
 };
 pub use laser::{
     FX_LASER_POST_LIGHT_COLOR, FX_LASER_POST_LIGHT_HALF, FX_LASER_POST_LIGHT_MATERIAL,
@@ -223,43 +214,37 @@ pub use particle_cloud::{
     FX_PARTICLE_CLOUD_CELL_SCALE_XY, FX_PARTICLE_CLOUD_CELL_SCALE_Z,
     FX_PARTICLE_CLOUD_CRT_RAND_MAX, FX_PARTICLE_CLOUD_FLAG_SPARK, FX_PARTICLE_CLOUD_GRID_X,
     FX_PARTICLE_CLOUD_GRID_Y, FX_PARTICLE_CLOUD_GRID_Z, FX_PARTICLE_CLOUD_INDICES_PER_CELL,
-    FX_PARTICLE_CLOUD_PRIM_TYPE, FX_PARTICLE_CLOUD_PRIMS_PER_CELL, FX_PARTICLE_CLOUD_QUAD_INDICES,
-    FX_PARTICLE_CLOUD_TEMPLATE_CELLS, FX_PARTICLE_CLOUD_UV, FX_PARTICLE_CLOUD_VERT_DECL_TYPE,
-    FX_PARTICLE_CLOUD_VERTS_PER_CELL, FX_PARTICLE_FOUNTAIN_AGE_BIAS_MS,
-    FX_PARTICLE_FOUNTAIN_AGE_SCALE, FX_PARTICLE_SPARK_INDICES, FX_PARTICLE_SPARK_INDICES_PER_CELL,
-    FX_PARTICLE_SPARK_PRIMS_PER_CELL, FX_PARTICLE_SPARK_UV, FX_PARTICLE_SPARK_VERTS_PER_CELL,
-    FX_SPARK_CLOUD_HANDLE_NONE, FX_SPARK_CLOUD_HISTORY_CAPACITY, FX_SPARK_CLOUD_HISTORY_STRIDE,
-    FX_SPARK_CLOUD_SAMPLE_MASK, FX_SPARK_CLOUD_SAMPLE_RING, FX_SPARKCLOUD_HISTORY_MIN_DT_MS,
-    FX_SPARKCLOUD_UV_V_1_3, FX_SPARKCLOUD_UV_V_2_3, FxCloudShape, FxSparkCloudHistory,
-    GFX_PARTICLE_CLOUD_STRIDE, GFX_POS_TEX_VERTEX_STRIDE, GfxParticleCloud, GfxPosTexVertex,
+    FX_PARTICLE_CLOUD_PRIMS_PER_CELL, FX_PARTICLE_CLOUD_QUAD_INDICES,
+    FX_PARTICLE_CLOUD_TEMPLATE_CELLS, FX_PARTICLE_CLOUD_UV, FX_PARTICLE_CLOUD_VERTS_PER_CELL,
+    FX_PARTICLE_FOUNTAIN_AGE_BIAS_MS, FX_PARTICLE_FOUNTAIN_AGE_SCALE, FX_PARTICLE_SPARK_INDICES,
+    FX_PARTICLE_SPARK_INDICES_PER_CELL, FX_PARTICLE_SPARK_PRIMS_PER_CELL, FX_PARTICLE_SPARK_UV,
+    FX_PARTICLE_SPARK_VERTS_PER_CELL, FX_SPARK_CLOUD_HANDLE_NONE, FX_SPARK_CLOUD_HISTORY_CAPACITY,
+    FX_SPARK_CLOUD_HISTORY_STRIDE, FX_SPARK_CLOUD_SAMPLE_MASK, FX_SPARK_CLOUD_SAMPLE_RING,
+    FX_SPARKCLOUD_HISTORY_MIN_DT_MS, FX_SPARKCLOUD_UV_V_1_3, FX_SPARKCLOUD_UV_V_2_3, FxCloudShape,
+    FxSparkCloudHistory, GFX_POS_TEX_VERTEX_STRIDE, GfxParticleCloud, GfxPosTexVertex,
     MSVCRT_HOLDRAND_DEFAULT, build_cloud, empty_particle_cloud, gfx_pos_tex_vertex_bytes,
     msvcrt_rand, msvcrt_rand01, pack_gfx_color, particle_cloud_cell_indices,
     particle_cloud_cell_radius_sq, particle_cloud_cell_verts, particle_cloud_cell_xyz,
     particle_cloud_color_const, particle_cloud_compare_cell_radius, particle_cloud_draw_cell_count,
     particle_cloud_draw_counts, particle_cloud_matrix_diag, particle_cloud_particle_id,
     particle_fountain_parm0, particle_spark_cell_indices, particle_spark_cell_verts,
-    spark_cloud_addr, spark_cloud_handle_for_slot, spark_cloud_handle_from_ptr_delta,
-    sparkcloud_build_triplet, sparkcloud_fill_sample, sparkcloud_history_advance,
-    sparkcloud_history_should_advance, sparkcloud_lerp_sample, sparkcloud_tent_weights,
+    spark_cloud_handle_for_slot, spark_cloud_handle_from_ptr_delta, sparkcloud_build_triplet,
+    sparkcloud_fill_sample, sparkcloud_history_advance, sparkcloud_history_should_advance,
+    sparkcloud_lerp_sample,
 };
 pub use pool::{
-    FX_BUFFERS_OFF_EFFECTS, FX_BUFFERS_OFF_ELEMS, FX_BUFFERS_OFF_SPARK_CLOUD,
-    FX_BUFFERS_POOL_STRIDE, FX_EFFECT_HANDLE_RING_MASK, FX_EFFECT_HANDLE_RING_SIZE,
-    FX_EFFECT_POOL_BYTES, FX_EFFECT_POOL_CAPACITY, FX_EFFECT_SLOT_SIZE, FX_ELEM_POOL_CAPACITY,
-    FX_ELEM_RUNTIME_STRIDE, FX_ENTITYNUM_WORLD, FX_PLAY_BOLT_NONE, FX_SPAWN_BOLT_NONE,
-    FX_SPOT_LIGHT_LIMIT, FX_STATUS_UNIQUE_DONE, FX_STATUS_UNIQUE_MASK, FX_SYSTEM_STRIDE,
-    FX_TRAIL_ELEM_POOL_CAPACITY, FX_TRAIL_ELEM_RUNTIME_STRIDE, FX_TRAIL_POOL_CAPACITY,
-    FX_TRAIL_RUNTIME_STRIDE, FX_WARN_EFFECT_LIMIT, FX_WARN_ELEM_LIMIT, FX_WARN_SPARK_CLOUD_LIMIT,
-    FX_WARN_TOO_MANY_SPOTLIGHTS, effect_addr, effect_byte_offset_from_handle,
-    effect_handle_for_slot, effect_handle_from_byte_offset, elem_addr, elem_handle_from_ptr_delta,
-    trail_addr, trail_elem_addr, trail_elem_handle_for_slot, trail_handle_for_slot,
+    FX_EFFECT_HANDLE_RING_SIZE, FX_EFFECT_POOL_CAPACITY, FX_EFFECT_SLOT_SIZE,
+    FX_ELEM_POOL_CAPACITY, FX_ELEM_RUNTIME_STRIDE, FX_ENTITYNUM_WORLD, FX_PLAY_BOLT_NONE,
+    FX_SPAWN_BOLT_NONE, FX_SPOT_LIGHT_LIMIT, FX_TRAIL_ELEM_POOL_CAPACITY,
+    FX_TRAIL_ELEM_RUNTIME_STRIDE, FX_TRAIL_POOL_CAPACITY, FX_TRAIL_RUNTIME_STRIDE,
+    FX_WARN_ELEM_LIMIT, effect_handle_for_slot, effect_handle_from_byte_offset,
+    elem_handle_from_ptr_delta, trail_elem_handle_for_slot, trail_handle_for_slot,
     trail_handle_from_byte_offset,
 };
 pub use post_light::{
-    FX_POST_LIGHT_ADD_CAP, FX_POST_LIGHT_ANGLE_STEP, FX_POST_LIGHT_ARG_COUNT,
-    FX_POST_LIGHT_DRAW_NAME, FX_POST_LIGHT_INDEX_COUNT, FX_POST_LIGHT_MIN_DELTA_SQ,
-    FX_POST_LIGHT_POLYGON_RADIUS_GROW, FX_POST_LIGHT_STRIDE, FX_POST_LIGHT_VERT_COUNT, FxPostLight,
-    FxPostLightTess, post_light_add_allows, post_light_generate_verts, post_light_pack_vert,
+    FX_POST_LIGHT_ADD_CAP, FX_POST_LIGHT_ANGLE_STEP, FX_POST_LIGHT_MIN_DELTA_SQ,
+    FX_POST_LIGHT_POLYGON_RADIUS_GROW, FxPostLight, FxPostLightTess, post_light_add_allows,
+    post_light_generate_verts, post_light_pack_vert,
 };
 pub use quat::{axis_to_quat, quat_nlerp, quat_normalize};
 pub use random::{
@@ -277,33 +262,26 @@ pub use rotation::{
 pub use sort::{FxInsertSortElem, existing_elem_sorts_before_new, sort_dist_to_cam_sq};
 pub use spark_fountain::{
     FX_ELEM_FLAG_FOUNTAIN_WRITE_SPARK_N, FX_SPARK_FOUNTAIN_BALLISTIC_HALF,
-    FX_SPARK_FOUNTAIN_BOOST_HALF_PI, FX_SPARK_FOUNTAIN_CELL_OFF_ORIGIN,
-    FX_SPARK_FOUNTAIN_CELL_OFF_TIMES, FX_SPARK_FOUNTAIN_CELL_OFF_VEL, FX_SPARK_FOUNTAIN_CELLS,
-    FX_SPARK_FOUNTAIN_CLUSTER_CAPACITY, FX_SPARK_FOUNTAIN_CLUSTER_MESH_MAX,
-    FX_SPARK_FOUNTAIN_CLUSTER_OFF_KEYFRAME, FX_SPARK_FOUNTAIN_CLUSTER_OFF_MESH_IDX,
-    FX_SPARK_FOUNTAIN_CLUSTER_OFF_READY, FX_SPARK_FOUNTAIN_CLUSTER_OFF_SPARK_N,
-    FX_SPARK_FOUNTAIN_CLUSTER_OFF_WRITE, FX_SPARK_FOUNTAIN_CLUSTER_STRIDE,
+    FX_SPARK_FOUNTAIN_BOOST_HALF_PI, FX_SPARK_FOUNTAIN_CELLS, FX_SPARK_FOUNTAIN_CLUSTER_CAPACITY,
+    FX_SPARK_FOUNTAIN_CLUSTER_MESH_MAX, FX_SPARK_FOUNTAIN_CLUSTER_STRIDE,
     FX_SPARK_FOUNTAIN_CONE_DOT_GATE, FX_SPARK_FOUNTAIN_CONE_FLIP,
     FX_SPARK_FOUNTAIN_DEF_OFF_SPARK_COUNT, FX_SPARK_FOUNTAIN_DEF_SIZE,
     FX_SPARK_FOUNTAIN_HANDLE_NONE, FX_SPARK_FOUNTAIN_HIT_TIME_EPS, FX_SPARK_FOUNTAIN_HIT_TIME_FOUR,
     FX_SPARK_FOUNTAIN_INDICES_PER_CELL, FX_SPARK_FOUNTAIN_INTEGRATE_BUDGET,
     FX_SPARK_FOUNTAIN_INTEGRATE_CELLS, FX_SPARK_FOUNTAIN_KEYFRAME_STEP,
-    FX_SPARK_FOUNTAIN_KEYFRAME_STRIDE, FX_SPARK_FOUNTAIN_MESH_CAPACITY,
-    FX_SPARK_FOUNTAIN_MESH_STRIDE, FX_SPARK_FOUNTAIN_RAND_CUBE, FX_SPARK_FOUNTAIN_SAMPLES,
+    FX_SPARK_FOUNTAIN_MESH_CAPACITY, FX_SPARK_FOUNTAIN_RAND_CUBE, FX_SPARK_FOUNTAIN_SAMPLES,
     FX_SPARK_FOUNTAIN_TIME_SENTINEL, FX_SPARK_FOUNTAIN_TRACE_BOUNDS, FX_SPARK_FOUNTAIN_TRACE_GROW,
     FX_SPARK_FOUNTAIN_TRACE_LOOKAHEAD_ACCEL, FX_SPARK_FOUNTAIN_TRACE_LOOKAHEAD_VEL,
-    FX_SPARK_FOUNTAIN_TRACE_MASK, FX_SPARK_FOUNTAIN_TRACE_SUBSTEP,
-    FX_SPARK_FOUNTAIN_VERTS_PER_SPARK, FxSparkFountainTrace, R_PARTICLE_CLOUD_CUSTOM_CAP,
-    add_particle_cloud_custom_allows, reserve_particle_cloud_verts_allows,
+    FX_SPARK_FOUNTAIN_TRACE_MASK, FX_SPARK_FOUNTAIN_TRACE_SUBSTEP, FxSparkFountainTrace,
+    R_PARTICLE_CLOUD_CUSTOM_CAP, add_particle_cloud_custom_allows,
     spark_fountain_accel_from_gravity, spark_fountain_atlas_uv, spark_fountain_ballistic,
     spark_fountain_boost, spark_fountain_bounce_vel, spark_fountain_cell_indices,
     spark_fountain_cell_verts, spark_fountain_cluster_draw_allows, spark_fountain_cone_dir,
     spark_fountain_cone_is_isotropic, spark_fountain_def_allows_draw, spark_fountain_draw_cloud,
-    spark_fountain_draw_clouds_allows, spark_fountain_generate_ribbon,
-    spark_fountain_handle_for_slot, spark_fountain_hit_time, spark_fountain_hit_time_abs,
-    spark_fountain_index_count, spark_fountain_integrate_cell, spark_fountain_integrate_cell_begin,
-    spark_fountain_integrate_miss_cell, spark_fountain_isotropic_dir, spark_fountain_mark_ready,
-    spark_fountain_prim_count, spark_fountain_reserve_verts, spark_fountain_same_sample_ribbon,
+    spark_fountain_generate_ribbon, spark_fountain_handle_for_slot, spark_fountain_hit_time,
+    spark_fountain_hit_time_abs, spark_fountain_index_count, spark_fountain_integrate_cell,
+    spark_fountain_integrate_cell_begin, spark_fountain_integrate_miss_cell,
+    spark_fountain_isotropic_dir, spark_fountain_mark_ready, spark_fountain_same_sample_ribbon,
     spark_fountain_sample_window, spark_fountain_slot_for_handle, spark_fountain_spark_n_clamped,
     spark_fountain_speed, spark_fountain_spray_dir, spark_fountain_trace_start,
     spark_fountain_trace_until_miss_or_hit, spark_fountain_update_keyframe_cursor,
@@ -312,24 +290,23 @@ pub use spark_fountain::{
 pub use spawn::{
     FX_ELEM_TYPE_SPARK_CLOUD, FX_ELEM_TYPE_SPARK_FOUNTAIN, FX_ELEM_TYPE_TRAIL, FxLoopingSpawn,
     FxLoopingSpawnSchedule, looping_catchup_begin, looping_spawn_schedule,
-    sample_oneshot_spawn_count, spawn_def_from_bytes, spawn_effect_status,
+    sample_oneshot_spawn_count, spawn_effect_status,
 };
 pub use sprite_quad::{
     FX_SPRITE_QUAD_INDICES, FX_SPRITE_QUAD_LOCAL_XY, FX_SPRITE_QUAD_UV_FULL, sprite_quad_indices,
 };
 pub use status::{
-    FX_STATUS_DEFER_UPDATE, FX_STATUS_HAS_PENDING_LOOP_ELEMS, FX_STATUS_IS_LOCKED,
-    FX_STATUS_IS_LOCKED_MASK, FX_STATUS_OWNED_EFFECTS_MASK, FX_STATUS_REF_COUNT_MASK,
-    FX_STATUS_REF_COUNT_MASK_IW4, status_is_unique_done,
+    FX_STATUS_HAS_PENDING_LOOP_ELEMS, FX_STATUS_OWNED_EFFECTS_MASK, FX_STATUS_REF_COUNT_MASK_IW4,
+    status_is_unique_done,
 };
 pub use system::{FxEffect, FxSystem};
 pub use tail_draw::{tail_anchor_origin, tail_sprite_axes, tail_sprite_full_extent};
 pub use trail::{
     FX_CODE_MESH_BINORMAL_SIGN, FX_CODE_MESH_VERTEX_STRIDE, FX_TRAIL_BASIS_SCALE,
     FX_TRAIL_NORMAL_BIAS, FX_TRAIL_NORMAL_SCALE, FX_TRAIL_TANGENT_PACKED, FxTrailEmittedVert,
-    FxTrailSegmentDrawState, compress_basis_from_axis, compress_basis_from_quat,
-    pack_code_mesh_vertex, pack_code_mesh_vertex_signed, trail_compress_basis, trail_compress_char,
-    trail_compute_u, trail_emit_index_quad, trail_emit_segment_vert, trail_emit_segment_verts,
+    FxTrailSegmentDrawState, compress_basis_from_axis, pack_code_mesh_vertex,
+    pack_code_mesh_vertex_signed, trail_compress_basis, trail_compress_char, trail_compute_u,
+    trail_emit_index_quad, trail_emit_segment_vert, trail_emit_segment_verts,
     trail_index_quad_tris, trail_pack_normal, trail_pack_texcoord, trail_uncompress_basis,
 };
 pub use trail_def::{FxTrailDef, FxTrailVertex};
@@ -345,20 +322,17 @@ pub use vec::{
 pub use velocity::{FX_VEL_AT_TIME_SCALE, FxVelocityField};
 pub use view::{
     FX_EFFECT_DEF_SIZE, FX_ELEM_DEF_STRIDE, FxEffectDefView, FxElemDefView, effect_def_view,
-    elem_def_gravity_accel_z, elem_def_view, elem_def_view_x64,
+    elem_def_view, elem_def_view_x64,
 };
 pub use vis_blocker::{
-    FX_CLIENT_VISIBILITY_THRESHOLD, FX_DISTANCE_FADE_BIAS, FX_DISTANCE_FADE_SCALE,
-    FX_ELEM_FLAG_VIS_BLOCKER, FX_VIS_BLOCKER_BYTE_TO_UNIT, FX_VIS_BLOCKER_PARAM3_SCALE,
-    FX_VIS_BLOCKER_PARAM4_INV_SCALE, FX_VIS_BLOCKER_REC_STRIDE, FX_VIS_BLOCKER_SLOT_CAP,
-    FX_VIS_MIN_TRACE_DIST_DEFAULT, FxDistanceFade, FxVisBlockerBuf, FxVisBlockerRec,
-    distance_fade_range, get_client_visibility, vis_blocker_add, vis_blocker_generate_verts,
-    vis_blocker_param4,
+    FX_DISTANCE_FADE_BIAS, FX_DISTANCE_FADE_SCALE, FX_ELEM_FLAG_VIS_BLOCKER,
+    FX_VIS_BLOCKER_BYTE_TO_UNIT, FX_VIS_BLOCKER_PARAM3_SCALE, FX_VIS_BLOCKER_PARAM4_INV_SCALE,
+    FX_VIS_BLOCKER_SLOT_CAP, FxDistanceFade, FxVisBlockerBuf, FxVisBlockerRec, distance_fade_range,
+    vis_blocker_add, vis_blocker_generate_verts, vis_blocker_param4,
 };
 pub use visual::{
     FX_ELEM_VIS_STATE_SAMPLE_SIZE, FX_ELEM_VISUAL_STATE_SIZE, FX_VIS_COLOR_OFF,
     FX_VIS_ROT_DELTA_OFF, FX_VIS_ROT_TOTAL_OFF, FX_VIS_SCALE_OFF, FX_VIS_SIZE0_OFF,
     FX_VIS_SIZE1_OFF, elem_norm_time, evaluate_color_bgra, evaluate_rotation_total, evaluate_scale,
-    evaluate_size0, evaluate_size1, evaluate_vis_alpha, integrate_rotation_from_zero,
-    setup_visual_sample_point,
+    evaluate_size0, evaluate_size1, integrate_rotation_from_zero, setup_visual_sample_point,
 };

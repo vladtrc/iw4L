@@ -4,13 +4,13 @@ use fx_iw4::{
     FX_SURF_TYPE_FLESH,
 };
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct OwnedFxImpactEntry {
     pub nonflesh: [String; FX_IMPACT_NONFLESH_COUNT],
     pub flesh: [String; FX_IMPACT_FLESH_COUNT],
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnedFxImpactTable {
     pub namespace: crate::FamilyId,
     pub name: String,
@@ -153,4 +153,25 @@ pub fn install_impact_fx_families(
 }
 pub fn impact_row_resolver(family: crate::FamilyId) -> Option<ImpactRowResolver> {
     IMPACT_FAMILIES.get()?.0.get(&family).copied()
+}
+
+pub fn extended_impact_row(impact_type: i32, exit: bool) -> Option<usize> {
+    let exit = usize::from(exit);
+    Some(match impact_type {
+        1 => exit,
+        2 => 3 + exit,
+        3 => 7 + exit,
+        4 => 9 + exit,
+        5 => 5 + exit,
+        6 => 11,
+        7 | 8 => 12,
+        9 => 13,
+        10 => 14,
+        11 => 15,
+        12 => 16,
+        13 => 17,
+        14 => 19,
+        15 => 20,
+        _ => return None,
+    })
 }

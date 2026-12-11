@@ -9,7 +9,7 @@ pub use delta::{RootMotionDelta, RootMotionPose};
 const ANIM_LOOP: u8 = 0x1;
 const ANIM_DELTA: u8 = 0x2;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RawXAnimParts {
     pub name: String,
     pub data_byte: Vec<u8>,
@@ -32,7 +32,7 @@ pub struct RawXAnimParts {
     pub delta_quat: Option<RawDeltaQuat>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RawDeltaTrans {
     pub size: u16,
     pub small: bool,
@@ -44,7 +44,7 @@ pub struct RawDeltaTrans {
     pub packed: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RawDeltaQuat {
     pub size: u16,
     pub indices: Vec<u16>,
@@ -146,7 +146,7 @@ pub struct AnimClip {
     pub delta_rotation_3d: Rotation,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ClipNotify {
     pub name: String,
     pub time: f32,

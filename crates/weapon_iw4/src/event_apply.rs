@@ -202,7 +202,11 @@ impl WeaponStep {
                 WeaponAction::ReloadStarted
             }
             WeaponEvent::ReloadInsert => {
-                add_predictable_event(ps, crate::reload_insert_event(&self.facts, hand.clip), 0);
+                add_predictable_event(
+                    ps,
+                    crate::event_sound::reload_insert_event(&self.facts, hand.clip),
+                    0,
+                );
                 WeaponAction::None
             }
             WeaponEvent::ReloadEnded => {

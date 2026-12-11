@@ -6,6 +6,8 @@ license.workspace = true
 description = "Retail IW4 zone container: header, stream, pointer fixup, asset table."
 
 [dependencies]
+serde.workspace = true
+asset_core.workspace = true
 asset_iw4.workspace = true
 
 [lints]

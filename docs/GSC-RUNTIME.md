@@ -612,13 +612,13 @@ and unsaved dvars. Checkpoints are restricted to the same map session.
 
 SimWorld exposes in-process capture, committed-checkpoint access and restore;
 restore returns the saved authority tick. Direct restore requires a caller to
-coordinate its clock, client histories, input and presentation; it refuses an
-active input-program timeline. `checkpoint_load` performs that coordination for
+coordinate its clock, client histories, input and presentation.
+`checkpoint_load` performs that coordination for
 a local campaign through session teardown and fresh map installation. It validates
 program/content and authored level data before applying the image, preserves live
 profile/account/key bindings and unsaved dvars, installs the saved clock before
 releasing load hold, and retains the committed checkpoint for repeated loads.
-An old input program retires with its match. Active script menus are rebuilt from
+Active script menus are rebuilt from
 VM state; answered menus are not reopened from old command delivery history.
 Active tracked audio and reliable-only EQ/reverb commands are not reconstructed
 by this load path. A checkpoint captured while a script awaits sound completion

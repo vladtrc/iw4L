@@ -196,7 +196,7 @@ struct Display<'w> {
 
 pub(crate) fn update(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
@@ -298,6 +298,6 @@ pub(crate) fn update(
         ctx.arg("layout_gaps", layout_gaps as i64);
         ctx.arg("stance_alpha", f64::from(alpha));
     });
-    let (quads, _) = tessellate(&list);
+    let quads = tessellate(&list);
     display.pass.campaign_controls = TessJob::Quads(quads);
 }

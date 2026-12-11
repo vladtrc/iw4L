@@ -3,9 +3,14 @@ use std::collections::HashMap;
 use playerstate_iw4::{PlayerState, SeatFocus, apply_killcam_seat, rebase_archived_timers};
 use sim::{ClientId, ClientLifecycle, Snapshot};
 
-use crate::authority::inbox::AUTHORITY_MS;
 use crate::player_state_to_entity_state;
 use crate::transport::archive::{ARCHIVE_TICK_MS, ArchiveLookup, FrameArchive};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KillcamEntityFocus {
+    pub entity_number: i32,
+    pub birthtime: Option<i32>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KillcamSession {
@@ -16,21 +21,13 @@ pub struct KillcamSession {
 
     pub focus: SeatFocus,
 
-    pub ends_at_ms: i32,
-
     pub final_kill: bool,
 
     pub started_at_ms: i32,
 
     pub killcamoffset_ms: i32,
 
-    pub predelay_ms: i32,
-
-    pub postdelay_ms: i32,
-
-    pub recalc_pending: bool,
-
-    pub entity_focus: Option<killcam_iw4::focus::Entity>,
+    pub entity_focus: Option<KillcamEntityFocus>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -57,19 +54,6 @@ impl ActiveKillcams {
 
     pub fn is_empty(&self) -> bool {
         self.sessions.is_empty()
-    }
-
-    pub fn expire_clients(&mut self, now_ms: i32) -> Vec<ClientId> {
-        let mut expired = Vec::new();
-        self.sessions.retain(|id, s| {
-            if now_ms < s.ends_at_ms {
-                true
-            } else {
-                expired.push(*id);
-                false
-            }
-        });
-        expired
     }
 
     pub fn viewers(&self) -> Vec<ClientId> {
@@ -515,10 +499,4 @@ fn overlay_killcam_hud(
         meta.hud_current = current;
         meta.hud_archival = archival;
     }
-}
-
-pub const fn killcam_seconds_to_ms(seconds: f32) -> i32 {
-    let ms = seconds * 1000.0;
-    let ticks = (ms / (AUTHORITY_MS as f32) + 0.5) as i32;
-    ticks.saturating_mul(AUTHORITY_MS)
 }

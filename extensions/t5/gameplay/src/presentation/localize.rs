@@ -29,7 +29,6 @@ pub fn load_localize_catalog_t5(path: &Path) -> Result<LocalizeCatalog, String> 
 #[derive(Default)]
 struct T5LocalizeSink {
     catalog: LocalizeCatalog,
-    walked: usize,
     sound: Option<asset_audio::ZoneSoundCapture>,
 }
 
@@ -84,7 +83,6 @@ impl ext_t5_fastfile::AssetSink for T5LocalizeSink {
         slot: ext_t5_fastfile::Ptr,
     ) -> ext_t5_fastfile::Result<()> {
         ext_t5_fastfile::load_asset_at_observed(s, ty, slot, self)?;
-        self.walked += 1;
         Ok(())
     }
 }

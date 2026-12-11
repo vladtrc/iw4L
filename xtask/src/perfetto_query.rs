@@ -516,7 +516,7 @@ fn invoke_processor(
     sql_text: Option<&str>,
 ) -> Result<Table, String> {
     let mut command = Command::new(processor);
-    command.arg("query").arg("-f");
+    command.arg("query").args(["--format", "csv", "-f"]);
     if let Some(path) = sql_file {
         command.arg(path).arg(trace);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -563,32 +563,6 @@ fn finish_processor(
 pub struct Table {
     pub headers: Vec<String>,
     pub rows: Vec<Vec<String>>,
-}
-
-pub(crate) fn cell<'a>(headers: &[String], row: &'a [String], name: &str) -> Option<&'a str> {
-    let i = headers.iter().position(|h| h == name)?;
-    let s = row.get(i)?.as_str().trim();
-    if s.is_empty() || s.eq_ignore_ascii_case("null") || s == "[NULL]" {
-        None
-    } else {
-        Some(s)
-    }
-}
-
-pub(crate) fn cell_i64(headers: &[String], row: &[String], name: &str) -> Option<i64> {
-    cell(headers, row, name)?.parse().ok()
-}
-
-pub(crate) fn cell_i32(headers: &[String], row: &[String], name: &str) -> Option<i32> {
-    cell(headers, row, name)?.parse().ok()
-}
-
-pub(crate) fn cell_f32(headers: &[String], row: &[String], name: &str) -> Option<f32> {
-    cell(headers, row, name)?.parse().ok()
-}
-
-pub(crate) fn cell_f64(headers: &[String], row: &[String], name: &str) -> Option<f64> {
-    cell(headers, row, name)?.parse().ok()
 }
 
 fn parse_csv(text: &str) -> Option<Table> {

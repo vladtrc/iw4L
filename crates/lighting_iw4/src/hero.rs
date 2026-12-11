@@ -1,6 +1,6 @@
 use crate::LIGHT_GRID_COLORS_BYTE_COUNT;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HeroOnlyLight {
     pub kind: u8,
     pub color: [f32; 3],

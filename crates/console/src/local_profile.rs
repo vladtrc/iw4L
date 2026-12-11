@@ -13,7 +13,12 @@ pub(crate) struct ProfilePersistence {
 }
 
 impl ProfilePersistence {
-    pub(crate) fn load(&mut self, frame: &FrameState, net: &mut NetState, session: &mut SessionState) {
+    pub(crate) fn load(
+        &mut self,
+        frame: &FrameState,
+        net: &mut NetState,
+        session: &mut SessionState,
+    ) {
         if frame.role != frame::RuntimeRole::Listen {
             return;
         }

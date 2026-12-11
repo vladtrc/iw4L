@@ -20,6 +20,7 @@ pub use draw::{
     FxDrawTrailSampleContext, FxElemLightInstance, FxFountainInstance, FxGenerateVertsOut,
     FxModelInstance, FxSparkDrawQuery, FxSpriteInstance, FxTrailDrawDef, FxTrailMeshInstance,
     FxTrailSampleVisual, generate_verts, generate_verts_with_trails,
+    generate_verts_with_trails_into,
 };
 pub use elem::FxElemSlot;
 pub use glass::{
@@ -27,21 +28,20 @@ pub use glass::{
     GlassPresentationEvent, GlassWorldContact, GlassWorldTrace,
 };
 pub use lifetime::{
-    FxMsec, LE_MOVING_TRACER, LE_TR_LINEAR, LOCAL_ENTITY_POOL_CAPACITY, LOCAL_ENTITY_SIZE,
-    LocalEntityPool, LocalEntitySlot, local_entity_is_live, set_presentation_clock,
-    tracer_travel_msec,
+    FxMsec, LE_MOVING_TRACER, LE_TR_LINEAR, LOCAL_ENTITY_POOL_CAPACITY, LocalEntityPool,
+    LocalEntitySlot, local_entity_is_live, set_presentation_clock, tracer_travel_msec,
 };
 pub use marks::{
     FxMarksSystemHost, GfxMarkMesh, GfxMarkMeshSurf, MarkImpactRequest, MarkImpactResult,
-    MarkReceiverEnable, MarkTraceRecord,
+    MarkReceiverEnable,
 };
 pub use motion::{FxElemCollision, FxElemMotion, evaluate_elem_physics_motion};
 pub use play::{
-    FxPlayPose, FxPlayRequest, PlayResult, axis_from_hit_normal, axis_from_impact_velocity,
-    play_at_origin, play_bolted, play_oriented, spawn_impact_or_death_effect, spawn_oriented,
+    FxPlayPose, FxPlayRequest, PlayResult, axis_from_hit_normal, play_bolted, play_oriented,
+    spawn_impact_or_death_effect, spawn_oriented,
 };
 pub use spark::{FxSparkCloudInstance, FxSparkFillVisual};
-pub use spawn::{sort_effect_elems, spawn_looping_partial};
+pub use spawn::spawn_looping_partial;
 pub use system::{
     FX_CATALOG_INDEX_NONE, FxBoltOrientation, FxBoltTarget, FxEffectSlot, FxPackedLightingSrc,
     FxResolvedBoltPose, FxSpawnProducts, FxSystemHost, PendingDecalSpawn, PendingRunnerSpawn,

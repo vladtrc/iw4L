@@ -290,8 +290,7 @@ fn text_cmd(
 
 pub(crate) struct KillfeedDisplay<'w> {
     clock: &'w FrameClock,
-    notifies: &'w frame::EventJournal<net::SvcGameNotify>,
-    notifies_cursor: &'w mut frame::JournalCursor,
+    notifies: &'w mut Vec<net::SvcGameNotify>,
     window: &'w mut KillfeedWindow,
     hud_images: HudImageLoader<'w>,
     pass: &'w mut HudTessPass,
@@ -311,10 +310,12 @@ impl KillfeedDisplay<'_> {
         view: Option<&frame::ViewSubject>,
     ) {
         if !surface.is_ready() {
+            self.notifies.clear();
             self.hide();
             return;
         }
         if presentation.player().is_none() {
+            self.notifies.clear();
             self.window.lines.clear();
             self.window.bold.clear();
             self.window.seen.clear();
@@ -324,7 +325,7 @@ impl KillfeedDisplay<'_> {
         }
 
         let now = self.clock.time();
-        for cmd in self.notifies.read(self.notifies_cursor) {
+        for cmd in self.notifies.drain(..) {
             if cmd.tag == net::SVC_CHAT {
                 continue;
             }
@@ -678,7 +679,7 @@ impl KillfeedDisplay<'_> {
         }
 
         let list = Draw2dList { cmds };
-        let (quads, _) = tessellate_fonts(&list, &fonts);
+        let quads = tessellate_fonts(&list, &fonts);
         if quads.is_empty() {
             self.hide();
             return;
@@ -689,15 +690,14 @@ impl KillfeedDisplay<'_> {
 
 pub(crate) fn update_killfeed(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
-    net: &net::NetState,
+    scene: &render_frontend::scene::RenderSceneState,
+    net: &mut net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
 ) {
     let mut display = KillfeedDisplay {
         clock: &net.frame_clock,
-        notifies: &net.svc_game_notifies,
-        notifies_cursor: &mut hud.killfeed_notify_cursor,
+        notifies: &mut net.svc_game_notifies,
         window: &mut hud.killfeed,
         hud_images: HudImageLoader {
             cache: &mut hud.images,
@@ -707,7 +707,10 @@ pub(crate) fn update_killfeed(
     };
     display.update(
         &hud.surface,
-        net.local_presentation(),
+        net::LocalPresentation {
+            presented: &net.presented,
+            local: &net.local_present_client,
+        },
         assets.frontend,
         assets.session,
         Some(&frame.view_subject),

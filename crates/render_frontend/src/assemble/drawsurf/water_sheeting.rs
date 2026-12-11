@@ -1,4 +1,4 @@
-use render_frame::water_sheeting::WaterSheetingFrame;
+use render_gpu::contracts::water_sheeting::WaterSheetingFrame;
 
 #[derive(Default)]
 pub struct WaterSheetingView {
@@ -57,7 +57,7 @@ pub fn update_water_sheeting(
     frame: &frame::FrameState,
     net: &net::NetState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let water = &mut frontend.water_sheeting_view;
     let view = &scene_state.prepared_scene_view;

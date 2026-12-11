@@ -1,3 +1,4 @@
+use crate::SharedTexels;
 use asset_iw4::{
     IWI_V8_HEADER_LEN, ImgFormatKind, IwiHeader, WaveletBits, WaveletError, img_format_info,
     wavelet_check_header, wavelet_decompress_level, wavelet_level_size, wavelet_pixel_stride,
@@ -8,9 +9,10 @@ pub(super) struct DecodedMips {
     width: u32,
     height: u32,
 
-    packed: Vec<u8>,
+    packed: SharedTexels,
     level_sizes: Vec<u32>,
     storage: MipStorage,
+    high_mip_cache_key: Option<std::sync::Arc<str>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,8 +35,9 @@ impl DecodedMips {
             width,
             height,
             level_sizes: vec![bytes.len() as u32],
-            packed: bytes,
+            packed: bytes.into(),
             storage,
+            high_mip_cache_key: None,
         }
     }
 
@@ -48,9 +51,10 @@ impl DecodedMips {
         Self {
             width,
             height,
-            packed,
+            packed: packed.into(),
             level_sizes,
             storage,
+            high_mip_cache_key: None,
         }
     }
 
@@ -68,14 +72,14 @@ impl DecodedMips {
     pub(super) fn level_sizes(&self) -> &[u32] {
         &self.level_sizes
     }
-    pub(super) fn take_payload(&mut self) -> Vec<u8> {
+    pub(super) fn take_payload(&mut self) -> SharedTexels {
         std::mem::take(&mut self.packed)
     }
     pub(super) fn from_packed(
         width: u32,
         height: u32,
         storage: MipStorage,
-        packed: Vec<u8>,
+        packed: SharedTexels,
         level_sizes: Vec<u32>,
     ) -> Option<Self> {
         if width == 0
@@ -110,34 +114,74 @@ impl DecodedMips {
             storage,
             packed,
             level_sizes,
+            high_mip_cache_key: None,
         })
+    }
+    pub(super) fn set_high_mip_cache_key(&mut self, key: std::sync::Arc<str>) {
+        self.high_mip_cache_key = Some(key);
+    }
+    pub(super) fn high_mip_cache_key(&self) -> Option<std::sync::Arc<str>> {
+        self.high_mip_cache_key.clone()
+    }
+    pub(super) fn slice_tail(self, max_dim: u32, key: std::sync::Arc<str>) -> Self {
+        if max_dim == 0
+            || (self.width <= max_dim && self.height <= max_dim)
+            || self.level_sizes.len() <= 1
+        {
+            return self;
+        }
+        let start_level = (0..self.level_sizes.len())
+            .find(|&lvl| {
+                (self.width >> lvl).max(1) <= max_dim && (self.height >> lvl).max(1) <= max_dim
+            })
+            .unwrap_or(self.level_sizes.len() - 1);
+        if start_level == 0 {
+            return self;
+        }
+        let skip: usize = self.level_sizes[..start_level]
+            .iter()
+            .map(|&s| s as usize)
+            .sum();
+        if skip >= self.packed.len() {
+            return self;
+        }
+        let tail_w = (self.width >> start_level).max(1);
+        let tail_h = (self.height >> start_level).max(1);
+        let tail_bytes = self.packed[skip..].to_vec();
+        let tail_sizes = self.level_sizes[start_level..].to_vec();
+        match Self::from_packed(tail_w, tail_h, self.storage, tail_bytes.into(), tail_sizes) {
+            Some(mut tail) => {
+                tail.set_high_mip_cache_key(key);
+                tail
+            }
+            None => self,
+        }
     }
     fn level_count(&self) -> u32 {
         self.level_sizes.len() as u32
     }
 
-    pub(super) fn into_payload(self) -> Vec<u8> {
+    pub(super) fn into_payload(self) -> SharedTexels {
         self.packed
     }
 
-    pub(super) fn into_top_level_rgba8(mut self) -> Result<(u32, u32, Vec<u8>), String> {
+    pub(super) fn into_top_level_rgba8(self) -> Result<(u32, u32, Vec<u8>), String> {
         let top = *self
             .level_sizes
             .first()
             .ok_or_else(|| "decoded image carries no mip level".to_owned())?
             as usize;
-        self.packed.truncate(top);
-        let level0 = self.packed;
+        let level0 = &self.packed[..top];
         let pixels = match self.storage {
-            MipStorage::Rgba8 => level0,
+            MipStorage::Rgba8 => level0.to_vec(),
             MipStorage::R32Float => {
                 return Err("float image cannot be represented as RGBA8 without conversion".into());
             }
-            MipStorage::Bc1 => decode_blocks(&level0, self.width, self.height, PixelFormat::Bc1)?,
-            MipStorage::Bc2 => decode_blocks(&level0, self.width, self.height, PixelFormat::Bc2)?,
-            MipStorage::Bc3 => decode_blocks(&level0, self.width, self.height, PixelFormat::Bc3)?,
+            MipStorage::Bc1 => decode_blocks(level0, self.width, self.height, PixelFormat::Bc1)?,
+            MipStorage::Bc2 => decode_blocks(level0, self.width, self.height, PixelFormat::Bc2)?,
+            MipStorage::Bc3 => decode_blocks(level0, self.width, self.height, PixelFormat::Bc3)?,
             MipStorage::Bc5 => decode_blocks(
-                &bc5_to_dxt5nm(&level0),
+                &bc5_to_dxt5nm(level0),
                 self.width,
                 self.height,
                 PixelFormat::Bc3,
@@ -155,7 +199,10 @@ pub(super) struct MipLayout {
     pub(super) levels: u32,
 }
 
-pub(super) type CubemapFaces = [Vec<u8>; 6];
+pub(super) struct DecodedCubemap {
+    pub(super) size: u32,
+    pub(super) texels: crate::SharedTexels,
+}
 
 pub(super) fn decode_iwi_mips(bytes: &[u8]) -> Result<DecodedMips, String> {
     decode_iwi_mips_with(bytes, false)
@@ -707,7 +754,7 @@ pub(super) fn decode_blocks(
     Ok(out)
 }
 
-pub(super) fn decode_iwi_cubemap(bytes: &[u8]) -> Result<(u32, CubemapFaces), String> {
+pub(super) fn decode_iwi_cubemap(bytes: &[u8]) -> Result<DecodedCubemap, String> {
     let header = parse_iwi_header(bytes)?;
     if header.width == 0 || header.width != header.height {
         return Err(format!(
@@ -730,8 +777,8 @@ pub(super) fn decode_iwi_cubemap(bytes: &[u8]) -> Result<(u32, CubemapFaces), St
         .checked_sub(face_bytes * 6)
         .filter(|&start| start >= header.header_len && header.mip0_end <= bytes.len())
         .ok_or_else(|| "truncated cubemap top mip".to_owned())?;
-    let mut faces = std::array::from_fn(|_| Vec::new());
-    for (i, face) in faces.iter_mut().enumerate() {
+    let mut pixels = Vec::with_capacity(header.width as usize * header.height as usize * 4 * 6);
+    for i in 0..6 {
         let start = start + i * face_bytes;
         let (_, _, rgba) = decode_pixels(
             &bytes[start..start + face_bytes],
@@ -739,7 +786,10 @@ pub(super) fn decode_iwi_cubemap(bytes: &[u8]) -> Result<(u32, CubemapFaces), St
             header.height,
             header.format,
         )?;
-        *face = rgba;
+        pixels.extend_from_slice(&rgba);
     }
-    Ok((header.width, faces))
+    Ok(DecodedCubemap {
+        size: header.width,
+        texels: pixels.into(),
+    })
 }

@@ -3,31 +3,14 @@ pub mod smodel;
 pub mod world;
 pub mod xmodel;
 
-pub use render_fx::drawsurf::tess::{fx, mark, particle_cloud};
+pub use crate::presentation_fx::drawsurf::tess::{fx, mark, particle_cloud};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TessKind {
-    World,
-
-    Smodel,
-
-    XModel,
-
-    CodeMesh,
-
-    ParticleCloud,
-
-    MarkMesh,
-
-    Glass,
-}
-
+pub use crate::presentation_fx::drawsurf::tess::mark::GfxMarkSubKey;
+pub use crate::presentation_fx::drawsurf::tess::mark::mark_mesh_surface_samplers;
+pub use crate::presentation_fx::{FxCodeMeshPlan, FxParticleCloudPlan, GfxMarkMeshPlan};
 pub use glass::{GfxGlassMeshPlan, GlassTable};
-pub use render_fx::drawsurf::tess::mark::GfxMarkSubKey;
-pub use render_fx::drawsurf::tess::mark::mark_mesh_surface_samplers;
-pub use render_fx::{FxCodeMeshPlan, FxParticleCloudPlan, GfxMarkMeshPlan};
-pub use smodel::{PackedVertexRefusal, SmodelGpuPlan, SmodelPassMaterial, SmodelVertex};
-pub use world::{WorldDrawGpuPlan, WorldPassMaterial, WorldVertex, WorldVertexRefusal};
+pub use smodel::{PackedVertexRefusal, SmodelGpuPlan, SmodelPassMaterial};
+pub use world::{WorldDrawGpuPlan, WorldVertexRefusal};
 pub use xmodel::{
     DynEntDrawPlan, FpvDrawPlan, FxModelDrawPlan, ItemDrawPlan, MissileDrawPlan,
     RemoteBodyDrawPlan, ScriptModelDrawPlan, XModelDrawPlan,

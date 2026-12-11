@@ -8,12 +8,6 @@ use crate::spot_shadow::{
     spot_shadow_view_parms,
 };
 
-pub const SPOT_SHADOW_HISTORY_STRIDE: usize = 0x58;
-
-pub const SPOT_SHADOW_HISTORY_ENTRY_STRIDE: usize = 0x0c;
-
-pub const SPOT_SHADOW_VIEW_LIGHT_INDEX_BIAS: u32 = 0x3cec;
-
 pub const SPOT_SHADOW_MSEC: f32 = 0.001;
 
 pub const SPOT_SHADOW_TIME_WRAP: f32 = 4294967296.0;
@@ -71,7 +65,7 @@ pub struct SpotShadowableLight {
     pub cos_half_fov_expanded: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct SpotShadowHistoryEntry {
     pub light_index: u8,
     pub fading_out: bool,
@@ -79,28 +73,12 @@ pub struct SpotShadowHistoryEntry {
     pub fade: f32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct SpotShadowHistory {
     pub was_used: [u32; 8],
     pub entries: [SpotShadowHistoryEntry; SPOT_SHADOW_SM_LIGHT_CAP],
     pub entry_count: u32,
     pub last_update_time: u32,
-}
-
-impl Default for SpotShadowHistory {
-    fn default() -> Self {
-        Self {
-            was_used: [0; 8],
-            entries: [SpotShadowHistoryEntry {
-                light_index: 0,
-                fading_out: false,
-                score: 0.0,
-                fade: 0.0,
-            }; SPOT_SHADOW_SM_LIGHT_CAP],
-            entry_count: 0,
-            last_update_time: 0,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -147,11 +125,6 @@ pub fn clear_used_bit(words: &mut [u32; 8], index: u32) {
     if w < 8 {
         words[w] &= !(1 << (index & 31));
     }
-}
-
-#[must_use]
-pub fn generate_primary_light_copy_bytes(primary_count: u32) -> usize {
-    (primary_count as usize) << 6
 }
 
 pub const SM_ENABLE_DEFAULT: bool = true;

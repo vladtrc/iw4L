@@ -6,7 +6,7 @@ license.workspace = true
 description = "Retail IW4 clipmap walk: BSP leafbrush tree, TraceExtents, capsule hooks."
 
 [dependencies]
-trace_iw4.workspace = true
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 libm = { version = "0.2.16", default-features = false }
 
 [lints]

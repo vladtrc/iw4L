@@ -46,9 +46,7 @@ pub(crate) fn community_server_menu(
     if refresh {
         dvars.set_choices("ui_community_server", servers.display_choices(counts));
     }
-    let choice = state
-        .choice
-        .get_or_insert_with(|| servers.selected.clone());
+    let choice = state.choice.get_or_insert_with(|| servers.selected.clone());
     let in_menu = frame.screen == frame::AppScreen::MainMenu;
     let locked = !in_menu
         || frame.ui_party_state.in_lobby

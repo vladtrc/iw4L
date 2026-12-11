@@ -1,8 +1,6 @@
 use crate::plugin::{Hold, WaitKind};
 use net::{SignonPhase, SignonState};
-use ui::{
-    SessionClassStore, UiState, class_index_by_name, commit_class_equip,
-};
+use ui::{SessionClassStore, UiState, class_index_by_name, commit_class_equip};
 
 use crate::{ConsoleCommand, ConsoleDomain};
 
@@ -29,15 +27,15 @@ fn commit_spawn(
 ) {
     let index = match class {
         None => ui.class_highlight.0,
-        Some(arg) => match class_index_by_name(ui.class_store.get(), arg)
-            .or_else(|| arg.parse().ok())
-        {
-            Some(index) => index,
-            None => {
-                console.echo_line(format!("spawn: unknown_class `{arg}`"));
-                return;
+        Some(arg) => {
+            match class_index_by_name(ui.class_store.get(), arg).or_else(|| arg.parse().ok()) {
+                Some(index) => index,
+                None => {
+                    console.echo_line(format!("spawn: unknown_class `{arg}`"));
+                    return;
+                }
             }
-        },
+        }
     };
     match commit_class_equip(
         index,
@@ -186,8 +184,4 @@ fn class_listing(store: &SessionClassStore, highlight: usize) -> Vec<String> {
         lines.push(format!("{marker} {}", describe_slot(store, index)));
     }
     lines
-}
-
-pub fn class_completions(store: &SessionClassStore) -> Vec<String> {
-    store.slots.iter().map(|slot| slot.name.clone()).collect()
 }

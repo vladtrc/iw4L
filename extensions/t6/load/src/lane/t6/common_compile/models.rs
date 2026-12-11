@@ -1,6 +1,6 @@
 use asset_material::MaterialCatalog;
 use asset_model::{FpvMeshBuild, WorldWeaponBuild};
-use ext_t6_material::capture::bind_native_materials;
+use ext_t6_content::capture::bind_native_materials;
 
 pub(super) fn bind_t6_content(
     content: super::super::T6Content,

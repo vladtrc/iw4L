@@ -38,8 +38,3 @@ pub fn default_mp_key_binding(command: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-
-#[must_use]
-pub fn hudelem_default_text_scale(elem_font_scale: f32) -> f32 {
-    crate::hudelem_text_scale(0, elem_font_scale)
-}

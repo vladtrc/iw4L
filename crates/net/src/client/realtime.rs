@@ -1,4 +1,3 @@
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ClientRealtime {
     realtime: i32,

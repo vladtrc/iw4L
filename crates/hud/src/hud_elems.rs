@@ -1,10 +1,10 @@
 use frame::pose::WorldPose;
-use render_scene::camera_state::Camera;
+use render_frontend::scene::camera_state::Camera;
 use std::collections::HashMap;
 
 use assets::PreparedLocalizedStrings;
-use glam::prelude::*;
 use frame::UiPlaySound;
+use glam::prelude::*;
 use hud_iw4::{
     HE_TYPE_MATERIAL, HE_TYPE_PLAYERNAME, HE_TYPE_TENTHS_TIMER_DOWN, HE_TYPE_TENTHS_TIMER_STATIC,
     HE_TYPE_TENTHS_TIMER_UP, HE_TYPE_TEXT, HE_TYPE_TIMER_DOWN, HE_TYPE_TIMER_STATIC,
@@ -202,7 +202,7 @@ pub(crate) struct HudElemDisplay<'w> {
     hud_images: HudImageLoader<'w>,
     pass: &'w mut HudTessPass,
     sound_latch: &'w mut crate::hudelem::HudElemSoundLatch,
-    ui_sound: &'w mut frame::UiQueue<UiPlaySound>,
+    ui_sound: &'w mut Vec<UiPlaySound>,
 }
 
 impl HudElemDisplay<'_> {
@@ -216,7 +216,7 @@ impl HudElemDisplay<'_> {
         surface: &crate::surface::Hud2dSurface,
         input: &frame::HudInputView,
         presentation: net::LocalPresentation<'_>,
-        cameras: &render_scene::ActiveSceneCamera,
+        cameras: &render_frontend::scene::ActiveSceneCamera,
         entities: &net::CEntitySlots,
     ) {
         if !surface.is_ready() {
@@ -388,7 +388,7 @@ impl HudElemDisplay<'_> {
             if let Some(alias) =
                 crate::hudelem::hudelem_pulse_sound(elem, &text, cg_time, &mut self.sound_latch)
             {
-                self.ui_sound.write(frame::UiPlaySoundValue {
+                self.ui_sound.push(frame::UiPlaySound {
                     alias: alias.to_owned(),
                 });
             }
@@ -470,7 +470,7 @@ impl HudElemDisplay<'_> {
             }
         }
         let [back, front] = layers.map(|cmds| {
-            let (quads, _) = tessellate_fonts(&Draw2dList { cmds }, &fonts);
+            let quads = tessellate_fonts(&Draw2dList { cmds }, &fonts);
             if quads.is_empty() {
                 TessJob::Hide
             } else {
@@ -484,7 +484,7 @@ impl HudElemDisplay<'_> {
 
 pub(crate) fn update_hud_elems(
     frame: &mut frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

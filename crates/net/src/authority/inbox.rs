@@ -90,8 +90,6 @@ pub struct GatheredCommands {
 
     pub acks: Vec<(ClientId, CmdSeq)>,
 
-    pub proxied: Vec<ClientId>,
-
     pub samples: Vec<(ClientId, i32, sim::ShotSampleProvenance)>,
 
     pub backlog_faults: Vec<(ClientId, InputBacklogFault)>,
@@ -169,10 +167,6 @@ impl ClientCommandInbox {
 
     pub fn pending(&self, id: ClientId) -> usize {
         self.queued.get(&id).map_or(0, VecDeque::len)
-    }
-
-    pub fn unique_queue_depth(&self, id: ClientId) -> usize {
-        self.pending(id)
     }
 
     pub fn backlog_fault(&mut self, id: ClientId, time_ms: i32) -> Option<InputBacklogFault> {
@@ -332,7 +326,6 @@ impl ClientCommandInbox {
                 if let Some(mut cmd) = self.last_consumed.get(&id).copied() {
                     cmd.server_time = time_ms;
                     self.last_consumed.insert(id, cmd);
-                    out.proxied.push(id);
                     out.cmds.push(sim::PlayerCommand::unsequenced(id, cmd));
                 }
                 continue;
@@ -477,27 +470,4 @@ impl ClientActionInbox {
     pub fn gather(&mut self) -> Vec<(ClientId, sim::ClientAction)> {
         std::mem::take(&mut self.pending)
     }
-}
-
-pub fn run_fixed_authority_stream(
-    world: &mut sim::SimWorld,
-    ticks: u32,
-    mut sample: impl FnMut(u32, i32) -> Vec<(ClientId, UserCmd)>,
-) -> Vec<sim::Snapshot> {
-    let mut clock = AuthorityClock::default();
-    let mut out = Vec::with_capacity(ticks as usize);
-    for _ in 0..ticks {
-        let tick = clock.advance();
-        let cmds = sample(tick, clock.time_ms);
-        out.push(
-            sim::step(
-                world,
-                sim::Tick(tick),
-                &sim::TickInput::from_cmds(cmds),
-                AUTHORITY_MS,
-            )
-            .snapshot,
-        );
-    }
-    out
 }

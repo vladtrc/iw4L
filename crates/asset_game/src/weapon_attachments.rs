@@ -6,6 +6,7 @@ type AttachmentModelSelector =
 
 /// Owned native attachment data. The format owner defines how donor data merges.
 pub trait WeaponAttachmentData: Any + std::fmt::Debug + Send + Sync {
+    fn encode_cooked(&self) -> Result<Vec<u8>, String>;
     fn clone_box(&self) -> Box<dyn WeaponAttachmentData>;
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
@@ -61,6 +62,37 @@ impl WeaponAttachments {
 
 #[derive(Clone, Copy)]
 pub struct WeaponAttachmentPolicy {
+    pub decode_cooked: fn(&[u8]) -> Result<Box<dyn WeaponAttachmentData>, String>,
     pub default_models: AttachmentModelSelector,
     pub shared_ammo: fn(&WeaponAttachments, &str) -> bool,
+}
+
+impl serde::Serialize for WeaponAttachments {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut rows = std::collections::BTreeMap::new();
+        for (&family, data) in &self.0 {
+            rows.insert(
+                family,
+                data.encode_cooked().map_err(serde::ser::Error::custom)?,
+            );
+        }
+        serde::Serialize::serialize(&rows, s)
+    }
+}
+impl<'de> serde::Deserialize<'de> for WeaponAttachments {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let rows =
+            <std::collections::BTreeMap<FamilyId, Vec<u8>> as serde::Deserialize>::deserialize(d)?;
+        let mut data = std::collections::BTreeMap::new();
+        for (family, bytes) in rows {
+            let policy = crate::weapon_policy(family)
+                .and_then(|policy| policy.attachments)
+                .ok_or_else(|| serde::de::Error::custom("unknown cooked attachment family"))?;
+            data.insert(
+                family,
+                (policy.decode_cooked)(&bytes).map_err(serde::de::Error::custom)?,
+            );
+        }
+        Ok(Self(data))
+    }
 }

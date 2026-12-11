@@ -1,7 +1,7 @@
+use crate::presentation_fx::{EntityMarkAttachment, EntityMarkRequest, EntityMarks};
+use crate::scene::camera_state::SceneVisibility;
+use dpvs_iw4::marks::{FxAllocMarkRequest, FxMarkStagingPoint, FxMarkStagingTri};
 use glam::prelude::*;
-use marks_iw4::{FxAllocMarkRequest, FxMarkStagingPoint, FxMarkStagingTri};
-use render_fx::{EntityMarkAttachment, EntityMarkRequest, EntityMarks};
-use render_scene::camera_state::SceneVisibility;
 
 use crate::prepare::scene::world::{WorldScene, WorldScriptModelInstance};
 
@@ -35,6 +35,7 @@ pub(crate) fn queue(host: &fx::FxSystemHost, marks: &EntityMarks) {
         axis: fx_iw4::impact_mark_axis(axis, rotation),
         radius,
         material: material.clone(),
+        material_asset_id: host.last_decal_mat_index[0],
         color,
     });
 }
@@ -43,7 +44,7 @@ pub(crate) fn generate(
     host: &mut fx::FxSystemHost,
     scene: &WorldScene,
     marks: &EntityMarks,
-    owners: &render_scene::WorldScriptModelStore,
+    owners: &crate::scene::WorldScriptModelStore,
     xanims: Option<&assets::PreparedXAnims>,
     models: &asset_world::MapXModelSceneCatalog,
 ) {
@@ -154,7 +155,7 @@ pub(crate) fn generate(
                 continue;
             };
             let result = host.marks.append_model_mark(
-                &mut mesh,
+                std::sync::Arc::make_mut(&mut mesh),
                 attachment.handle,
                 matrix
                     .transform_point3(Vec3::from_array(mark.origin))
@@ -208,7 +209,7 @@ struct RigidReceiver<'a> {
 fn stage(
     host: &mut fx::FxSystemHost,
     scene: &WorldScene,
-    state: &mut render_fx::EntityMarkStore,
+    state: &mut crate::presentation_fx::EntityMarkStore,
     request: &EntityMarkRequest,
     receiver: RigidReceiver<'_>,
     models: &asset_world::MapXModelSceneCatalog,
@@ -227,20 +228,28 @@ fn stage(
         return;
     };
     let model_key = asset_world::MapXModelAssetKey(model.to_string());
-    let mark_bits = super::world_mark::runtime_material_by_name(scene, &request.material)
-        .and_then(|m| m.surface_type_bits);
-    let planes = marks_iw4::mark_fragment_clip_planes(request.origin, request.axis, request.radius);
+    let mark_bits = super::world_mark::runtime_material_for_mark(
+        scene,
+        request.material_asset_id,
+        Some(&request.material),
+    )
+    .and_then(|m| m.surface_type_bits);
+    let planes =
+        dpvs_iw4::marks::mark_fragment_clip_planes(request.origin, request.axis, request.radius);
     let mut by_bone =
         std::collections::BTreeMap::<usize, (Vec<FxMarkStagingTri>, Vec<FxMarkStagingPoint>)>::new(
         );
-    let mut fragment = [marks_iw4::FxWorldMarkPoint::ZERO; marks_iw4::R_MARK_CHOP_MAX_POINTS];
+    let mut fragment =
+        [dpvs_iw4::marks::FxWorldMarkPoint::ZERO; dpvs_iw4::marks::R_MARK_CHOP_MAX_POINTS];
     for surface in skel.surfaces_for_lod(0) {
         if skel.surface_deformed.get(surface) != Some(&Some(false)) {
             continue;
         }
         let material = models.surface_material(&model_key, surface);
         let (flags, bits) = super::world_mark::receiver_allow_inputs(scene, material);
-        if !marks_iw4::mark_include_in_world_clip(marks_iw4::mark_allow(flags, bits, mark_bits)) {
+        if !dpvs_iw4::marks::mark_include_in_world_clip(dpvs_iw4::marks::mark_allow(
+            flags, bits, mark_bits,
+        )) {
             continue;
         }
         let Some(&(start, count)) = skel.surface_index_ranges.get(surface) else {
@@ -292,10 +301,15 @@ fn stage(
             };
             let world =
                 [p0, p1, p2].map(|p| matrix.transform_point3(Vec3::from_array(p)).to_array());
-            if marks_iw4::mark_is_triangle_rejected(request.axis[0], world[0], world[1], world[2]) {
+            if dpvs_iw4::marks::mark_is_triangle_rejected(
+                request.axis[0],
+                world[0],
+                world[1],
+                world[2],
+            ) {
                 continue;
             }
-            let n = marks_iw4::mark_chop_world_triangle_points(
+            let n = dpvs_iw4::marks::mark_chop_world_triangle_points(
                 &planes,
                 world[0],
                 world[1],
@@ -316,11 +330,11 @@ fn stage(
             let used_t = tris.len() as u32;
             let used_p = points.len() as u32;
             tris.resize(
-                marks_iw4::R_MARK_FRAGMENTS_MAX_TRIS as usize,
+                dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_TRIS as usize,
                 FxMarkStagingTri::ZERO,
             );
             points.resize(
-                marks_iw4::R_MARK_FRAGMENTS_MAX_POINTS as usize,
+                dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_POINTS as usize,
                 FxMarkStagingPoint::ZERO,
             );
 
@@ -329,18 +343,18 @@ fn stage(
                 continue;
             };
             let fragment_result = {
-                let mut staging_output = marks_iw4::MarkStagingBuffer {
+                let mut staging_output = dpvs_iw4::marks::MarkStagingBuffer {
                     used_tri: used_t,
                     used_point: used_p,
-                    max_tris: marks_iw4::R_MARK_FRAGMENTS_MAX_TRIS,
-                    max_points: marks_iw4::R_MARK_FRAGMENTS_MAX_POINTS,
+                    max_tris: dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_TRIS,
+                    max_points: dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_POINTS,
                     tris,
                     points,
                 };
                 staging_output
                     .emit_fragment(
                         &fragment[..n],
-                        marks_iw4::MarkTriangleAttributes {
+                        dpvs_iw4::marks::MarkTriangleAttributes {
                             lightmap_uvs: [[0.0; 2], [0.0; 2], [0.0; 2]],
                             normals: [n0, n1, n2],
                         },
@@ -387,7 +401,8 @@ fn stage(
         if let Some(handle) = host.marks.alloc_mark_from_go_callback(req, &tris, &points) {
             host.marks
                 .set_material_name(handle, Some(&request.material));
-            host.note_models_go_fire();
+            host.marks
+                .set_material_asset_id(handle, request.material_asset_id);
             state.attached.retain(|a| a.handle != handle);
             state.attached.push(EntityMarkAttachment {
                 entity: request.entity,

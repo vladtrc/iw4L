@@ -16,10 +16,6 @@ mod weapon;
 mod world;
 mod xanim;
 
-pub fn load_asset_body(s: &mut ZoneStream<'_>, ty: AssetType) -> Result<()> {
-    load_asset_body_observed(s, ty, &mut IgnoreAssetLinks)
-}
-
 fn load_asset_body_observed(
     s: &mut ZoneStream<'_>,
     ty: AssetType,
@@ -69,6 +65,8 @@ pub enum NestedShaderKind {
 }
 
 pub trait AssetLinkSink {
+    fastfile_iw4::fastfile_sink_defaults!();
+
     fn loaded(
         &mut self,
         s: &ZoneStream<'_>,
@@ -93,12 +91,6 @@ pub trait AssetLinkSink {
         None
     }
 
-    fn remember_xmodel_name(&mut self, _slot: Ptr, _insert_slot: Option<Ptr>, _name: Ptr) {}
-
-    fn xmodel_name_ptr(&self, _slot: Ptr) -> Option<Ptr> {
-        None
-    }
-
     fn capture_xanim(
         &mut self,
         s: &ZoneStream<'_>,
@@ -115,21 +107,6 @@ pub trait AssetLinkSink {
 
     fn capture_snd_groups(&mut self, s: &ZoneStream<'_>, rows: Ptr, count: usize) -> Result<()> {
         let _ = (s, rows, count);
-        Ok(())
-    }
-
-    fn capture_raw_file(&mut self, name: &str, data: &[u8], zlib_compressed: bool) -> Result<()> {
-        let _ = (name, data, zlib_compressed);
-        Ok(())
-    }
-
-    fn capture_localize(&mut self, name: &str, value: &[u8]) -> Result<()> {
-        let _ = (name, value);
-        Ok(())
-    }
-
-    fn capture_string_table(&mut self, s: &ZoneStream<'_>, header: Ptr) -> Result<()> {
-        let _ = (s, header);
         Ok(())
     }
 
@@ -163,38 +140,6 @@ pub trait AssetLinkSink {
         Ok(())
     }
 
-    fn capture_loaded_sound(
-        &mut self,
-        s: &ZoneStream<'_>,
-        header: Ptr,
-        pcm: Ptr,
-        data_len: usize,
-    ) -> Result<()> {
-        let _ = (s, header, pcm, data_len);
-        Ok(())
-    }
-
-    fn bind_last_loaded_to_sound_file(&mut self, file: Ptr) -> Result<()> {
-        let _ = file;
-        Ok(())
-    }
-
-    fn bind_streamed_sound_file(&mut self, file: Ptr, dir: &str, name: &str) -> Result<()> {
-        let _ = (file, dir, name);
-        Ok(())
-    }
-
-    fn capture_sound(
-        &mut self,
-        s: &ZoneStream<'_>,
-        list: Ptr,
-        count: usize,
-        head: Option<Ptr>,
-    ) -> Result<()> {
-        let _ = (s, list, count, head);
-        Ok(())
-    }
-
     fn capture_fx(
         &mut self,
         s: &ZoneStream<'_>,
@@ -205,27 +150,7 @@ pub trait AssetLinkSink {
     }
 }
 
-struct IgnoreAssetLinks;
-
-impl AssetLinkSink for IgnoreAssetLinks {
-    fn loaded(
-        &mut self,
-        _s: &ZoneStream<'_>,
-        _ty: AssetType,
-        _slot: Ptr,
-        _insert_slot: Option<Ptr>,
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    fn alias(&mut self, _ty: AssetType, _slot: Ptr, _target: Ptr) -> Result<()> {
-        Ok(())
-    }
-}
-
-pub fn load_asset_at(s: &mut ZoneStream<'_>, ty: AssetType, slot: Ptr) -> Result<()> {
-    load_asset_at_observed(s, ty, slot, &mut IgnoreAssetLinks).map(|_| ())
-}
+fastfile_iw4::impl_fastfile_load_helpers!();
 
 pub fn load_asset_at_observed(
     s: &mut ZoneStream<'_>,
@@ -233,19 +158,17 @@ pub fn load_asset_at_observed(
     slot: Ptr,
     links: &mut dyn AssetLinkSink,
 ) -> Result<bool> {
-    let pointer = s.ptr_at(slot, 0)?;
-    s.push(XFILE_BLOCK_TEMP)?;
-    let result = match pointer {
-        ZonePtr::Null => Ok(false),
-        ZonePtr::Offset(target) => {
-            s.note_offset(target);
-            links.alias(ty, slot, target)?;
-            Ok(false)
-        }
-        ZonePtr::Following | ZonePtr::Insert => {
-            let (load, insert_slot) = s.begin_body_with_insert(slot)?;
-            debug_assert!(load);
-            load_asset_body_observed(s, ty, links)?;
+    fastfile_iw4::walk_fastfile_asset!(
+        s,
+        ty,
+        slot,
+        links,
+        target,
+        insert_slot,
+        Ok(false),
+        Ok(true),
+        {},
+        {
             if ty == AssetType::Material
                 && let Some(name) = s.latest_material().and_then(|g| g.name)
             {
@@ -256,33 +179,35 @@ pub fn load_asset_at_observed(
             {
                 links.remember_xmodel_name(slot, insert_slot, name);
             }
-            links.loaded(s, ty, slot, insert_slot)?;
-            Ok(true)
         }
-    };
-    s.pop()?;
-    result
+    )
 }
 
-pub(crate) fn asset_ptr_at(
-    s: &mut ZoneStream<'_>,
-    links: &mut dyn AssetLinkSink,
-    ty: AssetType,
-    slot: Ptr,
-) -> Result<()> {
-    load_asset_at_observed(s, ty, slot, links).map(|_| ())
-}
-
-pub(crate) fn follow_name(s: &mut ZoneStream<'_>, p: Ptr, field: usize) -> Result<()> {
-    s.follow_string(p, field)?;
-    Ok(())
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct ImpactFxFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        header(s, p, 4, sz::FX_IMPACT_TABLE);
+        #[block(crate::zone::XFILE_BLOCK_VIRTUAL)]
+        {
+            #[string(0)] _name: Option<Ptr>;
+            #[custom(load_impact_fx_entries(s, links, p)?)] _entries: ();
+        }
+    }
 }
 
 fn load_impact_fx(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let p = s.alloc_load(4, sz::FX_IMPACT_TABLE)?;
-    s.push(crate::zone::XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
+    ImpactFxFields::read(s, links).map(|_| ())
+}
 
+fn load_impact_fx_entries(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+) -> Result<()> {
     if s.begin_body(p.at(4))? {
         let arr = s.alloc_load(4, sz::FX_IMPACT_ENTRY * sz::FX_IMPACT_ENTRY_COUNT)?;
         for i in 0..sz::FX_IMPACT_ENTRY_COUNT {
@@ -298,34 +223,16 @@ fn load_impact_fx(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Resu
             links.capture_impact_fx(s, s.resolve_alias(name), arr)?;
         }
     }
-    s.pop()
+    Ok(())
 }
 
-pub(crate) fn begin_temp_body(s: &mut ZoneStream<'_>, slot: Ptr) -> Result<bool> {
-    s.push(XFILE_BLOCK_TEMP)?;
-    s.begin_body(slot)
+macro_rules! offset_allocation {
+    ($s:ident, $p:ident) => {{
+        let _ = $p;
+        Ok(true)
+    }};
 }
-
-pub(crate) fn always_alloc(s: &mut ZoneStream<'_>, slot: Ptr) -> Result<bool> {
-    match s.ptr_at(slot, 0)? {
-        ZonePtr::Null => Ok(false),
-        ZonePtr::Offset(_) | ZonePtr::Following | ZonePtr::Insert => Ok(true),
-    }
-}
-
-pub(crate) fn always_array(
-    s: &mut ZoneStream<'_>,
-    slot: Ptr,
-    align: usize,
-    bytes: usize,
-) -> Result<Option<Ptr>> {
-    if !always_alloc(s, slot)? {
-        return Ok(None);
-    }
-    let body = s.alloc_load(align, bytes)?;
-    s.fixup_slot(slot, body)?;
-    Ok(Some(body))
-}
+fastfile_iw4::impl_fastfile_array_helpers!(offset_allocation);
 
 pub(crate) fn runtime_array(
     s: &mut ZoneStream<'_>,

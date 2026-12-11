@@ -181,140 +181,21 @@ impl AimAssistRanges {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WeaponCombatFacts {
     pub aim_assist: AimAssistRanges,
-    pub dual_wield: bool,
-    pub fire_melees: bool,
-    pub fire_time_ms: i32,
-    pub fire_delay_ms: i32,
-    pub raise_time_ms: i32,
-    pub drop_time_ms: i32,
-    pub alternate_weapon: u32,
-    pub alternate_raise_time_ms: i32,
-    pub alternate_drop_time_ms: i32,
-    pub first_raise_time_ms: i32,
-    pub reload_time_ms: i32,
-    pub reload_empty_time_ms: i32,
-    pub empty_reload: crate::reload::EmptyReloadPolicy,
-    pub clip_size: i32,
-    pub clip_only: bool,
-    pub start_ammo: i32,
-    pub max_ammo: i32,
+    pub input: CapturedCombatInput,
+}
 
-    pub ammo_index: i32,
+impl core::ops::Deref for WeaponCombatFacts {
+    type Target = CapturedCombatInput;
 
-    pub clip_index: i32,
-    pub fire_type: i32,
+    fn deref(&self) -> &Self::Target {
+        &self.input
+    }
+}
 
-    pub weap_type: i32,
-
-    pub weap_class: i32,
-
-    pub player_anim_type: i32,
-
-    pub inventory_type: i32,
-
-    pub impact_type: i32,
-
-    pub shots_per_fire: i32,
-
-    pub burst_cooldown_ms: i32,
-
-    pub bolt_action: bool,
-    pub silenced: bool,
-
-    pub rechamber_time_ms: i32,
-
-    pub rechamber_bolt_time_ms: i32,
-
-    pub rechamber_bolt_delay_ms: i32,
-
-    pub segmented_reload: bool,
-    pub reload_start_time_ms: i32,
-    pub reload_end_time_ms: i32,
-
-    pub reload_ammo_add: i32,
-
-    pub reload_add_time_ms: i32,
-
-    pub reload_empty_add_time_ms: i32,
-
-    pub reload_start_add_time_ms: i32,
-
-    pub reload_start_add: i32,
-
-    pub no_partial_reload: bool,
-
-    pub inherits_perks: bool,
-
-    pub sprint_raise_time_ms: i32,
-
-    pub sprint_drop_time_ms: i32,
-    pub stunned_start_time_ms: i32,
-    pub stunned_end_time_ms: i32,
-    pub damage: i32,
-    pub flame_damage_interval_ms: i32,
-    pub min_damage: i32,
-    pub max_damage_range: f32,
-    pub min_damage_range: f32,
-    pub hip_spread_stand_min: f32,
-    pub hip_spread_ducked_min: f32,
-    pub hip_spread_prone_min: f32,
-    pub hip_spread_stand_max: f32,
-    pub hip_spread_ducked_max: f32,
-    pub hip_spread_prone_max: f32,
-    pub hip_spread_decay_rate: f32,
-    pub hip_spread_fire_add: f32,
-    pub hip_spread_turn_add: f32,
-    pub hip_spread_move_add: f32,
-    pub hip_spread_ducked_decay: f32,
-    pub hip_spread_prone_decay: f32,
-    pub ads_spread: f32,
-
-    pub aim_down_sight: bool,
-
-    pub no_ads_when_mag_empty: bool,
-
-    pub ads_reload_trans_time_ms: i32,
-    pub ads_in_rate: f32,
-
-    pub ads_out_rate: f32,
-
-    pub rechamber_while_ads: bool,
-
-    pub ads_fire_only: bool,
-
-    pub melee_damage: i32,
-
-    pub can_hold_breath: bool,
-    pub scope_zoom: crate::ScopeZoom,
-    pub overlay_reticle: i32,
-
-    pub melee_time_ms: i32,
-
-    pub melee_delay_ms: i32,
-
-    pub melee_charge_time_ms: i32,
-
-    pub melee_charge_delay_ms: i32,
-
-    pub melee_charge_anim: bool,
-
-    pub knife_model: u32,
-
-    pub quick_raise_time_ms: i32,
-
-    pub quick_drop_time_ms: i32,
-
-    pub select_requires_ammo: Option<bool>,
-
-    pub offhand_hold_is_cancelable: Option<bool>,
-
-    pub ads_gun_kick_reduced_kick_bullets: i32,
-
-    pub hip_gun_kick_reduced_kick_bullets: i32,
-
-    pub location_damage: [f32; crate::HITLOC_COUNT],
-
-    pub dual_mag: Option<crate::reload::DualMagTimes>,
+impl core::ops::DerefMut for WeaponCombatFacts {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.input
+    }
 }
 
 impl Default for WeaponCombatFacts {
@@ -327,100 +208,98 @@ impl WeaponCombatFacts {
     pub const fn none() -> Self {
         Self {
             aim_assist: AimAssistRanges::NONE,
-            dual_wield: false,
-            fire_melees: false,
-            fire_time_ms: 0,
-            fire_delay_ms: 0,
-            raise_time_ms: 0,
-            drop_time_ms: 0,
-            alternate_weapon: 0,
-            alternate_raise_time_ms: 0,
-            alternate_drop_time_ms: 0,
-            first_raise_time_ms: 0,
-            reload_time_ms: 0,
-            reload_empty_time_ms: 0,
-            empty_reload: crate::reload::EmptyReloadPolicy::Authored,
-            clip_size: 0,
-            clip_only: false,
-            start_ammo: 0,
-            max_ammo: 0,
-            ammo_index: 0,
-            clip_index: 0,
-            fire_type: 0,
-            weap_type: 0,
-            weap_class: 0,
-            player_anim_type: 0,
-            inventory_type: 0,
-            impact_type: 0,
-            shots_per_fire: 0,
-            burst_cooldown_ms: 0,
-            bolt_action: false,
-            silenced: false,
-            rechamber_time_ms: 0,
-            rechamber_bolt_time_ms: 0,
-            rechamber_bolt_delay_ms: 0,
-            segmented_reload: false,
-            reload_start_time_ms: 0,
-            reload_end_time_ms: 0,
-            reload_ammo_add: 0,
-            reload_add_time_ms: 0,
-            reload_empty_add_time_ms: 0,
-            reload_start_add_time_ms: 0,
-            reload_start_add: 0,
-            no_partial_reload: false,
-            sprint_raise_time_ms: 0,
-            sprint_drop_time_ms: 0,
-            stunned_start_time_ms: 0,
-            stunned_end_time_ms: 0,
-            damage: 0,
-            flame_damage_interval_ms: 0,
-            min_damage: 0,
-            max_damage_range: 0.0,
-            min_damage_range: 0.0,
-            hip_spread_stand_min: 0.0,
-            hip_spread_ducked_min: 0.0,
-            hip_spread_prone_min: 0.0,
-            hip_spread_stand_max: 0.0,
-            hip_spread_ducked_max: 0.0,
-            hip_spread_prone_max: 0.0,
-            hip_spread_decay_rate: 0.0,
-            hip_spread_fire_add: 0.0,
-            hip_spread_turn_add: 0.0,
-            hip_spread_move_add: 0.0,
-            hip_spread_ducked_decay: 0.0,
-            hip_spread_prone_decay: 0.0,
-            ads_spread: 0.0,
-            aim_down_sight: false,
-            no_ads_when_mag_empty: false,
-            inherits_perks: false,
-            ads_reload_trans_time_ms: 0,
-            ads_in_rate: 0.0,
-            ads_out_rate: 0.0,
-            rechamber_while_ads: true,
-            ads_fire_only: false,
-            melee_damage: 0,
-            can_hold_breath: false,
-            scope_zoom: crate::ScopeZoom::NONE,
-            overlay_reticle: 0,
-            melee_time_ms: 0,
-            melee_delay_ms: 0,
-            melee_charge_time_ms: 0,
-            melee_charge_delay_ms: 0,
-            melee_charge_anim: false,
-            knife_model: 0,
-            quick_raise_time_ms: 0,
-            quick_drop_time_ms: 0,
-            select_requires_ammo: Some(false),
-            offhand_hold_is_cancelable: Some(false),
-            ads_gun_kick_reduced_kick_bullets: 0,
-            hip_gun_kick_reduced_kick_bullets: 0,
-            location_damage: crate::LOCATION_DAMAGE_IDENTITY,
-            dual_mag: None,
+            input: CapturedCombatInput {
+                dual_wield: false,
+                fire_melees: false,
+                fire_time_ms: 0,
+                fire_delay_ms: 0,
+                raise_time_ms: 0,
+                drop_time_ms: 0,
+                alternate_weapon: 0,
+                alternate_raise_time_ms: 0,
+                alternate_drop_time_ms: 0,
+                first_raise_time_ms: 0,
+                reload_time_ms: 0,
+                reload_empty_time_ms: 0,
+                empty_reload: crate::reload::EmptyReloadPolicy::Authored,
+                clip_size: 0,
+                clip_only: false,
+                start_ammo: 0,
+                max_ammo: 0,
+                ammo_index: 0,
+                clip_index: 0,
+                fire_type: 0,
+                weap_type: 0,
+                weap_class: 0,
+                player_anim_type: 0,
+                inventory_type: 0,
+                impact_type: 0,
+                shots_per_fire: 0,
+                burst_cooldown_ms: 0,
+                bolt_action: false,
+                silenced: false,
+                rechamber_time_ms: 0,
+                rechamber_bolt_time_ms: 0,
+                rechamber_bolt_delay_ms: 0,
+                segmented_reload: false,
+                reload_start_time_ms: 0,
+                reload_end_time_ms: 0,
+                reload_ammo_add: 0,
+                reload_add_time_ms: 0,
+                reload_empty_add_time_ms: 0,
+                reload_start_add_time_ms: 0,
+                reload_start_add: 0,
+                no_partial_reload: false,
+                sprint_raise_time_ms: 0,
+                sprint_drop_time_ms: 0,
+                stunned_start_time_ms: 0,
+                stunned_end_time_ms: 0,
+                damage: 0,
+                flame_damage_interval_ms: 0,
+                min_damage: 0,
+                max_damage_range: 0.0,
+                min_damage_range: 0.0,
+                hip_spread_stand_min: 0.0,
+                hip_spread_ducked_min: 0.0,
+                hip_spread_prone_min: 0.0,
+                hip_spread_stand_max: 0.0,
+                hip_spread_ducked_max: 0.0,
+                hip_spread_prone_max: 0.0,
+                hip_spread_decay_rate: 0.0,
+                hip_spread_fire_add: 0.0,
+                hip_spread_turn_add: 0.0,
+                hip_spread_move_add: 0.0,
+                hip_spread_ducked_decay: 0.0,
+                hip_spread_prone_decay: 0.0,
+                ads_spread: 0.0,
+                aim_down_sight: false,
+                no_ads_when_mag_empty: false,
+                inherits_perks: false,
+                ads_reload_trans_time_ms: 0,
+                ads_in_rate: 0.0,
+                ads_out_rate: 0.0,
+                rechamber_while_ads: true,
+                ads_fire_only: false,
+                melee_damage: 0,
+                can_hold_breath: false,
+                scope_zoom: crate::ScopeZoom::NONE,
+                overlay_reticle: 0,
+                melee_time_ms: 0,
+                melee_delay_ms: 0,
+                melee_charge_time_ms: 0,
+                melee_charge_delay_ms: 0,
+                melee_charge_anim: false,
+                knife_model: 0,
+                quick_raise_time_ms: 0,
+                quick_drop_time_ms: 0,
+                select_requires_ammo: Some(false),
+                offhand_hold_is_cancelable: Some(false),
+                ads_gun_kick_reduced_kick_bullets: 0,
+                hip_gun_kick_reduced_kick_bullets: 0,
+                location_damage: crate::LOCATION_DAMAGE_IDENTITY,
+                dual_mag: None,
+            },
         }
-    }
-
-    pub fn test_fixture(_reason: &'static str, facts: Self) -> Self {
-        facts
     }
 
     pub fn try_from_captured(input: CapturedCombatInput) -> Result<Self, MissingCombatFacts> {
@@ -447,95 +326,7 @@ impl WeaponCombatFacts {
         }
         Ok(Self {
             aim_assist: AimAssistRanges::NONE,
-            dual_wield: input.dual_wield,
-            fire_melees: input.fire_melees,
-            fire_time_ms: input.fire_time_ms,
-            fire_delay_ms: input.fire_delay_ms,
-            raise_time_ms: input.raise_time_ms,
-            drop_time_ms: input.drop_time_ms,
-            alternate_weapon: input.alternate_weapon,
-            alternate_raise_time_ms: input.alternate_raise_time_ms,
-            alternate_drop_time_ms: input.alternate_drop_time_ms,
-            first_raise_time_ms: input.first_raise_time_ms,
-            reload_time_ms: input.reload_time_ms,
-            reload_empty_time_ms: input.reload_empty_time_ms,
-            empty_reload: input.empty_reload,
-            clip_size: input.clip_size,
-            clip_only: input.clip_only,
-            start_ammo: input.start_ammo,
-            max_ammo: input.max_ammo,
-            ammo_index: input.ammo_index,
-            clip_index: input.clip_index,
-            fire_type: input.fire_type,
-            weap_type: input.weap_type,
-            weap_class: input.weap_class,
-            player_anim_type: input.player_anim_type,
-            inventory_type: input.inventory_type,
-            impact_type: input.impact_type,
-            shots_per_fire: input.shots_per_fire,
-            burst_cooldown_ms: input.burst_cooldown_ms,
-            bolt_action: input.bolt_action,
-            silenced: input.silenced,
-            rechamber_time_ms: input.rechamber_time_ms,
-            rechamber_bolt_time_ms: input.rechamber_bolt_time_ms,
-            rechamber_bolt_delay_ms: input.rechamber_bolt_delay_ms,
-            segmented_reload: input.segmented_reload,
-            reload_start_time_ms: input.reload_start_time_ms,
-            reload_end_time_ms: input.reload_end_time_ms,
-            reload_ammo_add: input.reload_ammo_add,
-            reload_add_time_ms: input.reload_add_time_ms,
-            reload_empty_add_time_ms: input.reload_empty_add_time_ms,
-            reload_start_add_time_ms: input.reload_start_add_time_ms,
-            reload_start_add: input.reload_start_add,
-            no_partial_reload: input.no_partial_reload,
-            inherits_perks: input.inherits_perks,
-            sprint_raise_time_ms: input.sprint_raise_time_ms,
-            sprint_drop_time_ms: input.sprint_drop_time_ms,
-            stunned_start_time_ms: input.stunned_start_time_ms,
-            stunned_end_time_ms: input.stunned_end_time_ms,
-            damage: input.damage,
-            flame_damage_interval_ms: input.flame_damage_interval_ms,
-            min_damage: input.min_damage,
-            max_damage_range: input.max_damage_range,
-            min_damage_range: input.min_damage_range,
-            hip_spread_stand_min: input.hip_spread_stand_min,
-            hip_spread_ducked_min: input.hip_spread_ducked_min,
-            hip_spread_prone_min: input.hip_spread_prone_min,
-            hip_spread_stand_max: input.hip_spread_stand_max,
-            hip_spread_ducked_max: input.hip_spread_ducked_max,
-            hip_spread_prone_max: input.hip_spread_prone_max,
-            hip_spread_decay_rate: input.hip_spread_decay_rate,
-            hip_spread_fire_add: input.hip_spread_fire_add,
-            hip_spread_turn_add: input.hip_spread_turn_add,
-            hip_spread_move_add: input.hip_spread_move_add,
-            hip_spread_ducked_decay: input.hip_spread_ducked_decay,
-            hip_spread_prone_decay: input.hip_spread_prone_decay,
-            ads_spread: input.ads_spread,
-            aim_down_sight: input.aim_down_sight,
-            no_ads_when_mag_empty: input.no_ads_when_mag_empty,
-            ads_reload_trans_time_ms: input.ads_reload_trans_time_ms,
-            ads_in_rate: input.ads_in_rate,
-            ads_out_rate: input.ads_out_rate,
-            rechamber_while_ads: input.rechamber_while_ads,
-            ads_fire_only: input.ads_fire_only,
-            melee_damage: input.melee_damage,
-            can_hold_breath: input.can_hold_breath,
-            scope_zoom: input.scope_zoom,
-            overlay_reticle: input.overlay_reticle,
-            melee_time_ms: input.melee_time_ms,
-            melee_delay_ms: input.melee_delay_ms,
-            melee_charge_time_ms: input.melee_charge_time_ms,
-            melee_charge_delay_ms: input.melee_charge_delay_ms,
-            melee_charge_anim: input.melee_charge_anim,
-            knife_model: input.knife_model,
-            quick_raise_time_ms: input.quick_raise_time_ms,
-            quick_drop_time_ms: input.quick_drop_time_ms,
-            select_requires_ammo: input.select_requires_ammo,
-            offhand_hold_is_cancelable: input.offhand_hold_is_cancelable,
-            ads_gun_kick_reduced_kick_bullets: input.ads_gun_kick_reduced_kick_bullets,
-            hip_gun_kick_reduced_kick_bullets: input.hip_gun_kick_reduced_kick_bullets,
-            location_damage: input.location_damage,
-            dual_mag: input.dual_mag,
+            input,
         })
     }
 
@@ -583,10 +374,6 @@ impl WeaponCombatFacts {
 
     pub fn burst_cooldown(self) -> i32 {
         self.burst_cooldown_ms
-    }
-
-    pub fn shells_per_reload_add(self) -> i32 {
-        self.reload_ammo_add
     }
 
     pub fn bullet_range(self) -> f32 {
@@ -889,20 +676,6 @@ struct OrdinaryWeaponTick {
 enum PreparedWeaponTick {
     Complete(Option<WeaponTickEvent>),
     Ordinary(OrdinaryWeaponTick),
-}
-
-pub fn weapon_ordinary(
-    hand: &mut WeaponHandState,
-    facts: &WeaponCombatFacts,
-    cmd: &mut WeaponCmd,
-) -> Option<WeaponTickEvent> {
-    match prepare_weapon_tick(hand, facts, cmd) {
-        PreparedWeaponTick::Complete(event) => event,
-        PreparedWeaponTick::Ordinary(tick) => {
-            crate::sprint::weapon_check_for_sprint(hand, facts, cmd.pm_flags);
-            finish_weapon_tick(hand, facts, cmd, tick)
-        }
-    }
 }
 
 fn prepare_weapon_tick(

@@ -40,19 +40,6 @@ pub fn set_ammo_not_in_clip(
     false
 }
 
-pub fn get_total_ammo_in_clips(ammoclip: &[u8; AMMOCLIP_TABLE_BYTES], clip_index: i32) -> i32 {
-    for i in 0..15 {
-        let off = i * 12;
-        let idx = i32::from_le_bytes(ammoclip[off..off + 4].try_into().expect("4"));
-        if idx == clip_index {
-            let clip = i32::from_le_bytes(ammoclip[off + 4..off + 8].try_into().expect("4"));
-            let alt = i32::from_le_bytes(ammoclip[off + 8..off + 12].try_into().expect("4"));
-            return clip.saturating_add(alt);
-        }
-    }
-    0
-}
-
 pub fn clip_row_present(ammoclip: &[u8; AMMOCLIP_TABLE_BYTES], clip_index: i32) -> bool {
     if clip_index == 0 {
         return false;
@@ -121,53 +108,6 @@ pub fn set_clip_for_hand(
         return true;
     }
     false
-}
-
-pub fn ensure_clip_row(ammoclip: &mut [u8; AMMOCLIP_TABLE_BYTES], clip_index: i32) -> usize {
-    for i in 0..15 {
-        let off = i * 12;
-        let idx = i32::from_le_bytes(ammoclip[off..off + 4].try_into().expect("4"));
-        if idx == clip_index {
-            return off;
-        }
-    }
-    for i in 0..15 {
-        let off = i * 12;
-        let idx = i32::from_le_bytes(ammoclip[off..off + 4].try_into().expect("4"));
-        if idx == 0 {
-            ammoclip[off..off + 12].fill(0);
-            ammoclip[off..off + 4].copy_from_slice(&clip_index.to_le_bytes());
-            return off;
-        }
-    }
-
-    ammoclip[0..12].fill(0);
-    ammoclip[0..4].copy_from_slice(&clip_index.to_le_bytes());
-    0
-}
-
-pub fn spend_clip_for_hand(
-    ammoclip: &mut [u8; AMMOCLIP_TABLE_BYTES],
-    clip_index: i32,
-    hand: u8,
-    amount: i32,
-) {
-    let off = ensure_clip_row(ammoclip, clip_index);
-    let hand = usize::from(hand.min(1));
-    let field = off + 4 + hand * 4;
-    let cur = i32::from_le_bytes(ammoclip[field..field + 4].try_into().expect("4"));
-    let next = cur - amount;
-    ammoclip[field..field + 4].copy_from_slice(&next.to_le_bytes());
-}
-
-#[inline]
-pub fn get_ammo_index(weapon_def_ammo_index: i32) -> i32 {
-    weapon_def_ammo_index
-}
-
-#[inline]
-pub fn get_clip_index(weapon_def_clip_index: i32) -> i32 {
-    weapon_def_clip_index
 }
 
 #[must_use]
@@ -314,11 +254,6 @@ pub fn has_akimbo_viewmodel_anims(right_idle: Option<&str>) -> bool {
     right_idle
         .and_then(|name| name.as_bytes().first().copied())
         .is_some_and(|b| b != 0)
-}
-
-#[must_use]
-pub fn create_akimbo_viewmodel_trees(no_dual_wield: u8, right_idle: Option<&str>) -> bool {
-    no_dual_wield == 0 && has_akimbo_viewmodel_anims(right_idle)
 }
 
 pub fn get_ammo_player_both_clips(

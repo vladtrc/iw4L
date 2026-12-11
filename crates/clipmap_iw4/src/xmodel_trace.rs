@@ -1,15 +1,15 @@
+use crate::trace::{ENTITYNUM_WORLD, HITTYPE_ENTITY, Trace};
 use alloc::vec::Vec;
 use libm::sqrtf;
-use trace_iw4::{ENTITYNUM_WORLD, HITTYPE_ENTITY, Trace};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct XModelCollTri {
     pub plane: [f32; 4],
     pub svec: [f32; 4],
     pub tvec: [f32; 4],
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct XModelCollSurf {
     pub tris: Vec<XModelCollTri>,
     pub midpoint: [f32; 3],
@@ -19,7 +19,7 @@ pub struct XModelCollSurf {
     pub surf_flags: u32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct XModelColl {
     pub coll_lod: i16,
 
@@ -27,7 +27,7 @@ pub struct XModelColl {
     pub surfs: Vec<XModelCollSurf>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ClipStaticModel {
     pub origin: [f32; 3],
     pub inv_scaled_axis: [[f32; 3]; 3],

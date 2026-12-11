@@ -68,11 +68,6 @@ pub fn compress_basis_from_axis(axis: [[f32; 3]; 3]) -> [i8; 6] {
 }
 
 #[inline]
-pub fn compress_basis_from_quat(quat: [f32; 4]) -> [i8; 6] {
-    compress_basis_from_axis(crate::glass::unit_quat_to_axis(quat))
-}
-
-#[inline]
 pub fn trail_emit_index_quad(a: u16, b: u16, base0: u16, vert_count: u16) -> [[u16; 2]; 3] {
     let base1 = base0.wrapping_add(vert_count);
     let a0 = a.wrapping_add(base0);

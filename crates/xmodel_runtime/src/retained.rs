@@ -7,7 +7,7 @@ use crate::{
 };
 use anim_iw4::{Local, PartBits, apply_additive};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BoneCollision {
     pub midpoint: [f32; 3],
     pub half_size: [f32; 3],
@@ -15,7 +15,7 @@ pub struct BoneCollision {
     pub part_classification: u8,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TagRotation {
     pub tag: String,
     pub angles: [f32; 3],
@@ -51,7 +51,7 @@ impl DObjPoseRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RootBonePose {
     pub rotation: [f32; 4],
     pub translation: [f32; 3],
@@ -78,21 +78,21 @@ pub struct RetainedModelCapability {
     pub radius: Option<f32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModelMovementBrush {
     pub planes: Vec<[f32; 4]>,
     pub contents: u32,
     pub plane_surface_flags: Vec<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CollTri {
     pub plane: [f32; 4],
     pub svec: [f32; 4],
     pub tvec: [f32; 4],
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CollSurfCollision {
     pub bone: u16,
     pub contents: u32,
@@ -197,17 +197,6 @@ impl RetainedModelCapability {
             return self.collision(request, world_from_model);
         }
         geom_collision_models(&[(self, None)], request, world_from_model, contentmask)
-    }
-
-    pub fn bounds_collision_bone(&self, world_from_model: Mat4) -> Option<CollisionBone> {
-        let (mid, half) = match self.bounds {
-            Some((mid, half)) if half.iter().any(|&h| h > 0.0) => (mid, half),
-            _ => {
-                let radius = self.radius.filter(|&r| r.is_finite() && r > 0.0)?;
-                ([0.0; 3], [radius, radius, radius])
-            }
-        };
-        collision_bone_from_local_box(0, mid, half, world_from_model)
     }
 }
 

@@ -1,6 +1,6 @@
 /// Authored turret defaults. Angles/spreads are degrees, durations seconds and
 /// range world units. Arc order is left, right, top, bottom; convergence pitch, yaw.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TurretSettings {
     pub arcs: [f32; 4],
     pub convergence_seconds: [f32; 2],
@@ -35,7 +35,7 @@ impl TurretSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BarrelSpinSettings {
     pub turns_per_second: f32,
     pub up_seconds: f32,

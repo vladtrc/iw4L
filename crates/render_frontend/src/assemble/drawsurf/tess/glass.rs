@@ -1,4 +1,4 @@
-use render_scene::TextureHandle;
+use crate::scene::TextureHandle;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -22,7 +22,7 @@ use crate::assemble::drawsurf::material_runtime::RuntimeMaterialCatalog;
 use crate::prepare::scene::model_lighting_cache::{
     ModelLightingOwner, ModelLightingRequest, ResolvedModelLighting,
 };
-use render_frame::PackedVertexRefusal;
+use render_gpu::contracts::PackedVertexRefusal;
 
 pub(crate) const GLASS_FRUSTUM_LIGHT_RADIUS: f32 = 64.0;
 
@@ -517,7 +517,7 @@ fn glass_needs_rebuild(rows: &[GlassSnapRow], table: &GlassTable) -> bool {
 
 pub fn apply_glass_host(
     net: &net::NetState,
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let Some(scene) = frontend.world_scene.as_ref() else {
@@ -614,7 +614,7 @@ pub fn apply_glass_host(
 }
 
 pub fn apply_cg_glass_tess(
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let Some(scene) = frontend.world_scene.as_ref() else {
@@ -680,7 +680,7 @@ pub fn apply_cg_glass_tess(
 
 pub fn enqueue_glass_model_lighting(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let plan = &mut frontend.glass_mesh_plan;
     if !plan.built {
@@ -722,7 +722,7 @@ pub fn enqueue_glass_model_lighting(
 
 pub fn apply_glass_model_lighting(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let resolved = &scene_state.resolved_model_lighting;
     let plan = &mut frontend.glass_mesh_plan;

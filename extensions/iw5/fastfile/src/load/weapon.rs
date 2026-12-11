@@ -8,17 +8,65 @@ use crate::size as sz;
 use crate::zone::{Ptr, Result, WeaponGeometry, XFILE_BLOCK_VIRTUAL, ZonePtr, ZoneStream};
 
 type LoadWeaponDefOutput = Result<(Ptr, Option<Ptr>, Option<Ptr>, Option<Ptr>, Option<Ptr>)>;
+type WeaponBodyOutput = (
+    Option<Ptr>,
+    Option<Ptr>,
+    Option<Ptr>,
+    Option<Ptr>,
+    Option<Ptr>,
+    f32,
+    f32,
+);
+
+fastfile_iw4::zone_struct! {
+    #[family(iw5)]
+    struct WeaponCompleteFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        header(s, p, 4, s.layout(sz::WEAPON_COMPLETE, 288));
+        ai_knots: usize = s.u16_at(p, s.layout(168, 260))? as usize;
+        player_knots: usize = s.u16_at(p, s.layout(170, 262))? as usize;
+        weap_def_off: usize = s.layout(4, 8);
+        #[block(XFILE_BLOCK_VIRTUAL)]
+        {
+            #[string(0)] _name_string: Option<Ptr>;
+            #[custom(load_weapon_body(s, links, p, weap_def_off, ai_knots, player_knots)?)] body: WeaponBodyOutput;
+            #[custom(s.walk_stage = "weapon.complete")] _complete_stage: ();
+            #[string(s.layout(8, 16))] _display_name_string: Option<Ptr>;
+            #[custom(load_hide_tags(s, p)?)] hide_tags: Option<Ptr>;
+            #[custom(follow_attachment_array(s, links, p, s.layout(16, 32), sz::WEAPON_SCOPE_COUNT)?)] _scope_attachments: ();
+            #[custom(follow_attachment_array(s, links, p, s.layout(20, 40), sz::WEAPON_UNDERBARREL_COUNT)?)] _underbarrel_attachments: ();
+            #[custom(follow_attachment_array(s, links, p, s.layout(24, 48), sz::WEAPON_OTHER_ATTACH_COUNT)?)] _other_attachments: ();
+            #[custom(attachment_slot_names(s, p))] attachments: [Option<Ptr>; sz::WEAPON_ATTACHMENT_SLOT_COUNT];
+            #[custom(follow_string_array(s, p, s.layout(28, 56), sz::WEAPON_ANIM_COUNT)?)] sz_xanims: Option<Ptr>;
+            #[custom(s.i32_at(p, s.layout(sz::WEAPON_COMPLETE_ANIM_OVERRIDE_COUNT_OFF, 64))?.max(0) as usize)] anim_override_count: usize;
+            #[custom(load_anim_overrides(s, p, anim_override_count)?)] _anim_override_rows: ();
+            #[custom(resolved_alias(s, p, s.layout(sz::WEAPON_COMPLETE_ANIM_OVERRIDES_OFF, 72))?)] anim_overrides: Option<Ptr>;
+            #[custom(s.i32_at(p, s.layout(sz::WEAPON_COMPLETE_SOUND_OVERRIDE_COUNT_OFF, 80))?.max(0) as usize)] sound_override_count: usize;
+            #[custom(load_sound_overrides(s, p, sound_override_count)?)] _sound_override_rows: ();
+            #[custom(resolved_alias(s, p, s.layout(sz::WEAPON_COMPLETE_SOUND_OVERRIDES_OFF, 88))?)] sound_overrides: Option<Ptr>;
+            #[custom(s.i32_at(p, s.layout(48, 96))?.max(0) as usize)] fx_override_count: usize;
+            #[custom(load_fx_overrides(s, links, p, fx_override_count)?)] _fx_override_rows: ();
+            #[custom(s.i32_at(p, s.layout(sz::WEAPON_COMPLETE_RELOAD_OVERRIDE_COUNT_OFF, 112))?.max(0) as usize)] reload_override_count: usize;
+            #[custom(load_reload_overrides(s, p, reload_override_count)?)] _reload_override_rows: ();
+            #[custom(s.i32_at(p, s.layout(64, 128))?.max(0) as usize)] note_track_override_count: usize;
+            #[custom(load_note_overrides(s, p, note_track_override_count)?)] _note_override_rows: ();
+            #[string(s.layout(116, 192))] alternate_weapon_name: Option<Ptr>;
+            #[custom(load_kill_icon(s, links, p)?)] kill_icon: (Option<Ptr>, Option<Ptr>);
+            #[custom(asset_ptr_at(s, links, AssetType::Material, p.at(s.layout(136, 224)))?)] _overlay_material: ();
+            #[array((s.layout(172, 264), 4, 8, ai_knots))] _ai_knots: Option<Ptr>;
+            #[array((s.layout(176, 272), 4, 8, player_knots))] _player_knots: Option<Ptr>;
+            #[custom(resolved_alias(s, p, 0)?)] name: Option<Ptr>;
+        }
+    }
+}
 
 pub(super) fn load_weapon(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
     s.walk_stage = "weapon";
-    let p = s.alloc_load(4, s.layout(sz::WEAPON_COMPLETE, 288))?;
-    let ai_knots = s.u16_at(p, s.layout(168, 260))? as usize;
-    let player_knots = s.u16_at(p, s.layout(170, 262))? as usize;
-    let weap_def_off = s.layout(4, 8);
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-
+    let fields = WeaponCompleteFields::read(s, links)?;
+    let p = fields.parent;
     let (
         weap_def,
         gun_xmodel_name,
@@ -27,147 +75,7 @@ pub(super) fn load_weapon(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink)
         knife_xmodel_name,
         move_speed_scale,
         ads_move_speed_scale,
-    ) = match s.ptr_at(p, weap_def_off)? {
-        ZonePtr::Offset(q) => {
-            s.note_offset(q);
-            let body = s.resolve_alias(q);
-            (
-                Some(body),
-                xmodel_array_name(s, links, body, s.layout(4, 8)),
-                xmodel_name(s, links, body.at(s.layout(8, 16))),
-                xmodel_array_name(
-                    s,
-                    links,
-                    body,
-                    s.layout(sz::WEAPON_DEF_WORLD_MODEL_OFF, 752),
-                ),
-                xmodel_name(
-                    s,
-                    links,
-                    body.at(s.layout(sz::WEAPON_DEF_KNIFE_MODEL_OFF, 776)),
-                ),
-                s.f32_at(body, s.layout(sz::WEAPON_DEF_MOVE_SPEED_OFF, 1332))?,
-                s.f32_at(body, s.layout(sz::WEAPON_DEF_ADS_MOVE_SPEED_OFF, 1336))?,
-            )
-        }
-        _ if s.begin_body(p.at(weap_def_off))? => {
-            let (body, gun0, hand0, world0, knife0) =
-                load_weapon_def(s, links, ai_knots, player_knots)?;
-            (
-                Some(body),
-                gun0,
-                hand0,
-                world0,
-                knife0,
-                s.f32_at(body, s.layout(sz::WEAPON_DEF_MOVE_SPEED_OFF, 1332))?,
-                s.f32_at(body, s.layout(sz::WEAPON_DEF_ADS_MOVE_SPEED_OFF, 1336))?,
-            )
-        }
-        _ => (None, None, None, None, None, 0.0, 0.0),
-    };
-
-    s.walk_stage = "weapon.complete";
-    follow_name(s, p, s.layout(8, 16))?;
-    let hide_tags_off = s.layout(sz::WEAPON_COMPLETE_HIDE_TAGS_OFF, 24);
-    follow_script_string_array(s, p, hide_tags_off, sz::WEAPON_HIDE_TAG_COUNT)?;
-    let hide_tags = match s.ptr_at(p, hide_tags_off)? {
-        ZonePtr::Offset(q) => Some(s.resolve_alias(q)),
-        _ => None,
-    };
-    follow_attachment_array(s, links, p, s.layout(16, 32), sz::WEAPON_SCOPE_COUNT)?;
-    follow_attachment_array(s, links, p, s.layout(20, 40), sz::WEAPON_UNDERBARREL_COUNT)?;
-    follow_attachment_array(s, links, p, s.layout(24, 48), sz::WEAPON_OTHER_ATTACH_COUNT)?;
-    let attachments = attachment_slot_names(s, p);
-    let sz_xanims = follow_string_array(s, p, s.layout(28, 56), sz::WEAPON_ANIM_COUNT)?;
-
-    let anim_overrides_off = s.layout(sz::WEAPON_COMPLETE_ANIM_OVERRIDES_OFF, 72);
-    let anim_overrides = s
-        .i32_at(p, s.layout(sz::WEAPON_COMPLETE_ANIM_OVERRIDE_COUNT_OFF, 64))?
-        .max(0) as usize;
-    if s.begin_body(p.at(anim_overrides_off))? {
-        let entry = s.layout(sz::ANIM_OVERRIDE_ENTRY, 40);
-        let arr = s.alloc_load(4, entry * anim_overrides)?;
-        s.fixup_slot(p.at(anim_overrides_off), arr)?;
-        for i in 0..anim_overrides {
-            load_anim_override(s, arr.at(i * entry))?;
-        }
-    }
-    let anim_override_arr = match s.ptr_at(p, anim_overrides_off)? {
-        ZonePtr::Offset(q) => Some(s.resolve_alias(q)),
-        _ => None,
-    };
-    let sound_overrides_off = s.layout(sz::WEAPON_COMPLETE_SOUND_OVERRIDES_OFF, 88);
-    let sound_overrides = s
-        .i32_at(
-            p,
-            s.layout(sz::WEAPON_COMPLETE_SOUND_OVERRIDE_COUNT_OFF, 80),
-        )?
-        .max(0) as usize;
-    if s.begin_body(p.at(sound_overrides_off))? {
-        let entry = s.layout(sz::SOUND_OVERRIDE_ENTRY, 32);
-        let arr = s.alloc_load(4, entry * sound_overrides)?;
-        s.fixup_slot(p.at(sound_overrides_off), arr)?;
-        for i in 0..sound_overrides {
-            load_sound_override(s, arr.at(i * entry))?;
-        }
-    }
-    let sound_override_arr = match s.ptr_at(p, sound_overrides_off)? {
-        ZonePtr::Offset(q) => Some(s.resolve_alias(q)),
-        _ => None,
-    };
-    let fx_overrides_off = s.layout(52, 104);
-    let overrides = s.i32_at(p, s.layout(48, 96))?.max(0) as usize;
-    if s.begin_body(p.at(fx_overrides_off))? {
-        let entry = s.layout(sz::FX_OVERRIDE_ENTRY, 32);
-        let arr = s.alloc_load(4, entry * overrides)?;
-        s.fixup_slot(p.at(fx_overrides_off), arr)?;
-        for i in 0..overrides {
-            load_fx_override(s, links, arr.at(i * entry))?;
-        }
-    }
-    let reload_overrides_off = s.layout(sz::WEAPON_COMPLETE_RELOAD_OVERRIDES_OFF, 120);
-    let reload_overrides = s
-        .i32_at(
-            p,
-            s.layout(sz::WEAPON_COMPLETE_RELOAD_OVERRIDE_COUNT_OFF, 112),
-        )?
-        .max(0) as usize;
-    if s.begin_body(p.at(reload_overrides_off))? {
-        let arr = s.alloc_load(4, sz::RELOAD_STATE_TIMER_ENTRY * reload_overrides)?;
-        s.fixup_slot(p.at(reload_overrides_off), arr)?;
-    }
-    let note_overrides_off = s.layout(68, 136);
-    let note_overrides = s.i32_at(p, s.layout(64, 128))?.max(0) as usize;
-    if s.begin_body(p.at(note_overrides_off))? {
-        let entry = s.layout(sz::NOTE_TRACK_SOUND_ENTRY, 24);
-        let arr = s.alloc_load(4, entry * note_overrides)?;
-        s.fixup_slot(p.at(note_overrides_off), arr)?;
-        for i in 0..note_overrides {
-            load_notetrack_override(s, arr.at(i * entry))?;
-        }
-    }
-
-    let alternate_weapon_name = s.follow_string(p, s.layout(116, 192))?;
-    // The complete def lives in TEMP and is overwritten by the next asset: keep a slot that outlives it.
-    let kill_icon_cell = p.at(s.layout(sz::WEAPON_COMPLETE_KILL_ICON_OFF, 216));
-    let referenced = match s.ptr_at(kill_icon_cell, 0)? {
-        ZonePtr::Offset(q) => Some(q),
-        _ => None,
-    };
-    let (kill_icon_slot, kill_icon) =
-        match load_asset_at_durable_slot(s, AssetType::Material, kill_icon_cell, links)? {
-            Some(Some(insert_slot)) => (Some(insert_slot), None),
-            Some(None) => (None, s.latest_material().and_then(|m| m.header)),
-            None => (referenced, None),
-        };
-    asset_ptr_at(s, links, AssetType::Material, p.at(s.layout(136, 224)))?;
-    s.plain_array(p, s.layout(172, 264), 4, 8, ai_knots)?;
-    s.plain_array(p, s.layout(176, 272), 4, 8, player_knots)?;
-
-    let name = match s.ptr_at(p, 0)? {
-        ZonePtr::Offset(q) => Some(s.resolve_alias(q)),
-        _ => None,
-    };
+    ) = fields.body;
     let (weap_type, weap_class, fire_type) = match weap_def {
         Some(body) => (
             s.i32_at(body, s.layout(sz::WEAPON_DEF_WEAP_TYPE_OFF, 84))?,
@@ -209,10 +117,6 @@ pub(super) fn load_weapon(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink)
         ),
         None => (0.0, 0.0, 0, 0),
     };
-    let array_at = |s: &ZoneStream<'_>, off: usize| match s.ptr_at(p, off) {
-        Ok(ZonePtr::Offset(q)) => Some(s.resolve_alias(q)),
-        _ => None,
-    };
     let rocket_model_name = match weap_def {
         Some(body) => xmodel_name(s, links, body.at(s.layout(488, 768))),
         None => None,
@@ -229,19 +133,26 @@ pub(super) fn load_weapon(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink)
             body.at(s.layout(sz::WEAPON_DEF_OVERLAY_SHADER_OFF, 1352) + index * s.pointer_bytes()),
         )
     });
+    let fx_overrides = resolved_alias(s, p, s.layout(52, 104))?;
+    let reload_overrides = resolved_alias(
+        s,
+        p,
+        s.layout(sz::WEAPON_COMPLETE_RELOAD_OVERRIDES_OFF, 120),
+    )?;
+    let note_track_overrides = resolved_alias(s, p, s.layout(68, 136))?;
     s.record_weapon(WeaponGeometry {
         overlay_material_names,
         rocket_model_name,
         projectile_model_name,
-        alternate_weapon_name,
+        alternate_weapon_name: fields.alternate_weapon_name,
         alternate_raise_time_ms: s.i32_at(p, s.layout(124, 208))?,
         alternate_drop_time_ms: weap_def
             .map(|body| s.i32_at(body, s.layout(0x298, 1000)))
             .transpose()?
             .unwrap_or(0),
-        name,
-        kill_icon_slot,
-        kill_icon,
+        name: fields.name,
+        kill_icon_slot: fields.kill_icon.0,
+        kill_icon: fields.kill_icon.1,
         display_name,
         weap_def,
         gun_xmodel_name,
@@ -259,8 +170,8 @@ pub(super) fn load_weapon(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink)
             )
         }),
         knife_xmodel_name,
-        hide_tags,
-        sz_xanims,
+        hide_tags: fields.hide_tags,
+        sz_xanims: fields.sz_xanims,
         ads_view_kick_center_speed: s.f32_at(
             p,
             s.layout(sz::WEAPON_COMPLETE_ADS_VIEW_KICK_CENTER_SPEED_OFF, 180),
@@ -295,19 +206,166 @@ pub(super) fn load_weapon(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink)
         ads_overlay_height,
         overlay_reticle,
         overlay_interface,
-        attachments,
-        anim_override_count: anim_overrides as i32,
-        anim_overrides: anim_override_arr,
-        sound_override_count: sound_overrides as i32,
-        sound_overrides: sound_override_arr,
-        fx_override_count: overrides as i32,
-        overrides: array_at(s, fx_overrides_off),
-        reload_override_count: reload_overrides as i32,
-        reload_overrides: array_at(s, reload_overrides_off),
-        note_track_override_count: note_overrides as i32,
-        note_track_overrides: array_at(s, note_overrides_off),
+        attachments: fields.attachments,
+        anim_override_count: fields.anim_override_count as i32,
+        anim_overrides: fields.anim_overrides,
+        sound_override_count: fields.sound_override_count as i32,
+        sound_overrides: fields.sound_overrides,
+        fx_override_count: fields.fx_override_count as i32,
+        overrides: fx_overrides,
+        reload_override_count: fields.reload_override_count as i32,
+        reload_overrides,
+        note_track_override_count: fields.note_track_override_count as i32,
+        note_track_overrides,
     });
-    s.pop()
+    Ok(())
+}
+
+fn load_weapon_body(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+    def_offset: usize,
+    ai_knots: usize,
+    player_knots: usize,
+) -> Result<WeaponBodyOutput> {
+    match s.ptr_at(p, def_offset)? {
+        ZonePtr::Offset(q) => {
+            s.note_offset(q);
+            let body = s.resolve_alias(q);
+            Ok((
+                Some(body),
+                xmodel_array_name(s, links, body, s.layout(4, 8)),
+                xmodel_name(s, links, body.at(s.layout(8, 16))),
+                xmodel_array_name(
+                    s,
+                    links,
+                    body,
+                    s.layout(sz::WEAPON_DEF_WORLD_MODEL_OFF, 752),
+                ),
+                xmodel_name(
+                    s,
+                    links,
+                    body.at(s.layout(sz::WEAPON_DEF_KNIFE_MODEL_OFF, 776)),
+                ),
+                s.f32_at(body, s.layout(sz::WEAPON_DEF_MOVE_SPEED_OFF, 1332))?,
+                s.f32_at(body, s.layout(sz::WEAPON_DEF_ADS_MOVE_SPEED_OFF, 1336))?,
+            ))
+        }
+        _ if s.begin_body(p.at(def_offset))? => {
+            let (body, gun, hand, world, knife) =
+                load_weapon_def(s, links, ai_knots, player_knots)?;
+            Ok((
+                Some(body),
+                gun,
+                hand,
+                world,
+                knife,
+                s.f32_at(body, s.layout(sz::WEAPON_DEF_MOVE_SPEED_OFF, 1332))?,
+                s.f32_at(body, s.layout(sz::WEAPON_DEF_ADS_MOVE_SPEED_OFF, 1336))?,
+            ))
+        }
+        _ => Ok((None, None, None, None, None, 0.0, 0.0)),
+    }
+}
+
+fn resolved_alias(s: &ZoneStream<'_>, p: Ptr, field: usize) -> Result<Option<Ptr>> {
+    Ok(match s.ptr_at(p, field)? {
+        ZonePtr::Offset(q) => Some(s.resolve_alias(q)),
+        _ => None,
+    })
+}
+
+fn load_hide_tags(s: &mut ZoneStream<'_>, p: Ptr) -> Result<Option<Ptr>> {
+    let field = s.layout(sz::WEAPON_COMPLETE_HIDE_TAGS_OFF, 24);
+    follow_script_string_array(s, p, field, sz::WEAPON_HIDE_TAG_COUNT)?;
+    resolved_alias(s, p, field)
+}
+
+fn load_anim_overrides(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<()> {
+    let field = s.layout(sz::WEAPON_COMPLETE_ANIM_OVERRIDES_OFF, 72);
+    if s.begin_body(p.at(field))? {
+        let row = s.layout(sz::ANIM_OVERRIDE_ENTRY, 40);
+        let rows = s.alloc_load(4, row * count)?;
+        s.fixup_slot(p.at(field), rows)?;
+        for i in 0..count {
+            load_anim_override(s, rows.at(i * row))?;
+        }
+    }
+    Ok(())
+}
+
+fn load_sound_overrides(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<()> {
+    let field = s.layout(sz::WEAPON_COMPLETE_SOUND_OVERRIDES_OFF, 88);
+    if s.begin_body(p.at(field))? {
+        let row = s.layout(sz::SOUND_OVERRIDE_ENTRY, 32);
+        let rows = s.alloc_load(4, row * count)?;
+        s.fixup_slot(p.at(field), rows)?;
+        for i in 0..count {
+            load_sound_override(s, rows.at(i * row))?;
+        }
+    }
+    Ok(())
+}
+
+fn load_fx_overrides(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+    count: usize,
+) -> Result<()> {
+    let field = s.layout(52, 104);
+    if s.begin_body(p.at(field))? {
+        let row = s.layout(sz::FX_OVERRIDE_ENTRY, 32);
+        let rows = s.alloc_load(4, row * count)?;
+        s.fixup_slot(p.at(field), rows)?;
+        for i in 0..count {
+            load_fx_override(s, links, rows.at(i * row))?;
+        }
+    }
+    Ok(())
+}
+
+fn load_reload_overrides(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<()> {
+    let field = s.layout(sz::WEAPON_COMPLETE_RELOAD_OVERRIDES_OFF, 120);
+    if s.begin_body(p.at(field))? {
+        let rows = s.alloc_load(4, sz::RELOAD_STATE_TIMER_ENTRY * count)?;
+        s.fixup_slot(p.at(field), rows)?;
+    }
+    Ok(())
+}
+
+fn load_note_overrides(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<()> {
+    let field = s.layout(68, 136);
+    if s.begin_body(p.at(field))? {
+        let row = s.layout(sz::NOTE_TRACK_SOUND_ENTRY, 24);
+        let rows = s.alloc_load(4, row * count)?;
+        s.fixup_slot(p.at(field), rows)?;
+        for i in 0..count {
+            load_notetrack_override(s, rows.at(i * row))?;
+        }
+    }
+    Ok(())
+}
+
+fn load_kill_icon(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+) -> Result<(Option<Ptr>, Option<Ptr>)> {
+    // WeaponComplete lives in TEMP: retain a slot that outlives the next asset.
+    let cell = p.at(s.layout(sz::WEAPON_COMPLETE_KILL_ICON_OFF, 216));
+    let referenced = match s.ptr_at(cell, 0)? {
+        ZonePtr::Offset(q) => Some(q),
+        _ => None,
+    };
+    Ok(
+        match load_asset_at_durable_slot(s, AssetType::Material, cell, links)? {
+            Some(Some(insert_slot)) => (Some(insert_slot), None),
+            Some(None) => (None, s.latest_material().and_then(|m| m.header)),
+            None => (referenced, None),
+        },
+    )
 }
 
 fn attachment_slot_names(
@@ -349,6 +407,64 @@ fn attachment_slot_names(
     names
 }
 
+fastfile_iw4::zone_struct! {
+    #[family(iw5)]
+    struct WeaponDefFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        context(ai_knots: usize);
+        context(player_knots: usize);
+        embedded(s, p);
+        {
+            #[string(0)] _name: Option<Ptr>;
+            #[custom(follow_xmodel_array(s, links, p, s.layout(4, 8))?)] gun: Option<Ptr>;
+            #[custom(follow_xmodel_ptr(s, links, p.at(s.layout(8, 16)))?)] hand: Option<Ptr>;
+            #[custom(follow_string_array(s, p, s.layout(12, 24), sz::WEAPON_ANIM_COUNT)?)] _xanims1: Option<Ptr>;
+            #[custom(follow_string_array(s, p, s.layout(16, 32), sz::WEAPON_ANIM_COUNT)?)] _xanims2: Option<Ptr>;
+            #[string(s.layout(20, 40))] _player_anim: Option<Ptr>;
+            #[custom(follow_script_string_arrays(s, p, &[(s.layout(24, 48), 24), (s.layout(28, 56), 24), (s.layout(32, 64), 16), (s.layout(36, 72), 16)])?)] _script_strings: ();
+            #[custom(load_assets(s, links, AssetType::Fx, p, &[s.layout(72, 112), s.layout(76, 120)])?)] _flash_effects: ();
+            #[custom(follow_snd_aliases(s, p, s.layout(80, 128), 48)?)] _sound_aliases: ();
+            #[custom(follow_snd_alias_array(s, p, s.layout(272, 512), sz::SURF_TYPE_COUNT)?)] _bounce_sounds: ();
+            #[custom(follow_snd_alias_array(s, p, s.layout(276, 520), sz::SURF_TYPE_COUNT)?)] _bounce_sounds_player: ();
+            #[custom(load_assets(s, links, AssetType::Fx, p, &[s.layout(280, 528), s.layout(284, 536), s.layout(288, 544), s.layout(292, 552)])?)] _projectile_effects: ();
+            #[custom(load_assets(s, links, AssetType::Material, p, &[s.layout(296, 560), s.layout(300, 568)])?)] _reticles: ();
+            #[custom(follow_xmodel_array(s, links, p, s.layout(sz::WEAPON_DEF_WORLD_MODEL_OFF, 752))?)] world: Option<Ptr>;
+            #[custom(load_assets(s, links, AssetType::XModel, p, &[s.layout(484, 760), s.layout(488, 768)])?)] _rocket_models: ();
+            #[custom(follow_xmodel_ptr(s, links, p.at(s.layout(sz::WEAPON_DEF_KNIFE_MODEL_OFF, 776)))?)] knife: Option<Ptr>;
+            #[custom(asset_ptr_at(s, links, AssetType::XModel, p.at(s.layout(496, 784)))?)] _knife_model: ();
+            #[custom(load_assets(s, links, AssetType::Material, p, &[s.layout(500, 792), s.layout(508, 808), s.layout(516, 824)])?)] _icons: ();
+            #[custom(follow_names(s, p, &[s.layout(532, 848), s.layout(540, 864), s.layout(556, 888)])?)] _misc_names1: ();
+            #[custom(load_assets(s, links, AssetType::Material, p, &[s.layout(sz::WEAPON_DEF_OVERLAY_SHADER_OFF, 1352), s.layout(sz::WEAPON_DEF_OVERLAY_SHADER_OFF, 1352) + s.pointer_bytes(), s.layout(sz::WEAPON_DEF_OVERLAY_SHADER_OFF, 1352) + 2 * s.pointer_bytes(), s.layout(sz::WEAPON_DEF_OVERLAY_SHADER_OFF, 1352) + 3 * s.pointer_bytes()])?)] _overlay_materials: ();
+            #[custom(asset_ptr_at(s, links, AssetType::PhysCollMap, p.at(s.layout(1216, 1576)))?)] _phys_collmap: ();
+            #[custom(asset_ptr_at(s, links, AssetType::XModel, p.at(s.layout(1304, 1672)))?)] _projectile_model: ();
+            #[custom(load_assets(s, links, AssetType::Fx, p, &[s.layout(1312, 1688), s.layout(1316, 1696)])?)] _projectile_effects2: ();
+            #[custom(follow_snd_aliases(s, p, s.layout(1320, 1704), 2)?)] _projectile_sounds: ();
+            #[custom(load_sound_tables(s, p)?)] _sound_tables: ();
+            #[custom(load_assets(s, links, AssetType::Fx, p, &[s.layout(1360, 1760), s.layout(1364, 1768), s.layout(1392, 1800)])?)] _effects3: ();
+            #[custom(follow_snd_alias_custom(s, p.at(s.layout(1396, 1808)))?)] _sound2: ();
+            #[string(s.layout(1552, 1968))] _ai_knot_name: Option<Ptr>;
+            #[custom(load_knots(s, p, s.layout(1560, 1984), ai_knots)?)] _ai_knots: ();
+            #[string(s.layout(1556, 1976))] _player_knot_name: Option<Ptr>;
+            #[custom(load_knots(s, p, s.layout(1564, 1992), player_knots)?)] _player_knots: ();
+            #[custom(follow_names(s, p, &[s.layout(1644, 2080), s.layout(1648, 2088), s.layout(1680, 2128)])?)] _misc_names2: ();
+            #[custom(load_hit_locations(s, p)?)] _hit_locations: ();
+            #[custom(follow_names(s, p, &[s.layout(1724, 2184), s.layout(1728, 2192)])?)] _misc_names3: ();
+            #[custom(asset_ptr_at(s, links, AssetType::Tracer, p.at(s.layout(1732, 2200)))?)] _tracer: ();
+            #[custom(follow_snd_alias_custom(s, p.at(s.layout(1776, 2248)))?)] _sound3: ();
+            #[custom(asset_ptr_at(s, links, AssetType::Fx, p.at(s.layout(1780, 2256)))?)] _effect4: ();
+            #[string(s.layout(1784, 2264))] _misc_name4: Option<Ptr>;
+            #[custom(follow_snd_alias_custom(s, p.at(s.layout(1800, 2288)))?)] _sound4: ();
+            #[custom(follow_snd_aliases(s, p, s.layout(1804, 2296), 4)?)] _spin_up_sounds: ();
+            #[custom(follow_snd_aliases(s, p, s.layout(1820, 2328), 4)?)] _spin_down_sounds: ();
+            #[custom(follow_snd_aliases(s, p, s.layout(1836, 2360), 2)?)] _sounds5: ();
+            #[custom(asset_ptr_at(s, links, AssetType::XModel, p.at(s.layout(1952, 2488)))?)] _last_model: ();
+        }
+    }
+}
+
 fn load_weapon_def(
     s: &mut ZoneStream<'_>,
     links: &mut dyn AssetLinkSink,
@@ -356,115 +472,72 @@ fn load_weapon_def(
     player_knots: usize,
 ) -> LoadWeaponDefOutput {
     s.walk_stage = "weapon.def";
-    let width = s.pointer_bytes();
     let p = s.alloc_load(4, s.layout(sz::WEAPON_DEF, 2496))?;
-    follow_name(s, p, 0)?;
-    let gun0 = follow_xmodel_array(s, links, p, s.layout(4, 8))?;
-    let hand0 = follow_xmodel_ptr(s, links, p.at(s.layout(8, 16)))?;
-    follow_string_array(s, p, s.layout(12, 24), sz::WEAPON_ANIM_COUNT)?;
-    follow_string_array(s, p, s.layout(16, 32), sz::WEAPON_ANIM_COUNT)?;
-    follow_name(s, p, s.layout(20, 40))?;
-    for (field, count) in [
-        (s.layout(24, 48), 24),
-        (s.layout(28, 56), 24),
-        (s.layout(32, 64), 16),
-        (s.layout(36, 72), 16),
-    ] {
+    let fields = WeaponDefFields::read(s, p, links, ai_knots, player_knots)?;
+    Ok((p, fields.gun, fields.hand, fields.world, fields.knife))
+}
+
+fn follow_script_string_arrays(
+    s: &mut ZoneStream<'_>,
+    p: Ptr,
+    arrays: &[(usize, usize)],
+) -> Result<()> {
+    for &(field, count) in arrays {
         follow_script_string_array(s, p, field, count)?;
     }
-    asset_ptr_at(s, links, AssetType::Fx, p.at(s.layout(72, 112)))?;
-    asset_ptr_at(s, links, AssetType::Fx, p.at(s.layout(76, 120)))?;
+    Ok(())
+}
 
-    let snd_first = s.layout(80, 128);
-    for i in 0..48 {
-        follow_snd_alias_custom(s, p.at(snd_first + i * width))?;
+fn follow_names(s: &mut ZoneStream<'_>, p: Ptr, offsets: &[usize]) -> Result<()> {
+    for &offset in offsets {
+        follow_name(s, p, offset)?;
     }
-    follow_snd_alias_array(s, p, s.layout(272, 512), sz::SURF_TYPE_COUNT)?;
-    follow_snd_alias_array(s, p, s.layout(276, 520), sz::SURF_TYPE_COUNT)?;
-    for off in [
-        s.layout(280, 528),
-        s.layout(284, 536),
-        s.layout(288, 544),
-        s.layout(292, 552),
-    ] {
-        asset_ptr_at(s, links, AssetType::Fx, p.at(off))?;
+    Ok(())
+}
+
+fn follow_snd_aliases(s: &mut ZoneStream<'_>, p: Ptr, start: usize, count: usize) -> Result<()> {
+    let width = s.pointer_bytes();
+    for i in 0..count {
+        follow_snd_alias_custom(s, p.at(start + i * width))?;
     }
-    for off in [s.layout(296, 560), s.layout(300, 568)] {
-        asset_ptr_at(s, links, AssetType::Material, p.at(off))?;
+    Ok(())
+}
+
+fn load_assets(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    ty: AssetType,
+    p: Ptr,
+    offsets: &[usize],
+) -> Result<()> {
+    for &offset in offsets {
+        asset_ptr_at(s, links, ty, p.at(offset))?;
     }
-    let world0 = follow_xmodel_array(s, links, p, s.layout(sz::WEAPON_DEF_WORLD_MODEL_OFF, 752))?;
-    for off in [s.layout(484, 760), s.layout(488, 768)] {
-        asset_ptr_at(s, links, AssetType::XModel, p.at(off))?;
-    }
-    let knife0 = follow_xmodel_ptr(
-        s,
-        links,
-        p.at(s.layout(sz::WEAPON_DEF_KNIFE_MODEL_OFF, 776)),
-    )?;
-    asset_ptr_at(s, links, AssetType::XModel, p.at(s.layout(496, 784)))?;
-    asset_ptr_at(s, links, AssetType::Material, p.at(s.layout(500, 792)))?;
-    asset_ptr_at(s, links, AssetType::Material, p.at(s.layout(508, 808)))?;
-    asset_ptr_at(s, links, AssetType::Material, p.at(s.layout(516, 824)))?;
-    for off in [s.layout(532, 848), s.layout(540, 864), s.layout(556, 888)] {
-        follow_name(s, p, off)?;
-    }
-    let overlay = p.at(s.layout(sz::WEAPON_DEF_OVERLAY_SHADER_OFF, 1352));
-    for i in 0..4 {
-        asset_ptr_at(s, links, AssetType::Material, overlay.at(i * width))?;
-    }
-    asset_ptr_at(s, links, AssetType::PhysCollMap, p.at(s.layout(1216, 1576)))?;
-    asset_ptr_at(s, links, AssetType::XModel, p.at(s.layout(1304, 1672)))?;
-    asset_ptr_at(s, links, AssetType::Fx, p.at(s.layout(1312, 1688)))?;
-    asset_ptr_at(s, links, AssetType::Fx, p.at(s.layout(1316, 1696)))?;
-    follow_snd_alias_custom(s, p.at(s.layout(1320, 1704)))?;
-    follow_snd_alias_custom(s, p.at(s.layout(1324, 1712)))?;
+    Ok(())
+}
+
+fn load_sound_tables(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
     for field in [s.layout(1352, 1744), s.layout(1356, 1752)] {
         if s.begin_body(p.at(field))? {
             let table = s.alloc_load(4, 4 * sz::SURF_TYPE_COUNT)?;
             s.fixup_slot(p.at(field), table)?;
         }
     }
-    asset_ptr_at(s, links, AssetType::Fx, p.at(s.layout(1360, 1760)))?;
-    asset_ptr_at(s, links, AssetType::Fx, p.at(s.layout(1364, 1768)))?;
-    asset_ptr_at(s, links, AssetType::Fx, p.at(s.layout(1392, 1800)))?;
-    follow_snd_alias_custom(s, p.at(s.layout(1396, 1808)))?;
-    follow_name(s, p, s.layout(1552, 1968))?;
-    if s.begin_body(p.at(s.layout(1560, 1984)))? {
-        s.alloc_load(4, 8 * ai_knots)?;
+    Ok(())
+}
+
+fn load_knots(s: &mut ZoneStream<'_>, p: Ptr, field: usize, count: usize) -> Result<()> {
+    if s.begin_body(p.at(field))? {
+        s.alloc_load(4, 8 * count)?;
     }
-    follow_name(s, p, s.layout(1556, 1976))?;
-    if s.begin_body(p.at(s.layout(1564, 1992)))? {
-        s.alloc_load(4, 8 * player_knots)?;
-    }
-    for off in [
-        s.layout(1644, 2080),
-        s.layout(1648, 2088),
-        s.layout(1680, 2128),
-    ] {
-        follow_name(s, p, off)?;
-    }
+    Ok(())
+}
+
+fn load_hit_locations(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
     if s.begin_body(p.at(s.layout(1720, 2176)))? {
         s.alloc_load(4, 4 * sz::HITLOC_COUNT)?;
     }
-    follow_name(s, p, s.layout(1724, 2184))?;
-    follow_name(s, p, s.layout(1728, 2192))?;
-    asset_ptr_at(s, links, AssetType::Tracer, p.at(s.layout(1732, 2200)))?;
-    follow_snd_alias_custom(s, p.at(s.layout(1776, 2248)))?;
-    asset_ptr_at(s, links, AssetType::Fx, p.at(s.layout(1780, 2256)))?;
-    follow_name(s, p, s.layout(1784, 2264))?;
-    follow_snd_alias_custom(s, p.at(s.layout(1800, 2288)))?;
-    let spin_up = s.layout(1804, 2296);
-    for i in 0..4 {
-        follow_snd_alias_custom(s, p.at(spin_up + i * width))?;
-    }
-    let spin_down = s.layout(1820, 2328);
-    for i in 0..4 {
-        follow_snd_alias_custom(s, p.at(spin_down + i * width))?;
-    }
-    follow_snd_alias_custom(s, p.at(s.layout(1836, 2360)))?;
-    follow_snd_alias_custom(s, p.at(s.layout(1840, 2368)))?;
-    asset_ptr_at(s, links, AssetType::XModel, p.at(s.layout(1952, 2488)))?;
-    Ok((p, gun0, hand0, world0, knife0))
+    Ok(())
 }
 
 fn load_anim_override(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {

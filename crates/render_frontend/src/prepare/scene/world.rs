@@ -1,13 +1,12 @@
 use frame::pose::LocalPose;
-use std::collections::BTreeSet;
 
-use glam::prelude::*;
 use dpvs_iw4::{
-    AabbNodeView, Bounds, CPlane, CellPortalGraph, PortalView, SurfRange, bounds_from_origin_axis,
-    cell_caster_matrix_words, generate_shadow_map_caster_cells,
+    Bounds, CellPortalGraph, PortalView, bounds_from_origin_axis, cell_caster_matrix_words,
+    generate_shadow_map_caster_cells,
 };
+use glam::prelude::*;
 
-pub use render_scene::WorldCameraPose;
+pub use crate::scene::WorldCameraPose;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MapDirPrimaryLight {
@@ -21,75 +20,9 @@ pub struct MapDirPrimaryLight {
 }
 
 pub use asset_material::MaterialLightOverrides;
-pub use render_frame::LightAttenuationBind;
+pub use render_gpu::contracts::LightAttenuationBind;
 
-#[derive(Clone, Debug)]
-pub struct WorldPortal {
-    pub plane: [f32; 4],
-    pub neighbor: u16,
-    pub vert_start: usize,
-    pub vert_count: usize,
-
-    pub hull_axis: Option<[[f32; 3]; 2]>,
-}
-
-#[derive(Clone, Debug)]
-pub struct WorldDpvs {
-    pub generated_surfaces: Vec<asset_world::GeneratedSurfaceCells>,
-    pub planes: Vec<CPlane>,
-    pub nodes: Vec<u16>,
-    pub cell_count: usize,
-    pub cell_roots: Vec<SurfRange>,
-    pub aabb_trees: Vec<Vec<AabbNodeView>>,
-
-    pub aabb_smodel_indices: Vec<Vec<u16>>,
-
-    pub sorted_surf_index: Vec<u16>,
-
-    pub static_surface_count: usize,
-
-    pub static_surface_count_no_decal: usize,
-
-    pub surface_bounds: Vec<Bounds>,
-
-    pub smodel_bounds: Vec<Bounds>,
-    pub portal_verts: Vec<[f32; 3]>,
-    pub portals_per_cell: Vec<Vec<WorldPortal>>,
-
-    pub cell_reflection_probes: Vec<Vec<u8>>,
-
-    pub sky_start_surfs: Vec<u32>,
-
-    pub cell_caster_bits: Vec<u32>,
-    pub lit_opaque_begin: u32,
-    pub lit_opaque_end: u32,
-    pub camera_ranges: asset_world::CameraSurfRanges,
-    pub emissive_surfs_begin: u32,
-
-    pub emissive_surfs_end: u32,
-}
-
-impl dpvs_iw4::PortalGraph for WorldDpvs {
-    fn cell_count(&self) -> usize {
-        self.cell_count
-    }
-
-    fn cell_portals(&self, cell: usize) -> impl Iterator<Item = dpvs_iw4::PortalView<'_>> {
-        self.portals_per_cell
-            .get(cell)
-            .into_iter()
-            .flatten()
-            .map(|p| dpvs_iw4::PortalView {
-                plane: p.plane,
-                neighbor: p.neighbor,
-                vertices: self
-                    .portal_verts
-                    .get(p.vert_start..p.vert_start + p.vert_count)
-                    .unwrap_or(&[]),
-                hull_axis: p.hull_axis,
-            })
-    }
-}
+pub use asset_world::DpvsWorldData as WorldDpvs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorldDrawItem {
@@ -110,16 +43,17 @@ pub enum WorldDrawItemKind {
 #[derive(Debug, Default)]
 pub struct WorldDrawItems {
     pub items: Vec<WorldDrawItem>,
-    pub(crate) bsp_run_scratch: Vec<dpvs_iw4::BspDrawSurfRun<asset_world::CameraRangeKind>>,
     pub(crate) content_id: u64,
+    pub(crate) static_len: usize,
+    pub(crate) static_id: u64,
+    pub(crate) static_surfaces: Vec<bool>,
     pub(crate) g0_surfs: Vec<u16>,
 }
 
 #[derive(Debug)]
 pub struct WorldCull {
-    pub packed_indices: Vec<u32>,
-
-    pub surface_index_ranges: Vec<(u32, u32)>,
+    pub packed_indices: asset_transport::cooked_bundle::CookedRows<u32>,
+    pub surface_index_ranges: std::sync::Arc<Vec<(u32, u32)>>,
 
     pub surface_draw_fields: Vec<asset_world::SurfaceDrawFields>,
     pub surface_batch_ranges: Vec<(usize, u32, u32)>,
@@ -144,13 +78,16 @@ pub struct WorldCull {
 
     pub bmodel_world_from_local: Vec<Mat4>,
     pub dpvs: WorldDpvs,
+    /// Bounds indexed like the merged draw and visibility slots, including atlas layers.
+    pub static_surface_bounds: asset_transport::cooked_bundle::CookedRows<Bounds>,
+    pub static_model_bounds: asset_transport::cooked_bundle::CookedRows<Bounds>,
 
     pub batch_count: u32,
-    pub batch_lightmapped: Vec<bool>,
 
     pub surface_vis: Vec<u8>,
 
     pub draws: WorldDrawItems,
+    pub(crate) gpu_static_candidates: Option<super::cull::GpuStaticCandidates>,
 
     pub static_model_present: Vec<bool>,
     pub static_model_cull_dists: Vec<u16>,
@@ -218,9 +155,15 @@ pub struct WorldScene {
     /// of each is in `sky_worlds`.
     pub sky_models: Vec<WorldStaticModelMesh>,
     pub sky_worlds: Vec<usize>,
+    pub(crate) cooked_sky_geometry: Option<assets::CookedModelGeometry>,
     pub batches: Vec<WorldBatchGeometry>,
 
+    pub(crate) early_programs: Option<crate::assemble::drawsurf::CookedMaterialPrograms>,
+
     pub runtime_material_catalog: std::sync::Arc<crate::assemble::drawsurf::RuntimeMaterialCatalog>,
+    pub(crate) gpu_materials: std::sync::Arc<asset_material::GpuMaterialTable>,
+    pub(crate) cooked_world_draw_rows:
+        asset_transport::cooked_bundle::CookedRows<asset_world::StaticDrawRow>,
 
     pub exact_material_images: Vec<Option<std::sync::Arc<asset_material::TextureData>>>,
     pub common_profile_id: u64,
@@ -240,6 +183,7 @@ pub struct WorldScene {
     pub reflection_probe_origins: Vec<[f32; 3]>,
 
     pub static_model_meshes: Vec<WorldStaticModelMesh>,
+    pub(crate) cooked_smodel_geometry: Option<assets::PreparedStaticGeometry>,
 
     pub smodel_mesh_names: Vec<String>,
 
@@ -255,7 +199,7 @@ pub struct WorldScene {
 
     pub smodel_mark_cpu: Option<SmodelMarkCpu>,
 
-    pub map_xmodel_scene_assets: asset_world::MapXModelSceneCatalog,
+    pub map_xmodel_scene_assets: std::sync::Arc<asset_world::MapXModelSceneCatalog>,
 
     pub script_model_instances: Vec<WorldScriptModelInstance>,
 
@@ -275,13 +219,13 @@ pub struct WorldScene {
     pub world_bounds_by_world: Vec<Option<[f32; 6]>>,
     /// The doors between the atlas worlds and how many worlds there are,
     /// counting this map; no doors without an atlas.
-    pub(crate) portal_pairs: Vec<render_frame::PortalPair>,
+    pub(crate) portal_pairs: Vec<render_gpu::contracts::PortalPair>,
     pub(crate) portal_worlds: usize,
     pub portal_visibility: Vec<PortalVisibility>,
-    pub(crate) portal_view: Option<render_frame::PortalView>,
-    pub(crate) portal_surfaces: std::sync::Arc<[render_frame::PortalSurfaces]>,
+    pub(crate) portal_view: Option<render_gpu::contracts::PortalView>,
+    pub(crate) portal_surfaces: std::sync::Arc<[render_gpu::contracts::PortalSurfaces]>,
 
-    pub model_lighting_image: Option<render_scene::TextureHandle>,
+    pub model_lighting_image: Option<crate::scene::TextureHandle>,
     pub model_lighting_dims: Option<lighting_iw4::ModelLightingAtlasDims>,
 
     pub center: Vec3,
@@ -303,18 +247,18 @@ pub struct WorldScene {
     pub retained_vertex_layer: Vec<u8>,
     pub surface_first_vertex: Vec<u32>,
 
-    pub retained_positions: Vec<[f32; 3]>,
+    pub retained_positions: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
 
-    pub retained_normals: Vec<[f32; 3]>,
-    pub retained_tangents: Vec<[f32; 4]>,
-    pub retained_colors: Vec<[f32; 4]>,
-    pub retained_texture_uvs: Vec<[f32; 2]>,
+    pub retained_normals: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub retained_tangents: asset_transport::cooked_bundle::CookedRows<[f32; 4]>,
+    pub retained_colors: asset_transport::cooked_bundle::CookedRows<[f32; 4]>,
+    pub retained_texture_uvs: asset_transport::cooked_bundle::CookedRows<[f32; 2]>,
 
-    pub retained_lightmap_uvs: Vec<[f32; 2]>,
+    pub retained_lightmap_uvs: asset_transport::cooked_bundle::CookedRows<[f32; 2]>,
 
     pub exp_fog: Option<asset_world::ExpFog>,
-    pub t6_vision: Option<asset_world::T6Vision>,
-    pub t6_visions: asset_world::T6VisionCatalog,
+    pub native_vision: Option<asset_world::NativeVision>,
+    pub native_visions: asset_world::NativeVisionCatalog,
 
     pub film_vision: Option<asset_world::FilmVision>,
     pub film_visions: std::collections::BTreeMap<
@@ -369,23 +313,9 @@ pub struct WorldScene {
 
     pub outdoor_lookup: [u32; 16],
 
-    pub sun_effects: Option<render_frame::SunEffectsDef>,
-
-    pub exact_world_refuse: Option<String>,
-
-    pub exact_world_cause2: Option<String>,
-
-    pub exact_packed_refuse: Option<String>,
-
-    pub exact_pos_tex_refuse: Option<String>,
-
-    pub exact_ifc_n: Option<i64>,
-
-    pub exact_opcode: Option<String>,
+    pub sun_effects: Option<render_gpu::contracts::SunEffectsDef>,
 
     pub spawned: bool,
-
-    pub asset_ref: asset_material::AssetRefDumpCensus,
 }
 
 impl WorldScene {
@@ -408,13 +338,13 @@ pub struct WorldDrawGeometry {
     pub surface_first_vertex: Vec<u32>,
     pub surface_draw_fields: Vec<asset_world::SurfaceDrawFields>,
 
-    pub positions: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-    pub tangents: Vec<[f32; 4]>,
-    pub colors: Vec<[f32; 4]>,
-    pub texture_uvs: Vec<[f32; 2]>,
-    pub lightmap_uvs: Vec<[f32; 2]>,
-    pub packed_indices: Vec<u32>,
+    pub positions: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub normals: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub tangents: asset_transport::cooked_bundle::CookedRows<[f32; 4]>,
+    pub colors: asset_transport::cooked_bundle::CookedRows<[f32; 4]>,
+    pub texture_uvs: asset_transport::cooked_bundle::CookedRows<[f32; 2]>,
+    pub lightmap_uvs: asset_transport::cooked_bundle::CookedRows<[f32; 2]>,
+    pub packed_indices: asset_transport::cooked_bundle::CookedRows<u32>,
 
     pub surface_index_ranges: Vec<(u32, u32)>,
     pub surface_batch_ranges: Vec<(usize, u32, u32)>,
@@ -445,37 +375,7 @@ pub struct WorldDrawGeometry {
     pub smodel_lighting_samples: Vec<WorldSmodelLightingSample>,
 }
 
-#[derive(Debug)]
-pub struct WorldStaticModelMesh {
-    pub name: String,
-
-    pub lod_surfaces: [Vec<WorldStaticModelSurface>; 4],
-
-    pub lod_smc: Option<[[u8; 4]; 4]>,
-    pub lod: Option<asset_model::ModelLodSelector>,
-}
-
-impl WorldStaticModelMesh {
-    pub fn surface_materials(&self) -> impl Iterator<Item = Option<assets::MaterialIndex>> + '_ {
-        self.lod_surfaces
-            .iter()
-            .flatten()
-            .map(|surface| surface.material)
-    }
-}
-
-#[derive(Debug)]
-pub struct WorldStaticModelSurface {
-    pub mesh: asset_core::TriangleMesh,
-
-    pub material: Option<assets::MaterialIndex>,
-
-    pub packed_vertices: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
-    pub xsurface_plus_1: Option<u8>,
-    pub xsurface_base_index: u16,
-    pub xsurface_vert_offset: u16,
-    pub collision: asset_world::XSurfaceCollisionPayload,
-}
+pub use assets::{WorldStaticModelMesh, WorldStaticModelSurface};
 
 #[derive(Clone, Copy, Debug)]
 pub struct WorldStaticModelInstance {
@@ -496,9 +396,9 @@ pub struct WorldStaticModelInstance {
 
 #[derive(Clone, Debug, Default)]
 pub struct SmodelMarkCpu {
-    pub positions: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-    pub indices: Vec<u32>,
+    pub positions: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub normals: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub indices: asset_transport::cooked_bundle::CookedRows<u32>,
     pub meshes: Vec<Vec<SmodelMarkSurface>>,
 }
 
@@ -510,7 +410,7 @@ pub struct SmodelMarkSurface {
     pub collision: asset_world::XSurfaceCollisionPayload,
 }
 
-pub use render_scene::{WorldDynEntInstance, WorldScriptModelInstance};
+pub use crate::scene::{WorldDynEntInstance, WorldScriptModelInstance};
 
 #[derive(Clone, Copy, Debug)]
 pub struct WorldDynEntBrush {
@@ -524,18 +424,30 @@ pub struct WorldDynEntBrush {
     pub surface_count: u16,
 }
 
-pub(crate) fn transform_from_gfx_placement(origin: [f32; 3], quat: [f32; 4]) -> LocalPose {
+fn gfx_placement_rotation(quat: [f32; 4]) -> Quat {
     let q = Quat::from_xyzw(quat[0], quat[1], quat[2], quat[3]);
-    let rotation = if q.length_squared() > 1e-12 {
+    if q.length_squared() > 1e-12 {
         q.normalize()
     } else {
         Quat::IDENTITY
-    };
-    LocalPose(frame::pose::LocalPoseValue {
+    }
+}
+
+pub(crate) fn transform_from_gfx_placement(origin: [f32; 3], quat: [f32; 4]) -> LocalPose {
+    let rotation = gfx_placement_rotation(quat);
+    frame::pose::LocalPose {
         translation: Vec3::from_array(origin),
         rotation,
         scale: Vec3::ONE,
-    })
+    }
+}
+
+fn install_brush_pose(slots: &mut [Option<Mat4>], index: usize, pose: impl FnOnce() -> Mat4) {
+    if index != 0
+        && let Some(slot) = slots.get_mut(index)
+    {
+        slot.get_or_insert_with(pose);
+    }
 }
 
 pub(crate) fn authored_bmodel_world_from_local(
@@ -545,19 +457,14 @@ pub(crate) fn authored_bmodel_world_from_local(
 ) -> Vec<Mat4> {
     let mut slots: Vec<Option<Mat4>> = vec![None; model_n];
     for brush in script_brushes {
-        let index = brush.cmodel_handle as usize;
-        if index == 0 || index >= model_n || slots[index].is_some() {
-            continue;
-        }
-        slots[index] = Some(asset_world::brush_model_pose(brush.origin, brush.angles));
+        install_brush_pose(&mut slots, brush.cmodel_handle as usize, || {
+            asset_world::brush_model_pose(brush.origin, brush.angles)
+        });
     }
     for def in dynent_brushes {
-        let index = usize::from(def.brush_model);
-        if index == 0 || index >= model_n || slots[index].is_some() {
-            continue;
-        }
-        let transform = transform_from_gfx_placement(def.origin, def.quat);
-        slots[index] = Some(transform.to_matrix());
+        install_brush_pose(&mut slots, usize::from(def.brush_model), || {
+            transform_from_gfx_placement(def.origin, def.quat).to_matrix()
+        });
     }
     slots
         .into_iter()
@@ -616,14 +523,7 @@ pub(crate) fn posed_brush_bounds(
     quat: [f32; 4],
     local: asset_world::GfxBrushModelBounds,
 ) -> Bounds {
-    let rotation = {
-        let q = Quat::from_xyzw(quat[0], quat[1], quat[2], quat[3]);
-        if q.length_squared() > 1e-12 {
-            q.normalize()
-        } else {
-            Quat::IDENTITY
-        }
-    };
+    let rotation = gfx_placement_rotation(quat);
     let m = Mat3::from_quat(rotation);
     bounds_from_origin_axis(
         origin,
@@ -638,21 +538,11 @@ pub(crate) fn posed_brush_bounds(
 
 #[derive(Debug)]
 pub struct WorldBatchGeometry {
-    pub mesh: asset_core::TriangleMesh,
-    pub packed_indices: Vec<u32>,
-
     pub material: Option<assets::MaterialIndex>,
     pub lightmapped: bool,
     pub lightmap_index: u8,
     pub primary_light_index: u8,
     pub reflection_probe_index: u8,
-    pub sun: Option<WorldSun>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct WorldSun {
-    pub direction: [f32; 3],
-    pub color: [f32; 3],
 }
 
 fn remap_local_material(
@@ -679,11 +569,11 @@ fn install_sun_effects(
     capture: Option<&asset_world::SunEffectsCapture>,
     asset_ids: &[Option<usize>],
     catalog: &crate::assemble::drawsurf::RuntimeMaterialCatalog,
-) -> Option<render_frame::SunEffectsDef> {
+) -> Option<render_gpu::contracts::SunEffectsDef> {
     let capture = capture?;
     let sprite_material = remap_local_material(capture.sprite_material, asset_ids);
     let flare_material = remap_local_material(capture.flare_material, asset_ids);
-    Some(render_frame::SunEffectsDef {
+    Some(render_gpu::contracts::SunEffectsDef {
         sprite_material: sprite_material.and_then(|id| u32::try_from(id.order()).ok()),
         flare_material: flare_material.and_then(|id| u32::try_from(id.order()).ok()),
         sprite_image: sun_color_image(catalog, sprite_material),
@@ -711,128 +601,21 @@ fn install_sun_effects(
 }
 
 impl WorldScene {
-    pub fn from_bounds(
-        mesh: asset_core::TriangleMesh,
-        min: [f32; 3],
-        max: [f32; 3],
-        policy: asset_world::WorldDrawPolicy,
-    ) -> Self {
+    fn with_bounds(min: [f32; 3], max: [f32; 3], policy: asset_world::WorldDrawPolicy) -> Self {
         let min = Vec3::from_array(min);
         let max = Vec3::from_array(max);
-        WorldScene {
-            sky_models: Vec::new(),
-            sky_worlds: Vec::new(),
-            batches: vec![WorldBatchGeometry {
-                mesh,
-                packed_indices: Vec::new(),
-                material: None,
-                lightmapped: false,
-                lightmap_index: 0,
-                primary_light_index: 0,
-                reflection_probe_index: 0,
-                sun: None,
-            }],
-            runtime_material_catalog: std::sync::Arc::new(
-                crate::assemble::drawsurf::RuntimeMaterialCatalog::default(),
-            ),
-            exact_material_images: Vec::new(),
-            common_profile_id: 0,
-            products_id: 0,
-            exact_material_common: Vec::new(),
-            exact_material_variants: Vec::new(),
-            exact_material_names: Vec::new(),
-            lightmaps: Vec::new(),
-            reflection_probes: Vec::new(),
-            reflection_probe_origins: Vec::new(),
-            static_model_meshes: Vec::new(),
-            smodel_mesh_names: Vec::new(),
-            script_brush_gameobjects: Vec::new(),
-            script_brush_exploders: Vec::new(),
-            script_brush_targetnames: Vec::new(),
-            script_brush_models: Vec::new(),
-            static_model_instances: Vec::new(),
-            smodel_mark_cpu: None,
-            map_xmodel_scene_assets: asset_world::MapXModelSceneCatalog::default(),
-            script_model_instances: Vec::new(),
-            dyn_ent_instances: Vec::new(),
-            dyn_ent_brush_n: 0,
-            dyn_ent_brushes: Vec::new(),
-            smodel_lighting_samples: Vec::new(),
-            light_grid: None,
+        Self {
             material_world: super::world_bindings::prepare(
                 None,
                 &asset_model::RGB8_LIGHT_GRID_CODEC,
                 None,
                 None,
             ),
-            material_layers: Vec::new(),
-            world_fogs: Vec::new(),
-            world_bounds_by_world: Vec::new(),
-            space: Default::default(),
-            portal_pairs: Vec::new(),
             portal_worlds: 1,
-            portal_visibility: Vec::new(),
-            portal_view: None,
-            portal_surfaces: Default::default(),
-            model_lighting_image: None,
-            model_lighting_dims: None,
             center: (min + max) * 0.5,
             radius: ((max - min).length() * 0.5).max(1.0),
-            world_bounds: None,
             sun_sample_size_near: policy.sun_sample_size_near,
-            cull: None,
-            intermission_view: None,
-            fx_glass: None,
-            retained_packed_vertices: asset_world::WorldVertexPayload::Unavailable {
-                source_layout: "synthetic bounds mesh",
-            },
-            retained_vertex_layer: Vec::new(),
-            surface_first_vertex: Vec::new(),
-            retained_positions: Vec::new(),
-            retained_normals: Vec::new(),
-            retained_tangents: Vec::new(),
-            retained_colors: Vec::new(),
-            retained_texture_uvs: Vec::new(),
-            retained_lightmap_uvs: Vec::new(),
-            exp_fog: None,
-            t6_vision: None,
-            t6_visions: Default::default(),
-            film_vision: None,
-            film_visions: Default::default(),
-            createart_name: None,
-            dir_primary_light: None,
-            sun_stages: Vec::new(),
-            sun_lights: Vec::new(),
-            active_sun_light: None,
-            t5_sun_parse_exposure: None,
-            t6_exposure: None,
-            sky_dynamic_intensity: None,
-            t5_tree_scatter_intensity: None,
-            t5_tree_scatter_amount: None,
-            t5_exposure_volume_count: 0,
-            primary_light_types: Vec::new(),
-            primary_light_cull: Vec::new(),
-            primary_light_pack: Vec::new(),
-            primary_light_attenuation: Vec::new(),
-            dynamic_light: None,
-            primary_light_def_names: Vec::new(),
-            primary_light_overrides: Vec::new(),
-            reflection_probe_sh: Vec::new(),
-            sun_primary_light_count: 0,
-            light_region_hulls: None,
-            shadow_geometry: Vec::new(),
-            outdoor_image: None,
-            outdoor_lookup: [0; 16],
-            sun_effects: None,
-            exact_world_refuse: None,
-            exact_world_cause2: None,
-            exact_packed_refuse: None,
-            exact_pos_tex_refuse: None,
-            exact_ifc_n: None,
-            exact_opcode: None,
-            spawned: false,
-            readiness: frame::WorldReadiness::default(),
-            asset_ref: asset_material::AssetRefDumpCensus::default(),
+            ..Self::default()
         }
     }
 
@@ -844,126 +627,24 @@ impl WorldScene {
         intermission_view: Option<WorldCameraPose>,
         policy: asset_world::WorldDrawPolicy,
     ) -> Self {
-        let min = Vec3::from_array(min);
-        let max = Vec3::from_array(max);
-        let mut scene = WorldScene {
-            sky_models: Vec::new(),
-            sky_worlds: Vec::new(),
+        let mut scene = Self {
             batches: draw.batches,
-            runtime_material_catalog: std::sync::Arc::new(
-                crate::assemble::drawsurf::RuntimeMaterialCatalog::default(),
-            ),
-            exact_material_images: Vec::new(),
-            common_profile_id: 0,
-            products_id: 0,
-            exact_material_common: Vec::new(),
-            exact_material_variants: Vec::new(),
-            exact_material_names: Vec::new(),
             lightmaps: draw.lightmaps,
             reflection_probes: draw.reflection_probes,
-            reflection_probe_origins: Vec::new(),
             static_model_meshes: draw.static_model_meshes,
-            smodel_mesh_names: Vec::new(),
-            script_brush_gameobjects: Vec::new(),
-            script_brush_exploders: Vec::new(),
-            script_brush_targetnames: Vec::new(),
-            script_brush_models: Vec::new(),
             static_model_instances: draw.static_model_instances,
-            smodel_mark_cpu: None,
-            map_xmodel_scene_assets: draw.map_xmodel_scene_assets,
+            map_xmodel_scene_assets: std::sync::Arc::new(draw.map_xmodel_scene_assets),
             script_model_instances: draw.script_model_instances,
-            dyn_ent_instances: Vec::new(),
-            dyn_ent_brush_n: 0,
-            dyn_ent_brushes: Vec::new(),
             smodel_lighting_samples: draw.smodel_lighting_samples,
-            light_grid: None,
-            material_world: super::world_bindings::prepare(
-                None,
-                &asset_model::RGB8_LIGHT_GRID_CODEC,
-                None,
-                None,
-            ),
-            material_layers: Vec::new(),
-            world_fogs: Vec::new(),
-            world_bounds_by_world: Vec::new(),
-            space: Default::default(),
-            portal_pairs: Vec::new(),
-            portal_worlds: 1,
-            portal_visibility: Vec::new(),
-            portal_view: None,
-            portal_surfaces: Default::default(),
-            model_lighting_image: None,
-            model_lighting_dims: None,
-            center: (min + max) * 0.5,
-            radius: ((max - min).length() * 0.5).max(1.0),
-            world_bounds: None,
-            sun_sample_size_near: policy.sun_sample_size_near,
-            cull: None,
-            intermission_view: None,
-            fx_glass: None,
             retained_packed_vertices: draw.packed_vertices,
             retained_vertex_layer: draw.vertex_layer,
             surface_first_vertex: draw.surface_first_vertex,
-            retained_positions: Vec::new(),
-            retained_normals: Vec::new(),
-            retained_tangents: Vec::new(),
-            retained_colors: Vec::new(),
-            retained_texture_uvs: Vec::new(),
-            retained_lightmap_uvs: Vec::new(),
-            exp_fog: None,
-            t6_vision: None,
-            t6_visions: Default::default(),
-            film_vision: None,
-            film_visions: Default::default(),
-            createart_name: None,
-            dir_primary_light: None,
-            sun_stages: Vec::new(),
-            sun_lights: Vec::new(),
-            active_sun_light: None,
-            t5_sun_parse_exposure: None,
-            t6_exposure: None,
-            sky_dynamic_intensity: None,
-            t5_tree_scatter_intensity: None,
-            t5_tree_scatter_amount: None,
-            t5_exposure_volume_count: 0,
-            primary_light_types: Vec::new(),
-            primary_light_cull: Vec::new(),
-            primary_light_pack: Vec::new(),
-            primary_light_attenuation: Vec::new(),
-            dynamic_light: None,
-            primary_light_def_names: Vec::new(),
-            primary_light_overrides: Vec::new(),
-            reflection_probe_sh: Vec::new(),
-            sun_primary_light_count: 0,
-            light_region_hulls: None,
-            shadow_geometry: Vec::new(),
-            outdoor_image: None,
-            outdoor_lookup: [0; 16],
-            sun_effects: None,
-            exact_world_refuse: None,
-            exact_world_cause2: None,
-            exact_packed_refuse: None,
-            exact_pos_tex_refuse: None,
-            exact_ifc_n: None,
-            exact_opcode: None,
-            spawned: false,
-            readiness: frame::WorldReadiness::default(),
-            asset_ref: asset_material::AssetRefDumpCensus::default(),
+            ..Self::with_bounds(min, max, policy)
         };
         let batch_count = scene.batches.len() as u32;
-        let batch_lightmapped = scene
-            .batches
-            .iter()
-            .map(|batch| batch.lightmapped)
-            .collect();
-
-        for batch in &mut scene.batches {
-            batch.mesh = asset_core::TriangleMesh::default();
-            batch.packed_indices.clear();
-        }
         scene.cull = Some(WorldCull {
             packed_indices: draw.packed_indices,
-            surface_index_ranges: draw.surface_index_ranges,
+            surface_index_ranges: std::sync::Arc::new(draw.surface_index_ranges),
             surface_draw_fields: draw.surface_draw_fields,
             surface_batch_ranges: draw.surface_batch_ranges,
             surface_materials: draw.surface_materials,
@@ -976,11 +657,13 @@ impl WorldScene {
             brush_models: draw.brush_models,
             brush_model_bounds: draw.brush_model_bounds,
             bmodel_world_from_local: draw.bmodel_world_from_local,
+            static_surface_bounds: dpvs.surface_bounds.clone(),
+            static_model_bounds: dpvs.smodel_bounds.clone(),
             dpvs,
             batch_count,
-            batch_lightmapped,
             surface_vis: Vec::new(),
             draws: WorldDrawItems::default(),
+            gpu_static_candidates: None,
             static_model_present: Vec::new(),
             static_model_cull_dists: Vec::new(),
             smodel_vis: Vec::new(),
@@ -1035,7 +718,7 @@ impl WorldScene {
         }
     }
 
-    pub fn publish_dyn_atpoint(&self, lookup: &mut render_scene::DynAtPointLookup) {
+    pub fn publish_dyn_atpoint(&self, lookup: &mut crate::scene::DynAtPointLookup) {
         lookup.replace(
             self.primary_light_cull.clone(),
             self.sun_primary_light_count,
@@ -1043,7 +726,7 @@ impl WorldScene {
         );
     }
 
-    pub fn publish_dpvs_cells(&self, cells: &mut render_scene::WorldDpvsCells) {
+    pub fn publish_dpvs_cells(&self, cells: &mut crate::scene::WorldDpvsCells) {
         match self.cull.as_ref() {
             Some(cull) => {
                 cells.planes.clone_from(&cull.dpvs.planes);
@@ -1055,7 +738,7 @@ impl WorldScene {
                     .map(|l| {
                         (
                             l.world,
-                            render_scene::WorldDpvsCells {
+                            crate::scene::WorldDpvsCells {
                                 planes: l.dpvs.planes.clone(),
                                 nodes: l.dpvs.nodes.clone(),
                                 cell_count: l.dpvs.cell_count,
@@ -1065,32 +748,8 @@ impl WorldScene {
                     })
                     .collect();
             }
-            None => *cells = render_scene::WorldDpvsCells::default(),
+            None => *cells = crate::scene::WorldDpvsCells::default(),
         }
-    }
-
-    pub fn with_light_region_hulls<R>(
-        &self,
-        f: impl FnOnce(Option<&[lighting_iw4::LightRegionHulls<'_>]>) -> R,
-    ) -> R {
-        let Some(region_lists) = self.light_region_hulls.as_ref() else {
-            return f(None);
-        };
-        let hulls: Vec<Vec<lighting_iw4::LightRegionHull<'_>>> = region_lists
-            .iter()
-            .map(|list| {
-                list.iter()
-                    .map(|h| lighting_iw4::LightRegionHull {
-                        kdop_mid: h.kdop_mid,
-                        kdop_half: h.kdop_half,
-                        axes: &h.axes,
-                    })
-                    .collect()
-            })
-            .collect();
-        let refs: Vec<lighting_iw4::LightRegionHulls<'_>> =
-            hulls.iter().map(|v| v.as_slice()).collect();
-        f(Some(&refs))
     }
 
     pub fn dyn_atpoint_walk_trace(
@@ -1151,13 +810,15 @@ impl WorldScene {
 #[derive(Debug)]
 pub enum WorldSceneBuildError {
     SurfaceMaterial(asset_world::SurfaceMaterialStampError),
-    MaterialCompiler(asset_material::material_compile::compiler::MaterialCompileError),
+    MissingCookedMaterialWork,
 }
 impl std::fmt::Display for WorldSceneBuildError {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::SurfaceMaterial(error) => std::fmt::Display::fmt(error, output),
-            Self::MaterialCompiler(error) => std::fmt::Display::fmt(error, output),
+            Self::MissingCookedMaterialWork => {
+                output.write_str("world has no prepared cooker material work")
+            }
         }
     }
 }
@@ -1165,7 +826,7 @@ impl std::error::Error for WorldSceneBuildError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::SurfaceMaterial(error) => Some(error),
-            Self::MaterialCompiler(error) => Some(error),
+            Self::MissingCookedMaterialWork => None,
         }
     }
 }
@@ -1174,52 +835,38 @@ impl From<asset_world::SurfaceMaterialStampError> for WorldSceneBuildError {
         Self::SurfaceMaterial(error)
     }
 }
-impl From<asset_material::material_compile::compiler::MaterialCompileError>
-    for WorldSceneBuildError
-{
-    fn from(error: asset_material::material_compile::compiler::MaterialCompileError) -> Self {
-        Self::MaterialCompiler(error)
+fn is_directional_sun(light: &asset_world::WorldPrimaryLight) -> bool {
+    light.is_sun && light.light_type == lighting_iw4::GFX_LIGHT_TYPE_DIR
+}
+
+fn attenuation_bind(image: Option<usize>, sampler: u8) -> LightAttenuationBind {
+    LightAttenuationBind {
+        image: image.and_then(|index| u32::try_from(index).ok()),
+        sampler,
     }
 }
 
-fn world_dpvs(dpvs: asset_world::DpvsWorldData) -> WorldDpvs {
-    WorldDpvs {
-        generated_surfaces: dpvs.generated_surfaces,
-        planes: dpvs.planes,
-        nodes: dpvs.nodes,
-        cell_count: dpvs.cell_count,
-        cell_roots: dpvs.cell_roots,
-        aabb_trees: dpvs.aabb_trees,
-        aabb_smodel_indices: dpvs.aabb_smodel_indices,
-        sorted_surf_index: dpvs.sorted_surf_index,
-        static_surface_count: dpvs.static_surface_count,
-        static_surface_count_no_decal: dpvs.static_surface_count_no_decal,
-        surface_bounds: dpvs.surface_bounds,
-        smodel_bounds: dpvs.smodel_bounds,
-        portal_verts: dpvs.portal_verts,
-        cell_reflection_probes: dpvs.cell_reflection_probes,
-        sky_start_surfs: dpvs.sky_start_surfs,
-        lit_opaque_begin: dpvs.lit_opaque_begin,
-        lit_opaque_end: dpvs.lit_opaque_end,
-        camera_ranges: dpvs.camera_ranges,
-        emissive_surfs_begin: dpvs.emissive_surfs_begin,
-        emissive_surfs_end: dpvs.emissive_surfs_end,
-        portals_per_cell: dpvs
-            .portals_per_cell
-            .into_iter()
-            .map(|cell| {
-                cell.into_iter()
-                    .map(|p| WorldPortal {
-                        plane: p.plane,
-                        neighbor: p.neighbor,
-                        vert_start: p.vert_start,
-                        vert_count: p.vert_count,
-                        hull_axis: p.hull_axis,
-                    })
-                    .collect()
-            })
-            .collect(),
-        cell_caster_bits: Vec::new(),
+fn install_primary_lights(scene: &mut WorldScene, lights: &[asset_world::WorldPrimaryLight]) {
+    for light in lights {
+        scene.primary_light_types.push(light.light_type);
+        scene.primary_light_cull.push(light.cull_input());
+        scene.primary_light_pack.push(light.gfx_light_pack());
+        scene.primary_light_attenuation.push(attenuation_bind(
+            light.attenuation_image,
+            light.attenuation_sampler,
+        ));
+        scene.primary_light_def_names.push(light.def_name.clone());
+        scene.primary_light_overrides.push(MaterialLightOverrides {
+            diffuse: light.t5_diffuse_color,
+            specular: light.t5_specular_color,
+            attenuation: light.t5_attenuation,
+            falloff: light.t5_falloff,
+            cone_bounds: light.t5_a_ab_b,
+            rotation: light.t5_angle.map(|angle| angle[2]),
+            cookie0: light.t5_cookie0,
+            cookie1: light.t5_cookie1,
+            cookie2: light.t5_cookie2,
+        });
     }
 }
 
@@ -1232,18 +879,15 @@ pub fn world_scene_from_draw(
     let fx_glass = world.fx_glass;
     let world_bounds = world.world_bounds;
     let script_brush_models = world.script_brush_models;
-    let script_brush_gameobjects: Vec<String> = script_brush_models
-        .iter()
-        .map(|brush| brush.gameobject.clone())
-        .collect();
-    let script_brush_exploders: Vec<String> = script_brush_models
-        .iter()
-        .map(|brush| brush.script_exploder.clone())
-        .collect();
-    let script_brush_targetnames: Vec<String> = script_brush_models
-        .iter()
-        .map(|brush| brush.targetname.clone())
-        .collect();
+    let brush_count = script_brush_models.len();
+    let mut script_brush_gameobjects = Vec::with_capacity(brush_count);
+    let mut script_brush_exploders = Vec::with_capacity(brush_count);
+    let mut script_brush_targetnames = Vec::with_capacity(brush_count);
+    for brush in &script_brush_models {
+        script_brush_gameobjects.push(brush.gameobject.clone());
+        script_brush_exploders.push(brush.script_exploder.clone());
+        script_brush_targetnames.push(brush.targetname.clone());
+    }
     let (dyn_ent_instances, dyn_ent_brush_n) = world_dyn_ent_instances(&world.dyn_ents);
     diag::info!(
         World,
@@ -1257,7 +901,7 @@ pub fn world_scene_from_draw(
         common_profile_id,
         products_id,
     } = materials;
-    let Some(mut draw) = world.draw else {
+    let Some(draw) = world.draw else {
         let empty = WorldScene {
             sun_sample_size_near: world.policy.sun_sample_size_near,
             common_profile_id,
@@ -1285,29 +929,26 @@ pub fn world_scene_from_draw(
         .iter()
         .map(|probe| probe.origin)
         .collect();
-    let runtime_material_catalog = asset_material::compile_material_catalog(&global_materials)?;
-    let asset_ref = asset_material::AssetRefDumpCensus::from_catalog(&global_materials);
+    let work = world
+        .early_programs
+        .and_then(|work| work.take())
+        .ok_or(WorldSceneBuildError::MissingCookedMaterialWork)?;
+    let runtime_material_catalog = work.catalog;
+    let gpu_materials = work.gpu_materials;
+    let early_programs = Some(work.compiled);
+    let cooked_world_draw_rows = work.world_draw_rows;
 
-    let exact_material_images = global_materials
-        .images
-        .iter()
-        .map(|image| image.decoded.clone())
-        .collect::<Vec<_>>();
-    let exact_material_common = global_materials
-        .images
-        .iter()
-        .map(|image| image.common_owned)
-        .collect::<Vec<_>>();
-    let exact_material_variants = global_materials
-        .images
-        .iter()
-        .map(|image| image.decoded_variant)
-        .collect::<Vec<_>>();
-    let exact_material_names: Vec<String> = global_materials
-        .images
-        .iter()
-        .map(|image| image.name.as_str().to_owned())
-        .collect();
+    let image_count = global_materials.images.len();
+    let mut exact_material_images = Vec::with_capacity(image_count);
+    let mut exact_material_common = Vec::with_capacity(image_count);
+    let mut exact_material_variants = Vec::with_capacity(image_count);
+    let mut exact_material_names = Vec::with_capacity(image_count);
+    for image in &global_materials.images {
+        exact_material_images.push(image.decoded.clone());
+        exact_material_common.push(image.common_owned);
+        exact_material_variants.push(image.decoded_variant);
+        exact_material_names.push(image.name.as_str().to_owned());
+    }
     let builtin_gaps: Vec<String> = global_materials
         .images
         .iter()
@@ -1337,94 +978,6 @@ pub fn world_scene_from_draw(
             builtin_gaps.join("; ")
         );
     }
-    let undecoded_bound: Vec<String> = {
-        let slots: BTreeSet<usize> = global_materials
-            .materials
-            .iter()
-            .flat_map(|material| material.textures.iter())
-            .filter_map(|texture| texture.image)
-            .collect();
-        slots
-            .into_iter()
-            .filter_map(|index| {
-                if exact_material_images
-                    .get(index)
-                    .is_some_and(Option::is_some)
-                {
-                    return None;
-                }
-                let image = global_materials.images.get(index)?;
-
-                if !matches!(image.semantic, 2 | 3 | 5 | 8) {
-                    return None;
-                }
-                Some(format!(
-                    "{index}:{} payload={} {}x{}x{} fmt={} map={} semantic={}",
-                    image.name,
-                    image.payload.len(),
-                    image.width,
-                    image.height,
-                    image.depth,
-                    image.format,
-                    image.map_type,
-                    image.semantic
-                ))
-            })
-            .collect()
-    };
-    if !undecoded_bound.is_empty() {
-        diag::info!(
-            World,
-            "drawsurf undecoded color/normal/specular: {}",
-            undecoded_bound.join("; ")
-        );
-    }
-
-    {
-        let mut bound: BTreeSet<usize> = global_materials
-            .materials
-            .iter()
-            .flat_map(|material| material.textures.iter())
-            .filter_map(|texture| texture.image)
-            .collect();
-
-        bound.extend(
-            draw.primary_lights
-                .iter()
-                .filter_map(|light| light.attenuation_image),
-        );
-        bound.extend(draw.outdoor_image);
-        let rows: Vec<String> = bound
-            .into_iter()
-            .filter(|index| {
-                !exact_material_images
-                    .get(*index)
-                    .is_some_and(Option::is_some)
-            })
-            .filter_map(|index| {
-                let image = global_materials.images.get(index)?;
-                Some(format!(
-                    "{index}:{} payload={} {}x{}x{} fmt={} map={} semantic={}",
-                    image.name,
-                    image.payload.len(),
-                    image.width,
-                    image.height,
-                    image.depth,
-                    image.format,
-                    image.map_type,
-                    image.semantic
-                ))
-            })
-            .collect();
-        if !rows.is_empty() {
-            diag::info!(
-                World,
-                "drawsurf material catalog image gaps: n={} {}",
-                rows.len(),
-                rows.iter().take(24).cloned().collect::<Vec<_>>().join("; ")
-            );
-        }
-    }
     if let crate::assemble::drawsurf::RuntimeSortedMaterialTable::BuildFailed(
         crate::assemble::drawsurf::CatalogBuildError::ShaderIdentityMissing { material, slot },
     ) = &runtime_material_catalog.parts().sorted_materials
@@ -1453,7 +1006,7 @@ pub fn world_scene_from_draw(
     };
 
     let scene_space = draw.space.clone();
-    let mut dpvs = world_dpvs(draw.dpvs);
+    let mut dpvs = draw.dpvs;
     let material_layers: Vec<_> = draw
         .atlas_layers
         .iter()
@@ -1475,7 +1028,7 @@ pub fn world_scene_from_draw(
         world_fogs[layer.world] = layer.lighting.exp_fog;
         world_bounds_by_world[layer.world] = layer.lighting.world_bounds;
     }
-    let door = |door: asset_world::AtlasDoorway, two_sided| render_frame::PortalDoor {
+    let door = |door: asset_world::AtlasDoorway, two_sided| render_gpu::contracts::PortalDoor {
         two_sided,
         world: asset_core::atlas::WorldId(door.world),
         base: door.base,
@@ -1483,28 +1036,23 @@ pub fn world_scene_from_draw(
         width: door.width,
         height: door.height,
     };
-    let portal_pairs: Vec<render_frame::PortalPair> = draw
+    let portal_pairs: Vec<render_gpu::contracts::PortalPair> = draw
         .atlas_doors
         .iter()
-        .map(|pair| render_frame::PortalPair {
+        .map(|pair| render_gpu::contracts::PortalPair {
             a: door(pair.a, pair.two_sided[0]),
             b: door(pair.b, pair.two_sided[1]),
             flip: pair.flip,
         })
         .collect();
-    let portal_surfaces: std::sync::Arc<[render_frame::PortalSurfaces]> = draw
+    let portal_surfaces: std::sync::Arc<[render_gpu::contracts::PortalSurfaces]> = draw
         .atlas_layers
         .iter()
-        .map(|layer| render_frame::PortalSurfaces {
+        .map(|layer| render_gpu::contracts::PortalSurfaces {
             world: layer.world,
             first: layer.surface_base,
             end: (layer.surface_base + layer.surface_count),
         })
-        .collect();
-    let atlas_skies: Vec<(usize, asset_world::ModelMesh)> = draw
-        .atlas_layers
-        .iter_mut()
-        .filter_map(|layer| layer.sky_model.take().map(|sky| (layer.world, sky)))
         .collect();
     let atlas_bmodel_poses: Vec<_> = draw
         .atlas_layers
@@ -1521,14 +1069,14 @@ pub fn world_scene_from_draw(
             surface_base: layer.surface_base as usize,
             surface_count: layer.surface_count as usize,
             smodel_base: layer.smodel_base as usize,
-            dpvs: world_dpvs(layer.dpvs),
+            dpvs: layer.dpvs,
             light_grid: layer.light_grid,
         })
         .collect();
     if let Some(light) = draw
         .primary_lights
         .iter()
-        .find(|light| light.is_sun && light.light_type == lighting_iw4::GFX_LIGHT_TYPE_DIR)
+        .find(|light| is_directional_sun(light))
     {
         dpvs.cell_caster_bits = cell_caster_bits(&dpvs, light.direction);
     }
@@ -1536,7 +1084,7 @@ pub fn world_scene_from_draw(
         .primary_lights
         .iter()
         .enumerate()
-        .filter(|(_, light)| light.is_sun && light.light_type == lighting_iw4::GFX_LIGHT_TYPE_DIR)
+        .filter(|(_, light)| is_directional_sun(light))
         .filter_map(|(index, light)| {
             Some((u8::try_from(index).ok()?, map_dir_primary_light(light)))
         })
@@ -1546,14 +1094,6 @@ pub fn world_scene_from_draw(
         .batches
         .into_iter()
         .map(|batch| {
-            let sun = draw
-                .primary_lights
-                .get(usize::from(batch.primary_light_index))
-                .filter(|light| light.is_sun)
-                .map(|light| WorldSun {
-                    direction: light.direction,
-                    color: light.color,
-                });
             let lightmapped = if policy.lightmap_requires_image {
                 batch.lightmapped
                     && lightmaps
@@ -1564,51 +1104,24 @@ pub fn world_scene_from_draw(
                 batch.lightmapped
             };
             WorldBatchGeometry {
-                mesh: batch.mesh,
-                packed_indices: batch.packed_indices,
                 material: remap_local_material(batch.material, &map_ids),
                 lightmapped,
                 lightmap_index: batch.lightmap_index,
                 primary_light_index: batch.primary_light_index,
                 reflection_probe_index: batch.reflection_probe_index,
-                sun,
             }
         })
         .collect();
 
-    let convert_model = |model: asset_world::ModelMesh| WorldStaticModelMesh {
-        name: model.name,
-        lod_smc: model.lod_smc,
-        lod: model.lod,
-        lod_surfaces: model.lod_surfaces.map(|lod| {
-            lod.into_iter()
-                .map(|surface| WorldStaticModelSurface {
-                    mesh: surface.mesh,
-                    material: remap_local_material(surface.material, &map_ids),
-                    packed_vertices: surface.packed_vertices,
-                    xsurface_plus_1: surface.xsurface_plus_1,
-                    xsurface_base_index: surface.xsurface_base_index,
-                    xsurface_vert_offset: surface.xsurface_vert_offset,
-                    collision: surface.collision,
-                })
-                .collect()
-        }),
-    };
-    let (mut sky_worlds, mut sky_models): (Vec<usize>, Vec<_>) = draw
-        .sky_model
-        .take()
-        .map(|sky| (0, convert_model(sky)))
-        .into_iter()
-        .unzip();
-    for (world, sky) in atlas_skies {
-        sky_worlds.push(world);
-        sky_models.push(convert_model(sky));
-    }
-    let static_model_meshes = world
-        .static_model_meshes
-        .into_iter()
-        .map(convert_model)
-        .collect();
+    let assets::PreparedSkyModels {
+        worlds: sky_worlds,
+        meshes: sky_models,
+        geometry: cooked_sky_geometry,
+    } = work.sky_models;
+    let assets::PreparedStaticModels {
+        meshes: static_model_meshes,
+        geometry: cooked_smodel_geometry,
+    } = work.static_models;
 
     let static_model_instances = world
         .static_model_instances
@@ -1650,12 +1163,11 @@ pub fn world_scene_from_draw(
         })
         .collect::<Vec<_>>();
 
-    let surface_sort_keys: Vec<u8> = draw
-        .surface_materials
+    let surface_sort_keys: Vec<u8> = surface_material_asset_ids
         .iter()
         .copied()
-        .map(|local| {
-            remap_local_material(local, &map_ids)
+        .map(|material| {
+            material
                 .and_then(|id| runtime_material_catalog.derived(id))
                 .map(|material| material.sort_key)
                 .unwrap_or(0)
@@ -1676,7 +1188,7 @@ pub fn world_scene_from_draw(
         .or_else(|| {
             draw.primary_lights
                 .iter()
-                .find(|light| light.is_sun && light.light_type == lighting_iw4::GFX_LIGHT_TYPE_DIR)
+                .find(|light| is_directional_sun(light))
                 .map(map_dir_primary_light)
         });
 
@@ -1757,13 +1269,41 @@ pub fn world_scene_from_draw(
         policy,
     );
     if let Some(cull) = scene.cull.as_mut() {
+        if !atlas_layers.is_empty() {
+            cull.static_surface_bounds = cull
+                .dpvs
+                .surface_bounds
+                .iter()
+                .copied()
+                .chain(
+                    atlas_layers
+                        .iter()
+                        .flat_map(|layer| layer.dpvs.surface_bounds.iter().copied()),
+                )
+                .collect();
+            cull.static_model_bounds = cull
+                .dpvs
+                .smodel_bounds
+                .iter()
+                .copied()
+                .chain(
+                    atlas_layers
+                        .iter()
+                        .flat_map(|layer| layer.dpvs.smodel_bounds.iter().copied()),
+                )
+                .collect();
+        }
         cull.atlas_layers = atlas_layers;
     }
     scene.fx_glass = fx_glass;
     scene.world_bounds = world_bounds;
     scene.sun_sample_size_near = policy.sun_sample_size_near;
     scene.reflection_probe_origins = reflection_probe_origins;
-    scene.runtime_material_catalog = std::sync::Arc::new(runtime_material_catalog);
+    scene.runtime_material_catalog = runtime_material_catalog;
+    scene.gpu_materials = gpu_materials;
+    scene.cooked_world_draw_rows = cooked_world_draw_rows;
+    scene.cooked_smodel_geometry = Some(cooked_smodel_geometry);
+    scene.early_programs = early_programs;
     if let Some(cull) = scene.cull.as_mut() {
         WorldScene::stamp_surface_materials(cull, &scene.runtime_material_catalog)?;
     }
@@ -1807,10 +1347,11 @@ pub fn world_scene_from_draw(
     scene.portal_surfaces = portal_surfaces;
     scene.light_grid = world.light_grid;
     scene.sky_models = sky_models;
+    scene.cooked_sky_geometry = Some(cooked_sky_geometry);
     scene.sky_worlds = sky_worlds;
     scene.exp_fog = world.exp_fog;
-    scene.t6_vision = world.t6_vision;
-    scene.t6_visions = world.t6_visions;
+    scene.native_vision = world.native_vision;
+    scene.native_visions = world.native_visions;
     scene.film_vision = world.film_vision;
     scene.film_visions = world.film_visions;
     scene.createart_name = world.createart_name;
@@ -1823,61 +1364,12 @@ pub fn world_scene_from_draw(
     scene.t5_tree_scatter_intensity = draw.t5_tree_scatter_intensity;
     scene.t5_tree_scatter_amount = draw.t5_tree_scatter_amount;
     scene.t5_exposure_volume_count = draw.t5_exposure_volume_count;
-    scene.primary_light_types = draw
-        .primary_lights
-        .iter()
-        .map(|light| light.light_type)
-        .collect();
-    scene.primary_light_cull = draw
-        .primary_lights
-        .iter()
-        .map(asset_world::WorldPrimaryLight::cull_input)
-        .collect();
-    scene.primary_light_pack = draw
-        .primary_lights
-        .iter()
-        .map(asset_world::WorldPrimaryLight::gfx_light_pack)
-        .collect();
-    scene.primary_light_attenuation = draw
-        .primary_lights
-        .iter()
-        .map(|light| LightAttenuationBind {
-            image: light
-                .attenuation_image
-                .and_then(|index| u32::try_from(index).ok()),
-            sampler: light.attenuation_sampler,
-        })
-        .collect();
+    install_primary_lights(&mut scene, &draw.primary_lights);
     scene.dynamic_light = dynamic_light.map(|light| crate::assemble::drawsurf::DynamicLightBind {
-        attenuation: LightAttenuationBind {
-            image: light
-                .attenuation_image
-                .and_then(|index| u32::try_from(index).ok()),
-            sampler: light.attenuation_sampler,
-        },
+        attenuation: attenuation_bind(light.attenuation_image, light.attenuation_sampler),
         falloff_image_width: light.falloff_image_width,
         lmap_lookup_start: light.lmap_lookup_start,
     });
-    scene.primary_light_def_names = draw
-        .primary_lights
-        .iter()
-        .map(|light| light.def_name.clone())
-        .collect();
-    scene.primary_light_overrides = draw
-        .primary_lights
-        .iter()
-        .map(|light| MaterialLightOverrides {
-            diffuse: light.t5_diffuse_color,
-            specular: light.t5_specular_color,
-            attenuation: light.t5_attenuation,
-            falloff: light.t5_falloff,
-            cone_bounds: light.t5_a_ab_b,
-            rotation: light.t5_angle.map(|angle| angle[2]),
-            cookie0: light.t5_cookie0,
-            cookie1: light.t5_cookie1,
-            cookie2: light.t5_cookie2,
-        })
-        .collect();
     scene.reflection_probe_sh = draw
         .reflection_probes
         .iter()
@@ -1895,7 +1387,6 @@ pub fn world_scene_from_draw(
         &map_ids,
         &scene.runtime_material_catalog,
     );
-    scene.asset_ref = asset_ref;
     scene.script_brush_gameobjects = script_brush_gameobjects;
     scene.script_brush_exploders = script_brush_exploders;
     scene.script_brush_targetnames = script_brush_targetnames;
@@ -1947,9 +1438,9 @@ pub(crate) fn cell_caster_bits(dpvs: &WorldDpvs, sun_dir: [f32; 3]) -> Vec<u32> 
 }
 
 fn presentation_transform(pose: asset_world::ModelTransform) -> LocalPose {
-    LocalPose(frame::pose::LocalPoseValue {
+    frame::pose::LocalPose {
         translation: pose.translation,
         rotation: pose.rotation,
         scale: pose.scale,
-    })
+    }
 }

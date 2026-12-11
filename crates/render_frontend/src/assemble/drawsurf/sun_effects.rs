@@ -1,5 +1,5 @@
 use glam::prelude::*;
-use render_frame::{SunEffectsFrame, angular_lerp};
+use render_gpu::contracts::{SunEffectsFrame, angular_lerp};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SunEffectsFrameInput {
@@ -18,7 +18,7 @@ const CAMERA_CUT_ORIGIN: f32 = 512.0;
 pub fn publish_sun_effects_frame(
     frontend: &mut crate::RenderFrontendState,
     net: &net::NetState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let published = &mut frontend.sun_effects_frame_input;
     let track = &mut frontend.sun_effects_camera_track;

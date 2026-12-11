@@ -3,8 +3,8 @@ use frame::pose::LocalPose;
 use glam::prelude::*;
 use net::NetState;
 
-pub(crate) use crate::render_core::AudioScope;
 use crate::AudioState;
+pub(crate) use crate::render_core::AudioScope;
 
 fn event_context(frame: &FrameState, net: &NetState) -> Option<crate::event::EventContext> {
     let in_killcam = frame.view_subject.in_killcam();
@@ -52,6 +52,9 @@ pub(crate) fn publish_audio_context(frame: &FrameState, net: &NetState, audio: &
         .as_ref()
         .map(|clips| clips.service())
         .or_else(|| {
+            if asset_transport::iwpack::selected_pack_active() {
+                return None;
+            }
             audio
                 .frontend_audio
                 .as_ref()
@@ -64,9 +67,9 @@ pub(crate) fn publish_audio_context(frame: &FrameState, net: &NetState, audio: &
         rates: audio.sound_time_scale.bindings(),
     }));
     let pose = frame.audio_listener_pose.0.as_ref();
-    runtime.set_listener(pose.map(|pose| {
-        listener_snapshot(pose, Some(&net.client_level), net.presented.snapshot())
-    }));
+    runtime.set_listener(
+        pose.map(|pose| listener_snapshot(pose, Some(&net.client_level), net.presented.snapshot())),
+    );
 }
 
 pub fn shutdown_runtime(audio: &mut AudioState) {

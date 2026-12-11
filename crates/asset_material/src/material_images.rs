@@ -1,34 +1,27 @@
 use crate::TextureData;
 mod decode;
-mod disk_cache;
 mod materialization;
-mod sources;
+mod products;
+use asset_transport::{IwdIndex, game_main_for_zone};
 use decode::{
     DecodedMips, PixelFormat, compressed_mip_bytes, decode_blocks, decode_gfx_image,
     decode_iwi_cubemap, decode_iwi_mips, decode_iwi_mips_with, take_rgba,
 };
-pub use disk_cache::mip_cache_cost;
 use materialization::{
-    PreparedPayload, WrapRecipe, image_bytes, pack_material_cubemap, resident_payload_bytes,
-    share_or_decode, texture_format, wrap_mips, wrap_payload,
+    PreparedPayload, WrapRecipe, cubemap_metadata, image_bytes, mip_metadata_with,
+    pack_material_cubemap, resident_payload_bytes, share_or_decode, wrap_mips, wrap_payload,
 };
-pub use materialization::{shared_payload_copy_cost, shared_variant_census};
-use sources::IwdIndex;
-pub use sources::cached_iwd_main_dirs;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
 
 use rayon::{ThreadPool, prelude::*};
-use wgpu_types::{
-    Extent3d, TextureDataOrder, TextureDimension, TextureFormat, TextureViewDescriptor,
-    TextureViewDimension,
-};
+use wgpu_types::{TextureDataOrder, TextureDimension, TextureFormat};
 
-use crate::progress::StageHandle;
 use crate::{AuthoredImage, ImageVariantId, MaterialDefinitions, TS_NORMAL_MAP, TS_WATER_MAP};
+use asset_transport::StageHandle;
 
 #[derive(Clone, Debug, Default)]
 pub struct MaterialImageStats {
@@ -63,145 +56,25 @@ pub fn decode_material_color_maps(
     pool: &ThreadPool,
 ) -> Result<MaterialImageStats, String> {
     let work = requested_color_map_slots(catalog);
-    let (decoded, archives) =
-        decode_requests_from_trees(&catalog.images, trees, &work, stage, pool)?;
-    let mut stats = MaterialImageStats {
-        requested: work.len(),
-        archives,
-        ..Default::default()
-    };
-
-    for outcome in decoded {
-        match outcome {
-            ImageOutcome::Decoded {
-                image_index,
-                payload,
-                wrap,
-                variant,
-                ..
-            } => {
-                let slot = &mut catalog.images[image_index];
-                slot.decoded = Some(wrap_payload(&payload, wrap));
-                slot.decoded_variant = variant;
-                slot.common_owned = false;
-                stats.decoded += 1;
-            }
-            ImageOutcome::Missing { gap } => {
-                stats.missing += 1;
-                stats.first_gap.get_or_insert(gap);
-            }
-            ImageOutcome::Unsupported { gap } => {
-                stats.unsupported += 1;
-                stats.first_unsupported.get_or_insert(gap);
-            }
-        }
-    }
-    Ok(stats)
+    decode_catalog_requests(trees, catalog, &work, stage, pool, true)
 }
 
 fn requested_color_map_slots(catalog: &MaterialDefinitions) -> Vec<ImageRequest> {
-    let mut requested = vec![None; catalog.images.len()];
-    for material in &catalog.materials {
-        let alpha_test = material
-            .agreed_alpha_test_cutoff()
-            .is_some_and(|cutoff| cutoff.is_some());
-        let force_linear = color_map_force_linear(
-            material.color_map_transform(),
-            material.takes_model_lighting(),
-        );
-        for texture in &material.textures {
-            let is_normal = match texture_semantic_decodes_as_normal(texture.semantic) {
-                Some(is_normal) => is_normal,
-                None => continue,
-            };
-            let Some(image) = texture.image else {
-                continue;
-            };
-            if catalog
-                .images
-                .get(image)
-                .is_some_and(|image| image.decoded.is_some() || image.pending_decode.is_some())
-            {
-                continue;
-            }
-            let Some(slot) = requested.get_mut(image) else {
-                continue;
-            };
-            let sharp = alpha_test && !is_normal;
-            let linear = force_linear && !is_normal;
-            match slot {
-                None => *slot = Some((texture.sampler_state, is_normal, sharp, linear)),
-                Some((_, already_normal, already_sharp, already_linear)) => {
-                    *already_normal |= is_normal;
-                    *already_sharp |= sharp;
-                    *already_linear |= linear;
-                }
-            }
-        }
-    }
-    requested
-        .into_iter()
-        .enumerate()
-        .filter_map(|(image_index, request)| request.map(|request| (image_index, request)))
-        .collect()
+    requested_material_slots(catalog, |_| true, true)
 }
 
-pub fn decode_images_for_keys(
-    trees: &asset_transport::NamespaceTrees,
-    catalog: &mut MaterialDefinitions,
-    keys: impl IntoIterator<Item = crate::MaterialKey>,
-    stage: &StageHandle,
-    pool: &ThreadPool,
-) -> Result<usize, String> {
-    let work = requested_keyed_image_slots(catalog, keys);
-    if work.is_empty() {
-        return Ok(0);
-    }
-    let (decoded, _) = decode_requests_from_trees(&catalog.images, trees, &work, stage, pool)?;
-    let mut n = 0usize;
-    for outcome in decoded {
-        if let ImageOutcome::Decoded {
-            image_index,
-            payload,
-            wrap,
-            variant,
-            ..
-        } = outcome
-        {
-            let slot = &mut catalog.images[image_index];
-            slot.decoded = Some(wrap_payload(&payload, wrap));
-            slot.decoded_variant = variant;
-            slot.common_owned = false;
-            n += 1;
-        }
-    }
-    Ok(n)
-}
-
-fn requested_keyed_image_slots(
+fn requested_material_slots(
     catalog: &MaterialDefinitions,
-    keys: impl IntoIterator<Item = crate::MaterialKey>,
+    selected: impl Fn(&crate::AuthoredMaterial) -> bool,
+    catalog_order: bool,
 ) -> Vec<ImageRequest> {
-    let wanted: std::collections::HashSet<(crate::FamilyId, String)> = keys
-        .into_iter()
-        .map(|key| {
-            let name = crate::AssetRef::bare_name(&key.name).to_owned();
-            (key.namespace, name)
-        })
-        .filter(|(_, name)| !name.is_empty())
-        .collect();
-    if wanted.is_empty() {
-        return Vec::new();
-    }
-    let mut work: Vec<ImageRequest> = Vec::new();
-    for material in &catalog.materials {
-        if !material.name.is_real() {
-            continue;
-        }
-        let bind = material.name.as_str();
-        if bind.is_empty() || !wanted.contains(&(material.namespace, bind.to_owned())) {
-            continue;
-        }
+    let mut requested = vec![None; catalog.images.len()];
+    let mut order = Vec::new();
+    for material in catalog
+        .materials
+        .iter()
+        .filter(|material| selected(material))
+    {
         let alpha_test = material
             .agreed_alpha_test_cutoff()
             .is_some_and(|cutoff| cutoff.is_some());
@@ -219,24 +92,76 @@ fn requested_keyed_image_slots(
             if catalog
                 .images
                 .get(image)
-                .is_some_and(|img| img.decoded.is_some() || img.pending_decode.is_some())
+                .is_some_and(|image| image.decoded.is_some() || image.pending_decode.is_some())
             {
                 continue;
             }
+            let Some(slot) = requested.get_mut(image) else {
+                continue;
+            };
             let sharp = alpha_test && !is_normal;
             let linear = force_linear && !is_normal;
-            if let Some((_, (_, normal, already_sharp, already_linear))) =
-                work.iter_mut().find(|(already, _)| *already == image)
-            {
-                *normal |= is_normal;
-                *already_sharp |= sharp;
-                *already_linear |= linear;
-            } else {
-                work.push((image, (texture.sampler_state, is_normal, sharp, linear)));
+            match slot {
+                None => {
+                    order.push(image);
+                    *slot = Some((texture.sampler_state, is_normal, sharp, linear));
+                }
+                Some((_, already_normal, already_sharp, already_linear)) => {
+                    *already_normal |= is_normal;
+                    *already_sharp |= sharp;
+                    *already_linear |= linear;
+                }
             }
         }
     }
-    work
+    if catalog_order {
+        requested
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, request)| request.map(|r| (i, r)))
+            .collect()
+    } else {
+        order
+            .into_iter()
+            .filter_map(|i| requested[i].map(|request| (i, request)))
+            .collect()
+    }
+}
+
+pub fn decode_images_for_keys(
+    trees: &asset_transport::NamespaceTrees,
+    catalog: &mut MaterialDefinitions,
+    keys: impl IntoIterator<Item = crate::MaterialKey>,
+    stage: &StageHandle,
+    pool: &ThreadPool,
+) -> Result<usize, String> {
+    let work = requested_keyed_image_slots(catalog, keys);
+    Ok(decode_catalog_requests(trees, catalog, &work, stage, pool, true)?.decoded)
+}
+
+fn requested_keyed_image_slots(
+    catalog: &MaterialDefinitions,
+    keys: impl IntoIterator<Item = crate::MaterialKey>,
+) -> Vec<ImageRequest> {
+    let wanted: std::collections::HashSet<(crate::FamilyId, String)> = keys
+        .into_iter()
+        .map(|key| {
+            let name = crate::AssetRef::bare_name(&key.name).to_owned();
+            (key.namespace, name)
+        })
+        .filter(|(_, name)| !name.is_empty())
+        .collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    requested_material_slots(
+        catalog,
+        |material| {
+            material.name.is_real()
+                && wanted.contains(&(material.namespace, material.name.as_str().to_owned()))
+        },
+        false,
+    )
 }
 
 pub fn decode_catalog_images_from_iwd(
@@ -261,27 +186,7 @@ pub fn decode_catalog_images_from_iwd(
         }
         work.push((image, (sampler_state, false, false, true)));
     }
-    if work.is_empty() {
-        return Ok(0);
-    }
-    let (decoded, _) = decode_requests_from_trees(&catalog.images, trees, &work, stage, pool)?;
-    let mut n = 0usize;
-    for outcome in decoded {
-        if let ImageOutcome::Decoded {
-            image_index,
-            payload,
-            wrap,
-            variant,
-            ..
-        } = outcome
-        {
-            let slot = &mut catalog.images[image_index];
-            slot.decoded = Some(wrap_payload(&payload, wrap));
-            slot.decoded_variant = variant;
-            n += 1;
-        }
-    }
-    Ok(n)
+    Ok(decode_catalog_requests(trees, catalog, &work, stage, pool, false)?.decoded)
 }
 
 pub fn decode_in_zone_builtin_images(catalog: &mut MaterialDefinitions) -> usize {
@@ -297,7 +202,7 @@ pub fn decode_in_zone_builtin_images(catalog: &mut MaterialDefinitions) -> usize
         if !name.starts_with('$') {
             continue;
         }
-        let Ok(mips) = decode_gfx_image(
+        let Ok(mut mips) = decode_gfx_image(
             &image.payload,
             u32::from(image.width),
             u32::from(image.height),
@@ -305,51 +210,50 @@ pub fn decode_in_zone_builtin_images(catalog: &mut MaterialDefinitions) -> usize
         ) else {
             continue;
         };
-        let is_normal = name.contains("normal");
-        let format = texture_format(mips.layout().storage, is_normal || !image.use_srgb_reads);
-        let levels = mips.layout().levels;
-        let mut gpu = TextureData::new_uninit(
-            Extent3d {
-                width: mips.layout().width,
-                height: mips.layout().height,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            format,
-            false,
+        let wrap = WrapRecipe::new(
+            (0, name.contains("normal"), false, false),
+            image.use_srgb_reads,
         );
-        gpu.texture_descriptor.mip_level_count = levels;
-        gpu.data = Some(mips.into_payload());
-        gpu.sampler = Some(sampler_from_iw4(0, levels, false));
-        image.decoded = Some(Arc::new(gpu));
+        let data = mips.take_payload();
+        image.decoded = Some(Arc::new(wrap_mips(&mips, data, wrap)));
         decoded += 1;
     }
     decoded
 }
 
+struct PreparedImage {
+    image_index: usize,
+    name: String,
+    payload: Arc<PreparedPayload>,
+    wrap: WrapRecipe,
+    variant: Option<ImageVariantId>,
+    shared: bool,
+}
+
 enum ImageOutcome {
-    Decoded {
-        image_index: usize,
-        /// The texels, which askers share. The `TextureData` around them is built
-        /// where it is placed, from `wrap`, because that is the object two
-        /// askers for one archive entry cannot share.
-        payload: Arc<PreparedPayload>,
-        wrap: WrapRecipe,
-        /// Which prepared variant this is, when it came out of an archive.
-        variant: Option<ImageVariantId>,
-        /// The texels came out of another asker's decode rather than this
-        /// one's read.
-        shared: bool,
-    },
-    Missing {
-        gap: String,
-    },
-    Unsupported {
-        gap: String,
-    },
+    Decoded(PreparedImage),
+    Missing { gap: String },
+    Unsupported { gap: String },
 }
 
 type ImageRequest = (usize, (u8, bool, bool, bool));
+
+fn decode_catalog_requests(
+    trees: &asset_transport::NamespaceTrees,
+    catalog: &mut MaterialDefinitions,
+    work: &[ImageRequest],
+    stage: &StageHandle,
+    pool: &ThreadPool,
+    clear_common_owned: bool,
+) -> Result<MaterialImageStats, String> {
+    if work.is_empty() {
+        return Ok(MaterialImageStats::default());
+    }
+    let (outcomes, archives) =
+        decode_requests_from_trees(&catalog.images, trees, work, stage, pool)?;
+    Ok(DecodedImageBatch::collect(outcomes, work.len(), archives)
+        .apply_indices(catalog, clear_common_owned))
+}
 
 fn decode_requests_from_trees(
     images: &[AuthoredImage],
@@ -361,35 +265,25 @@ fn decode_requests_from_trees(
     stage.set_total(work.len() as u64);
     let mut decoded = Vec::with_capacity(work.len());
     let mut archives = 0;
-    for &(slot, _) in work {
-        if images.get(slot).is_none() {
+    let mut families = std::collections::BTreeMap::<_, Vec<ImageRequest>>::new();
+    for &(slot, request) in work {
+        if let Some(image) = images.get(slot) {
+            families
+                .entry(image.namespace)
+                .or_default()
+                .push((slot, request));
+        } else {
             decoded.push(ImageOutcome::Missing {
                 gap: format!("catalog image index {slot} is out of bounds"),
             });
             stage.advance(1);
         }
     }
-    let families: std::collections::BTreeSet<_> = work
-        .iter()
-        .filter_map(|(slot, _)| images.get(*slot).map(|image| image.namespace))
-        .collect();
-    for namespace in families {
-        let requests: Vec<_> = work
-            .iter()
-            .copied()
-            .filter(|(slot, _)| {
-                images
-                    .get(*slot)
-                    .is_some_and(|image| image.namespace == namespace)
-            })
-            .collect();
-        if requests.is_empty() {
-            continue;
-        }
+    for (namespace, requests) in families {
         let index = match trees.main_for(namespace) {
             Some(main) => IwdIndex::open(main)
                 .map_err(|error| format!("{} image archives: {error}", namespace.as_str()))?,
-            None => Arc::new(IwdIndex::empty()),
+            None => Arc::new(IwdIndex::default()),
         };
         archives += index.archive_count();
         decoded.extend(decode_requests_in_parallel(
@@ -424,7 +318,6 @@ fn decode_requests_in_parallel(
     pool.install(|| {
         work.par_chunks(chunk_size)
             .map(|chunk| {
-                let _alloc = diag::alloc_scope(diag::AllocTag::Images);
                 let mut out = Vec::with_capacity(chunk.len());
                 for &(image_index, request) in chunk {
                     if stage.is_canceled() {
@@ -437,13 +330,10 @@ fn decode_requests_in_parallel(
                     // What this decode actually produced. Texels that came out
                     // of another asker's decode are that asker's weight, and
                     // counting them here would bill one buffer twice.
-                    if let ImageOutcome::Decoded {
-                        payload,
-                        shared: false,
-                        ..
-                    } = &outcome
+                    if let ImageOutcome::Decoded(prepared) = &outcome
+                        && !prepared.shared
                     {
-                        stage.add_bytes(payload.bytes());
+                        stage.add_bytes(prepared.payload.bytes());
                     }
                     out.push(outcome);
                     stage.advance(1);
@@ -480,7 +370,14 @@ fn variant_of(
         | u32::from(alpha_test_color) << 9
         | u32::from(force_linear) << 10
         | u32::from(source.use_srgb_reads) << 11;
-    index.variant(name, source.map_type, usage)
+    let mut payload = crate::fnv1a64(name.as_bytes());
+    for candidate in index.image_candidates(name)? {
+        payload = crate::fnv1a64_more(payload, &candidate.crc32().to_le_bytes());
+        payload = crate::fnv1a64_more(payload, &candidate.size().to_le_bytes());
+        payload = crate::fnv1a64_more(payload, candidate.entry().as_bytes());
+    }
+    payload = crate::fnv1a64_more(payload, &[source.map_type]);
+    Some(ImageVariantId { payload, usage })
 }
 
 fn decode_one_request(
@@ -495,29 +392,26 @@ fn decode_one_request(
         };
     };
     let wrap = WrapRecipe::new(request, source.use_srgb_reads);
-    if source.payload.is_empty() {
-        let name = crate::AssetRef::bare_name(source.name.as_str());
-        if let Some(variant) = variant_of(index, source, name, request) {
-            return match share_or_decode(variant.payload, || prepare_payload(index, source, name)) {
-                Ok((payload, shared)) => ImageOutcome::Decoded {
-                    image_index,
-                    payload,
-                    wrap,
-                    variant: Some(variant),
-                    shared,
-                },
-                Err(gap) => gap,
-            };
-        }
-    }
-    match prepare_unshared(index, source) {
-        Ok(payload) => ImageOutcome::Decoded {
+    let name = crate::AssetRef::bare_name(source.name.as_str());
+    let variant = source
+        .payload
+        .is_empty()
+        .then(|| variant_of(index, source, name, request))
+        .flatten();
+    let result = if let Some(variant) = variant {
+        share_or_decode(variant.payload, || prepare_payload(index, source, name))
+    } else {
+        prepare_unshared(index, source).map(|payload| (payload.owned(), false))
+    };
+    match result {
+        Ok((payload, shared)) => ImageOutcome::Decoded(PreparedImage {
             image_index,
-            payload: payload.owned(),
+            name: source.name.as_str().to_owned(),
+            payload,
             wrap,
-            variant: None,
-            shared: false,
-        },
+            variant,
+            shared,
+        }),
         Err(gap) => gap,
     }
 }
@@ -566,15 +460,20 @@ fn prepare_payload(
             ),
         });
     }
-    if let Some(cubemap) = index.decode_cubemap_if_skybox(name, source.map_type) {
+    if source.map_type != 5
+        && let Some(mips) = products::cached_2d(index, name)
+    {
+        return Ok(PreparedPayload::mips(mips));
+    }
+    if let Some(cubemap) = products::decode_cube_if_skybox(index, name, source.map_type) {
         return match cubemap {
-            Ok((size, faces)) => Ok(PreparedPayload::cubemap(size, faces)),
+            Ok(cube) => Ok(PreparedPayload::cubemap(cube)),
             Err(error) => Err(ImageOutcome::Unsupported {
                 gap: format!("{}: {error}", source.name),
             }),
         };
     }
-    match index.decode(name) {
+    match products::decode_2d(&index, name) {
         Some(Ok(mips)) => Ok(PreparedPayload::mips(mips)),
         Some(Err(error)) => Err(ImageOutcome::Unsupported {
             gap: format!("{}: {error}", source.name),
@@ -583,6 +482,40 @@ fn prepare_payload(
             gap: format!("{} is absent from IWD", source.name),
         }),
     }
+}
+
+/// Resolve a snapshot mip chain at the selected runtime residency policy.
+pub(crate) fn snapshot_mip_texture(
+    key: &str,
+    format: wgpu_types::TextureFormat,
+    sampler: Option<wgpu_types::SamplerDescriptor<Option<&'static str>>>,
+) -> Option<TextureData> {
+    let mips = products::read_cached_mips_tail(key, products::tail_mip_max_dim())?;
+    let mut image = mip_metadata_with(&mips, format, sampler);
+    image.data = Some(mips.into_payload());
+    if image.texture_descriptor.mip_level_count <= 1
+        && let Some(sampler) = image.sampler.as_mut()
+    {
+        sampler.anisotropy_clamp = 1;
+    }
+    Some(image)
+}
+
+pub(crate) fn snapshot_tail_max_dim() -> u32 {
+    products::tail_mip_max_dim()
+}
+
+/// Load a full-resolution mip chain from the `mips` disk cache for on-demand
+/// promotion of a tail-only or deferred texture.
+pub fn load_high_mip_texture(
+    cache_key: &str,
+    format: wgpu_types::TextureFormat,
+    sampler: Option<wgpu_types::SamplerDescriptor<Option<&'static str>>>,
+) -> Option<TextureData> {
+    let mips = products::load_full_mips_by_key(cache_key)?;
+    let mut image = mip_metadata_with(&mips, format, sampler);
+    image.data = Some(mips.into_payload());
+    Some(image)
 }
 
 pub fn decode_reflection_probe_cubemap(source: &AuthoredImage) -> Result<TextureData, String> {
@@ -644,33 +577,10 @@ pub fn decode_reflection_probe_cubemap(source: &AuthoredImage) -> Result<Texture
         }
         level_offset += level_bytes;
     }
-    let mut image = TextureData::new_uninit(
-        Extent3d {
-            width: size,
-            height: size,
-            depth_or_array_layers: 6,
-        },
-        TextureDimension::D2,
-        TextureFormat::Rgba8Unorm,
-        true,
-    );
+    let mut image = cubemap_metadata(size, false, true);
     image.texture_descriptor.mip_level_count = levels;
-    // `data` above is packed level by level, six faces per level.
     image.data_order = TextureDataOrder::MipMajor;
-    image.texture_view_descriptor = Some(TextureViewDescriptor {
-        dimension: Some(TextureViewDimension::Cube),
-        ..Default::default()
-    });
-    image.sampler = Some(wgpu_types::SamplerDescriptor {
-        address_mode_u: wgpu_types::AddressMode::ClampToEdge,
-        address_mode_v: wgpu_types::AddressMode::ClampToEdge,
-        address_mode_w: wgpu_types::AddressMode::ClampToEdge,
-        mag_filter: wgpu_types::FilterMode::Linear,
-        min_filter: wgpu_types::FilterMode::Linear,
-        mipmap_filter: wgpu_types::MipmapFilterMode::Linear,
-        ..Default::default()
-    });
-    image.data = Some(data);
+    image.data = Some(data.into());
     Ok(image)
 }
 
@@ -729,24 +639,6 @@ fn expand_top_level(decoded: Result<DecodedMips, String>) -> Result<(u32, u32, V
     decoded.and_then(DecodedMips::into_top_level_rgba8)
 }
 
-pub fn decode_menu_background(games_root: &Path) -> Result<Option<(u32, u32, Vec<u8>)>, String> {
-    for main in ui_decode_mains(games_root) {
-        let index = IwdIndex::open(&main)?;
-        match index.decode("menu_mp_image").map(expand_top_level) {
-            Some(Ok(image)) => return Ok(Some(image)),
-            Some(Err(error)) => {
-                diag::info!(
-                    Zone,
-                    "menu: decode menu_mp_image from {}: {error}",
-                    main.display()
-                );
-            }
-            None => {}
-        }
-    }
-    Ok(None)
-}
-
 pub fn decode_zone_image_rgba(
     width: u32,
     height: u32,
@@ -761,9 +653,10 @@ pub fn decode_zone_image_rgba(
 
 pub type ZoneUiRgba = (u32, u32, Arc<Vec<u8>>);
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ZoneUiImage {
     pub iwi: Arc<[u8]>,
-    pub state: Option<render_material::CompiledPassState>,
+    pub state: Option<crate::runtime::CompiledPassState>,
 }
 
 pub fn decode_iwi_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
@@ -786,7 +679,6 @@ pub fn decode_ui_image(
     let Some(index) = publication.archive(key.namespace) else {
         return Ok(None);
     };
-    let index = IwdIndex::from_owned(index.clone());
     let mapped = publication.material_image(key.namespace, &key.name);
     let fallback = publication.preview_fallback(key.namespace, &key.name);
     for candidate in mapped
@@ -794,7 +686,7 @@ pub fn decode_ui_image(
         .chain(std::iter::once(key.name.as_str()))
         .chain(fallback)
     {
-        if let Some(image) = index.decode(candidate) {
+        if let Some(image) = products::decode_2d(&index, candidate) {
             return expand_top_level(image).map(Some);
         }
     }
@@ -829,7 +721,7 @@ pub fn decode_ui_image_from_main(
                 .map(|map| format!("loadscreen_mp_{map}"))
         });
     for candidate in std::iter::once(name).chain(fallback.as_deref()) {
-        match index.decode(candidate).map(expand_top_level) {
+        match products::decode_2d(&index, candidate).map(expand_top_level) {
             Some(Ok(image)) => return Ok(Some(image)),
             Some(Err(error)) => {
                 diag::warn!(
@@ -876,12 +768,11 @@ pub fn decode_map_preview(
     let Some(index) = publication.archive_at(&main) else {
         return Ok(None);
     };
-    let index = IwdIndex::from_owned(index.clone());
     for stem in [
         format!("loadscreen_{map_name}"),
         format!("preview_{map_name}"),
     ] {
-        match index.decode(&stem).map(expand_top_level) {
+        match products::decode_2d(&index, &stem).map(expand_top_level) {
             Some(Ok(image)) => return Ok(Some(image)),
             Some(Err(error)) => {
                 diag::warn!(Zone, "loading: decode {stem}: {error}");
@@ -892,166 +783,12 @@ pub fn decode_map_preview(
     Ok(None)
 }
 
-pub fn game_main_for_zone(zone_ff: &Path) -> Result<PathBuf, String> {
-    asset_transport::game_main_for_zone(zone_ff)
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ImageWorkingSet {
-    pub decoded_n: u64,
-    pub decoded_bytes: u64,
-    pub world_n: u64,
-    pub world_bytes: u64,
-    pub smodel_n: u64,
-    pub smodel_bytes: u64,
-    pub fpv_n: u64,
-    pub fpv_bytes: u64,
-    pub probe_n: u64,
-    pub probe_bytes: u64,
-    pub lightmap_n: u64,
-    pub lightmap_bytes: u64,
-    pub fx_n: u64,
-    pub fx_bytes: u64,
-}
-
-static LAST_WORKING_SET: RwLock<ImageWorkingSet> = RwLock::new(ImageWorkingSet {
-    decoded_n: 0,
-    decoded_bytes: 0,
-    world_n: 0,
-    world_bytes: 0,
-    smodel_n: 0,
-    smodel_bytes: 0,
-    fpv_n: 0,
-    fpv_bytes: 0,
-    probe_n: 0,
-    probe_bytes: 0,
-    lightmap_n: 0,
-    lightmap_bytes: 0,
-    fx_n: 0,
-    fx_bytes: 0,
-});
-
-pub fn last_image_working_set() -> ImageWorkingSet {
-    *LAST_WORKING_SET
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-pub fn store_image_working_set(set: ImageWorkingSet) {
-    *LAST_WORKING_SET
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = set;
-}
-
-pub fn cpu_image_census<'a>(images: impl IntoIterator<Item = &'a TextureData>) -> (u64, u64) {
-    let mut n = 0u64;
-    let mut bytes = 0u64;
-    for image in images {
-        n = n.saturating_add(1);
-        bytes = bytes.saturating_add(
-            image
-                .data
-                .as_ref()
-                .map(|data| data.len() as u64)
-                .unwrap_or(0),
-        );
-    }
-    (n, bytes)
-}
-
-pub fn census_image_working_set(
-    catalog: &MaterialDefinitions,
-    world_materials: impl IntoIterator<Item = usize>,
-    smodel_materials: impl IntoIterator<Item = usize>,
-    fpv_materials: impl IntoIterator<Item = usize>,
-    fx_materials: impl IntoIterator<Item = usize>,
-) -> ImageWorkingSet {
-    fn bound_images(
-        catalog: &MaterialDefinitions,
-        mats: impl IntoIterator<Item = usize>,
-    ) -> (u64, u64) {
-        let mut seen = HashSet::new();
-        for mi in mats {
-            let Some(material) = catalog.materials.get(mi) else {
-                continue;
-            };
-            for texture in &material.textures {
-                if let Some(image) = texture.image {
-                    seen.insert(image);
-                }
-            }
-        }
-        let mut bytes = 0u64;
-        for image in &seen {
-            if let Some(authored) = catalog.images.get(*image)
-                && let Some(decoded) = &authored.decoded
-            {
-                bytes += decoded
-                    .data
-                    .as_ref()
-                    .map(|data| data.len() as u64)
-                    .unwrap_or(0);
-            }
-        }
-        (seen.len() as u64, bytes)
-    }
-    let mem = catalog.image_memory();
-    let (world_n, world_bytes) = bound_images(catalog, world_materials);
-    let (smodel_n, smodel_bytes) = bound_images(catalog, smodel_materials);
-    let (fpv_n, fpv_bytes) = bound_images(catalog, fpv_materials);
-    let (fx_n, fx_bytes) = bound_images(catalog, fx_materials);
-    ImageWorkingSet {
-        decoded_n: mem.decoded_images as u64,
-        decoded_bytes: mem.decoded_bytes as u64,
-        world_n,
-        world_bytes,
-        smodel_n,
-        smodel_bytes,
-        fpv_n,
-        fpv_bytes,
-        probe_n: 0,
-        probe_bytes: 0,
-        lightmap_n: 0,
-        lightmap_bytes: 0,
-        fx_n,
-        fx_bytes,
-    }
-}
-
-pub fn iwd_read_cost() -> (f64, u64, f64) {
-    asset_transport::iwd_read_cost()
-}
-
-/// Archive entries inflated whole, and entries inflated only far enough to
-/// read the thirty-two byte IWI header.
-pub fn iwd_entry_reads() -> (u64, u64) {
-    asset_transport::iwd_entry_reads()
-}
-
-pub fn decode_iwi_texture(
-    bytes: &[u8],
-    sampler_state: u8,
-    is_normal: bool,
-    use_srgb_reads: bool,
-) -> Result<TextureData, String> {
-    let mips = decode_iwi_mips(bytes)?;
-    let wrap = WrapRecipe {
-        sampler_state,
-        is_normal,
-        alpha_test_color: false,
-        force_linear: false,
-        use_srgb_reads,
-    };
-    let data = mips.payload().to_vec();
-    Ok(wrap_mips(&mips, data, wrap))
-}
-
 pub fn decode_iwi_texture_native(
     bytes: &[u8],
     sampler_state: u8,
     use_srgb_reads: bool,
 ) -> Result<TextureData, String> {
-    let mips = decode_iwi_mips_with(bytes, true)?;
+    let mut mips = decode_iwi_mips_with(bytes, true)?;
     let wrap = WrapRecipe {
         sampler_state,
         is_normal: false,
@@ -1059,7 +796,7 @@ pub fn decode_iwi_texture_native(
         force_linear: !use_srgb_reads,
         use_srgb_reads,
     };
-    let data = mips.payload().to_vec();
+    let data = mips.take_payload();
     Ok(wrap_mips(&mips, data, wrap))
 }
 
@@ -1095,7 +832,7 @@ pub fn with_opaque_alpha(image: &TextureData) -> TextureData {
 }
 
 pub fn solid_texture(rgba: [u8; 4], srgb: bool) -> TextureData {
-    let mips = DecodedMips::single(1, 1, rgba.to_vec());
+    let mut mips = DecodedMips::single(1, 1, rgba.to_vec());
     let wrap = WrapRecipe {
         sampler_state: 0,
         is_normal: false,
@@ -1103,11 +840,8 @@ pub fn solid_texture(rgba: [u8; 4], srgb: bool) -> TextureData {
         force_linear: !srgb,
         use_srgb_reads: srgb,
     };
-    wrap_mips(&mips, rgba.to_vec(), wrap)
-}
-
-pub fn decoded_image_top_level_rgba8(image: &TextureData) -> Result<(u32, u32, Vec<u8>), String> {
-    decode_texture_top_level_rgba8(&image.texture_descriptor, image.data.as_deref())
+    let data = mips.take_payload();
+    wrap_mips(&mips, data, wrap)
 }
 
 pub fn decode_texture_top_level_rgba8(
@@ -1141,55 +875,14 @@ pub fn decode_texture_top_level_rgba8(
     Ok((width, height, pixels))
 }
 
-pub fn lit_color(albedo_rgb: [f32; 3], lighting: [f32; 3]) -> [f32; 3] {
-    let albedo = lighting_iw4::lit_albedo(albedo_rgb, [1.0, 1.0, 1.0]);
-    lighting_iw4::lit_fragment_color(albedo, lighting, [0.0, 0.0, 0.0])
-}
-
 pub fn decode_iwi_cubemap_native(bytes: &[u8], srgb: bool) -> Result<TextureData, String> {
-    let (size, faces) = decode_iwi_cubemap(bytes)?;
-    Ok(pack_material_cubemap(size, &faces, srgb))
+    Ok(pack_material_cubemap(&decode_iwi_cubemap(bytes)?, srgb))
 }
 
 pub const NORMAL_DECODE_SCALE: [f32; 2] = [4.08, 4.06452];
 pub const NORMAL_DECODE_BIAS: [f32; 2] = [-2.08, -2.06452];
 
-pub fn decode_dxt5nm_xy(rgba: [f32; 4]) -> [f32; 2] {
-    [
-        rgba[3] * NORMAL_DECODE_SCALE[0] + NORMAL_DECODE_BIAS[0],
-        rgba[1] * NORMAL_DECODE_SCALE[1] + NORMAL_DECODE_BIAS[1],
-    ]
-}
-
-pub fn lightmap_bake(
-    page0_rgb: [f32; 3],
-    page1_rgb: [f32; 3],
-    lm_dir: [f32; 2],
-    n_ts: [f32; 2],
-) -> [f32; 3] {
-    let inv_n = (n_ts[0] * n_ts[0] + n_ts[1] * n_ts[1] + 1.0).sqrt().recip();
-    let inv_l = (lm_dir[0] * lm_dir[0] + lm_dir[1] * lm_dir[1] + 1.0)
-        .sqrt()
-        .recip();
-    let bake_ndotl =
-        ((lm_dir[0] * n_ts[0] + lm_dir[1] * n_ts[1] + 1.0) * inv_l * inv_n).clamp(0.0, 1.0);
-    [
-        {
-            let v = page0_rgb[0] * inv_n + page1_rgb[0] * bake_ndotl;
-            v * v
-        },
-        {
-            let v = page0_rgb[1] * inv_n + page1_rgb[1] * bake_ndotl;
-            v * v
-        },
-        {
-            let v = page0_rgb[2] * inv_n + page1_rgb[2] * bake_ndotl;
-            v * v
-        },
-    ]
-}
-
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ImageDemandPlan {
     id: u64,
     zone_ff: PathBuf,
@@ -1207,23 +900,6 @@ pub struct ImageDemandPlan {
     /// the gap between two other numbers.
     pruned_variants: usize,
     pruned_rows: usize,
-}
-
-/// One image this plan has ready, and how it got it.
-///
-/// The texels, not an image: the `TextureData` is built in `apply`, for the rows the
-/// merge keeps. A claim the merge drops is then a decode that was wasted and
-/// not also a copy, and two claims on one archive entry are one buffer until
-/// they are placed.
-#[derive(Clone)]
-struct PreparedImage {
-    name: String,
-    payload: Arc<PreparedPayload>,
-    wrap: WrapRecipe,
-    variant: Option<ImageVariantId>,
-    /// Another asker had prepared these texels first; no decode was repeated
-    /// for this one.
-    shared: bool,
 }
 
 #[derive(Default)]
@@ -1257,42 +933,6 @@ impl Drop for DecodedImageBatch {
             self.queued = false;
             UNAPPLIED_BATCHES.fetch_sub(1, Ordering::Relaxed);
         }
-    }
-}
-
-#[derive(Default)]
-pub struct PayloadRetention {
-    held: HashMap<usize, Arc<PreparedPayload>>,
-    bytes: u64,
-}
-
-impl PayloadRetention {
-    pub fn keep(&mut self, batch: &DecodedImageBatch) -> u64 {
-        let mut added = 0;
-        for image in &batch.decoded {
-            let key = Arc::as_ptr(&image.payload) as usize;
-            if let std::collections::hash_map::Entry::Vacant(slot) = self.held.entry(key) {
-                added += image.payload.bytes();
-                slot.insert(Arc::clone(&image.payload));
-            }
-        }
-        self.bytes += added;
-        RETAINED_PAYLOAD_BYTES.fetch_add(added, Ordering::Relaxed);
-        added
-    }
-
-    pub fn bytes(&self) -> u64 {
-        self.bytes
-    }
-
-    pub fn payloads(&self) -> usize {
-        self.held.len()
-    }
-}
-
-impl Drop for PayloadRetention {
-    fn drop(&mut self) {
-        RETAINED_PAYLOAD_BYTES.fetch_sub(self.bytes, Ordering::Relaxed);
     }
 }
 
@@ -1330,70 +970,18 @@ pub struct ImageMergeCensus {
     pub newly_prepared_bytes: u64,
     pub reused_bytes: u64,
     pub reused_variants: usize,
-    /// Of the discarded variants, how many the winning row had prepared from
-    /// the identical variant — the same bytes twice — against how many were
-    /// genuinely answered by a different source, and how many the merge
-    /// answered from an inline body.
-    pub discarded_same_variant: usize,
-    pub discarded_overridden: usize,
-    pub discarded_inline: usize,
-    /// Of the discards the census would otherwise call overridden, how many
-    /// hold the *same payload* as the winner and differ only in the colour
-    /// space or the sampler wrapped around it. Sharing keys on the payload, so
-    /// these cost one copy of the chain rather than a second decode.
-    pub discarded_same_payload: usize,
-    /// A discarded name whose winner holds the same payload under a different
-    /// wrapping.
-    pub first_same_payload: Option<String>,
-    /// Of the same-variant discards, how many were served out of another
-    /// asker's decode rather than read and decoded a second time.
-    pub discarded_shared: usize,
-    /// Every discarded variant grouped by why the merge had no use for it.
-    pub discard_reasons: Vec<(&'static str, usize)>,
-    pub first_discarded: Option<String>,
-    /// A discarded name whose winner came from a different source, as evidence
-    /// that the two are not the same image.
-    pub first_override: Option<String>,
-    /// Every discarded claim grouped by who answered for it and what kind of
-    /// source they were, largest group first.
-    pub disputed_winners: Vec<DisputedWinner>,
 }
 
 impl ImageMergeCensus {
-    /// The reasons as one line, or `None` when nothing was discarded.
     pub fn discard_line(&self) -> Option<String> {
-        if self.discarded_variants == 0 {
-            return None;
-        }
-        let reasons = self
-            .discard_reasons
-            .iter()
-            .map(|(reason, n)| format!("{reason}={n}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        Some(format!(
-            "{} variants, {} bytes ({} same variant of which {} cost nothing by sharing, {} same payload under another wrapping, {} overridden by another source, {} by an inline body): {reasons}{}{}{}",
-            self.discarded_variants,
-            self.discarded_decoded_bytes,
-            self.discarded_same_variant,
-            self.discarded_shared,
-            self.discarded_same_payload,
-            self.discarded_overridden,
-            self.discarded_inline,
-            self.first_discarded
-                .as_ref()
-                .map_or_else(String::new, |name| format!(" first={name}")),
-            self.first_same_payload
-                .as_ref()
-                .map_or_else(String::new, |name| format!(" first_same_payload={name}")),
-            self.first_override
-                .as_ref()
-                .map_or_else(String::new, |name| format!(" first_override={name}")),
-        ))
+        (self.discarded_variants != 0).then(|| {
+            format!(
+                "{} variants, {} bytes",
+                self.discarded_variants, self.discarded_decoded_bytes
+            )
+        })
     }
 }
-
-static RETAINED_PAYLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
 
 /// Decoded payload bytes resident right now: every prepared buffer alive in
 /// the process, each counted once whoever is pointing at it.
@@ -1419,7 +1007,7 @@ static RETAINED_PAYLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
 /// queued results, and a batch that has been applied still holds nothing
 /// while its payloads stay alive for whoever else asked.
 fn gated_payload_bytes() -> u64 {
-    resident_payload_bytes().saturating_sub(RETAINED_PAYLOAD_BYTES.load(Ordering::Relaxed))
+    resident_payload_bytes()
 }
 
 /// Plans that finished and whose results nobody has applied yet. It is the
@@ -1454,11 +1042,6 @@ pub fn decode_budget_bytes() -> u64 {
     })
 }
 
-/// Decoded payload bytes resident right now, each distinct buffer once.
-pub fn unapplied_decoded_bytes() -> u64 {
-    resident_payload_bytes()
-}
-
 /// Block until the unapplied bytes are under the ceiling, or until this is the
 /// only batch in flight — one plan always runs, so the budget can throttle the
 /// load but never stop it.
@@ -1488,11 +1071,25 @@ fn wait_for_decode_budget() -> (u64, bool) {
     (resident_payload_bytes(), waited)
 }
 
+static NEXT_IMAGE_PLAN: AtomicU64 = AtomicU64::new(1);
 impl ImageDemandPlan {
+    pub fn remint_cooked_id(&mut self) -> (u64, u64) {
+        let old = self.id;
+        self.id = NEXT_IMAGE_PLAN.fetch_add(1, Ordering::Relaxed);
+        for image in &mut self.demands {
+            if image.pending_decode == Some(old) {
+                image.pending_decode = Some(self.id);
+            }
+            if image.decoded_by == Some(old) {
+                image.decoded_by = Some(self.id);
+            }
+        }
+        (old, self.id)
+    }
+
     fn new(zone_ff: &Path) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            id: NEXT_IMAGE_PLAN.fetch_add(1, Ordering::Relaxed),
             zone_ff: zone_ff.to_owned(),
             demands: Vec::new(),
             requests: Vec::new(),
@@ -1589,9 +1186,7 @@ impl ImageDemandPlan {
         self.claimed_rows
     }
 
-    /// This plan's id, which is what the merge census names as the winner of a
-    /// disputed claim. Reported beside the plan's label so a census line can
-    /// be read without knowing the numbering.
+    /// Identifies pending catalog rows owned by this plan.
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -1656,101 +1251,73 @@ impl ImageDemandPlan {
             .copied()
             .enumerate()
             .collect::<Vec<ImageRequest>>();
-        let mut stats = MaterialImageStats {
-            archives: index.archive_count(),
-            requested: work.len(),
-            ..Default::default()
-        };
         stage.set_total(work.len() as u64);
         let outcomes =
             decode_requests_in_parallel(&self.demands, index.as_ref(), &work, stage, pool);
-        let mut decoded = Vec::with_capacity(outcomes.len());
-        let mut newly_prepared_bytes = 0u64;
-        let mut reused_bytes = 0u64;
-        let mut reused_variants = 0usize;
-        for outcome in outcomes {
-            match outcome {
-                ImageOutcome::Decoded {
-                    image_index,
-                    payload,
-                    wrap,
-                    variant,
-                    shared,
-                } => {
-                    let Some(source) = self.demands.get(image_index) else {
-                        continue;
-                    };
-                    if shared {
-                        reused_bytes += payload.bytes();
-                        reused_variants += 1;
-                    } else {
-                        newly_prepared_bytes += payload.bytes();
-                    }
-                    decoded.push(PreparedImage {
-                        name: source.name.as_str().to_owned(),
-                        payload,
-                        wrap,
-                        variant,
-                        shared,
-                    });
-                    stats.decoded += 1;
-                }
-                ImageOutcome::Missing { gap } => {
-                    stats.missing += 1;
-                    stats.first_gap.get_or_insert(gap);
-                }
-                ImageOutcome::Unsupported { gap } => {
-                    stats.unsupported += 1;
-                    stats.first_unsupported.get_or_insert(gap);
-                }
-            }
-        }
-        // The bytes are already charged, once per buffer, by the payloads
-        // themselves. What enters the queue here is the *result*: a finished
-        // plan nobody has applied, which is the other half of the admission
-        // gate and a different quantity from the memory.
+        let mut batch = DecodedImageBatch::collect(outcomes, work.len(), index.archive_count());
+        batch.plan = Some(self.id);
+        batch.claimed_rows = self.claimed_rows;
+        batch.canonical_variants = self.canonical_variants();
+        batch.pruned_variants = self.pruned_variants;
+        batch.pruned_rows = self.pruned_rows;
+        batch.queued = true;
         UNAPPLIED_BATCHES.fetch_add(1, Ordering::Relaxed);
-        DecodedImageBatch {
-            plan: Some(self.id),
-            decoded,
-            stats,
-            queued: true,
-            newly_prepared_bytes,
-            reused_bytes,
-            reused_variants,
-            claimed_rows: self.claimed_rows,
-            canonical_variants: self.canonical_variants(),
-            pruned_variants: self.pruned_variants,
-            pruned_rows: self.pruned_rows,
-        }
+        batch
     }
 }
 
 impl DecodedImageBatch {
-    #[must_use]
-    pub fn into_kept(mut self) -> Self {
-        if self.queued {
-            self.queued = false;
-            UNAPPLIED_BATCHES.fetch_sub(1, Ordering::Relaxed);
+    fn collect(outcomes: Vec<ImageOutcome>, requested: usize, archives: usize) -> Self {
+        let mut batch = Self {
+            stats: MaterialImageStats {
+                requested,
+                archives,
+                ..Default::default()
+            },
+            decoded: Vec::with_capacity(outcomes.len()),
+            ..Default::default()
+        };
+        for outcome in outcomes {
+            match outcome {
+                ImageOutcome::Decoded(prepared) => {
+                    if prepared.shared {
+                        batch.reused_bytes += prepared.payload.bytes();
+                        batch.reused_variants += 1;
+                    } else {
+                        batch.newly_prepared_bytes += prepared.payload.bytes();
+                    }
+                    batch.decoded.push(prepared);
+                    batch.stats.decoded += 1;
+                }
+                ImageOutcome::Missing { gap } => {
+                    batch.stats.missing += 1;
+                    batch.stats.first_gap.get_or_insert(gap);
+                }
+                ImageOutcome::Unsupported { gap } => {
+                    batch.stats.unsupported += 1;
+                    batch.stats.first_unsupported.get_or_insert(gap);
+                }
+            }
         }
-        self
+        batch
     }
 
-    pub fn share(&self) -> Self {
-        let served = self.decoded.iter().map(|image| image.payload.bytes()).sum();
-        Self {
-            plan: self.plan,
-            decoded: self.decoded.clone(),
-            stats: self.stats.clone(),
-            queued: false,
-            newly_prepared_bytes: 0,
-            reused_bytes: served,
-            reused_variants: self.decoded.len(),
-            claimed_rows: self.claimed_rows,
-            canonical_variants: self.canonical_variants,
-            pruned_variants: self.pruned_variants,
-            pruned_rows: self.pruned_rows,
+    // The immediate caller owns catalog indices; it need not publish pending
+    // claims. Queued plans use apply instead, since merge can move the rows.
+    fn apply_indices(
+        mut self,
+        catalog: &mut MaterialDefinitions,
+        clear_common_owned: bool,
+    ) -> MaterialImageStats {
+        for prepared in std::mem::take(&mut self.decoded) {
+            let slot = &mut catalog.images[prepared.image_index];
+            slot.decoded = Some(wrap_payload(&prepared.payload, prepared.wrap));
+            slot.decoded_variant = prepared.variant;
+            if clear_common_owned {
+                slot.common_owned = false;
+            }
         }
+        std::mem::take(&mut self.stats)
     }
 
     /// Hand the decoded images to the merged catalog and say what happened.
@@ -1759,8 +1326,7 @@ impl DecodedImageBatch {
     /// supply the same name with an inline payload, or have decoded it first,
     /// and `link_image` then keeps that row and drops this plan's. The decode
     /// behind the dropped claim is work the run paid for and threw away, so it
-    /// is counted here by reason rather than left as a difference between two
-    /// other numbers.
+    /// is counted here as discarded work.
     pub fn apply(mut self, catalog: &mut MaterialDefinitions) -> ImageMergeCensus {
         let mut census = ImageMergeCensus {
             claimed_rows: self.claimed_rows,
@@ -1823,156 +1389,11 @@ impl DecodedImageBatch {
             }
         }
 
-        let mut reasons: HashMap<&'static str, usize> = HashMap::new();
-        let mut disputed: HashMap<(&'static str, Option<u64>), (usize, String)> = HashMap::new();
-        for (name, prepared) in decoded {
+        for prepared in decoded.into_values() {
             census.discarded_variants += 1;
             census.discarded_decoded_bytes += prepared.payload.bytes();
-            census.first_discarded.get_or_insert_with(|| name.clone());
-            *reasons.entry(discard_reason(catalog, &name)).or_default() += 1;
-            let (winner, by) = winner_of(catalog, &name, prepared.variant);
-            // Who answered for this name, not only that somebody did: a plan
-            // id and a source kind are what decides whether the claim could
-            // have been resolved before it was prepared.
-            let disputed = disputed
-                .entry((winner.kind(), by))
-                .or_insert((0usize, name.clone()));
-            disputed.0 += 1;
-            match winner {
-                Winner::SameVariant => {
-                    census.discarded_same_variant += 1;
-                    if prepared.shared {
-                        census.discarded_shared += 1;
-                    }
-                }
-                Winner::SamePayload => {
-                    census.discarded_same_payload += 1;
-                    census
-                        .first_same_payload
-                        .get_or_insert_with(|| name.clone());
-                }
-                Winner::OtherSource => {
-                    census.discarded_overridden += 1;
-                    census.first_override.get_or_insert(name);
-                }
-                Winner::InlineBody => census.discarded_inline += 1,
-                Winner::Unknown => {}
-            }
         }
-        census.discard_reasons = reasons.into_iter().collect();
         census
-            .discard_reasons
-            .sort_by_key(|(reason, n)| (std::cmp::Reverse(*n), *reason));
-        census.disputed_winners = disputed
-            .into_iter()
-            .map(|((kind, by), (n, first))| DisputedWinner {
-                kind,
-                plan: by,
-                claims: n,
-                first,
-            })
-            .collect();
-        census
-            .disputed_winners
-            .sort_by(|a, b| b.claims.cmp(&a.claims).then(a.kind.cmp(b.kind)));
-        census
-    }
-}
-
-/// Who answered for the claims one plan prepared and the merge dropped.
-///
-/// A count by reason says how much work was thrown away; this says who threw
-/// it away and what kind of source they were, which is what decides whether
-/// the claim could have been resolved before it was prepared at all. A claim
-/// the winner answered from the same payload was never a second decode; one a
-/// genuinely different source answered was.
-#[derive(Clone, Debug)]
-pub struct DisputedWinner {
-    pub kind: &'static str,
-    /// The decode plan whose result the merged catalog kept, where one did.
-    /// `None` is an inline body, or a row nothing had answered.
-    pub plan: Option<u64>,
-    pub claims: usize,
-    /// One of the names, so the line can be chased in a log.
-    pub first: String,
-}
-
-/// Where the merged catalog's answer for a dropped claim came from.
-///
-/// The reason-string alone cannot make this difference: "another source
-/// decoded it first" covers both a plan that prepared the very same archive
-/// entry a second time — avoidable work — and two games that ship different
-/// images under one name, where preparing both and keeping one is a
-/// *scheduling* question and not a duplicate at all.
-enum Winner {
-    /// The kept row holds the identical variant this plan prepared.
-    SameVariant,
-    /// The kept row holds the same payload under a different wrapping: the
-    /// colour space or the sampler told the two claims apart, and nothing
-    /// else did. Both were served from one decode; what the merge threw away
-    /// is the copy, not the read.
-    SamePayload,
-    /// The kept row holds a different payload: another source answered.
-    OtherSource,
-    /// The kept row carries its own inline body.
-    InlineBody,
-    /// The name is not in the merged catalog, or the winner records no variant.
-    Unknown,
-}
-
-fn winner_of(
-    catalog: &MaterialDefinitions,
-    name: &str,
-    ours: Option<ImageVariantId>,
-) -> (Winner, Option<u64>) {
-    let Some(kept) = catalog
-        .images
-        .iter()
-        .find(|image| image.name.as_str() == name)
-    else {
-        return (Winner::Unknown, None);
-    };
-    if !kept.payload.is_empty() {
-        return (Winner::InlineBody, kept.decoded_by);
-    }
-    let winner = match (kept.decoded_variant, ours) {
-        (Some(theirs), Some(ours)) if theirs == ours => Winner::SameVariant,
-        (Some(theirs), Some(ours)) if theirs.payload == ours.payload => Winner::SamePayload,
-        (Some(_), Some(_)) => Winner::OtherSource,
-        _ => Winner::Unknown,
-    };
-    (winner, kept.decoded_by)
-}
-
-impl Winner {
-    /// What kind of source answered for the name, in the census's words.
-    const fn kind(&self) -> &'static str {
-        match self {
-            Self::SameVariant => "same variant",
-            Self::SamePayload => "same payload, other wrapping",
-            Self::OtherSource => "another source",
-            Self::InlineBody => "inline body",
-            Self::Unknown => "no winner recorded",
-        }
-    }
-}
-
-/// Why the merged catalog had no row waiting for a decoded image.
-///
-/// Each answer is checked against the catalog as it stands now, not inferred:
-/// a name the merge kept under another source's row reads differently from a
-/// name that left the catalog entirely, and only the first one says the decode
-/// was avoidable by asking the merge first.
-fn discard_reason(catalog: &MaterialDefinitions, name: &str) -> &'static str {
-    match catalog
-        .images
-        .iter()
-        .find(|image| image.name.as_str() == name)
-    {
-        Some(image) if !image.payload.is_empty() => "merged onto an inline payload",
-        Some(image) if image.decoded.is_some() => "another source decoded it first",
-        Some(_) => "claim dropped, row kept undecoded",
-        None => "name is not in the merged catalog",
     }
 }
 
@@ -2042,39 +1463,7 @@ fn decode_inline(
     stage: &StageHandle,
     pool: &ThreadPool,
 ) -> MaterialImageStats {
-    let mut stats = MaterialImageStats {
-        requested: work.len(),
-        ..Default::default()
-    };
-    if work.is_empty() {
-        return stats;
-    }
-
-    let index = IwdIndex::empty();
-    let images = &catalog.images;
-    for outcome in decode_requests_in_parallel(images, &index, work, stage, pool) {
-        match outcome {
-            ImageOutcome::Decoded {
-                image_index,
-                payload,
-                wrap,
-                variant,
-                ..
-            } => {
-                let slot = &mut catalog.images[image_index];
-                slot.decoded = Some(wrap_payload(&payload, wrap));
-                slot.decoded_variant = variant;
-                stats.decoded += 1;
-            }
-            ImageOutcome::Missing { gap } => {
-                stats.missing += 1;
-                stats.first_gap.get_or_insert(gap);
-            }
-            ImageOutcome::Unsupported { gap } => {
-                stats.unsupported += 1;
-                stats.first_unsupported.get_or_insert(gap);
-            }
-        }
-    }
-    stats
+    let outcomes =
+        decode_requests_in_parallel(&catalog.images, &IwdIndex::default(), work, stage, pool);
+    DecodedImageBatch::collect(outcomes, work.len(), 0).apply_indices(catalog, false)
 }

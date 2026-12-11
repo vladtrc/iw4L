@@ -1,81 +1,293 @@
-pub use runtime_contracts::session::*;
-pub use runtime_contracts::session::{
-    ClassSelectHandoff as ClassSelectHandoffValue, HudInputView as HudInputViewValue,
-    InstalledMatch as InstalledMatchValue, LaunchReport as LaunchReportValue,
-    LifeEnded as LifeEndedValue, LifeStarted as LifeStartedValue, ViewSubject as ViewSubjectValue,
-};
-pub use runtime_contracts::{
-    LaunchIdentity as LaunchIdentityValue, MapLoadApproved as MapLoadApprovedValue,
-    MapLoadFailed as MapLoadFailedValue, RuntimeRole as RuntimeRoleValue,
-    WorldProducts as WorldProductsValue,
-};
-pub use runtime_contracts::{MatchKey, TeardownReason};
+use std::path::PathBuf;
 
-pub type RuntimeRole = crate::FrameValue<RuntimeRoleValue>;
-#[allow(non_upper_case_globals)]
-impl RuntimeRole {
-    pub const Listen: Self = Self {
-        value: RuntimeRoleValue::Listen,
-    };
-    pub const Dedicated: Self = Self {
-        value: RuntimeRoleValue::Dedicated,
-    };
-    pub const Client: Self = Self {
-        value: RuntimeRoleValue::Client,
-    };
-    pub const Replay: Self = Self {
-        value: RuntimeRoleValue::Replay,
-    };
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AppScreen {
+    #[default]
+    MainMenu,
+    Loading,
+
+    ClassSelect,
+    InGame,
 }
 
-pub type LaunchIdentity = crate::FrameValue<LaunchIdentityValue>;
-pub type WorldProducts = crate::FrameValue<WorldProductsValue>;
-impl WorldProducts {
-    pub fn from_walk(id: u64) -> Self {
-        Self::wrap(WorldProductsValue::from_walk(id))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UiDraw(pub bool);
+
+impl Default for UiDraw {
+    fn default() -> Self {
+        Self(true)
     }
 }
-#[allow(non_snake_case)]
-pub fn WorldProducts(id: Option<u64>) -> WorldProducts {
-    WorldProducts::wrap(WorldProductsValue(id))
-}
-pub type MapLoadApproved = crate::FrameMessage<MapLoadApprovedValue>;
-pub type MapLoadFailed = crate::FrameMessage<MapLoadFailedValue>;
-pub type LaunchReport = crate::FrameValue<LaunchReportValue>;
-pub type ClassSelectHandoff = crate::FrameValue<ClassSelectHandoffValue>;
-pub type InstalledMatch = crate::FrameValue<InstalledMatchValue>;
-pub type HudInputView = crate::FrameValue<HudInputViewValue>;
-pub type LifeStarted = crate::FrameMessage<LifeStartedValue>;
-pub type LifeEnded = crate::FrameMessage<LifeEndedValue>;
 
-pub type AppScreen = crate::FrameValue<runtime_contracts::session::AppScreen>;
-#[allow(non_upper_case_globals)]
-impl AppScreen {
-    pub const MainMenu: Self = Self {
-        value: runtime_contracts::session::AppScreen::MainMenu,
-    };
-    pub const Loading: Self = Self {
-        value: runtime_contracts::session::AppScreen::Loading,
-    };
-    pub const ClassSelect: Self = Self {
-        value: runtime_contracts::session::AppScreen::ClassSelect,
-    };
-    pub const InGame: Self = Self {
-        value: runtime_contracts::session::AppScreen::InGame,
-    };
+#[derive(Default, Debug, Clone, Copy)]
+pub struct UiPointerFree(pub bool);
+
+#[derive(Default, Debug, Clone, Copy)]
+pub struct UiOverlayInput(pub bool);
+
+#[derive(Debug, Clone, Copy)]
+pub struct HudDraw(pub bool);
+
+impl Default for HudDraw {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MatchRuntimeProfile(pub asset_core::RuntimeProfile);
+
+#[derive(Clone, Debug)]
+pub struct LaunchReport {
+    pub zone: String,
+    pub common_mp: Result<PathBuf, String>,
+    pub zone_ff: Result<PathBuf, String>,
+
+    pub sim_gap: String,
+
+    pub prediction_metrics: Option<String>,
+}
+
+impl Default for LaunchReport {
+    fn default() -> Self {
+        Self {
+            zone: String::new(),
+            common_mp: Err("not requested".into()),
+            zone_ff: Err("not requested".into()),
+            sim_gap: "no map load yet".into(),
+            prediction_metrics: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CacWeaponOffer {
+    pub key: String,
+    pub item_group: Option<String>,
+
+    pub attachments: Vec<String>,
+}
+
+impl From<String> for CacWeaponOffer {
+    fn from(key: String) -> Self {
+        Self {
+            key,
+            item_group: None,
+            attachments: Vec::new(),
+        }
+    }
+}
+
+impl From<&str> for CacWeaponOffer {
+    fn from(key: &str) -> Self {
+        Self {
+            key: key.to_owned(),
+            item_group: None,
+            attachments: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ClassSelectHandoff {
+    pub pending: bool,
+    pub primary: Vec<CacWeaponOffer>,
+    pub secondary: Vec<CacWeaponOffer>,
+    pub lethal: Vec<CacWeaponOffer>,
+    pub tactical: Vec<CacWeaponOffer>,
+    pub excluded: Vec<(String, String)>,
+    pub lock_reasons: Vec<Option<String>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct AdmissionKey {
+    pub match_key: MatchKey,
+    pub member_id: [u8; 16],
+    pub connection_id: u64,
+    pub bootstrap_id: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstalledMatch {
+    pub match_key: MatchKey,
+
+    pub zone: String,
+
+    pub spawn_count: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LifeStarted {
+    pub client: u32,
+    pub life: u32,
+    pub reason: LifeStartReason,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifeStartReason {
+    BecameAlive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LifeEnded {
+    pub client: u32,
+    pub life: u32,
+    pub cause: LifeEndCause,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifeEndCause {
+    LeftAlive,
+
+    Replaced,
+
+    Dropped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ViewSubject {
+    #[default]
+    None,
+    Own {
+        client: u32,
+    },
+    Seat {
+        viewer: u32,
+        focus: Option<u32>,
+    },
+}
+
+impl ViewSubject {
+    pub fn in_killcam(self) -> bool {
+        matches!(self, Self::Seat { .. })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HudInputView {
+    pub use_key: Option<String>,
+    pub binding_keys: std::collections::BTreeMap<String, String>,
+    pub console_open: bool,
+    pub script_menu_open: bool,
+    pub action_slot_keys: [Option<String>; 4],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ViewSubject(pub ViewSubjectValue);
-impl std::ops::Deref for ViewSubject {
-    type Target = ViewSubjectValue;
-    fn deref(&self) -> &Self::Target {
-        &self.0
+pub struct LocalSpawnArmed(pub bool);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReadinessState {
+    #[default]
+    Pending,
+    Ready,
+    Silent,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorldReadiness {
+    pub state: ReadinessState,
+}
+
+impl WorldReadiness {
+    pub fn new(state: ReadinessState) -> Self {
+        Self { state }
+    }
+
+    pub fn is_ready(self) -> bool {
+        matches!(self.state, ReadinessState::Ready | ReadinessState::Silent)
+    }
+
+    pub fn is_failed(self) -> bool {
+        self.state == ReadinessState::Failed
     }
 }
-#[allow(non_upper_case_globals)]
-impl ViewSubject {
-    pub const None: Self = Self(ViewSubjectValue::None);
+
+/// Authority navigation is prepared while the loading screen is still active.
+#[derive(Default)]
+pub struct BotNavigationReady(pub WorldReadiness);
+
+pub use crate::scope::TeardownReason;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RuntimeRole {
+    #[default]
+    Listen,
+
+    Dedicated,
+
+    Client,
+
+    Replay,
+}
+
+impl RuntimeRole {
+    pub const fn runs_authority(self) -> bool {
+        matches!(self, Self::Listen | Self::Dedicated)
+    }
+
+    pub const fn runs_client(self) -> bool {
+        matches!(self, Self::Listen | Self::Client | Self::Replay)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LaunchIdentity {
+    pub role_label: String,
+    pub games_root: PathBuf,
+    pub artifacts: PathBuf,
+    pub zone: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct WorldProducts(pub Option<u64>);
+
+impl WorldProducts {
+    pub fn from_walk(products_id: u64) -> Self {
+        Self((products_id != 0).then_some(products_id))
+    }
+
+    pub fn same_as(self, other: Self) -> bool {
+        self.0.is_some() && self == other
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct MatchKey {
+    pub session_id: [u8; 16],
+    pub match_epoch: u32,
+}
+
+impl MatchKey {
+    pub const NONE: Self = Self {
+        session_id: [0; 16],
+        match_epoch: 0,
+    };
+
+    pub fn new(session_id: [u8; 16], match_epoch: u32) -> Self {
+        Self {
+            session_id,
+            match_epoch,
+        }
+    }
+
+    pub fn is_none(self) -> bool {
+        self.match_epoch == 0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MapLoadApproved {
+    pub match_key: MatchKey,
+    pub zone: String,
+    pub profile: Option<asset_core::RuntimeProfile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MapLoadFailed {
+    pub match_key: MatchKey,
+    pub zone: String,
+    pub error: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,63 +324,3 @@ impl Default for HostClassLoadouts {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AudioListenerPose(pub Option<crate::pose::LocalPose>);
-
-pub type Headless = crate::FrameValue<runtime_contracts::session::Headless>;
-#[allow(non_upper_case_globals)]
-pub const Headless: Headless = crate::FrameValue {
-    value: runtime_contracts::session::Headless,
-};
-
-pub type LoadCinematicPlaying = crate::FrameValue<runtime_contracts::session::LoadCinematicPlaying>;
-#[allow(non_upper_case_globals)]
-pub const LoadCinematicPlaying: LoadCinematicPlaying = crate::FrameValue {
-    value: runtime_contracts::session::LoadCinematicPlaying,
-};
-
-pub type GamePaused = crate::FrameValue<runtime_contracts::session::GamePaused>;
-#[allow(non_upper_case_globals)]
-pub const GamePaused: GamePaused = crate::FrameValue {
-    value: runtime_contracts::session::GamePaused,
-};
-
-pub type UiDraw = crate::FrameValue<runtime_contracts::session::UiDraw>;
-#[allow(non_snake_case)]
-pub fn UiDraw(value: bool) -> UiDraw {
-    UiDraw::wrap(runtime_contracts::session::UiDraw(value))
-}
-
-pub type UiPointerFree = crate::FrameValue<runtime_contracts::session::UiPointerFree>;
-#[allow(non_snake_case)]
-pub fn UiPointerFree(value: bool) -> UiPointerFree {
-    UiPointerFree::wrap(runtime_contracts::session::UiPointerFree(value))
-}
-
-pub type UiOverlayInput = crate::FrameValue<runtime_contracts::session::UiOverlayInput>;
-#[allow(non_snake_case)]
-pub fn UiOverlayInput(value: bool) -> UiOverlayInput {
-    UiOverlayInput::wrap(runtime_contracts::session::UiOverlayInput(value))
-}
-
-pub type HudDraw = crate::FrameValue<runtime_contracts::session::HudDraw>;
-#[allow(non_snake_case)]
-pub fn HudDraw(value: bool) -> HudDraw {
-    HudDraw::wrap(runtime_contracts::session::HudDraw(value))
-}
-
-pub type MatchRuntimeProfile = crate::FrameValue<runtime_contracts::session::MatchRuntimeProfile>;
-#[allow(non_snake_case)]
-pub fn MatchRuntimeProfile(value: asset_core::RuntimeProfile) -> MatchRuntimeProfile {
-    MatchRuntimeProfile::wrap(runtime_contracts::session::MatchRuntimeProfile(value))
-}
-
-pub type LocalSpawnArmed = crate::FrameValue<runtime_contracts::session::LocalSpawnArmed>;
-#[allow(non_snake_case)]
-pub fn LocalSpawnArmed(value: bool) -> LocalSpawnArmed {
-    LocalSpawnArmed::wrap(runtime_contracts::session::LocalSpawnArmed(value))
-}
-
-pub type BotNavigationReady = crate::FrameValue<runtime_contracts::session::BotNavigationReady>;
-#[allow(non_snake_case)]
-pub fn BotNavigationReady(value: WorldReadiness) -> BotNavigationReady {
-    BotNavigationReady::wrap(runtime_contracts::session::BotNavigationReady(value))
-}

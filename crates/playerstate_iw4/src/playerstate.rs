@@ -1,7 +1,7 @@
 pub const BREATH_HOLD_TIME_MS: i32 = 4500;
 pub const BREATH_GASP_TIME_MS: i32 = 1000;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlayerState {
     pub command_time: i32,
     pub pm_type: i32,
@@ -87,6 +87,7 @@ pub struct PlayerState {
     pub weap_hand_flags_secondary: i32,
     pub weapon_shot_count_secondary: i32,
     pub weapons: [i32; 15],
+    #[serde(with = "crate::fixed_bytes")]
     pub weapon_data: [u8; 76],
     pub off_hand_index: i32,
     pub offhand_primary: i32,
@@ -103,7 +104,9 @@ pub struct PlayerState {
     pub spread_override: i32,
     pub spread_override_state: i32,
     pub last_weapon_hand: i32,
+    #[serde(with = "crate::fixed_bytes")]
     pub ammo: [u8; 0x78],
+    #[serde(with = "crate::fixed_bytes")]
     pub ammoclip: [u8; 0xb4],
     pub melee_charge_yaw: f32,
     pub melee_charge_dist: i32,
@@ -116,6 +119,7 @@ pub struct PlayerState {
     pub shellshock_time: i32,
     pub shellshock_duration: i32,
     pub stun_time: i32,
+    #[serde(with = "crate::fixed_bytes")]
     pub objectives: [u8; 0x380],
     pub delta_time: i32,
     pub kill_cam_entity: i32,
@@ -401,7 +405,7 @@ pub fn breath_hold_time_ms(ps: &PlayerState) -> i32 {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AnimPair {
     pub legs_anim: i32,
 

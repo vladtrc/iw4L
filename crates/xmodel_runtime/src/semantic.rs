@@ -6,7 +6,7 @@ use crate::{
 };
 use anim_iw4::PartBits;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DObjModelDescriptor {
     pub model: String,
     pub parent_model: Option<u16>,
@@ -14,7 +14,7 @@ pub struct DObjModelDescriptor {
     pub ignore_collision: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DObjCompositionDescriptor {
     pub revision: u32,
     pub models: Vec<DObjModelDescriptor>,
@@ -34,14 +34,14 @@ impl DObjCompositionDescriptor {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum XAnimSemanticNodeKind {
     Blend,
     Additive,
     Leaf,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct XAnimSemanticNode {
     pub parent: Option<XAnimNodeId>,
     pub kind: XAnimSemanticNodeKind,
@@ -50,14 +50,14 @@ pub struct XAnimSemanticNode {
     pub state: XAnimNodeState,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct XAnimTreeSnapshot {
     pub definition_revision: u32,
     pub state_revision: u32,
     pub nodes: Vec<XAnimSemanticNode>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DObjSemanticState {
     pub composition: DObjCompositionDescriptor,
     pub pose_revision: u32,

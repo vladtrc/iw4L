@@ -1,14 +1,14 @@
-#[derive(Clone, Debug, PartialEq)]
-pub struct T5DestructibleDef {
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DestructibleDef {
     pub name: String,
     pub model: String,
-    pub pieces: Vec<T5DestructiblePiece>,
+    pub pieces: Vec<DestructiblePiece>,
     pub client_only: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct T5DestructiblePiece {
-    pub stages: [T5DestructibleStage; 5],
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DestructiblePiece {
+    pub stages: [DestructibleStage; 5],
     pub parent_piece: u8,
     pub parent_damage_percent: f32,
     pub bullet_damage_scale: f32,
@@ -18,8 +18,8 @@ pub struct T5DestructiblePiece {
     pub hide_bones: [u32; 5],
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct T5DestructibleStage {
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DestructibleStage {
     pub show_bone: Option<String>,
     pub break_health: f32,
     pub max_time: f32,
@@ -33,7 +33,7 @@ pub struct T5DestructibleStage {
     pub spawn_models: [Option<String>; 3],
 }
 
-impl T5DestructiblePiece {
+impl DestructiblePiece {
     pub fn stage(&self, index: usize, health: i16) -> Option<usize> {
         for (i, st) in self.stages.iter().enumerate() {
             if health as f32 >= self.health as f32 * st.break_health {
@@ -47,7 +47,7 @@ impl T5DestructiblePiece {
     }
 }
 
-impl T5DestructibleDef {
+impl DestructibleDef {
     pub fn hide_parts(&self, health: &[i16], bone_names: &[String]) -> crate::HidePartBits {
         assert_eq!(health.len(), self.pieces.len());
         let mut words = [0u32; 6];

@@ -46,19 +46,6 @@ pub enum AdsOverlayMaterialSlot {
     OverlayMaterialEmpLowRes,
 }
 
-impl AdsOverlayMaterialSlot {
-    #[must_use]
-    pub fn material_handle(self, weap: &WeaponAdsOverlayFacts) -> u32 {
-        match self {
-            Self::None => 0,
-            Self::OverlayMaterial => weap.overlay_material,
-            Self::OverlayMaterialLowRes => weap.overlay_material_low_res,
-            Self::OverlayMaterialEmp => weap.overlay_material_emp,
-            Self::OverlayMaterialEmpLowRes => weap.overlay_material_emp_low_res,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReticleZoom {
     pub active: bool,
@@ -207,16 +194,6 @@ pub fn get_weap_reticle_zoom(
         active,
         zoom: if active { zoom } else { 0.0 },
     }
-}
-
-#[must_use]
-pub fn draw_weap_reticle_hip_alpha(
-    f_weapon_pos_frac: f32,
-    b_position_to_ads: bool,
-    weap: &WeaponAdsOverlayFacts,
-) -> f32 {
-    let gate = get_weap_reticle_zoom(f_weapon_pos_frac, b_position_to_ads, weap);
-    if gate.active { 1.0 - gate.zoom } else { 1.0 }
 }
 
 #[must_use]

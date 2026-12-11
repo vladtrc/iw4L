@@ -1,3 +1,4 @@
+pub(crate) use asset_audio::{PcmBuffer, PcmError};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -212,223 +213,12 @@ pub(crate) struct RenderMedia {
     pub bus: asset_core::FamilyId,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PcmError {
-    UnsupportedChannels,
-    UnsupportedBitDepth,
-    InvalidRate,
-    Empty,
-    PartialFrame,
-    NonFinite,
-    MemoryLimit,
-}
-
-impl std::fmt::Display for PcmError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::UnsupportedChannels => "unsupported PCM channel count",
-            Self::UnsupportedBitDepth => "unsupported PCM bit depth",
-            Self::InvalidRate => "invalid PCM sample rate",
-            Self::Empty => "PCM contains no samples",
-            Self::PartialFrame => "PCM ends with an incomplete sample frame",
-            Self::NonFinite => "PCM contains a non-finite sample",
-            Self::MemoryLimit => "PCM memory budget exceeded",
-        })
-    }
-}
-
-impl std::error::Error for PcmError {}
-
-#[derive(Clone, Debug)]
-pub(crate) struct PcmBuffer {
-    allocation: Arc<PcmAllocation>,
-    len: usize,
-    channels: u16,
-    rate: u32,
-}
-
-pub(crate) const CHUNK_SAMPLES: usize = 1 << 16;
-
-#[derive(Debug)]
-enum Samples {
-    F32(Arc<[f32]>),
-    Chunked(Box<[Box<[i16]>]>),
-    Zone { bytes: Arc<[u8]>, wide: bool },
-}
-
-#[derive(Debug)]
-struct PcmAllocation {
-    samples: Samples,
-    _reservation: crate::pcm_budget::PcmReservation,
-}
-
-impl PcmBuffer {
-    pub(crate) fn validate_geometry(channels: u16, rate: u32) -> Result<(), PcmError> {
-        if !(1..=2).contains(&channels) {
-            return Err(PcmError::UnsupportedChannels);
-        }
-        if rate == 0 {
-            return Err(PcmError::InvalidRate);
-        }
-        Ok(())
-    }
-
-    pub(crate) fn validate_size(samples: usize, channels: u16, rate: u32) -> Result<(), PcmError> {
-        Self::validate_geometry(channels, rate)?;
-        if samples == 0 {
-            return Err(PcmError::Empty);
-        }
-        if !samples.is_multiple_of(usize::from(channels)) {
-            return Err(PcmError::PartialFrame);
-        }
-        Ok(())
-    }
-
-    fn with_reservation(
-        samples: Samples,
-        len: usize,
-        channels: u16,
-        rate: u32,
-        reservation: crate::pcm_budget::PcmReservation,
-    ) -> Self {
-        Self {
-            allocation: Arc::new(PcmAllocation {
-                samples,
-                _reservation: reservation,
-            }),
-            len,
-            channels,
-            rate,
-        }
-    }
-
-    pub fn from_pcm(samples: Arc<[f32]>, channels: u16, rate: u32) -> Result<Self, PcmError> {
-        Self::validate_size(samples.len(), channels, rate)?;
-        if samples.iter().any(|sample| !sample.is_finite()) {
-            return Err(PcmError::NonFinite);
-        }
-        let reservation =
-            crate::pcm_budget::PcmReservation::reserve(samples.len() * size_of::<f32>())?;
-        let len = samples.len();
-        Ok(Self::with_reservation(
-            Samples::F32(samples),
-            len,
-            channels,
-            rate,
-            reservation,
-        ))
-    }
-
-    pub(crate) fn from_chunks(
-        chunks: Box<[Box<[i16]>]>,
-        len: usize,
-        channels: u16,
-        rate: u32,
-        reservation: crate::pcm_budget::PcmReservation,
-    ) -> Result<Self, PcmError> {
-        Self::validate_size(len, channels, rate)?;
-        Ok(Self::with_reservation(
-            Samples::Chunked(chunks),
-            len,
-            channels,
-            rate,
-            reservation,
-        ))
-    }
-
-    pub(crate) fn from_zone(
-        bytes: Arc<[u8]>,
-        bits: i32,
-        channels: u16,
-        rate: u32,
-    ) -> Result<Self, PcmError> {
-        Self::validate_geometry(channels, rate)?;
-        let wide = match bits {
-            8 => false,
-            16 => true,
-            _ => return Err(PcmError::UnsupportedBitDepth),
-        };
-        let sample_bytes = if wide { 2 } else { 1 };
-        if !bytes
-            .len()
-            .is_multiple_of(sample_bytes * usize::from(channels))
-        {
-            return Err(PcmError::PartialFrame);
-        }
-        let len = bytes.len() / sample_bytes;
-        Self::validate_size(len, channels, rate)?;
-        let reservation = crate::pcm_budget::PcmReservation::reserve(0)?;
-        Ok(Self::with_reservation(
-            Samples::Zone { bytes, wide },
-            len,
-            channels,
-            rate,
-            reservation,
-        ))
-    }
-
-    pub(crate) fn prefix_frames(&self, frames: usize) -> Result<Self, PcmError> {
-        let samples = frames
-            .checked_mul(usize::from(self.channels))
-            .ok_or(PcmError::PartialFrame)?;
-        if samples == 0 {
-            return Err(PcmError::Empty);
-        }
-        if samples > self.len {
-            return Err(PcmError::PartialFrame);
-        }
-        Ok(Self {
-            len: samples,
-            ..self.clone()
-        })
-    }
-
-    fn sample(&self, index: usize) -> f32 {
-        match &self.allocation.samples {
-            Samples::F32(samples) => samples[index],
-            Samples::Chunked(chunks) => {
-                f32::from(chunks[index / CHUNK_SAMPLES][index % CHUNK_SAMPLES]) / 32768.0
-            }
-            Samples::Zone { bytes, wide: true } => {
-                f32::from(i16::from_le_bytes([bytes[index * 2], bytes[index * 2 + 1]])) / 32768.0
-            }
-            Samples::Zone { bytes, wide: false } => (f32::from(bytes[index]) - 128.0) / 128.0,
-        }
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.len
-    }
-    pub(crate) fn resident_bytes(&self) -> usize {
-        match &self.allocation.samples {
-            Samples::F32(samples) => samples.len() * size_of::<f32>(),
-            Samples::Chunked(chunks) => {
-                chunks.iter().map(|chunk| chunk.len()).sum::<usize>() * size_of::<i16>()
-            }
-            Samples::Zone { .. } => 0,
-        }
-    }
-    pub(crate) fn shared(&self) -> bool {
-        Arc::strong_count(&self.allocation) > 1
-    }
-    pub(crate) fn channels(&self) -> u16 {
-        self.channels
-    }
-    pub(crate) fn rate(&self) -> u32 {
-        self.rate
-    }
-}
-
 impl RenderMedia {
     pub(crate) fn playback_rate_scale(&self) -> f32 {
         self.rate_scale
             .as_ref()
             .map_or(1.0, |rate| f32::from_bits(rate.load(Ordering::Relaxed)))
     }
-    pub fn from_pcm(samples: Arc<[f32]>, channels: u16, rate: u32) -> Result<Self, PcmError> {
-        PcmBuffer::from_pcm(samples, channels, rate).map(Self::from_buffer)
-    }
-
     pub(crate) fn from_buffer(pcm: PcmBuffer) -> Self {
         Self {
             pcm,
@@ -450,7 +240,7 @@ impl RenderMedia {
         self.pcm.rate()
     }
     pub fn frames(&self) -> usize {
-        self.pcm.len() / usize::from(self.pcm.channels)
+        self.pcm.len() / usize::from(self.pcm.channels())
     }
 
     pub fn gains(&self, cached: &mut [GainEnvelope; 3]) -> RenderGains {
@@ -476,9 +266,9 @@ impl RenderMedia {
     }
 
     fn frame(&self, index: usize) -> [f32; 2] {
-        let start = index * usize::from(self.pcm.channels);
+        let start = index * usize::from(self.pcm.channels());
         let left = self.pcm.sample(start);
-        let right = if self.pcm.channels == 1 {
+        let right = if self.pcm.channels() == 1 {
             left
         } else {
             self.pcm.sample(start + 1)

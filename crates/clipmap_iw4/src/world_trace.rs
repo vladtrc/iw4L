@@ -1,5 +1,5 @@
+use crate::trace::{Trace, trace_shape_into};
 use alloc::vec::Vec;
-use trace_iw4::{Trace, trace_shape_into};
 
 use crate::{
     BrushView, ClipLeaf, ClipMapRef, ClipMeshRef, TraceExtents, leaves_have_coll_aabb,
@@ -13,17 +13,6 @@ pub enum ClipWorldWinner {
     Brush,
     Mesh,
     StaticModel,
-}
-
-impl ClipWorldWinner {
-    pub const fn as_dump(self) -> Option<&'static str> {
-        match self {
-            Self::Open => None,
-            Self::Brush => Some("brush"),
-            Self::Mesh => Some("mesh"),
-            Self::StaticModel => Some("smodel"),
-        }
-    }
 }
 
 pub fn trace_brush_and_mesh<B: BrushView>(
@@ -173,19 +162,6 @@ pub fn finish_mesh_forest_fallback(
     if best.fraction < f0 {
         *winner = ClipWorldWinner::Mesh;
     }
-}
-
-pub fn combine_brush_mesh(mut brush: Trace, mesh: Option<Trace>) -> (Trace, ClipWorldWinner) {
-    let mut winner = if brush.fraction < 1.0 {
-        ClipWorldWinner::Brush
-    } else {
-        ClipWorldWinner::Open
-    };
-    if let Some(mesh_hit) = mesh {
-        absorb_hit(&mut brush, &mesh_hit, ClipWorldWinner::Mesh, &mut winner);
-    }
-    finalize_winner(&brush, &mut winner);
-    (brush, winner)
 }
 
 fn absorb_hit(best: &mut Trace, other: &Trace, src: ClipWorldWinner, winner: &mut ClipWorldWinner) {

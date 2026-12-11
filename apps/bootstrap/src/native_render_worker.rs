@@ -1,9 +1,9 @@
 //! Native frame ownership. The window loop owns frame transfer, execution and
 //! shutdown explicitly over [`EngineState`].
 use frame::render_runtime::ScopeBoundaries;
-use render_contracts::layers::NativeFrameLayers;
-use gpu_core::worker::FrameWorker;
-use render::RenderTransfer;
+use render_frontend::composition::RenderTransfer;
+use render_gpu::contracts::layers::NativeFrameLayers;
+use render_gpu::resources::worker::FrameWorker;
 
 use crate::engine_state::EngineState;
 
@@ -28,7 +28,7 @@ impl RenderBundle {
             &main.frame,
             &mut main.scene,
             &mut main.frontend,
-            &main.hud,
+            &main.hud.gpu_frame,
             &mut main.render,
             boundaries,
         );
@@ -84,23 +84,22 @@ pub(crate) struct NativeFrameLoop {
     custom_update: Option<Box<dyn FnMut(&mut EngineState) + Send + Sync>>,
     clocks: Option<frame::clock::ClockRuntime>,
     input: frame::input::InputRuntime,
-    projection: render_scene::ProjectionRuntime,
+    projection: render_frontend::scene::ProjectionRuntime,
     lifecycle: frame::scope::LifecycleRuntime,
-    gpu: Option<crate::plugins::NativeGpuOwner>,
+    gpu: Option<crate::engine_state::NativeGpuOwner>,
     manifest: crate::run_manifest::ManifestRuntime,
-    resolution: render::ResolutionRuntime,
-    products: render::RenderProductRuntime,
-    render_diag: render::diag::render_frame_diag::RenderDiagRuntime,
-    screenshots: render::diag::capture::CaptureRuntime,
+    resolution: render_frontend::composition::ResolutionRuntime,
+    products: render_frontend::composition::RenderProductRuntime,
+    render_diag: render_frontend::composition::diag::render_frame_diag::RenderDiagRuntime,
+    screenshots: render_frontend::composition::diag::capture::CaptureRuntime,
     retirement: session::RetirementRuntime,
     load_tasks: session::LoadTaskRuntime,
-    spans: crate::native_frame_spans::NativeFrameSpans,
+    spans: NativeFrameSpans,
     console_tail: console::ConsoleTailRuntime,
     loading_ui: ui::LoadingRuntime,
     window_controls: ui::WindowControlRuntime,
     audio_worker: Option<audio::AudioWorker>,
     audio_submission: audio::AudioSubmissionRuntime,
-    probe_census: render_frontend::ProbeCensusRuntime,
     overlay_screen: ui::OverlayScreenRuntime,
     menu_strings: ui::MenuStringsRuntime,
     frontend_audio: audio::FrontendAudioRuntime,
@@ -134,23 +133,24 @@ impl NativeFrameLoop {
             clocks: None,
             input: Default::default(),
             projection: Default::default(),
-            lifecycle: frame::scope::LifecycleRuntime::from_state(main.frame.lifecycle.value),
+            lifecycle: frame::scope::LifecycleRuntime::from_state(main.frame.lifecycle),
             manifest: crate::run_manifest::ManifestRuntime::from_registration(std::mem::take(
                 &mut main.manifest_registration,
             )),
-            resolution: render::ResolutionRuntime::new(config.has_runtime),
-            products: render::RenderProductRuntime::new(config.has_runtime),
+            resolution: render_frontend::composition::ResolutionRuntime::new(config.has_runtime),
+            products: render_frontend::composition::RenderProductRuntime::new(config.has_runtime),
             render_diag: Default::default(),
-            screenshots: render::diag::capture::CaptureRuntime::new(config.has_runtime),
+            screenshots: render_frontend::composition::diag::capture::CaptureRuntime::new(
+                config.has_runtime,
+            ),
             retirement: Default::default(),
             load_tasks: Default::default(),
-            spans: crate::native_frame_spans::NativeFrameSpans::new(config.has_runtime),
+            spans: NativeFrameSpans::new(config.has_runtime),
             console_tail: console::ConsoleTailRuntime::new(config.has_runtime),
             loading_ui: Default::default(),
             window_controls: Default::default(),
             audio_worker: main.audio_worker.take(),
             audio_submission: Default::default(),
-            probe_census: Default::default(),
             overlay_screen: Default::default(),
             menu_strings: Default::default(),
             frontend_audio: Default::default(),
@@ -177,7 +177,6 @@ impl NativeFrameLoop {
 
     pub fn update(&mut self, main: &mut EngineState) {
         let mut boundaries = ScopeBoundaries::default();
-        main.frame.advance_ui_queues();
         main.frame.lifecycle_events.advance_frame();
         if !self.started {
             boundaries.merge(main.commit_lifecycle(&mut self.lifecycle));
@@ -199,7 +198,12 @@ impl NativeFrameLoop {
         main.render.deliver_captures();
         self.spans.begin_frame();
         main.advance_all_journals();
-        theater::publish_editor_state(&main.theater, &mut main.frame, &mut main.scene, &main.replay);
+        theater::publish_editor_state(
+            &main.theater,
+            &mut main.frame,
+            &mut main.scene,
+            &main.replay,
+        );
         console::feed_console_keyboard(&mut main.console, &main.frame, &mut self.input);
         frame::input::publish_input(&mut main.frame, &mut self.input);
         self.load_tasks.poll(&mut main.frame, &mut main.session);
@@ -221,19 +225,32 @@ impl NativeFrameLoop {
         boundaries.merge(lifecycle);
         self.spans.end_preupdate();
         let has_runtime = self.has_runtime;
-        clocks.begin_fixed_steps();
-        while clocks.next_fixed_step() {
-            main.frame.time_fixed.value = clocks.fixed;
-            main.frame.time.value = clocks.fixed.sample();
+        let fast_tick = main.frame.headless
+            && main.frame.in_match()
+            && main.frame.bot_navigation_ready.0.state == frame::ReadinessState::Ready
+            && std::env::var_os("IW4L_FAST_TICK").is_some_and(|v| v != "0" && !v.is_empty());
+        if fast_tick {
+            main.frame.time_fixed = clocks.fixed;
+            main.frame.time = clocks.fixed.sample();
             if has_runtime {
                 crate::frame_schedule::fixed_update(main);
             }
             main.frame.messages_ready = true;
+        } else {
+            clocks.begin_fixed_steps();
+            while clocks.next_fixed_step() {
+                main.frame.time_fixed = clocks.fixed;
+                main.frame.time = clocks.fixed.sample();
+                if has_runtime {
+                    crate::frame_schedule::fixed_update(main);
+                }
+                main.frame.messages_ready = true;
+            }
         }
-        main.frame.time_fixed.value = clocks.fixed;
-        main.frame.time.value = clocks.scaled.sample();
+        main.frame.time_fixed = clocks.fixed;
+        main.frame.time = clocks.scaled.sample();
         net::authority::runtime::end_fixed_span(&mut main.net);
-        if crate::native_exit::requested() {
+        if interrupt_requested() {
             self.exit.request(130);
         }
         if self.has_runtime {
@@ -243,8 +260,12 @@ impl NativeFrameLoop {
             tick(main);
         }
         self.window_controls.apply(&mut main.frame, &main.ui);
-        self.loading_ui
-            .update(&main.frame, &mut main.scene, &mut main.session, &mut main.ui);
+        self.loading_ui.update(
+            &main.frame,
+            &mut main.scene,
+            &mut main.session,
+            &mut main.ui,
+        );
         self.console_tail.save_settings(&main.frame, &main.console);
         self.render_diag.update(&main.frame, &mut main.render);
         self.screenshots.update(
@@ -252,18 +273,23 @@ impl NativeFrameLoop {
             &main.frontend,
             &mut main.render,
             main.session.loading_screen.is_some(),
+            main.net.authority_clock.tick,
         );
         self.retirement.update(&mut main.frame);
         self.resolution
             .update(&main.frame, &mut main.scene, &mut main.render);
         self.spans.begin_postupdate();
         self.projection.publish(&mut main.frame, &mut main.scene);
-        render_anim::occupancy::capture_film_frame(&main.scene, &main.net, &mut main.anim);
+        #[cfg(feature = "film-capture")]
+        render_frontend::presentation_anim::occupancy::capture_film_frame(
+            &main.scene,
+            &main.net,
+            &mut main.anim,
+        );
         self.overlay_screen
             .update(&main.frame, &main.net, &mut main.ui);
         self.audio_submission
             .submit(&main.frame, &main.net, &main.audio);
-        self.probe_census.update(&main.frame, &main.frontend);
         theater::PreviewCaptureRuntime::update(
             &mut main.theater,
             &main.frame,
@@ -304,7 +330,7 @@ impl NativeFrameLoop {
             &mut main.session,
         );
         net::apply_time_scale(&main.frame, &main.net, clocks);
-        main.frame.time_virtual.value = clocks.scaled;
+        main.frame.time_virtual = clocks.scaled;
         self.spans.end_postupdate();
         self.manifest.update(main);
         match &mut self.render {
@@ -333,14 +359,82 @@ impl NativeFrameLoop {
         drop(self.audio_worker.take());
         drop(self.render.take());
         if let Some(gpu) = &self.gpu {
-            let _ = gpu.0.device.poll(gpu_core::wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(15)),
-            });
+            let _ = gpu
+                .0
+                .device
+                .poll(render_gpu::resources::wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(15)),
+                });
         }
         main.render.deliver_captures();
         self.screenshots.shutdown(&mut main.render);
         self.load_tasks.cancel(&mut main.frame);
         self.retirement.update(&mut main.frame);
+    }
+}
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn install_interrupt_handler() {
+    #[cfg(any(all(unix, not(target_os = "horizon")), windows))]
+    {
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        INSTALL.call_once(|| {
+            if let Err(error) = ctrlc::try_set_handler(|| {
+                if EXIT_REQUESTED.swap(true, Ordering::SeqCst) {
+                    diag::error!(Launch, "second interrupt; skipping graceful shutdown");
+                    std::process::exit(130);
+                }
+            }) {
+                diag::warn!(
+                    Launch,
+                    "failed to install terminal interrupt handler: {error}"
+                );
+            }
+        });
+    }
+}
+
+pub(crate) fn interrupt_requested() -> bool {
+    EXIT_REQUESTED.load(Ordering::Relaxed)
+}
+
+#[derive(Default)]
+pub(crate) struct NativeFrameSpans {
+    enabled: bool,
+}
+
+impl NativeFrameSpans {
+    pub fn new(enabled: bool) -> Self {
+        Self { enabled }
+    }
+
+    pub fn begin_frame(&mut self) {
+        if !self.enabled {
+            return;
+        }
+        perf::frames::advance();
+        perf::span!("PreUpdate", "iw4l.frame", begin);
+    }
+
+    pub fn end_preupdate(&self) {
+        if self.enabled {
+            perf::span!("PreUpdate", "iw4l.frame", end);
+        }
+    }
+
+    pub fn begin_postupdate(&self) {
+        if self.enabled {
+            perf::span!("PostUpdate", "iw4l.frame", begin);
+        }
+    }
+
+    pub fn end_postupdate(&self) {
+        if self.enabled {
+            perf::span!("PostUpdate", "iw4l.frame", end);
+        }
     }
 }

@@ -8,9 +8,9 @@ use ::replay::{
 };
 use frame::{FrameState, LaunchIdentity, RuntimeRole};
 use net::{AuthorityWorld, NetState};
-use render::RenderState;
 use render_frontend::RenderFrontendState;
-use render_scene::RenderSceneState;
+use render_frontend::composition::RenderState;
+use render_frontend::scene::RenderSceneState;
 
 use crate::{ConsoleCommand, ConsoleDomain};
 
@@ -78,8 +78,7 @@ pub(crate) fn route_replay_commands(
                     }
                 };
                 let Some(artifacts) = identity.map(|identity| &identity.artifacts) else {
-                    console
-                        .echo_line("render: launch identity missing (artifacts path unknown)");
+                    console.echo_line("render: launch identity missing (artifacts path unknown)");
                     continue;
                 };
                 let film = match super::film::FilmRender::prepare(artifacts, name, fps) {
@@ -143,8 +142,7 @@ pub(crate) fn route_replay_commands(
                     continue;
                 }
                 let Some(identity) = identity else {
-                    console
-                        .echo_line("record: launch identity missing (artifacts path unknown)");
+                    console.echo_line("record: launch identity missing (artifacts path unknown)");
                     continue;
                 };
                 // A merged map is played back by its name, which loads its

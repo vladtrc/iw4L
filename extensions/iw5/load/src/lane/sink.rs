@@ -4,7 +4,6 @@ use crate::material::capture::NativeMaterialCatalog;
 use crate::model::catalogues::{BodyMeshBuildCapture, FpvMeshBuildCapture};
 use crate::weapons::weapon_catalog::NativeWeaponCapture;
 use asset_anim::XAnimBuild;
-use asset_core::ZoneOwner;
 use asset_game::{FxCatalog, WeaponCatalog};
 use asset_material::MaterialCatalog;
 use asset_model::BodyMeshBuild;
@@ -16,6 +15,9 @@ use std::collections::{BTreeMap, HashMap};
 
 #[derive(Default)]
 pub struct CommonWalkSink {
+    pub shell_only: bool,
+    pub shell_startup: bool,
+    pub shell_anims: assets::ShellAnimationNames,
     pub scene_models: asset_world::MapXModelSceneCatalog,
     pub shared_surfaces: asset_model::SharedXModelSurfaces,
     pub walked: usize,
@@ -61,74 +63,19 @@ pub struct MaterialPopulationSink {
 }
 
 impl CommonWalkSink {
-    pub fn seed_materials(&mut self, mut materials: MaterialCatalog) {
-        materials.prepare_for_next_zone();
-        self.materials = materials;
-    }
-
-    fn asset_walked(&mut self) {
-        self.walked += 1;
-        if let Some(stage) = self.stage.as_ref() {
-            stage.set_completed(self.walked as u64);
-        }
-    }
-
-    pub fn set_capture_zone(&mut self, zone: ZoneOwner) {
-        self.scene_models.set_capture_zone(zone);
-        self.materials.set_capture_zone(zone);
-        self.xanims.set_capture_zone(zone);
-        self.fx.set_capture_zone(zone);
-        self.fx_models.set_capture_zone(zone);
-        self.tracers.set_capture_zone(zone);
-        self.fpv_meshes.set_capture_zone(zone);
-        self.world_weapons.set_capture_zone(zone);
-    }
-
-    pub fn set_capture_ns(&mut self, ns: asset_core::FamilyId) {
-        self.materials.set_capture_ns(ns);
-        self.xanims.set_capture_ns(ns);
-        self.fpv_meshes.set_capture_ns(ns);
-        self.world_weapons.set_capture_ns(ns);
-        self.projectile_meshes.set_capture_ns(ns);
-        self.tracers.set_capture_ns(ns);
-        self.weapons.set_capture_ns(ns);
-        self.fx.set_capture_ns(ns);
-        self.fx_models.set_capture_ns(ns);
-    }
+    assets::lane_sink_progress!();
+    assets::lane_capture_scope!(common);
 
     fn keep_stats_table(&mut self, table: asset_game::CapturedStringTable) {
         if is_cac_table(&table.name) {
-            self.stats_tables.insert(table.name.clone(), table);
+            assets::shared_sink::keep_stats_table(&mut self.stats_tables, Some(table));
         }
     }
 }
 
 impl MaterialPopulationSink {
-    pub fn seed_materials(&mut self, mut materials: MaterialCatalog) {
-        materials.prepare_for_next_zone();
-        self.materials = materials;
-    }
-
-    fn asset_walked(&mut self) {
-        self.walked += 1;
-        if let Some(stage) = self.stage.as_ref() {
-            stage.set_completed(self.walked as u64);
-        }
-    }
-
-    pub fn set_capture_zone(&mut self, zone: ZoneOwner) {
-        self.materials.set_capture_zone(zone);
-    }
-
-    pub fn set_capture_ns(&mut self, ns: asset_core::FamilyId) {
-        self.materials.set_capture_ns(ns);
-    }
-
-    fn keep_stats_table(&mut self, table: Option<asset_game::CapturedStringTable>) {
-        if let Some(table) = table {
-            self.stats_tables.insert(table.name.clone(), table);
-        }
-    }
+    assets::lane_sink_progress!();
+    assets::lane_capture_scope!(zone: [materials], ns: [materials]);
 }
 
 impl ext_iw5_fastfile::AssetSink for CommonWalkSink {
@@ -145,21 +92,11 @@ impl ext_iw5_fastfile::AssetSink for CommonWalkSink {
     ) -> ext_iw5_fastfile::Result<()> {
         let loaded = ext_iw5_fastfile::load_asset_at_observed(s, ty, slot, self)?;
         if ty == ext_iw5_fastfile::AssetType::LightDef {
-            self.light_def_table += 1;
-            if loaded {
-                self.light_def_bodies += 1;
-            }
+            assets::lane_count_light_def!(self, loaded);
         }
-        if loaded && ty == ext_iw5_fastfile::AssetType::Weapon {
-            let fx_name_at_slot = |mut slot| {
-                for _ in 0..8 {
-                    if let Some(name) = self.fx_names_iw5.get(&slot) {
-                        return Some(name.clone());
-                    }
-                    slot = *self.fx_aliases_iw5.get(&slot)?;
-                }
-                None
-            };
+        if !self.shell_startup && loaded && ty == ext_iw5_fastfile::AssetType::Weapon {
+            let fx_name_at_slot =
+                |slot| resolve_fx_name(&self.fx_names_iw5, &self.fx_aliases_iw5, slot);
             self.weapons
                 .capture_iw5(s, &self.strings_iw5, &fx_name_at_slot);
         }
@@ -168,25 +105,79 @@ impl ext_iw5_fastfile::AssetSink for CommonWalkSink {
     }
 }
 
-impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
-    fn remember_xmodel_surfaces(
-        &mut self,
-        slot: ext_iw5_fastfile::Ptr,
-        surfaces: Option<ext_iw5_fastfile::Ptr>,
-        name: Option<ext_iw5_fastfile::Ptr>,
-    ) {
-        self.iw5_surfaces.insert(slot, (surfaces, name));
+fn resolve_fx_name(
+    names: &HashMap<ext_iw5_fastfile::Ptr, String>,
+    aliases: &HashMap<ext_iw5_fastfile::Ptr, ext_iw5_fastfile::Ptr>,
+    mut slot: ext_iw5_fastfile::Ptr,
+) -> Option<String> {
+    for _ in 0..8 {
+        if let Some(name) = names.get(&slot) {
+            return Some(name.clone());
+        }
+        slot = *aliases.get(&slot)?;
     }
+    None
+}
 
-    fn xmodel_surfaces(
-        &self,
-        slot: ext_iw5_fastfile::Ptr,
-    ) -> (Option<ext_iw5_fastfile::Ptr>, Option<ext_iw5_fastfile::Ptr>) {
-        self.iw5_surfaces
-            .get(&slot)
-            .copied()
-            .unwrap_or((None, None))
+fn forward_loaded(
+    sound: &mut Option<asset_audio::ZoneSoundCapture>,
+    materials: &mut MaterialCatalog,
+    stream: &ext_iw5_fastfile::ZoneStream<'_>,
+    ty: ext_iw5_fastfile::AssetType,
+    slot: ext_iw5_fastfile::Ptr,
+    insert_slot: Option<ext_iw5_fastfile::Ptr>,
+) {
+    if let Some(sound) = sound.as_mut()
+        && let Some(capture) = sound.native_mut::<crate::sound::Iw5SoundCapture>()
+    {
+        let result =
+            ext_iw5_fastfile::AssetLinkSink::loaded(capture, stream, ty, slot, insert_slot);
+        sound.guard(result);
     }
+    materials.iw5_loaded(stream, ty, slot, insert_slot);
+}
+
+fn forward_alias(
+    sound: &mut Option<asset_audio::ZoneSoundCapture>,
+    materials: &mut MaterialCatalog,
+    ty: ext_iw5_fastfile::AssetType,
+    slot: ext_iw5_fastfile::Ptr,
+    target: ext_iw5_fastfile::Ptr,
+) {
+    if let Some(sound) = sound.as_mut()
+        && let Some(capture) = sound.native_mut::<crate::sound::Iw5SoundCapture>()
+    {
+        let result = ext_iw5_fastfile::AssetLinkSink::alias(capture, ty, slot, target);
+        sound.guard(result);
+    }
+    materials.iw5_alias(ty, slot, target);
+}
+
+macro_rules! iw5_surface_links {
+    () => {
+        fn remember_xmodel_surfaces(
+            &mut self,
+            slot: ext_iw5_fastfile::Ptr,
+            surfaces: Option<ext_iw5_fastfile::Ptr>,
+            name: Option<ext_iw5_fastfile::Ptr>,
+        ) {
+            self.iw5_surfaces.insert(slot, (surfaces, name));
+        }
+
+        fn xmodel_surfaces(
+            &self,
+            slot: ext_iw5_fastfile::Ptr,
+        ) -> (Option<ext_iw5_fastfile::Ptr>, Option<ext_iw5_fastfile::Ptr>) {
+            self.iw5_surfaces
+                .get(&slot)
+                .copied()
+                .unwrap_or((None, None))
+        }
+    };
+}
+
+impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
+    iw5_surface_links!();
 
     fn capture_fx(
         &mut self,
@@ -197,6 +188,9 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
             .name
             .and_then(|ptr| stream.cstr(ptr).ok())
             .map(str::to_owned);
+        if self.shell_only {
+            return Ok(());
+        }
         crate::presentation::fx_catalog::capture(&mut self.fx, stream, geometry, &self.materials)
     }
 
@@ -205,15 +199,11 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
         stream: &ext_iw5_fastfile::ZoneStream<'_>,
         geometry: &ext_iw5_fastfile::AttachmentGeometry,
     ) -> ext_iw5_fastfile::Result<()> {
-        let fx_name_at_slot = |mut slot| {
-            for _ in 0..8 {
-                if let Some(name) = self.fx_names_iw5.get(&slot) {
-                    return Some(name.clone());
-                }
-                slot = *self.fx_aliases_iw5.get(&slot)?;
-            }
-            None
-        };
+        if self.shell_startup {
+            return Ok(());
+        }
+        let fx_name_at_slot =
+            |slot| resolve_fx_name(&self.fx_names_iw5, &self.fx_aliases_iw5, slot);
         crate::weapons::weapon_catalog::attachments::capture(
             self.weapons.attachment_data_mut(),
             stream,
@@ -230,14 +220,14 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
         slot: ext_iw5_fastfile::Ptr,
         insert_slot: Option<ext_iw5_fastfile::Ptr>,
     ) -> ext_iw5_fastfile::Result<()> {
-        if let Some(sound) = self.sound.as_mut()
-            && let Some(capture) = sound.native_mut::<crate::sound::Iw5SoundCapture>()
-        {
-            let result =
-                ext_iw5_fastfile::AssetLinkSink::loaded(capture, stream, ty, slot, insert_slot);
-            sound.guard(result);
-        }
-        self.materials.iw5_loaded(stream, ty, slot, insert_slot);
+        forward_loaded(
+            &mut self.sound,
+            &mut self.materials,
+            stream,
+            ty,
+            slot,
+            insert_slot,
+        );
         if ty == ext_iw5_fastfile::AssetType::Fx
             && let Some(name) = self.last_fx_name_iw5.take()
         {
@@ -246,10 +236,19 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
                 self.fx_names_iw5.insert(insert_slot, name);
             }
         }
-        if ty == ext_iw5_fastfile::AssetType::XModel
+        if !self.shell_startup
+            && ty == ext_iw5_fastfile::AssetType::XModel
             && let Some(geometry) = stream.latest_xmodel()
             && let Some(name) = geometry.name.and_then(|p| stream.cstr(p).ok())
         {
+            if self.shell_only
+                && !matches!(
+                    asset_model::classify_model(crate::ID, name),
+                    Some(asset_model::ModelKind::Fpv | asset_model::ModelKind::WorldWeapon)
+                )
+            {
+                return Ok(());
+            }
             let asset = crate::model::capture::capture_xmodel_skel_iw5(
                 stream,
                 &self.strings_iw5,
@@ -258,12 +257,14 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
             )
             .map(|skel| {
                 let skel = std::sync::Arc::new(skel);
-                crate::model::capture::retain_surfaces(
-                    &mut self.shared_surfaces,
-                    stream,
-                    geometry,
-                    skel.clone(),
-                );
+                if !self.shell_only {
+                    crate::model::capture::retain_surfaces(
+                        &mut self.shared_surfaces,
+                        stream,
+                        geometry,
+                        skel.clone(),
+                    );
+                }
                 let ns = Some(crate::ID);
                 self.fpv_meshes.capture_shared(ns, &skel, &self.materials);
                 self.world_weapons
@@ -274,22 +275,17 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
                 }
             })
             .unwrap_or(asset_world::MapXModelSceneAsset::Unavailable {
-                reason: "IW5 common XModel skeleton capture failed",
+                reason: "IW5 common XModel skeleton capture failed".to_owned(),
             });
-            self.scene_models
-                .insert(asset_world::MapXModelAssetKey(name.to_owned()), asset);
+            if !self.shell_only {
+                self.scene_models
+                    .insert(asset_world::MapXModelAssetKey(name.to_owned()), asset);
+            }
         }
         Ok(())
     }
 
-    fn capture_xanim(
-        &mut self,
-        s: &ext_iw5_fastfile::ZoneStream<'_>,
-        geometry: ext_iw5_fastfile::XAnimPartsGeometry,
-    ) -> ext_iw5_fastfile::Result<()> {
-        crate::anim::capture::capture(&mut self.xanims, s, &self.strings_iw5, geometry);
-        Ok(())
-    }
+    assets::lane_shell_xanim!(ext_iw5_fastfile, strings_iw5);
 
     fn alias(
         &mut self,
@@ -297,13 +293,7 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
         slot: ext_iw5_fastfile::Ptr,
         target: ext_iw5_fastfile::Ptr,
     ) -> ext_iw5_fastfile::Result<()> {
-        if let Some(sound) = self.sound.as_mut()
-            && let Some(capture) = sound.native_mut::<crate::sound::Iw5SoundCapture>()
-        {
-            let result = ext_iw5_fastfile::AssetLinkSink::alias(capture, ty, slot, target);
-            sound.guard(result);
-        }
-        self.materials.iw5_alias(ty, slot, target);
+        forward_alias(&mut self.sound, &mut self.materials, ty, slot, target);
         if ty == ext_iw5_fastfile::AssetType::XModelSurfs
             && let Some(surfaces) = self.iw5_surfaces.get(&target).copied()
         {
@@ -313,51 +303,27 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
             self.fx_aliases_iw5.insert(slot, target);
         }
         if ty == ext_iw5_fastfile::AssetType::Material {
-            if let Some(&name) = self.material_names_iw5.get(&target) {
-                self.material_names_iw5.insert(slot, name);
-            } else {
-                self.material_names_iw5.remove(&slot);
-            }
+            assets::shared_sink::alias_name(&mut self.material_names_iw5, slot, target, true);
         }
-        if ty == ext_iw5_fastfile::AssetType::XModel
-            && let Some(&name) = self.xmodel_names_iw5.get(&target)
-        {
-            self.xmodel_names_iw5.insert(slot, name);
+        if ty == ext_iw5_fastfile::AssetType::XModel {
+            assets::shared_sink::alias_name(&mut self.xmodel_names_iw5, slot, target, false);
         }
         Ok(())
     }
 
-    fn remember_material_name(
-        &mut self,
-        slot: ext_iw5_fastfile::Ptr,
-        insert_slot: Option<ext_iw5_fastfile::Ptr>,
-        name: ext_iw5_fastfile::Ptr,
-    ) {
-        self.material_names_iw5.insert(slot, name);
-        if let Some(insert_slot) = insert_slot {
-            self.material_names_iw5.insert(insert_slot, name);
-        }
-    }
+    assets::lane_name_callbacks!(
+        ext_iw5_fastfile::Ptr,
+        material_names_iw5,
+        remember_material_name,
+        material_name_ptr
+    );
 
-    fn material_name_ptr(&self, slot: ext_iw5_fastfile::Ptr) -> Option<ext_iw5_fastfile::Ptr> {
-        self.material_names_iw5.get(&slot).copied()
-    }
-
-    fn remember_xmodel_name(
-        &mut self,
-        slot: ext_iw5_fastfile::Ptr,
-        insert_slot: Option<ext_iw5_fastfile::Ptr>,
-        name: ext_iw5_fastfile::Ptr,
-    ) {
-        self.xmodel_names_iw5.insert(slot, name);
-        if let Some(insert_slot) = insert_slot {
-            self.xmodel_names_iw5.insert(insert_slot, name);
-        }
-    }
-
-    fn xmodel_name_ptr(&self, slot: ext_iw5_fastfile::Ptr) -> Option<ext_iw5_fastfile::Ptr> {
-        self.xmodel_names_iw5.get(&slot).copied()
-    }
+    assets::lane_name_callbacks!(
+        ext_iw5_fastfile::Ptr,
+        xmodel_names_iw5,
+        remember_xmodel_name,
+        xmodel_name_ptr
+    );
 
     fn capture_string_table(
         &mut self,
@@ -376,12 +342,18 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
         data: &[u8],
         zlib_compressed: bool,
     ) -> ext_iw5_fastfile::Result<()> {
-        if let Some(sound) = self.sound.as_mut() {
-            sound.raw_file(name, data, zlib_compressed);
+        if self.shell_only {
+            return Ok(());
         }
+        assets::shared_sink::capture_sound_raw_file(&mut self.sound, name, data, zlib_compressed);
         self.player_anim_sources
             .capture(crate::ID, name, data, zlib_compressed);
-        capture_film_vision(&mut self.film_visions, name, data, zlib_compressed);
+        assets::shared_sink::capture_film_vision(
+            &mut self.film_visions,
+            name,
+            data,
+            zlib_compressed,
+        );
         Ok(())
     }
 
@@ -391,17 +363,7 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
 impl ext_iw5_fastfile::AssetSink for MaterialPopulationSink {
     fn set_script_strings(&mut self, _strings: ext_iw5_fastfile::ScriptStrings) {}
 
-    fn load_asset(
-        &mut self,
-        s: &mut ext_iw5_fastfile::ZoneStream<'_>,
-        _index: usize,
-        ty: ext_iw5_fastfile::AssetType,
-        slot: ext_iw5_fastfile::Ptr,
-    ) -> ext_iw5_fastfile::Result<()> {
-        ext_iw5_fastfile::load_asset_at_observed(s, ty, slot, self)?;
-        self.asset_walked();
-        Ok(())
-    }
+    assets::lane_load_asset!(ext_iw5_fastfile);
 }
 
 impl ext_iw5_fastfile::AssetLinkSink for MaterialPopulationSink {
@@ -412,14 +374,14 @@ impl ext_iw5_fastfile::AssetLinkSink for MaterialPopulationSink {
         slot: ext_iw5_fastfile::Ptr,
         insert_slot: Option<ext_iw5_fastfile::Ptr>,
     ) -> ext_iw5_fastfile::Result<()> {
-        if let Some(sound) = self.sound.as_mut()
-            && let Some(capture) = sound.native_mut::<crate::sound::Iw5SoundCapture>()
-        {
-            let result =
-                ext_iw5_fastfile::AssetLinkSink::loaded(capture, stream, ty, slot, insert_slot);
-            sound.guard(result);
-        }
-        self.materials.iw5_loaded(stream, ty, slot, insert_slot);
+        forward_loaded(
+            &mut self.sound,
+            &mut self.materials,
+            stream,
+            ty,
+            slot,
+            insert_slot,
+        );
         Ok(())
     }
 
@@ -429,13 +391,7 @@ impl ext_iw5_fastfile::AssetLinkSink for MaterialPopulationSink {
         slot: ext_iw5_fastfile::Ptr,
         target: ext_iw5_fastfile::Ptr,
     ) -> ext_iw5_fastfile::Result<()> {
-        if let Some(sound) = self.sound.as_mut()
-            && let Some(capture) = sound.native_mut::<crate::sound::Iw5SoundCapture>()
-        {
-            let result = ext_iw5_fastfile::AssetLinkSink::alias(capture, ty, slot, target);
-            sound.guard(result);
-        }
-        self.materials.iw5_alias(ty, slot, target);
+        forward_alias(&mut self.sound, &mut self.materials, ty, slot, target);
         Ok(())
     }
 
@@ -445,9 +401,7 @@ impl ext_iw5_fastfile::AssetLinkSink for MaterialPopulationSink {
         data: &[u8],
         zlib_compressed: bool,
     ) -> ext_iw5_fastfile::Result<()> {
-        if let Some(sound) = self.sound.as_mut() {
-            sound.raw_file(name, data, zlib_compressed);
-        }
+        assets::shared_sink::capture_sound_raw_file(&mut self.sound, name, data, zlib_compressed);
         Ok(())
     }
 
@@ -456,25 +410,14 @@ impl ext_iw5_fastfile::AssetLinkSink for MaterialPopulationSink {
         s: &ext_iw5_fastfile::ZoneStream<'_>,
         header: ext_iw5_fastfile::Ptr,
     ) -> ext_iw5_fastfile::Result<()> {
-        self.keep_stats_table(super::tables::capture(s, header));
+        assets::shared_sink::keep_stats_table(
+            &mut self.stats_tables,
+            super::tables::capture(s, header),
+        );
         Ok(())
     }
 
     crate::sound::forward_iw5_sound!();
-}
-
-fn capture_film_vision(
-    catalog: &mut assets::FilmVisionCatalog,
-    name: &str,
-    data: &[u8],
-    compressed: bool,
-) {
-    let result = match asset_world::parse_film_vision_rawfile(name, data, compressed) {
-        Ok(Some(vision)) => Ok(vision),
-        Ok(None) => return,
-        Err(error) => Err(error),
-    };
-    catalog.insert(name.replace('\\', "/").to_ascii_lowercase(), result);
 }
 
 #[derive(Default)]
@@ -508,36 +451,8 @@ pub struct ZoneWalkSink {
 }
 
 impl ZoneWalkSink {
-    pub fn seed_materials(&mut self, mut materials: MaterialCatalog) {
-        materials.prepare_for_next_zone();
-        self.materials = materials;
-    }
-
-    fn asset_walked(&mut self) {
-        self.walked += 1;
-        if let Some(stage) = self.stage.as_ref() {
-            stage.set_completed(self.walked as u64);
-        }
-    }
-
-    pub fn set_capture_zone(&mut self, zone: ZoneOwner) {
-        self.materials.set_capture_zone(zone);
-        self.fx.set_capture_zone(zone);
-        self.fx_models.set_capture_zone(zone);
-        self.tracers.set_capture_zone(zone);
-        self.xanims.set_capture_zone(zone);
-        self.map_xmodels.set_capture_zone(zone);
-        self.fpv_meshes.set_capture_zone(zone);
-    }
-
-    pub fn set_capture_ns(&mut self, ns: asset_core::FamilyId) {
-        self.materials.set_capture_ns(ns);
-        self.xanims.set_capture_ns(ns);
-        self.fpv_meshes.set_capture_ns(ns);
-        self.tracers.set_capture_ns(ns);
-        self.fx.set_capture_ns(ns);
-        self.fx_models.set_capture_ns(ns);
-    }
+    assets::lane_sink_progress!();
+    assets::lane_capture_scope!(zone);
 }
 impl ext_iw5_fastfile::AssetSink for ZoneWalkSink {
     fn set_script_strings(&mut self, strings: ext_iw5_fastfile::ScriptStrings) {
@@ -553,10 +468,7 @@ impl ext_iw5_fastfile::AssetSink for ZoneWalkSink {
     ) -> ext_iw5_fastfile::Result<()> {
         let loaded = ext_iw5_fastfile::load_asset_at_observed(s, ty, slot, self)?;
         if ty == ext_iw5_fastfile::AssetType::LightDef {
-            self.light_def_table += 1;
-            if loaded {
-                self.light_def_bodies += 1;
-            }
+            assets::lane_count_light_def!(self, loaded);
         }
         self.asset_walked();
         Ok(())
@@ -571,24 +483,7 @@ impl ext_iw5_fastfile::AssetLinkSink for ZoneWalkSink {
         crate::presentation::fx_catalog::capture(&mut self.fx, stream, geometry, &self.materials)
     }
 
-    fn remember_xmodel_surfaces(
-        &mut self,
-        slot: ext_iw5_fastfile::Ptr,
-        surfaces: Option<ext_iw5_fastfile::Ptr>,
-        name: Option<ext_iw5_fastfile::Ptr>,
-    ) {
-        self.iw5_surfaces.insert(slot, (surfaces, name));
-    }
-
-    fn xmodel_surfaces(
-        &self,
-        slot: ext_iw5_fastfile::Ptr,
-    ) -> (Option<ext_iw5_fastfile::Ptr>, Option<ext_iw5_fastfile::Ptr>) {
-        self.iw5_surfaces
-            .get(&slot)
-            .copied()
-            .unwrap_or((None, None))
-    }
+    iw5_surface_links!();
 
     fn loaded(
         &mut self,
@@ -597,26 +492,23 @@ impl ext_iw5_fastfile::AssetLinkSink for ZoneWalkSink {
         slot: ext_iw5_fastfile::Ptr,
         insert_slot: Option<ext_iw5_fastfile::Ptr>,
     ) -> ext_iw5_fastfile::Result<()> {
-        if let Some(sound) = self.sound.as_mut()
-            && let Some(capture) = sound.native_mut::<crate::sound::Iw5SoundCapture>()
-        {
-            let result =
-                ext_iw5_fastfile::AssetLinkSink::loaded(capture, stream, ty, slot, insert_slot);
-            sound.guard(result);
-        }
-        self.materials.iw5_loaded(stream, ty, slot, insert_slot);
+        forward_loaded(
+            &mut self.sound,
+            &mut self.materials,
+            stream,
+            ty,
+            slot,
+            insert_slot,
+        );
         if ty == ext_iw5_fastfile::AssetType::XModel {
-            self.map_xmodels.capture_iw5(
+            assets::lane_map_model_capture!(
+                self,
+                capture_iw5,
+                strings_iw5,
                 stream,
-                &self.materials,
                 slot,
-                insert_slot,
-                &self.strings_iw5,
+                insert_slot
             );
-            self.fpv_meshes
-                .capture_iw5(stream, &self.strings_iw5, &self.materials);
-            self.bodies
-                .capture_iw5(stream, &self.strings_iw5, &self.materials);
             crate::world::collision::capture_xmodel_collision(
                 &mut self.xmodel_coll,
                 stream,
@@ -642,13 +534,7 @@ impl ext_iw5_fastfile::AssetLinkSink for ZoneWalkSink {
         slot: ext_iw5_fastfile::Ptr,
         target: ext_iw5_fastfile::Ptr,
     ) -> ext_iw5_fastfile::Result<()> {
-        if let Some(sound) = self.sound.as_mut()
-            && let Some(capture) = sound.native_mut::<crate::sound::Iw5SoundCapture>()
-        {
-            let result = ext_iw5_fastfile::AssetLinkSink::alias(capture, ty, slot, target);
-            sound.guard(result);
-        }
-        self.materials.iw5_alias(ty, slot, target);
+        forward_alias(&mut self.sound, &mut self.materials, ty, slot, target);
         if ty == ext_iw5_fastfile::AssetType::XModelSurfs
             && let Some(surfaces) = self.iw5_surfaces.get(&target).copied()
         {
@@ -686,7 +572,10 @@ impl ext_iw5_fastfile::AssetLinkSink for ZoneWalkSink {
         bytecode: &[u8],
     ) -> ext_iw5_fastfile::Result<()> {
         self.script_sound.capture_iw5(name, stack, bytecode);
-        self.compass.capture_iw5(name, stack);
+        self.compass.capture_material(name, || {
+            let stack = asset_transport::inflate_zlib(stack).ok()?;
+            iw5_minimap_literal(&stack).map(str::to_owned)
+        });
         self.iw5_map.capture(name, stack);
         Ok(())
     }
@@ -697,23 +586,33 @@ impl ext_iw5_fastfile::AssetLinkSink for ZoneWalkSink {
         data: &[u8],
         zlib_compressed: bool,
     ) -> ext_iw5_fastfile::Result<()> {
-        if let Some(sound) = self.sound.as_mut() {
-            sound.raw_file(name, data, zlib_compressed);
-        }
-        capture_film_vision(&mut self.film_visions, name, data, zlib_compressed);
+        assets::shared_sink::capture_sound_raw_file(&mut self.sound, name, data, zlib_compressed);
+        assets::shared_sink::capture_film_vision(
+            &mut self.film_visions,
+            name,
+            data,
+            zlib_compressed,
+        );
         self.compass.capture(name, data, zlib_compressed);
-        if asset_world::is_createart_source(name) {
-            self.createart_name = Some(name.to_owned());
-        }
-        if let Some(fog) = asset_world::parse_createart_rawfile(name, data, zlib_compressed) {
-            let fog_file = asset_world::is_createart_fog_file(name);
-            if self.exp_fog.is_none() || fog_file {
-                self.exp_fog = Some(fog);
-                self.createart_name = Some(name.to_owned());
-            }
-        }
+        assets::shared_sink::capture_createart(
+            &mut self.createart_name,
+            &mut self.exp_fog,
+            name,
+            data,
+            zlib_compressed,
+        );
         Ok(())
     }
 
     crate::sound::forward_iw5_sound!();
+}
+
+// Compiled IW5 map scripts keep the minimap name only as a stack
+// literal; the call itself is a token id, so the literal's prefix is the
+// anchor. `resolve` rejects a name that is not a material in the zone.
+fn iw5_minimap_literal(stack: &[u8]) -> Option<&str> {
+    const PREFIX: &[u8] = b"compass_map_";
+    let start = stack.windows(PREFIX.len()).position(|w| w == PREFIX)?;
+    let len = stack[start..].iter().position(|&b| b == 0)?;
+    std::str::from_utf8(&stack[start..start + len]).ok()
 }

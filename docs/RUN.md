@@ -46,12 +46,6 @@ Wait for the loaded mode's countdown, or use the debug command:
 `wait world; spawn 0; force_match_start; wait 1s; …`.
 Firing, hit and decal probes must start after the countdown releases the player.
 
-For a scripted FFA ending, `wait finalkillcam` waits for the local actor's real
-final killcam to finish before dumping receipts and stopping the recording.
-It requires an installed input program and times out if no final killcam occurs.
-`wait take <milliseconds>` waits for authority time since the input program
-started, so diagnostic screenshots stay aligned with the take despite load time.
-
 **Sync by default.** Ritual `wait`s are unnecessary: a command holds the FIFO
 until its own fact — `map`/`demo`/`play` until the swap plus GPU-ready
 `WorldScene::spawned`, `spawn` until `AppScreen::InGame`, `move`/`look`/`tp`

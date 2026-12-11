@@ -84,15 +84,6 @@ impl ClassWeaponSource for asset_game::EditorWeaponCatalog {
     }
 }
 
-pub fn resolve_class_weapon(
-    weapons: &WeaponRegistry,
-    name: &str,
-    attachments: &[String],
-    rules: asset_game::LoadoutRules,
-) -> Result<u32, String> {
-    resolve_weapon_choice(weapons, name, attachments, rules)
-}
-
 pub fn resolve_editor_class_weapon(
     weapons: &asset_game::EditorWeaponCatalog,
     name: &str,

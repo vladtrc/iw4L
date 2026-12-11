@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+"""Export a recorded IW4L clip as a packed Blender scene and a composited movie."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[2]
+HELPERS = Path(__file__).resolve().parent / "scripts"
+sys.path.insert(0, str(HELPERS))
+
+
+def run(args, *, env=None, log=None):
+    if log is None:
+        subprocess.run(args, cwd=ROOT, env=env, check=True)
+        return
+    print(f"  {log.stem}  ({log})", flush=True)
+    with log.open("w") as stream:
+        result = subprocess.run(
+            args, cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT
+        )
+    if result.returncode:
+        raise RuntimeError(f"{args[0]} exited with {result.returncode}. See {log}")
+
+
+def resolve_recording(value, artifacts):
+    path = Path(value).expanduser()
+    if not path.exists():
+        path = artifacts / "clips" / value
+    if path.is_dir():
+        manifest = tomllib.loads((path / "manifest.toml").read_text())
+        path = path / manifest["demo"]
+    # replay::Recording writes these little-endian fields followed by the map key.
+    header = struct.Struct("<8sIIIQQ65s")
+    if not path.is_file():
+        raise ValueError(f"Clip or demo not found: {path}")
+    with path.open("rb") as stream:
+        raw = stream.read(header.size)
+    if len(raw) != header.size:
+        raise ValueError(f"Incomplete IW4L recording header: {path}")
+    magic, version, _, _, _, _, map_key = header.unpack(raw)
+    if magic != b"IW4LDEMO" or version != 1:
+        raise ValueError(f"Unrecognized IW4L recording: {path}")
+    zone = map_key.split(b"\0", 1)[0].decode("ascii")
+    if not zone:
+        raise ValueError("Recording has no map in its header")
+    return path.resolve(), zone
+
+
+def map_recipe(demo, zone):
+    sidecar = demo.with_suffix(".layout.json")
+    recipe = None
+    if sidecar.exists():
+        package = json.loads(sidecar.read_bytes())
+        recipe = package["recipe"]
+        if package["zone"] != zone:
+            raise ValueError("Recording and layout name differ")
+        if recipe.get("space") != "shared" and (
+            len(recipe["worlds"]) != 2 or len(recipe.get("portals", [])) != 1
+        ):
+            raise ValueError("Portal export requires a recorded two-map portal pair")
+    zones = (
+        [zone] if not recipe or recipe.get("space") == "shared" else recipe["worlds"]
+    )
+    if any(not re.fullmatch(r"(?:[\w-]+:)?[\w-]+", z) for z in zones):
+        raise ValueError(f"Invalid map key in recording: {zones}")
+    return recipe, zones
+
+
+def capture(work, demo, fps, executable, env):
+    artifacts = work / "game"
+    demos = artifacts / "demos"
+    demos.mkdir(parents=True)
+    shutil.copyfile(demo, demos / "source.iw4ldemo")
+    sidecar = demo.with_suffix(".layout.json")
+    if sidecar.exists():
+        shutil.copyfile(sidecar, demos / "source.layout.json")
+    native = work / "capture/native"
+    native.mkdir(parents=True)
+    for name in ("poses", "black", "white"):
+        settings = env.copy()
+        if name == "poses":
+            settings["IW4L_FILM_CAPTURE"] = str(native)
+        else:
+            plates = work / name
+            plates.mkdir()
+            settings.update(IW4L_FILM_HUD_PLATE=name, IW4L_FILM_PLATE_DIR=str(plates))
+        run(
+            [executable, "menu", "--cmds", f"render source {fps}"],
+            env=settings,
+            log=work / f"{name}.log",
+        )
+        (artifacts / "renders/source.mp4").replace(work / f"{name}.mp4")
+    return native
+
+
+def prepare_world(work, zone, index, exporter, env, wanted):
+    name = zone.split(":")[-1]
+    library = work / f"material-library-world-{index}"
+    library.mkdir()
+    (library / "wanted.json").write_text(json.dumps(sorted(wanted)))
+    run(
+        [exporter, zone],
+        env=dict(env, IW4L_FILM_MATERIALS=str(library)),
+        log=work / f"map-{index}.log",
+    )
+    scenes = list((work / "game/exports" / name).glob("*/scene.gltf"))
+    if len(scenes) != 1:
+        raise RuntimeError(f"Expected one glTF export for {zone}, found {len(scenes)}")
+    directory = work / "worlds" / f"world-{index}"
+    directory.parent.mkdir(exist_ok=True)
+    scenes[0].parent.rename(directory)
+    path = directory / "scene.gltf"
+    gltf = json.loads(path.read_bytes())
+    from foliage import recover_cutouts
+
+    recovered = recover_cutouts(gltf, directory)
+    print(f"  recovered alpha coverage for {len(recovered)} cutout materials", flush=True)
+    hidden = (
+        "caulk",
+        "hdrportal",
+        "shadowcaster",
+        "shadow_caster",
+        "_static_shadow",
+        "skybox",
+        "sky_",
+        "atmos_particle",
+        "lightshaft",
+        "light_shaft",
+        "godray",
+        "lensflare",
+        "_lightbeam",
+        "_fog",
+    )
+    for mesh in gltf["meshes"]:
+        kept = []
+        for primitive in mesh["primitives"]:
+            material = (
+                gltf["materials"][primitive["material"]]["name"].lower().split("/")[-1]
+            )
+            foliage_gobo = "foliage" in material and "_gobo" in material
+            if foliage_gobo or any(token in material for token in hidden):
+                continue
+            # Opaque surfaces are relit in Blender. Blended surfaces also carry
+            # their painted coverage in the alpha channel of this attribute.
+            definition = gltf["materials"][primitive["material"]]
+            if definition.get("alphaMode") == "BLEND":
+                definition["extras"]["iw4l"]["vertex_blend"] = True
+            else:
+                primitive["attributes"].pop("COLOR_0", None)
+            kept.append(primitive)
+        mesh["primitives"] = kept
+    for node in gltf["nodes"]:
+        if "mesh" in node and not gltf["meshes"][node["mesh"]]["primitives"]:
+            del node["mesh"]
+    path.write_text(json.dumps(gltf, separators=(",", ":")))
+    return path
+
+
+def probe(movie):
+    return json.loads(
+        subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_streams", "-of", "json", movie]
+        )
+    )["streams"]
+
+
+def export(args):
+    artifacts = Path(
+        os.environ.get("IW4L_ARTIFACTS_DIR", ROOT / "iw4l-artifacts")
+    ).resolve()
+    demo, zone = resolve_recording(args.clip, artifacts)
+    recipe, zones = map_recipe(demo, zone)
+    name = demo.parent.name if demo.name == "clip.iw4ldemo" else demo.stem
+    output = (args.output or artifacts / "blender" / name).resolve()
+    if output.exists():
+        raise ValueError(
+            f"Output already exists: {output}. Choose a different --output."
+        )
+    for tool in (args.blender, "ffmpeg", "ffprobe", "cargo"):
+        if not shutil.which(tool):
+            raise ValueError(f"Required executable not found: {tool}")
+    try:
+        from film_output import h264_encoder
+    except ModuleNotFoundError as error:
+        raise ValueError(
+            "Install NumPy and Pillow in the Python running export-blender"
+        ) from error
+    encoder = h264_encoder()
+    games = args.games or os.environ.get("IW4L_GAMES")
+    if not games and (ROOT / ".env").exists():
+        for line in (ROOT / ".env").read_text().splitlines():
+            if line.startswith("IW4L_GAMES="):
+                games = line.partition("=")[2].strip().strip("\"'")
+                break
+    if not games or not Path(games).is_dir():
+        raise ValueError(
+            "Set IW4L_GAMES or supply --games with the game assets directory"
+        )
+    games = Path(games).resolve()
+    build = subprocess.check_output(
+        [
+            "cargo",
+            "build",
+            "--quiet",
+            "--profile",
+            "play",
+            "-p",
+            "launcher",
+            "--features",
+            "film-capture",
+            "--bin",
+            "iw4l",
+            "--message-format=json-render-diagnostics",
+        ],
+        cwd=ROOT,
+        text=True,
+    )
+    binary = next(
+        Path(message["executable"])
+        for line in build.splitlines()
+        if (message := json.loads(line)).get("executable")
+        and message["target"]["name"] == "iw4l"
+    )
+    exporter_build = subprocess.check_output(
+        [
+            "cargo",
+            "build",
+            "--quiet",
+            "--profile",
+            "play",
+            "-p",
+            "iw4l-gltf-export",
+            "--bin",
+            "iw4l-gltf-export",
+            "--message-format=json-render-diagnostics",
+        ],
+        cwd=ROOT,
+        text=True,
+    )
+    exporter = next(
+        Path(message["executable"])
+        for line in exporter_build.splitlines()
+        if (message := json.loads(line)).get("executable")
+        and message["target"]["name"] == "iw4l-gltf-export"
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=f".{output.name}-", dir=output.parent))
+    print(f"Working directory: {work}", flush=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("IW4L_FILM_")}
+    env.update(
+        IW4L_ARTIFACTS_DIR=str(work / "game"),
+        IW4L_GAMES=str(games),
+        IW4L_FILM_BATCH="1",
+        IW4L_SETTINGS_PATH=str(work / "settings.cfg"),
+        IW4L_ACCOUNT_PATH=str(work / "account.dat"),
+        IW4L_PROFILE_PATH=str(work / "profile.cfg"),
+    )
+    config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "iw4l"
+    for filename, var in (
+        ("account.dat", "IW4L_ACCOUNT_PATH"),
+        ("profile.cfg", "IW4L_PROFILE_PATH"),
+    ):
+        source = Path(os.environ.get(var, config / filename))
+        if source.is_file():
+            shutil.copyfile(source, work / filename)
+    (work / "game").mkdir()
+    # Map preparation uses the same content-addressed asset cache as playback.
+    cache = artifacts / "cache"
+    if cache.is_dir() and os.name == "posix":
+        (work / "game/cache").symlink_to(cache, target_is_directory=True)
+    if (artifacts / "profile").is_dir():
+        shutil.copytree(artifacts / "profile", work / "game/profile")
+    (work / "settings.cfg").write_text(
+        f"resolution={args.width}x{args.height}\nfullscreen=false\nvsync=false\n"
+    )
+    if recipe and recipe.get("space") == "shared":
+        maps = work / "game/maps"
+        maps.mkdir(exist_ok=True)
+        (maps / f"{zone}.json").write_text(json.dumps(recipe))
+    native = capture(work, demo, args.fps, binary, env)
+    deliver = assemble(args, work, native, recipe, zones, exporter, env, encoder)
+    deliver.rename(output)
+    shutil.rmtree(work)
+    print(f"Blender: {output / 'scene.blend'}\nVideo:   {output / 'movie.mp4'}")
+
+
+def assemble(args, work, native, recipe, zones, exporter, env, encoder):
+    from film_output import composite_movie
+
+    reference = work / "poses.mp4"
+    samples = sorted(native.glob("sample-*.json"))
+    count = len(samples)
+    if not count:
+        raise ValueError(f"No fixed-clock pose samples in {native}")
+    wanted = set()
+    for i, path in enumerate(samples):
+        frame = json.loads(path.read_bytes())
+        if frame["film_frame"] != i or frame["fps"] != args.fps:
+            raise ValueError(f"Discontinuous film clock at {path}")
+    for color in ("black", "white"):
+        plates = sorted((work / color).glob("plate-*.png"))
+        if [p.stem for p in plates] != [f"plate-{i:07d}" for i in range(count)]:
+            raise ValueError(f"{color} HUD frames do not match the pose sequence")
+    tracks = probe(reference)
+    audio = next(s for s in tracks if s["codec_type"] == "audio")
+    if float(audio["duration"]) + 1024 / int(audio["sample_rate"]) < count / args.fps:
+        raise ValueError("The recorded audio does not cover the fixed-clock scene")
+    for path in native.glob("*.json"):
+        if path.name.startswith(("frame-", "sample-")):
+            continue
+        wanted.update(
+            x for x in json.loads(path.read_bytes()).get("materials", []) if x
+        )
+    worlds = [
+        prepare_world(work, zone, index, exporter, env, wanted)
+        for index, zone in enumerate(zones)
+    ]
+    if recipe and recipe.get("space") != "shared":
+        layout = work / "layout.json"
+        layout.write_text(json.dumps(recipe))
+        env["IW4L_FILM_LAYOUT"] = str(layout)
+    env.update(
+        IW4L_FILM_SAMPLES=str(args.samples),
+        IW4L_FILM_WIDTH=str(args.width),
+        IW4L_FILM_HEIGHT=str(args.height),
+        IW4L_FILM_TICKS=f"0-{count - 1}",
+    )
+    deliver = work / "result"
+    deliver.mkdir()
+    scene = deliver / "scene.blend"
+    run(
+        [
+            args.blender,
+            "-b",
+            "--python-exit-code",
+            "1",
+            "-P",
+            HELPERS / "pose_render.py",
+            "--",
+            samples[0],
+            worlds[0],
+            scene,
+        ],
+        env=env,
+        log=work / "pack.log",
+    )
+    frames = work / "frames"
+    frames.mkdir()
+    run(
+        [
+            args.blender,
+            "-b",
+            scene,
+            "--python-exit-code",
+            "1",
+            "-P",
+            HELPERS / "cycles_device.py",
+            "-o",
+            frames / "film-####",
+            "-F",
+            "PNG",
+            "-a",
+        ],
+        env=env,
+        log=work / "cycles.log",
+    )
+    movie = deliver / "movie.mp4"
+    composite_movie(
+        work,
+        frames,
+        reference,
+        movie,
+        count,
+        args.fps,
+        args.width,
+        args.height,
+        encoder,
+    )
+    final = probe(movie)
+    video = next(s for s in final if s["codec_type"] == "video")
+    audio = next(s for s in final if s["codec_type"] == "audio")
+    if (
+        int(video["nb_frames"]) != count
+        or (video["width"], video["height"]) != (args.width, args.height)
+        or int(audio["channels"]) != 2
+    ):
+        raise ValueError("Final video failed stream verification")
+    run(["ffmpeg", "-v", "error", "-xerror", "-i", movie, "-f", "null", "-"])
+    return deliver
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("clip", help="clip ID, clip directory, or .iw4ldemo file")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="new output directory (default: IW4L artifacts/blender/<clip>)",
+    )
+    parser.add_argument("--games", type=Path, help="override IW4L_GAMES")
+    parser.add_argument("--blender", default="blender", help="Blender 5.3 executable")
+    parser.add_argument("--fps", default=30, type=int)
+    parser.add_argument("--width", default=1280, type=int)
+    parser.add_argument("--height", default=720, type=int)
+    parser.add_argument("--samples", default=24, type=int)
+    args = parser.parse_args()
+    if (
+        not 1 <= args.fps <= 240
+        or args.samples < 1
+        or min(args.width, args.height) < 2
+        or args.width % 2
+        or args.height % 2
+    ):
+        parser.error(
+            "Use 1–240 fps, positive samples and positive even frame dimensions"
+        )
+    try:
+        export(args)
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        subprocess.CalledProcessError,
+        KeyError,
+    ) as error:
+        sys.exit(f"export-blender: {error}")

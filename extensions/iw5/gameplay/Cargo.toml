@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde.workspace = true
+bincode = "1.3.3"
 asset_audio.workspace = true
 asset_core.workspace = true
 asset_game.workspace = true
@@ -14,9 +16,8 @@ asset_transport.workspace = true
 asset_world.workspace = true
 bots.workspace = true
 diag.workspace = true
-ext_iw5_audio.workspace = true
+ext_iw5_content.workspace = true
 ext_iw5_fastfile.workspace = true
-ext_iw5_zone.workspace = true
 fx_iw4.workspace = true
 weapon_iw4.workspace = true
 

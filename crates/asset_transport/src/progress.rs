@@ -35,9 +35,9 @@ pub enum StageId {
     WorldImages,
     /// Compiling material programs on the worker pool.
     Programs,
-    /// Absorbing the compiled outcomes on the main thread.
+    /// Merging compiled outcomes in the cooker.
     ProgramMerge,
-    /// Admitting the absorbed ports as shaders.
+    /// Admitting the cooked CPU program registry and material rows.
     Shaders,
     /// Images actually resident on the GPU. A gauge, not a monotonic count.
     GpuTextures,
@@ -178,10 +178,6 @@ pub enum StageOutcome {
 }
 
 impl StageOutcome {
-    pub fn is_success(self) -> bool {
-        matches!(self, Self::Done | Self::Reused)
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Done => "done",
@@ -309,7 +305,7 @@ impl MemSample {
     fn now() -> Self {
         Self {
             rss: process_resident_bytes(),
-            heap: diag::process_live_heap_bytes(),
+            heap: None,
         }
     }
 
@@ -371,20 +367,6 @@ impl LoadLaneTiming {
             Some(StageOutcome::Abandoned) => " (interrupted)",
             Some(StageOutcome::Failed) => " (failed)",
         }
-    }
-
-    pub fn mem_suffix(&self) -> String {
-        fn one(name: &str, delta: Option<i64>) -> String {
-            match delta {
-                Some(delta) => format!(" {name}={:+.0}MiB", delta as f64 / (1024.0 * 1024.0)),
-                None => String::new(),
-            }
-        }
-        format!(
-            "{}{}",
-            one("rss", self.rss_delta),
-            one("heap", self.heap_delta)
-        )
     }
 }
 
@@ -502,6 +484,11 @@ impl LoadProgress {
     /// offsets from it; a stage's own elapsed is not.
     pub fn requested_at(&self) -> Instant {
         self.0.requested_at
+    }
+
+    /// Whether both handles observe the same request, not merely the same target.
+    pub fn same_request(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     pub fn cancel(&self) {
@@ -732,41 +719,6 @@ impl LoadProgress {
             })
             .collect()
     }
-
-    pub fn timing_report(&self) -> Vec<String> {
-        let lanes = self.lane_timings();
-        let mut total = Duration::ZERO;
-        let mut rows = Vec::with_capacity(lanes.len() + 1);
-        for lane in &lanes {
-            total += lane.elapsed;
-            let items = match lane.total {
-                0 if lane.done == 0 => String::new(),
-                0 => format!(" items={}", lane.done),
-                whole => format!(" items={}/{whole}", lane.done),
-            };
-            let outcome = match lane.outcome {
-                Some(StageOutcome::Done) | None => String::new(),
-                Some(outcome) => format!(" {}", outcome.as_str()),
-            };
-            rows.push(format!(
-                "load stage: {} at=+{:.0}ms {:.1}ms{items}{}{outcome}{}",
-                lane.label,
-                lane.at.as_secs_f32() * 1000.0,
-                lane.elapsed.as_secs_f32() * 1000.0,
-                lane.mem_suffix(),
-                if lane.running { " (still running)" } else { "" },
-            ));
-        }
-        rows.push(format!(
-            "load stages: {} stages, {:.1}ms of stage wall time (parallel stages overlap){}",
-            rows.len(),
-            total.as_secs_f32() * 1000.0,
-            peak_resident_bytes().map_or(String::new(), |peak| {
-                format!(" rss_peak={:.0}MiB", mib(peak))
-            }),
-        ));
-        rows
-    }
 }
 
 /// A producer's write end of one stage.
@@ -789,12 +741,6 @@ impl StageHandle {
     /// The plan is closed and this is its size. `0` is a known empty plan.
     pub fn set_total(&self, total: u64) {
         self.slot.total.store(total, Ordering::Relaxed);
-        self.slot.counted.store(true, Ordering::Relaxed);
-    }
-
-    /// The plan is still open: what has been done is known, the whole is not.
-    pub fn clear_total(&self) {
-        self.slot.total.store(UNKNOWN_TOTAL, Ordering::Relaxed);
         self.slot.counted.store(true, Ordering::Relaxed);
     }
 
@@ -913,12 +859,6 @@ impl StageHandle {
             elapsed.as_secs_f32() * 1000.0,
             MemSample::suffix(started_mem, ended_mem),
         );
-        if self.slot.key.id == StageId::Admission
-            && outcome == StageOutcome::Done
-            && let Some(summary) = diag::format_alloc_tag_summary(1.0)
-        {
-            diag::info!(World, "heap_by_tag (admission_done): {summary}");
-        }
     }
 }
 

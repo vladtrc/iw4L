@@ -5,7 +5,7 @@ const SUN_DIR_MATCH_DOT: f32 = 0.9999;
 
 pub fn update_active_sun_stage(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let prepared = &scene_state.prepared_scene_view;
     let unmatched = &mut frontend.sun_shadow_unmatched_lights;

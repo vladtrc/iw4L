@@ -1,13 +1,13 @@
-use render_scene::TextureHandle;
+use crate::scene::TextureHandle;
 use std::collections::HashMap;
 
+use crate::presentation_fx::{FxWorldColorImages, PreparedFxCatalog, PreparedTracers};
 use glam::prelude::*;
-use render_fx::{FxWorldColorImages, PreparedFxCatalog, PreparedTracers};
 
 use crate::assemble::drawsurf::{RuntimeImageHandles, RuntimeMaterial};
 
 use super::world::WorldScene;
-use super::world_images::WorldImageUpload;
+use render_gpu::resources::world_images::WorldImageUpload;
 
 fn exact_color_handle_for_runtime_mat(
     material: &RuntimeMaterial,
@@ -89,9 +89,13 @@ pub(crate) fn world_color_images(
     let mut mark_colors_by_asset = HashMap::<usize, TextureHandle>::new();
     let mut mark_keys_by_asset = HashMap::<usize, (u8, u16)>::new();
     let mut mark_bound = 0usize;
+    let mut mark_materials = std::collections::HashSet::new();
     if let Some(fx) = fx_catalog {
         for (asset_id, _) in fx.0.unique_decal_mark_hints() {
             mark_bound += 1;
+            if let Ok(id) = u16::try_from(asset_id) {
+                mark_materials.insert(id);
+            }
             stitch_fx_color_by_asset(
                 &mut mark_colors_by_asset,
                 &mut mark_keys_by_asset,
@@ -195,7 +199,7 @@ pub(crate) fn world_color_images(
             .materials
             .iter()
             .find(|material| material.name == name)?;
-        Some(render_fx::drawsurf::tess::fx::FxPassMaterial {
+        Some(crate::presentation_fx::drawsurf::tess::fx::FxPassMaterial {
             color: fx_color_by_name.get(name).cloned(),
             sort_key: material
                 .baked_draw_surf
@@ -209,16 +213,15 @@ pub(crate) fn world_color_images(
         keys: fx_keys,
         colors_by_asset,
         keys_by_asset,
-        mark_colors_by_asset,
-        mark_keys_by_asset,
+        mark_materials: std::sync::Arc::new(mark_materials),
     }
 }
 
 pub(crate) fn prepare_fx_model_geometry(
     scene: &WorldScene,
-    models: Option<&render_fx::PreparedFxModels>,
-) -> render_fx::PreparedFxModelGeometry {
-    let mut plan = render_fx::FxModelDrawPlan::default();
+    models: Option<&crate::presentation_fx::PreparedFxModels>,
+) -> crate::presentation_fx::PreparedFxModelGeometry {
+    let mut plan = crate::presentation_fx::FxModelDrawPlan::default();
     plan.generation = scene.runtime_material_catalog.generation_id().get();
     let Some(models) = models else {
         diag::info!(
@@ -240,7 +243,7 @@ pub(crate) fn prepare_fx_model_geometry(
         );
         return plan.into();
     };
-    let atlas = super::model_lighting_atlas::WorldModelLightingAtlas::wrap(render_scene::model_lighting_atlas::WorldModelLightingAtlasValue { image, dims });
+    let atlas = super::WorldModelLightingAtlas { image, dims };
     let (mut prepared, mut refused, mut lods_prepared, mut lods_refused) = (0u32, 0u32, 0u32, 0u32);
     for index in 0..models.len() {
         let Some(entry) = models.get_at(index) else {
@@ -267,28 +270,21 @@ pub(crate) fn prepare_fx_model_geometry(
             .lod
             .map_or(1, |selector| selector.num_lods().clamp(0, 4) as u8)
         {
-            let Some(lod_surfaces) = render_anim::anim::xmodel_pose::skin_model_filtered(
-                &entry.skel,
-                |bone| skin[bone],
-                &[],
-                |surface| {
-                    dobj.surface_visible(
-                        0,
-                        &entry.skel.surface_part_bits[surface],
-                        &request.hide_part_bits,
-                    )
-                },
-                |surface| {
-                    render_anim::anim::xmodel_pose::stream_lod_surface_rigid(
-                        &entry.skel,
-                        lod,
-                        &[],
-                        0,
-                        surface,
-                    )
-                },
-                lod,
-            ) else {
+            let Some(lod_surfaces) =
+                crate::presentation_anim::anim::xmodel_pose::bake_model_bind_pose(
+                    &entry.skel,
+                    |bone| skin[bone],
+                    |surface| {
+                        dobj.surface_visible(
+                            0,
+                            &entry.skel.surface_part_bits[surface],
+                            &request.hide_part_bits,
+                        )
+                    },
+                    |_| false,
+                    lod,
+                )
+            else {
                 diag::warn!(
                     World,
                     "FX model `{name}` LOD {lod} refused: geometry unavailable"
@@ -297,7 +293,7 @@ pub(crate) fn prepare_fx_model_geometry(
                 continue;
             };
             if let Some((surface, packed, decoded)) =
-                render_fx::fx_model_packed_mismatch(&lod_surfaces)
+                crate::presentation_fx::fx_model_packed_mismatch(&lod_surfaces)
             {
                 diag::warn!(
                     World,
@@ -324,7 +320,13 @@ pub(crate) fn prepare_fx_model_geometry(
                 lods_refused += 1;
                 continue;
             }
-            render_fx::append_fx_model_asset(&mut plan, index, lod, &lod_surfaces, &materials);
+            crate::presentation_fx::append_fx_model_asset(
+                &mut plan,
+                index,
+                lod,
+                &lod_surfaces,
+                &materials,
+            );
             lods_prepared += 1;
         }
         if lods_prepared > lods_before {
@@ -336,7 +338,7 @@ pub(crate) fn prepare_fx_model_geometry(
     diag::info!(
         World,
         "FX model geometry: models prepared={prepared} refused={refused} (LODs prepared={lods_prepared} refused={lods_refused}) vertices={} packed_exact={}",
-        plan.vertices().len(),
+        plan.vertex_count(),
         plan.packed_exact()
     );
     plan.into()
@@ -345,7 +347,7 @@ pub(crate) fn prepare_fx_model_geometry(
 pub fn install(
     scene: &WorldScene,
     uploaded: &WorldImageUpload,
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     runtime_image_handles: &mut Option<RuntimeImageHandles>,
 ) {
     let exact_material_handles = uploaded.exact_handles();

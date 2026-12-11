@@ -13,13 +13,13 @@ pub enum LinkKind {
     VertexDecl,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 enum Link {
     Direct(usize),
     Alias(AssetPointerIdentity),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ZoneLinkState {
     materials: HashMap<AssetPointerIdentity, Link>,
     images: HashMap<AssetPointerIdentity, Link>,

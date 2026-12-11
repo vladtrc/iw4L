@@ -12,6 +12,9 @@ asset_transport.workspace = true
 asset_iw4.workspace = true
 fastfile_iw4.workspace = true
 diag.workspace = true
+serde.workspace = true
+bincode = "1.3.3"
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "pcm", "wav", "adpcm", "flac"] }
 blake3 = "=1.8.5"
 
 [lints]

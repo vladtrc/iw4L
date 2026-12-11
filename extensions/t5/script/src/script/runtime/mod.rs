@@ -18,7 +18,7 @@ fn class_response(class: sim::ClassId) -> Option<String> {
         _ => None,
     }
 }
-fn foreign_weapon(frame: &sim::frame::FrameWorld, slot: usize, _: u32) -> Option<u32> {
+fn foreign_weapon(frame: &sim::SimWorld, slot: usize, _: u32) -> Option<u32> {
     frame.weapon_index_by_script_name(
         ["ak47_mp", "m1911_mp", "frag_grenade_mp", "flash_grenade_mp"][slot],
     )
@@ -32,4 +32,6 @@ static POLICY: sim::script::families::ScriptPolicy = sim::script::families::Scri
     model_argument: 2,
     decode_weapon_model: |model| (model & 63) as u8,
     akimbo_argument: None,
+    offhand_stand_ins: &[],
+    unbridged_event_weapons: &[],
 };

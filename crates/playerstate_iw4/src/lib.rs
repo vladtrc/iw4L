@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod command_identity;
+mod fixed_bytes;
 pub use command_identity::{
     ClientId, CommandSequence, FireCause, LifeSequence, MatchRng, PendingBrass, RNG_DOMAIN_SCHEME,
     RngDomain, ShotId,
@@ -20,7 +21,7 @@ mod usercmd;
 pub use chrome::{
     KILLCAM_DEFAULT_LERP_MS, KILLCAM_ENTER_STEPS, KILLCAM_EXIT_STEPS, KILLCAM_TURRET_LERP_MS,
     KillCamMode, KillcamEnterStep, KillcamExitStep, killcam_lerp_deadline_ms,
-    mode0_from_kill_cam_entity, third_person_in_killcam,
+    third_person_in_killcam,
 };
 pub use playerstate::{
     AnimPair, BREATH_GASP_TIME_MS, BREATH_HOLD_TIME_MS, ENTITYNUM_NONE,
@@ -31,10 +32,7 @@ pub use playerstate::{
     SPRINT_RECOVERY_MULTIPLIER, breath_hold_time_ms, eflags, get_viewmodel_weapon_index,
     mantle_flags, other_flags, pm_flags, weap_flags,
 };
-pub use seat::{
-    HITSCAN_KILL_CAM_ENTITY, SeatFocus, apply_killcam_seat, rebase_archived_timers,
-    seat_matches_archived_except_exceptions,
-};
+pub use seat::{HITSCAN_KILL_CAM_ENTITY, SeatFocus, apply_killcam_seat, rebase_archived_timers};
 pub use third_person::{
     CG_CAMERA_PULLBACK_BOX_HALF, CG_CAMERA_PULLBACK_CLIPMASK, CG_CAMERA_PULLBACK_Z_BIAS,
     CG_THIRD_PERSON_FOCUS_Z, CG_THIRD_PERSON_PITCH_CLAMP, CG_THIRD_PERSON_PITCH_SCALE,

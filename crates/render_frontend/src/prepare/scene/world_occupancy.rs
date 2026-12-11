@@ -1,9 +1,9 @@
+use crate::scene::NativeMsaa;
+use crate::scene::TextureHandle;
+use crate::scene::camera_state::SceneVisibility;
+use crate::scene::camera_state::{Camera3d, PerspectiveProjection, Projection};
 use frame::pose::LocalPose;
 use glam::prelude::*;
-use render_scene::NativeMsaa;
-use render_scene::TextureHandle;
-use render_scene::camera_state::SceneVisibility;
-use render_scene::camera_state::{Camera3d, PerspectiveProjection, Projection};
 
 use crate::assemble::drawsurf::RuntimeLightmapHandles;
 use crate::prepare::scene::camera::{FlyCamera, transform_from_iw_view};
@@ -19,7 +19,7 @@ pub(crate) fn camera_far_inches(radius: f32) -> f32 {
 pub fn place(
     frame: &mut frame::FrameState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
     exact_material_handles: Vec<Option<TextureHandle>>,
     reflection_probe_handles: Vec<Option<TextureHandle>>,
     lightmap_handles: Vec<Option<RuntimeLightmapHandles>>,
@@ -39,17 +39,11 @@ pub fn place(
     let script_model_instances = std::mem::take(&mut scene.script_model_instances);
     let dyn_ent_instances = std::mem::take(&mut scene.dyn_ent_instances);
     let dyn_ent_brush_n = scene.dyn_ent_brush_n;
-    let model_lighting_atlas = if scene.light_grid.is_some() {
-        lighting_iw4::model_lighting_atlas_dims(SMODEL_LIGHTING_MAX_CLIENT_VIEWS).map(|dims| {
-            crate::prepare::scene::model_lighting_atlas::WorldModelLightingAtlas::new(
-                device.wgpu_device(),
-                queue,
-                dims,
-            )
-        })
-    } else {
-        None
-    };
+    let mut atlas_dims = scene
+        .light_grid
+        .as_ref()
+        .and_then(|_| lighting_iw4::model_lighting_atlas_dims(SMODEL_LIGHTING_MAX_CLIENT_VIEWS, 0));
+    let mut atlas_data = None;
     if !scene.static_model_meshes.is_empty() {
         for model in &scene.static_model_meshes {
             diag::info!(
@@ -71,9 +65,8 @@ pub fn place(
             .collect();
 
         let slot_count = static_model_instances.len();
-        let mut smodel_lighting = model_lighting_atlas.as_ref().and_then(|atlas| {
+        let mut smodel_lighting = atlas_dims.and_then(|_| {
             crate::prepare::scene::smodel_lighting::prepare_smodel_lighting(
-                atlas.dims,
                 &scene.smodel_lighting_samples,
                 slot_count,
             )
@@ -130,22 +123,25 @@ pub fn place(
         }
 
         if let Some(mut lighting) = smodel_lighting {
-            lighting.spawn_lit_n = lit_slots as u32;
-            lighting.spawn_sample_without_technique = sample_without_technique as u32;
+            let dims = lighting_iw4::model_lighting_atlas_dims(
+                SMODEL_LIGHTING_MAX_CLIENT_VIEWS,
+                lit_slots as u32,
+            )
+            .expect("resident model lighting handle capacity");
+            assert!(
+                dims.image_height <= device.wgpu_device().limits().max_texture_dimension_3d,
+                "resident model lighting atlas exceeds device limit"
+            );
+            atlas_dims = Some(dims);
+            atlas_data = Some(lighting.bake_atlas(dims, &scene.smodel_lighting_samples));
             diag::info!(
                 World,
                 "smodel lighting: atlas={}x{}x4 entry_limit={} resolved_samples={} \
                  lit_candidate_slots={} (technique+sample; sample_without_technique={} \
-                 technique_without_sample={}; retained path — handled in immediates, no Mesh3d)",
+                 technique_without_sample={}; resident immutable atlas)",
                 lighting_iw4::MODEL_LIGHTING_ATLAS_WIDTH,
-                model_lighting_atlas
-                    .as_ref()
-                    .map(|atlas| atlas.dims.image_height)
-                    .unwrap_or(0),
-                model_lighting_atlas
-                    .as_ref()
-                    .map(|atlas| atlas.dims.smodel_entry_limit)
-                    .unwrap_or(0),
+                dims.image_height,
+                dims.smodel_entry_limit,
                 scene.smodel_lighting_samples.len(),
                 lit_slots,
                 sample_without_technique,
@@ -153,7 +149,7 @@ pub fn place(
             );
             frontend.world_smodel_lighting = Some(lighting);
         } else if !scene.smodel_lighting_samples.is_empty() {
-            let dims = lighting_iw4::model_lighting_atlas_dims(SMODEL_LIGHTING_MAX_CLIENT_VIEWS);
+            let dims = lighting_iw4::model_lighting_atlas_dims(SMODEL_LIGHTING_MAX_CLIENT_VIEWS, 0);
             diag::info!(
                 World,
                 "smodel lighting samples: resolved={} concurrent_entry_limit={:?} \
@@ -162,10 +158,6 @@ pub fn place(
                 dims.map(|d| d.smodel_entry_limit)
             );
         }
-
-        frontend.world_static_model_cache = Some(
-            crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache::new(slot_count),
-        );
 
         diag::info!(
             World,
@@ -185,7 +177,7 @@ pub fn place(
     let mut script_ready = 0usize;
     let mut script_unavailable = 0usize;
     let mut script_gameobject_tagged = 0usize;
-    let mut script_model_store = render_scene::WorldScriptModelStore::default();
+    let mut script_model_store = crate::scene::WorldScriptModelStore::default();
     for instance in script_model_instances {
         match map_xmodel_scene_assets.get(&instance.current_model) {
             Some(asset_world::MapXModelSceneAsset::Captured { .. }) => script_ready += 1,
@@ -211,7 +203,7 @@ pub fn place(
 
     let mut dyn_ready = 0usize;
     let mut dyn_unavailable = 0usize;
-    let mut dyn_ent_store = render_scene::WorldDynEntStore::default();
+    let mut dyn_ent_store = crate::scene::WorldDynEntStore::default();
     for instance in dyn_ent_instances {
         match map_xmodel_scene_assets.get(&instance.current_model) {
             Some(asset_world::MapXModelSceneAsset::Captured { .. }) => dyn_ready += 1,
@@ -234,20 +226,27 @@ pub fn place(
     frontend.prepared_scene_models = Some(frame::Tracked::new(assets::PreparedSceneModels(
         map_xmodel_scene_assets,
     )));
-    if let Some(atlas) = model_lighting_atlas {
+    if let Some(dims) = atlas_dims {
+        let atlas = crate::prepare::scene::WorldModelLightingAtlas::new(
+            device.wgpu_device(),
+            queue,
+            dims,
+            atlas_data,
+        );
         let cache =
             crate::prepare::scene::model_lighting_cache::WorldModelLightingCache::new(atlas.dims);
 
         scene.model_lighting_image = Some(atlas.image.clone());
         scene.model_lighting_dims = Some(atlas.dims);
-        frontend.runtime_image_handles = Some(crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
-            scene.runtime_material_catalog.generation_id(),
-            exact_material_handles,
-            scene.exact_material_names.clone(),
-            reflection_probe_handles,
-            lightmap_handles,
-            Some(atlas.image.clone()),
-        ));
+        frontend.runtime_image_handles =
+            Some(crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
+                scene.runtime_material_catalog.generation_id(),
+                exact_material_handles,
+                scene.exact_material_names.clone(),
+                reflection_probe_handles,
+                lightmap_handles,
+                Some(atlas.image.clone()),
+            ));
         diag::info!(
             World,
             "drawsurf typed image registry: model_lighting=READY code_texture=3 sampler=0xe2 volume=D3"
@@ -275,7 +274,7 @@ pub fn place(
     let near = CAMERA_NEAR_INCHES;
     let far = camera_far_inches(scene.radius);
 
-    let mut cam = render_scene::MatchSceneCamera {
+    let mut cam = crate::scene::MatchSceneCamera {
         host_pose: transform,
         fly: FlyCamera {
             yaw,
@@ -286,12 +285,12 @@ pub fn place(
                 scene.radius * 0.25
             },
         },
-        world: render_scene::CameraWorld::default(),
+        world: crate::scene::CameraWorld::default(),
         lens_pose: LocalPose::IDENTITY,
         lens_world_pose: frame::pose::WorldPose::IDENTITY,
-        camera: render_scene::camera_state::Camera::default(),
+        camera: crate::scene::camera_state::Camera::default(),
         camera3d: Camera3d::default(),
-        projection: Projection(render_scene::camera_state::ProjectionState::Perspective(
+        projection: Projection(crate::scene::camera_state::ProjectionState::Perspective(
             PerspectiveProjection {
                 fov: horizontal_to_vertical_fov_deg(CG_FOV_DEFAULT).to_radians(),
                 near,
@@ -304,6 +303,6 @@ pub fn place(
     };
     cam.recompute_world_pose();
     let listener_pose = cam.host_pose;
-    scene_state.active_camera = render_scene::ActiveSceneCamera(Some(cam));
+    scene_state.active_camera = crate::scene::ActiveSceneCamera(Some(cam));
     frame.audio_listener_pose = frame::AudioListenerPose(Some(listener_pose));
 }

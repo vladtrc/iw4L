@@ -1,9 +1,8 @@
-use frame::pose::LocalPose;
 use std::collections::HashMap;
 
+use crate::presentation_anim::FpvBoltTargets;
+use crate::presentation_fx::{FxCodeMeshPlan, FxWorldColorImages};
 use glam::prelude::*;
-use render_anim::FpvBoltTargets;
-use render_fx::{FxCodeMeshPlan, FxWorldColorImages};
 
 pub(crate) const MATERIALS: [&str; 4] = [
     "motiontracker3d_bg",
@@ -44,8 +43,8 @@ pub(crate) struct MotionTracker {
 pub(crate) fn run_draw_motion_tracker(
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     draw_motion_tracker(net, audio, anim, fx, frontend);
@@ -54,8 +53,8 @@ pub(crate) fn run_draw_motion_tracker(
 pub(crate) fn draw_motion_tracker(
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let tracker = &mut frontend.motion_tracker;
@@ -122,7 +121,7 @@ pub(crate) fn draw_motion_tracker(
     // the player's own fire_plr.
     let sound_origin = ps.origin;
     let mut play = |alias: &str, pitch: f32| {
-        sound.write(audio::AliasCommand::PlayPitched {
+        sound.push(audio::AliasCommand::PlayPitched {
             sound: audio::PlayAlias {
                 event: None,
                 namespace: asset_core::FamilyId::IW4,
@@ -274,11 +273,11 @@ impl MotionTrackerMesh<'_> {
             );
             self.plan.draws[slot as usize].viewmodel = true;
             self.plan.push_quad(
-                LocalPose(frame::pose::LocalPoseValue {
+                frame::pose::LocalPose {
                     translation: center + right * offset.x + up * offset.y,
                     rotation,
                     scale: Vec3::new(size.x, size.y, 1.0),
-                }),
+                },
                 [255, 255, 255, (opacity.clamp(0.0, 1.0) * 255.0) as u8],
                 fx_iw4::FxSpriteAtlasUv::FULL,
             );

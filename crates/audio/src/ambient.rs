@@ -1,12 +1,8 @@
 use std::sync::Arc;
 
-use asset_audio::SoundCatalog;
 use asset_core::FamilyId;
-use asset_transport::GamesRoot;
-use assets::{NamespaceSoundIwd, NamespaceTrees};
-use async_task::Task;
+use assets::NamespaceSoundIwd;
 use frame::FrameState;
-use futures_lite::future;
 use net::NetState;
 
 use crate::AudioState;
@@ -51,28 +47,16 @@ impl LoadingAudio {
     }
 }
 
-const SOUND_BANK_COMPOSE_STALL: std::time::Duration = std::time::Duration::from_secs(20);
+const SOUND_BANK_WAIT_STALL: std::time::Duration = std::time::Duration::from_secs(20);
 
-pub(crate) struct SoundBankCompose {
+pub(crate) struct PendingSoundBank {
     match_key: frame::MatchKey,
     zone: String,
-    families: frame::AssetFamiliesValue,
-    iwd: IwdOpen,
-    bank: Option<Task<ComposedBank>>,
-    common_profile_id: u64,
     started: std::time::Instant,
     wait: Option<SoundBankWait>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SoundBankWaitStage {
-    Archives,
-    MapSound,
-    Composition,
-}
-
 struct SoundBankWait {
-    stage: SoundBankWaitStage,
     started: std::time::Instant,
     reported: bool,
     progress: Option<Vec<asset_transport::StageSnapshot>>,
@@ -82,13 +66,11 @@ struct SoundBankWait {
 impl SoundBankWait {
     fn update(
         wait: &mut Option<Self>,
-        stage: SoundBankWaitStage,
         now: std::time::Instant,
         progress: Option<&asset_transport::LoadProgress>,
     ) -> Option<std::time::Duration> {
-        if wait.as_ref().is_none_or(|wait| wait.stage != stage) {
+        if wait.is_none() {
             *wait = Some(Self {
-                stage,
                 started: now,
                 reported: false,
                 progress: None,
@@ -96,8 +78,7 @@ impl SoundBankWait {
             });
         }
         let wait = wait.as_mut()?;
-        if stage == SoundBankWaitStage::MapSound
-            && let Some(progress) = progress
+        if let Some(progress) = progress
             && wait.sampled_at.is_none_or(|sampled| {
                 now.saturating_duration_since(sampled) >= std::time::Duration::from_secs(1)
             })
@@ -114,6 +95,7 @@ impl SoundBankWait {
                             | StageId::CommonAssets
                             | StageId::Localization
                             | StageId::Images
+                            | StageId::Audio
                     )
                 })
                 .collect();
@@ -125,7 +107,7 @@ impl SoundBankWait {
             wait.sampled_at = Some(now);
         }
         let elapsed = now.saturating_duration_since(wait.started);
-        if !wait.reported && elapsed >= SOUND_BANK_COMPOSE_STALL {
+        if !wait.reported && elapsed >= SOUND_BANK_WAIT_STALL {
             wait.reported = true;
             Some(elapsed)
         } else {
@@ -134,31 +116,12 @@ impl SoundBankWait {
     }
 }
 
-enum IwdOpen {
-    Opening(Task<(NamespaceSoundIwd, Vec<String>)>),
-    Open(Arc<NamespaceSoundIwd>),
-}
-
-struct ComposedBank {
-    loaded: Result<(Arc<SoundCatalog>, usize), String>,
-    namespace: FamilyId,
-}
-
-#[derive(Default)]
-pub(crate) struct ResidentSoundBank(Option<ResidentBank>);
-
-struct ResidentBank {
-    zone: String,
-    families: frame::AssetFamiliesValue,
-    iwd: Arc<NamespaceSoundIwd>,
-}
-
 pub(crate) struct SoundBankNamespace {
     pub(crate) zone: String,
     pub(crate) namespace: FamilyId,
 }
 
-pub(crate) fn start_sound_bank_compose(
+pub(crate) fn await_prepared_sound_bank(
     frame: &FrameState,
     audio: &mut AudioState,
     load: Option<&assets::LoadRuntime>,
@@ -183,41 +146,10 @@ pub(crate) fn start_sound_bank_compose(
         return;
     }
     audio.loading_audio.attempted = Some(accepted.match_key);
-    let games = GamesRoot(identity.games_root.clone());
-    let zone = accepted.zone.clone();
-    let opened_zone = zone.clone();
-    let families = accepted.families.clone();
-
-    let iwd = match audio
-        .resident_sound_bank
-        .0
-        .as_ref()
-        .filter(|resident| resident.zone == zone && resident.families == families)
-    {
-        Some(resident) => {
-            diag::info!(Audio, "audio: sound archives for `{zone}` reused");
-            IwdOpen::Open(Arc::clone(&resident.iwd))
-        }
-        None => {
-            let families = families.clone();
-            IwdOpen::Opening(assets::spawn_load(async move {
-                let mut trees = NamespaceTrees::discover(&games);
-                if let Ok(zone) = asset_transport::find_zone_file(&games, &opened_zone) {
-                    trees.adopt_zone(&zone.path);
-                }
-                trees.retain(|ns| families.enabled(ns.as_str()));
-                NamespaceSoundIwd::open(&trees)
-            }))
-        }
-    };
     if frame.lifecycle.scope == frame::MatchScope::Loading {
-        audio.sound_bank_compose = Some(SoundBankCompose {
+        audio.pending_sound_bank = Some(PendingSoundBank {
             match_key: accepted.match_key,
-            zone,
-            families,
-            iwd,
-            bank: None,
-            common_profile_id: 0,
+            zone: accepted.zone.clone(),
             started: std::time::Instant::now(),
             wait: None,
         });
@@ -230,7 +162,7 @@ pub(crate) fn install_sound_bank(
     process: Option<&assets::LoadRuntime>,
     map_sound: &mut Option<assets::PreparedMatchSound>,
 ) {
-    let Some(compose) = audio.sound_bank_compose.as_mut() else {
+    let Some(pending) = audio.pending_sound_bank.as_mut() else {
         return;
     };
 
@@ -238,111 +170,78 @@ pub(crate) fn install_sound_bank(
         .launch_identity
         .as_ref()
         .map(|identity| identity.zone.as_str());
-    if let Some(zone) = identity_zone.filter(|zone| *zone != compose.zone) {
+    if let Some(zone) = identity_zone.filter(|zone| *zone != pending.zone) {
         diag::warn!(
             Audio,
             "audio: launch identity says `{zone}` while the accepted load walked `{}` — installing on the load key",
-            compose.zone
+            pending.zone
         );
     }
 
-    if let IwdOpen::Opening(task) = &mut compose.iwd
-        && let Some((indices, lines)) = future::block_on(future::poll_once(task))
+    if !map_sound
+        .as_ref()
+        .is_some_and(|arrived| arrived.match_key == pending.match_key)
     {
-        for line in lines {
-            diag::info!(Audio, "{line}");
-        }
-        compose.iwd = IwdOpen::Open(Arc::new(indices));
-    }
-    if compose.bank.is_none()
-        && let Some(arrived) = map_sound.as_mut()
-        && arrived.match_key == compose.match_key
-    {
-        compose.common_profile_id = arrived.common_profile_id;
-        let map = std::mem::replace(&mut arrived.sound, Err(String::new()));
-        let namespace = arrived.namespace;
-        let gaps = arrived.gaps;
-        *map_sound = None;
-
-        compose.bank = Some(assets::spawn_load(async move {
-            ComposedBank {
-                loaded: map.map(|catalog| (Arc::new(catalog), gaps)),
-                namespace,
-            }
-        }));
-    }
-
-    let composed = match (&compose.iwd, compose.bank.as_mut()) {
-        (IwdOpen::Open(_), Some(bank)) => future::block_on(future::poll_once(bank)),
-        _ => None,
-    };
-    let Some(composed) = composed else {
-        let stage = match (&compose.iwd, &compose.bank) {
-            (IwdOpen::Opening(_), _) => SoundBankWaitStage::Archives,
-            (IwdOpen::Open(_), None) => SoundBankWaitStage::MapSound,
-            (IwdOpen::Open(_), Some(_)) => SoundBankWaitStage::Composition,
-        };
         let progress = process
             .and_then(|state| state.process.as_ref())
-            .filter(|process| process.match_key == compose.match_key)
+            .filter(|process| process.match_key == pending.match_key)
             .map(|process| &process.progress);
-        if let Some(elapsed) = SoundBankWait::update(
-            &mut compose.wait,
-            stage,
-            std::time::Instant::now(),
-            progress,
-        ) {
+        if let Some(elapsed) =
+            SoundBankWait::update(&mut pending.wait, std::time::Instant::now(), progress)
+        {
             diag::warn!(
                 Audio,
-                "audio: sound bank for `{}` waiting on {stage:?} with no preparation progress for {:.0}s; audio readiness is pending",
-                compose.zone,
+                "audio: waiting for prepared sound bank for `{}` with no preparation progress for {:.0}s",
+                pending.zone,
                 elapsed.as_secs_f32()
             );
         }
         return;
-    };
-    let compose = audio.sound_bank_compose.take().expect("compose present");
-    let IwdOpen::Open(iwd) = compose.iwd else {
-        unreachable!("the bank is polled only once the archives are open");
-    };
-    let ComposedBank { loaded, namespace } = composed;
+    }
+    let pending = audio
+        .pending_sound_bank
+        .take()
+        .expect("pending sound bank present");
+    let arrived = map_sound.take().expect("prepared bank present");
+    let namespace = arrived.namespace;
+    let common_profile_id = arrived.common_profile_id;
+    let loaded = arrived.sound;
     match loaded {
-        Ok((bank, gaps)) => {
+        Ok(assets::PreparedSoundBank {
+            catalog: bank,
+            iwd,
+            gaps,
+        }) => {
             audio.loading_audio.status = LoadingAudioStatus::Ready;
             if iwd.is_empty() {
                 diag::warn!(
                     Audio,
                     "audio: no IWD sound archives for `{}` — streamed aliases will gap",
-                    compose.zone
+                    pending.zone
                 );
             }
             let sound_iwd = SoundIwd(Arc::clone(&iwd));
-            audio.resident_sound_bank.0 = Some(ResidentBank {
-                zone: compose.zone.clone(),
-                families: compose.families.clone(),
-                iwd: Arc::clone(&iwd),
-            });
             let new_clips = crate::ClipStore::start_with_common(
                 Arc::clone(&bank),
                 Some(iwd),
-                compose.common_profile_id,
+                common_profile_id,
                 Some(audio.resident_clip_cache.clone()),
             );
 
             diag::info!(
                 Audio,
                 "audio: sound bank ready for {} ({} zone gaps) in {:.0}ms",
-                compose.zone,
+                pending.zone,
                 gaps,
-                compose.started.elapsed().as_secs_f32() * 1000.0
+                pending.started.elapsed().as_secs_f32() * 1000.0
             );
             let sound_namespace = SoundBankNamespace {
-                zone: compose.zone.clone(),
+                zone: pending.zone.clone(),
                 namespace,
             };
             if frame.lifecycle.scope == frame::MatchScope::Loading {
                 audio.prepared_match_audio = Some(PreparedMatchAudio {
-                    match_key: compose.match_key,
+                    match_key: pending.match_key,
                     iwd: sound_iwd,
                     clips: new_clips,
                     bank: SoundBank(bank),
@@ -355,7 +254,7 @@ pub(crate) fn install_sound_bank(
             diag::warn!(
                 Audio,
                 "audio: sound bank load failed for {}: {e}",
-                compose.zone
+                pending.zone
             );
         }
     }
@@ -427,9 +326,7 @@ pub(crate) fn boot_map_ambient_once(
                     )
                 }),
         );
-    for (object, slot, alias, origin, gain, group) in
-        rows.take(crate::runtime::LOGICAL_INSTANCES)
-    {
+    for (object, slot, alias, origin, gain, group) in rows.take(crate::runtime::LOGICAL_INSTANCES) {
         let Some(cue) = runtime.source_cue(SourceCueRequest {
             bank: bank.0.clone(),
             namespace: namespace.namespace,

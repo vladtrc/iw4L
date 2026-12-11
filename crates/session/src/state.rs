@@ -5,13 +5,15 @@ use crate::life_front::LifeFrontCursors;
 use crate::lifecycle::{LiveWorldIdentity, SessionSwapRequest, TeardownRequest};
 use crate::match_load::PreparedMatchReady;
 use crate::readiness::SessionReadinessPolicy;
-use crate::scope_control::{MatchUiImages, RoundClock, ScopeControl};
+use crate::scope_control::{RoundClock, ScopeControl};
 use crate::startup::{PendingConsoleLines, StartupCommands};
 use render_frontend::adapters::anim::dyn_ent::{DynEntPhysClip, DynEntPhysWorld};
 use render_frontend::adapters::anim::killcam::AtlasClips;
 use render_frontend::prepare::scene::camera::SimCamera;
 use render_frontend::prepare::scene::world::WorldScene;
-use render_fx::{PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers};
+use render_frontend::presentation_fx::{
+    PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers,
+};
 
 /// Render-domain resources produced by a match install, returned from
 /// [`SessionState::enter_match_scope`] for the composition root to place into
@@ -31,7 +33,6 @@ pub struct StagedMatchInstall {
     pub spawn_count: usize,
     pub runtime_profile: asset_core::RuntimeProfile,
     pub sim_gap: String,
-    pub world_report: Vec<String>,
     pub script_facts: String,
     pub kind: gamemode_iw4::GameModeKind,
 
@@ -100,7 +101,6 @@ pub struct SessionState {
     // Match-scoped state (MatchScope::Live)
     pub live_world_identity: Option<LiveWorldIdentity>,
     pub content_manifest: Option<SessionContentManifest>,
-    pub(crate) match_ui_images: Option<MatchUiImages>,
     pub prepared_weapons: Option<frame::Tracked<assets::PreparedWeapons>>,
     pub prepared_killstreaks: Option<frame::Tracked<assets::prepared::PreparedKillstreaks>>,
     pub prepared_model_content: Option<frame::Tracked<assets::PreparedModelContent>>,
@@ -122,10 +122,8 @@ pub struct SessionState {
     pub(crate) udp_peer_latched: bool,
     pub(crate) master_match_pending: Option<(net::MasterMatchOffer, bool)>,
     pub(crate) install_stage: Option<asset_transport::StageHandle>,
-    pub(crate) exit_level_cursor: frame::JournalCursor,
     pub(crate) campaign_level_cursor: frame::JournalCursor,
     pub(crate) map_load_approved_cursor: frame::JournalCursor,
-    pub(crate) map_load_failed_cursor: frame::JournalCursor,
 }
 
 impl SessionState {
@@ -165,9 +163,6 @@ impl SessionState {
         self.discard_staging(&mut frame.retiring);
         if let Some(pub_images) = self.active_ui_images.take() {
             frame.retiring.hand_over(pub_images);
-        }
-        if let Some(ui_images) = self.match_ui_images.take() {
-            frame.retiring.hand_over(ui_images);
         }
         if let Some(manifest) = self.content_manifest.take() {
             frame.retiring.hand_over(manifest);
@@ -226,7 +221,6 @@ impl SessionState {
             self.local_player_data.set(player_data);
         }
 
-        self.match_ui_images = Some(MatchUiImages(install.ui_images.clone()));
         if let Some(previous) = self
             .active_ui_images
             .replace(assets::ActiveUiImages(install.ui_images))
@@ -271,7 +265,6 @@ impl SessionState {
 
         let probe = frame.launch_report.get_mut();
         probe.sim_gap = install.sim_gap.into();
-        probe.world_report = install.world_report;
 
         diag::script_boundary("installed", &install.script_facts);
         if install.runtime_profile == asset_core::RuntimeProfile::Campaign {
@@ -294,11 +287,11 @@ impl SessionState {
             ctx.arg("zone", zone);
             ctx.arg("has_world", has_world);
         });
-        frame.install_match(frame::InstalledMatch::wrap(frame::InstalledMatchValue {
+        frame.install_match(frame::InstalledMatch {
             match_key: install.match_key,
             zone: install.zone,
             spawn_count: install.spawn_count,
-        }));
+        });
 
         Some(MatchRenderHandoff {
             sim_cam: install.sim_cam,

@@ -1,7 +1,7 @@
 use super::attachments::{Attachment, AttachmentLibrary};
 use asset_game::*;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentSelection {
     pub scope: u8,
     pub underbarrel: u8,

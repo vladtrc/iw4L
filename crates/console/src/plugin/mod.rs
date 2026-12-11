@@ -6,10 +6,10 @@ use frame::input::{ButtonState, Key, KeyCode, MouseButton, NamedKey};
 use frame::window::CursorGrabMode;
 use frame::window::Window;
 use glam::prelude::*;
-use gpu_core::colour::Rgba;
 use input_iw4::{SCRIPT_KEYNUM, command_names, input_cmd, key_event, key_up_command_id};
 use net::{PresentedSnapshot, frame_time_msec, key_frame_msec};
 use render_frontend::prepare::scene::world::WorldScene;
+use render_gpu::resources::colour::Rgba;
 
 use crate::{
     BINDABLE_KEYS, BindButton, ConsoleCommand, ConsoleDomain, ConsoleEditor, KeyBinds,
@@ -55,17 +55,21 @@ pub struct ConsoleDeps<'a> {
     pub bots: &'a mut bots::BotsState,
     pub audio: &'a mut audio::AudioState,
     pub hud: &'a mut hud::HudState,
-    pub scene: &'a mut render_scene::RenderSceneState,
-    pub anim: &'a mut render_anim::RenderAnimState,
-    pub fx: &'a mut render_fx::RenderFxState,
+    pub scene: &'a mut render_frontend::scene::RenderSceneState,
+    pub anim: &'a mut render_frontend::presentation_anim::RenderAnimState,
+    pub fx: &'a mut render_frontend::presentation_fx::RenderFxState,
     pub frontend: &'a mut render_frontend::RenderFrontendState,
     pub session: &'a mut session::SessionState,
-    pub render: &'a mut render::RenderState,
+    pub render: &'a mut render_frontend::composition::RenderState,
     pub ui: &'a mut ui::UiState,
     pub replay: &'a mut replay::ReplayState,
 }
 
-pub fn pre_update_gamepad(console: &mut ConsoleDomain, frame: &mut FrameState, hud: &hud::HudState) {
+pub fn pre_update_gamepad(
+    console: &mut ConsoleDomain,
+    frame: &mut FrameState,
+    hud: &hud::HudState,
+) {
     crate::gamepad::track_active_pad(frame, &mut console.gamepad_activity);
     crate::gamepad::drive_menus_with_pad(
         frame,
@@ -108,8 +112,7 @@ pub fn update_dispatch_begin(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_
     apply_console_os_paste(console);
     crate::local_account::route_unlock_commands(&cmds, d.frame, d.net, d.session, console);
     crate::feature_dispatch::route_replay_commands(
-        &cmds, d.frame, d.net, d.audio, d.scene, d.frontend, d.render, d.session, d.replay,
-        console,
+        &cmds, d.frame, d.net, d.audio, d.scene, d.frontend, d.render, d.session, d.replay, console,
     );
     crate::chat::run_chat_commands_and_display(
         &cmds, d.frame, d.net, d.session, d.replay, d.ui, console,
@@ -163,10 +166,6 @@ pub fn update_dispatch_tail(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>
     crate::cinematic::tick(d.frame, d.scene, d.session, console);
     if live {
         fd::route_sound_commands(&cmds, d.audio, &mut console.echo());
-    }
-    fd::route_hitvol_commands(&cmds, &mut console.echo(), d.net.authority_world.as_ref());
-    if live {
-        fd::route_input_program(&cmds, d.frame, d.net, d.session, &mut console.echo());
         fd::route_debug_feature_commands(&cmds, d.net, d.bots, d.hud, d.anim, d.session, console);
     }
     fd::route_session_commands(&cmds, d.frame, d.net, d.session, d.replay, console);
@@ -183,97 +182,7 @@ pub fn update_dispatch_tail(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>
         crate::weapon_dispatch::refresh_weapon_arg_completions(d.net, d.session, console);
     }
     crate::weapon_dispatch::route_weapon_commands(&cmds, d.net, d.session, console);
-    crate::weapon_dispatch::anim::route(&cmds, d.session, d.anim, console);
-    crate::saved_position::route_saved_position_commands(&cmds, d.frame, d.net, console);
     crate::debug_move::route_debug_move_commands(&cmds, d.net, console);
-    {
-        let (st, set, line) = (&mut console.state, &console.settings, &mut console.line);
-        crate::debug_script_mover::route_debug_script_mover_commands(&cmds, st, set, line, d.net);
-        crate::debug_draw_method::route_debug_draw_method_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.frontend.colour_draw_method,
-        );
-    }
-    crate::debug_view_proj::route_view_proj_commands(&cmds, &mut console.echo(), d.scene);
-    if live {
-        {
-            let (st, set, line) = (&mut console.state, &console.settings, &mut console.line);
-            crate::debug_dof::route(&cmds, &mut d.frontend.dof_dvars, st, set, line);
-            crate::debug_distortion::route(
-                &cmds,
-                &mut d.frontend.distortion_settings,
-                &d.frontend.render_frame_products,
-                &d.frontend.material_generation,
-                st,
-                set,
-                line,
-            );
-            crate::debug_glow::route(&cmds, &mut d.frontend.glow_dvars, st, set, line);
-        }
-        crate::debug_vision::route(&cmds, d.scene, d.frontend, d.net, &mut console.echo());
-        crate::debug_fog::route(
-            &cmds,
-            &mut d.frontend.fog_dvars,
-            d.frontend.map_frame_fog.as_mut(),
-            &d.net.frame_clock,
-            &d.scene.prepared_scene_view,
-            &mut console.echo(),
-        );
-    }
-    {
-        let (st, set, line) = (&mut console.state, &console.settings, &mut console.line);
-        crate::debug_smc::route_smc_enable_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.frontend.smc_enable_dvar,
-        );
-        crate::debug_sm::route_sm_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.scene.sm_enable,
-            &mut d.scene.sm_sun_enable,
-        );
-        crate::debug_lod::route_lod_ramp_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.frontend.lod_ramp_dvar,
-            &mut d.scene.lod_ramp_skinned_dvar,
-        );
-        if live {
-            crate::debug_cg_gun::route_cg_gun_commands(
-                &cmds,
-                st,
-                set,
-                line,
-                &mut d.anim.gun_offset,
-            );
-        }
-        crate::debug_cl_yawspeed::route_cl_yawspeed_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.net.action_input,
-        );
-        crate::debug_fx::route_debug_fx_commands(&cmds, st, set, line, &mut d.fx.dump_request);
-        crate::debug_fx_marks::route_fx_mark_commands(
-            &cmds,
-            st,
-            set,
-            line,
-            &mut d.fx.mark_dvars,
-            &d.fx.host_fx_system,
-        );
-    }
     crate::user_settings::native_menu_settings(&cmds, d.frame, d.scene, d.frontend, console);
     crate::user_settings::consume_menu_binding(d.frame, d.ui, console);
     crate::user_settings::apply_pad_layout_setting(d.frame, console);
@@ -290,7 +199,7 @@ pub fn update_dispatch_tail(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>
 }
 
 fn dispatch_menu_commands(frame: &mut FrameState, console: &mut ConsoleDomain) {
-    for exec in frame.ui_exec_command.read() {
+    for exec in frame.ui_exec_command.drain(..) {
         console
             .menu_cmd_pending
             .extend(ConsoleCommand::parse_script(&exec.text));
@@ -325,8 +234,16 @@ fn trace_input_events(frame: &FrameState) {
     let pad = &frame.gamepads;
     let keyboard = events.keyboard.len() as i64;
     let mouse_buttons = events.buttons.len() as i64;
-    let mouse_motion = events.motion.iter().filter(|event| event.delta != Vec2::ZERO).count() as i64;
-    let mouse_wheel = events.wheel.iter().filter(|event| event.x != 0.0 || event.y != 0.0).count() as i64;
+    let mouse_motion = events
+        .motion
+        .iter()
+        .filter(|event| event.delta != Vec2::ZERO)
+        .count() as i64;
+    let mouse_wheel = events
+        .wheel
+        .iter()
+        .filter(|event| event.x != 0.0 || event.y != 0.0)
+        .count() as i64;
     let gamepad = pad
         .events()
         .iter()
@@ -342,7 +259,12 @@ fn trace_input_events(frame: &FrameState) {
 }
 
 fn isolate_gameplay_input(frame: &mut FrameState, console: &ConsoleDomain) {
-    if !console.state.open && !console.chat.as_ref().is_some_and(|chat| chat.captures_input()) {
+    if !console.state.open
+        && !console
+            .chat
+            .as_ref()
+            .is_some_and(|chat| chat.captures_input())
+    {
         return;
     }
     frame.input_frame.keys.reset_all();
@@ -362,7 +284,10 @@ pub(crate) struct PhysicalInputState {
 
 fn publish_ui_input_capture(frame: &mut FrameState, console: &ConsoleDomain) {
     frame.hud_input_view.console_open = console.state.open
-        || console.chat.as_ref().is_some_and(|chat| chat.captures_input());
+        || console
+            .chat
+            .as_ref()
+            .is_some_and(|chat| chat.captures_input());
 }
 
 fn publish_client_action_input(
@@ -392,7 +317,10 @@ fn publish_client_action_input(
     let prediction = net.client_prediction.get();
     let presented = &net.presented;
     let local = &net.local_present_client;
-    let chat_captures = console.chat.as_ref().is_some_and(|chat| chat.captures_input());
+    let chat_captures = console
+        .chat
+        .as_ref()
+        .is_some_and(|chat| chat.captures_input());
     let console_open = console.state.open;
     let menus_capture = hud.menu_state().is_some_and(|menus| menus.captures_input());
     let overlay = frame.ui_overlay_input.0;
@@ -658,7 +586,8 @@ impl WindowCursorGrab<'_> {
     /// only reports relative motion to a held pointer the view stops turning while
     /// every key, and the console, still work.
     fn sync(&mut self, grab: bool) {
-        let returned = self.events.focus.iter().any(|focused| *focused) || self.events.cursor_entered;
+        let returned =
+            self.events.focus.iter().any(|focused| *focused) || self.events.cursor_entered;
 
         let Some(cursor) = self
             .windows
@@ -711,139 +640,112 @@ pub(crate) fn setup_console(console: &mut ConsoleDomain) {
     );
 }
 
+fn register_if_absent(registry: &mut ConsoleRegistry, spec: crate::CommandSpec) {
+    if registry.resolve(&spec.name).is_none() {
+        registry.register(spec);
+    }
+}
+
 fn setup_console_registry(
     registry: &mut ConsoleRegistry,
     binds: &mut KeyBinds,
     weapon_completions: &crate::weapon_dispatch::CompletionSlot,
 ) {
     binds.apply_defaults();
-    if registry.resolve("hold").is_none() {
-        registry.register(
-            crate::CommandSpec::new("hold")
-                .usage("hold <+input> — keep an input active until release")
-                .arg(crate::StaticCompleter::new(command_names())),
-        );
-    }
-    if registry.resolve("press").is_none() {
-        registry.register(
-            crate::CommandSpec::new("press")
-                .usage("press <+input> [seconds] — hold an input, then release it")
-                .arg(crate::StaticCompleter::new(command_names())),
-        );
-    }
-    if registry.resolve("mousemove").is_none() {
-        registry.register(
-            crate::CommandSpec::new("mousemove")
-                .usage("mousemove <dx> [dy] — inject one-shot mouse pixels"),
-        );
-    }
-    if registry.resolve("mouserate").is_none() {
-        registry.register(
-            crate::CommandSpec::new("mouserate")
-                .usage("mouserate <dx> [dy] — add mouse pixels every frame until mouserate 0"),
-        );
-    }
-    if registry.resolve("release").is_none() {
-        registry.register(
-            crate::CommandSpec::new("release")
-                .usage("release <+input|all> — stop a held console input")
-                .arg(crate::StaticCompleter::new(command_names().chain(["all"]))),
-        );
-    }
-    if registry.resolve("bind").is_none() {
-        registry.register(
-            crate::CommandSpec::new("bind")
-                .usage("bind [key] [command] — set or list key binds")
-                .arg(crate::StaticCompleter::new(BINDABLE_KEYS.iter().copied()))
-                .arg(crate::StaticCompleter::new(command_names())),
-        );
-    }
-    if registry.resolve("unbind").is_none() {
-        registry.register(
-            crate::CommandSpec::new("unbind")
-                .usage("unbind <key> — clear a key bind")
-                .arg(crate::StaticCompleter::new(BINDABLE_KEYS.iter().copied())),
-        );
-    }
-    if registry.resolve("unbindall").is_none() {
-        registry.register(
-            crate::CommandSpec::new("unbindall").usage("unbindall — clear every key bind"),
-        );
-    }
-    if registry.resolve("binddefaults").is_none() {
-        registry.register(
-            crate::CommandSpec::new("binddefaults")
-                .usage("binddefaults — restore the default control script"),
-        );
-    }
-    if registry.resolve("con_toggle").is_none() {
-        registry.register(
-            crate::CommandSpec::new("con_toggle")
-                .usage("con_toggle — open/close the overlay (debug)"),
-        );
-    }
-    if registry.resolve("con_feed").is_none() {
-        registry.register(
-            crate::CommandSpec::new("con_feed")
-                .usage("con_feed <text> — inject KeyboardInput.text (debug; not OS winit)"),
-        );
-    }
-    if registry.resolve("con_paste").is_none() {
-        registry.register(
-            crate::CommandSpec::new("con_paste")
-                .usage("con_paste — insert OS clipboard into the prompt (debug)"),
-        );
-    }
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("hold")
+            .usage("hold <+input> — keep an input active until release")
+            .arg(crate::StaticCompleter::new(command_names())),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("press")
+            .usage("press <+input> [seconds] — hold an input, then release it")
+            .arg(crate::StaticCompleter::new(command_names())),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("mousemove")
+            .usage("mousemove <dx> [dy] — inject one-shot mouse pixels"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("mouserate")
+            .usage("mouserate <dx> [dy] — add mouse pixels every frame until mouserate 0"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("release")
+            .usage("release <+input|all> — stop a held console input")
+            .arg(crate::StaticCompleter::new(command_names().chain(["all"]))),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("bind")
+            .usage("bind [key] [command] — set or list key binds")
+            .arg(crate::StaticCompleter::new(BINDABLE_KEYS.iter().copied()))
+            .arg(crate::StaticCompleter::new(command_names())),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("unbind")
+            .usage("unbind <key> — clear a key bind")
+            .arg(crate::StaticCompleter::new(BINDABLE_KEYS.iter().copied())),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("unbindall").usage("unbindall — clear every key bind"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("binddefaults")
+            .usage("binddefaults — restore the default control script"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("con_toggle").usage("con_toggle — open/close the overlay (debug)"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("con_feed")
+            .usage("con_feed <text> — inject KeyboardInput.text (debug; not OS winit)"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("con_paste")
+            .usage("con_paste — insert OS clipboard into the prompt (debug)"),
+    );
 
     let presets: Vec<String> = ui::showcase_classes()
         .iter()
         .map(|preset| preset.name.to_owned())
         .collect();
-    if registry.resolve("class").is_none() {
-        registry.register(
-            crate::CommandSpec::new("class")
-                .usage("class [name|index] — list presets, or select one for spawn")
-                .arg(crate::StaticCompleter::new(presets.clone())),
-        );
-    }
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("class")
+            .usage("class [name|index] — list presets, or select one for spawn")
+            .arg(crate::StaticCompleter::new(presets.clone())),
+    );
     registry.register(
         crate::CommandSpec::new("mark")
             .usage("mark <label> — log a monotonic engine timestamp for external timing"),
     );
-    if registry.resolve("spawn").is_none() {
-        registry.register(
-            crate::CommandSpec::new("spawn")
-                .usage("spawn [name|index] — Equip the selected class and enter the match")
-                .arg(crate::StaticCompleter::new(presets)),
-        );
-    }
-    if registry.resolve("unlock").is_none() {
-        registry.register(
-            crate::CommandSpec::new("unlock")
-                .usage("unlock <all|reset> — save maximum unlocks or reset progression (main menu)")
-                .arg(crate::StaticCompleter::new(["all", "reset"])),
-        );
-    }
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("spawn")
+            .usage("spawn [name|index] — Equip the selected class and enter the match")
+            .arg(crate::StaticCompleter::new(presets)),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("unlock")
+            .usage("unlock <all|reset> — save maximum unlocks or reset progression (main menu)")
+            .arg(crate::StaticCompleter::new(["all", "reset"])),
+    );
     crate::weapon_dispatch::register_weapon_commands(registry, weapon_completions);
     crate::debug_move::register_debug_move_commands(registry);
-    crate::saved_position::register_saved_position_commands(registry);
-    crate::debug_script_mover::register_debug_script_mover_commands(registry);
-    crate::debug_draw_method::register_debug_draw_method_commands(registry);
-    crate::debug_view_proj::register_view_proj_commands(registry);
-    crate::debug_dof::register(registry);
-    crate::debug_glow::register(registry);
-    crate::debug_vision::register(registry);
-    crate::debug_distortion::register(registry);
-    crate::debug_fog::register(registry);
-    crate::debug_smc::register_smc_enable_commands(registry);
-    crate::debug_sm::register_sm_commands(registry);
-    crate::debug_lod::register_lod_ramp_commands(registry);
-    crate::debug_cg_gun::register_cg_gun_commands(registry);
-    crate::debug_cl_yawspeed::register_cl_yawspeed_command(registry);
     crate::cinematic::register(registry);
-    crate::debug_fx::register_debug_fx_commands(registry);
-    crate::debug_fx_marks::register_fx_mark_commands(registry);
-    binds.apply_defaults();
 
     let maps = asset_transport::games_root()
         .map(|root| asset_transport::list_mp_maps(&root))
@@ -906,12 +808,13 @@ fn handle_input_commands(commands: &[ConsoleCommand], console: &mut ConsoleDomai
                         .unwrap_or(crate::PRESS_SECONDS)
                         .clamp(0.0, 60.0);
                     console.input_state.press(input, seconds);
-                    console.state.echo(
-                        format!("pressed: {input} ({seconds:.2}s)"),
-                        capacity,
-                    );
+                    console
+                        .state
+                        .echo(format!("pressed: {input} ({seconds:.2}s)"), capacity);
                 }
-                _ => console.state.echo("usage: press <+input> [seconds]", capacity),
+                _ => console
+                    .state
+                    .echo("usage: press <+input> [seconds]", capacity),
             },
             "mousemove" => match command.args.as_slice() {
                 [dx] => match dx.parse::<f32>() {
@@ -985,7 +888,11 @@ fn handle_input_commands(commands: &[ConsoleCommand], console: &mut ConsoleDomai
                 },
             },
             "unbind" => {
-                for line in console.key_binds.get_mut().apply_script(&format!("unbind {}", command.args.join(" "))) {
+                for line in console
+                    .key_binds
+                    .get_mut()
+                    .apply_script(&format!("unbind {}", command.args.join(" ")))
+                {
                     console.state.echo(line, capacity);
                 }
             }
@@ -1041,20 +948,24 @@ pub fn feed_console_keyboard(
     for ch in text.chars() {
         let logical = Key::Character(ch.to_string().into());
         let commit = Some(ch.to_string());
-        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInputValue {
-            key_code: None,
-            logical_key: logical.clone(),
-            state: ButtonState::Pressed,
-            text: commit,
-            repeat: false,
-        }));
-        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInputValue {
-            key_code: None,
-            logical_key: logical,
-            state: ButtonState::Released,
-            text: None,
-            repeat: false,
-        }));
+        input.push(frame::input::InputEvent::Keyboard(
+            frame::input::KeyboardInput {
+                key_code: None,
+                logical_key: logical.clone(),
+                state: ButtonState::Pressed,
+                text: commit,
+                repeat: false,
+            },
+        ));
+        input.push(frame::input::InputEvent::Keyboard(
+            frame::input::KeyboardInput {
+                key_code: None,
+                logical_key: logical,
+                state: ButtonState::Released,
+                text: None,
+                repeat: false,
+            },
+        ));
     }
 }
 
@@ -1126,7 +1037,11 @@ fn handle_console_input(frame: &FrameState, console: &mut ConsoleDomain) {
         || keys.pressed(KeyCode::ShiftRight)
         || logical_keys.pressed(Key::Named(NamedKey::Shift));
     let mut want_submit = false;
-    for event in events.keyboard.iter().filter(|event| event.state.is_pressed()) {
+    for event in events
+        .keyboard
+        .iter()
+        .filter(|event| event.state.is_pressed())
+    {
         if control {
             match event.key_code {
                 Some(KeyCode::KeyW) => {
@@ -1273,9 +1188,8 @@ fn clear_scrollback_selection(state: &mut ConsoleState) {
     state.scroll_gesture = false;
 }
 
-fn world_is_torn(has_world: Option<&frame::LifecycleState>, scene: Option<&WorldScene>) -> bool {
-    !has_world.is_some_and(|h| h.scope == frame::MatchScope::Live)
-        && !scene.is_some_and(|s| s.spawned)
+fn world_is_torn(has_world: &frame::LifecycleState, scene: Option<&WorldScene>) -> bool {
+    has_world.scope != frame::MatchScope::Live && !scene.is_some_and(|s| s.spawned)
 }
 
 fn promote_interactive_interrupt(
@@ -1338,27 +1252,25 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
     let console_state = &mut console.state;
     let settings = &console.settings;
     let scene = d.frontend.world_scene.as_ref();
-    let screen = Some(&d.frame.screen);
-    let class_phase = Some(&d.ui.class_select_phase);
-    let class_status = Some(&d.ui.class_select_status);
-    let player_data = Some(d.session.local_player_data.get());
-    let has_world = Some(&d.frame.lifecycle);
-    let ambient_booted = Some(&d.audio.map_ambient_booted);
-    let presented = Some(&d.net.presented);
+    let screen = &d.frame.screen;
+    let class_phase = &d.ui.class_select_phase;
+    let class_status = &d.ui.class_select_status;
+    let player_data = d.session.local_player_data.get();
+    let has_world = &d.frame.lifecycle;
+    let ambient_booted = &d.audio.map_ambient_booted;
+    let presented = &d.net.presented;
     let authority = d.net.authority_world.as_ref();
-    let clock = Some(&d.net.authority_clock);
-    let adopted = Some(&d.net.last_adopted);
-    let client_clock = Some(&d.net.client_clock);
-    let local = Some(&d.net.local_present_client);
+    let clock = &d.net.authority_clock;
+    let adopted = &d.net.last_adopted;
+    let client_clock = &d.net.client_clock;
+    let local = &d.net.local_present_client;
     let mark_sequence = &mut console.mark_sequence;
     let headless = d.frame.headless;
     let capacity = settings.log_capacity;
     let world_up = if headless {
-        has_world
-            .as_ref()
-            .is_some_and(|h| h.scope == frame::MatchScope::Live)
+        has_world.scope == frame::MatchScope::Live
     } else {
-        scene.as_ref().is_some_and(|s| s.spawned)
+        scene.is_some_and(|s| s.spawned)
     };
 
     let waiting = dispatch.hold.is_some();
@@ -1385,12 +1297,8 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
         .hold
         .as_ref()
         .is_some_and(|hold| matches!(hold.until, WaitKind::Spawn))
-        && class_phase
-            .as_ref()
-            .is_some_and(|phase| !phase.is_pending());
-    if spawn_refusal
-        && let Some(reason) = class_status.as_ref().and_then(|status| status.0.as_ref())
-    {
+        && !class_phase.is_pending();
+    if spawn_refusal && let Some(reason) = class_status.0.as_ref() {
         dispatch.release();
         let message = format!("spawn: refused — {reason}");
         diag::warn!(Console, "{message}");
@@ -1401,70 +1309,41 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             WaitKind::Seconds(secs) => (hold.elapsed >= *secs, "delay elapsed"),
             WaitKind::World => (world_up, "scene spawned"),
             WaitKind::Progression => (
-                player_data
-                    .as_ref()
-                    .is_some_and(|data| data.unlock_data_ready()),
+                player_data.unlock_data_ready(),
                 "native account content ready",
             ),
             WaitKind::Spawn => (
-                screen
-                    .as_ref()
-                    .is_some_and(|screen| matches!(**screen, frame::AppScreen::InGame))
-                    && class_phase.as_ref().is_none_or(|phase| !phase.is_pending()),
+                matches!(*screen, frame::AppScreen::InGame) && !class_phase.is_pending(),
                 "class equipped and screen InGame",
             ),
             WaitKind::SpawnAdmission(_) => (false, "class selection allowed"),
-            WaitKind::Torn => (
-                world_is_torn(has_world.as_deref(), scene.as_deref()),
-                "match torn down",
-            ),
-            WaitKind::Ambient => (
-                ambient_booted.as_ref().is_some_and(|booted| booted.0),
-                "MapAmbientBooted",
-            ),
+            WaitKind::Torn => (world_is_torn(has_world, scene), "match torn down"),
+            WaitKind::Ambient => (ambient_booted.0, "MapAmbientBooted"),
             WaitKind::Weapon(weapon) => (
                 presented
-                    .as_ref()
-                    .zip(local.as_ref())
-                    .is_some_and(|(presented, local)| {
-                        presented
-                            .player(local.0)
-                            .is_some_and(|player| player.weapon == *weapon)
-                    }),
+                    .player(local.0)
+                    .is_some_and(|player| player.weapon == *weapon),
                 "held weapon",
             ),
             WaitKind::Move(pose) => (
-                presented.as_ref().is_some_and(|presented| {
-                    crate::debug_move::presented_matches_move(presented, *pose)
-                }),
+                crate::debug_move::presented_matches_move(presented, *pose),
                 "presented move target",
             ),
             WaitKind::Playing => (
-                authority
-                    .as_ref()
-                    .is_some_and(|world| world.0.phase() == sim::MatchPhase::Playing),
+                authority.is_some_and(|world| world.0.phase() == sim::MatchPhase::Playing),
                 "match Playing",
             ),
-            WaitKind::FinalKillcam => (
-                authority.as_ref().is_some_and(|world| {
-                    world.0.input_program().is_some_and(|run| {
-                        run.final_killcams.iter().any(|cam| {
-                            cam.client == run.program.client
-                                && cam.target == run.program.client.0 as i32
-                                && cam.closed.is_some()
-                                && cam.last.0 > cam.start.0
-                        })
-                    }) && !world
-                        .0
-                        .script_seats()
-                        .iter()
-                        .any(|(_, seat)| seat.final_kill)
+            WaitKind::MatchEnd => (
+                authority.is_some_and(|world| {
+                    matches!(
+                        world.0.phase(),
+                        sim::MatchPhase::Intermission | sim::MatchPhase::PostGame
+                    )
                 }),
-                "native final killcam completed",
+                "match ended",
             ),
             WaitKind::Alive(client, life) => (
                 authority
-                    .as_ref()
                     .and_then(|world| world.0.client_meta(*client))
                     .is_some_and(|meta| {
                         meta.lifecycle == sim::ClientLifecycle::Alive && meta.life_sequence != *life
@@ -1472,21 +1351,8 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
                 "newer life Alive",
             ),
             WaitKind::Ticks(until) => (
-                clock
-                    .as_ref()
-                    .is_some_and(|clock| clock.tick.wrapping_sub(*until) < u32::MAX / 2),
+                clock.tick.wrapping_sub(*until) < u32::MAX / 2,
                 "authority tick reached",
-            ),
-            WaitKind::Take(ms) => (
-                authority
-                    .as_ref()
-                    .and_then(|world| world.0.input_program())
-                    .and_then(|run| run.start_tick)
-                    .zip(clock.as_ref())
-                    .is_some_and(|(start, clock)| {
-                        u64::from(clock.tick.saturating_sub(start.0)) * 50 >= *ms as u64
-                    }),
-                "input program time reached",
             ),
             WaitKind::SessionWorld | WaitKind::SessionTorn => {
                 (false, "session transaction completed")
@@ -1502,7 +1368,12 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             dispatch.release();
         } else {
             hold.elapsed += time.delta_secs();
-            if !matches!(hold.until, WaitKind::Seconds(_)) && hold.elapsed >= WAIT_TIMEOUT_SECS {
+            let timeout = if matches!(hold.until, WaitKind::MatchEnd) {
+                3600.0
+            } else {
+                WAIT_TIMEOUT_SECS
+            };
+            if !matches!(hold.until, WaitKind::Seconds(_)) && hold.elapsed >= timeout {
                 let kind = hold.until.label();
                 abort_script_on_wait_timeout(
                     kind,
@@ -1580,19 +1451,9 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             let rss = asset_transport::process_resident_bytes()
                 .map(|bytes| format!(" rss_mib={}", bytes >> 20))
                 .unwrap_or(String::new());
-            let heap = diag::process_live_heap_bytes()
-                .map(|bytes| format!(" heap_mib={}", bytes >> 20))
-                .unwrap_or(String::new());
-            let facts = mark_match_facts(
-                authority.as_deref(),
-                clock.as_deref(),
-                presented.as_deref(),
-                local.as_deref(),
-                adopted.as_deref(),
-                client_clock.as_deref(),
-            );
+            let facts = mark_match_facts(authority, clock, presented, local, adopted, client_clock);
             let line = format!(
-                "benchmark-mark: pid={} seq={} ns={ns} label={label}{rss}{heap}{facts}",
+                "benchmark-mark: pid={} seq={} ns={ns} label={label}{rss}{facts}",
                 std::process::id(),
                 *mark_sequence
             );
@@ -1609,14 +1470,7 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
         }
         if command.name == "wait" {
             match parse_wait_args(&command.args) {
-                WaitKind::Ticks(n) => match clock.as_ref() {
-                    Some(clock) => dispatch.wait(WaitKind::Ticks(clock.tick.wrapping_add(n))),
-                    None => {
-                        let message = format!("wait: {n}t needs an authority clock; not holding");
-                        diag::warn!(Console, "{message}");
-                        console_state.echo(message, capacity);
-                    }
-                },
+                WaitKind::Ticks(n) => dispatch.wait(WaitKind::Ticks(clock.tick.wrapping_add(n))),
                 WaitKind::Seconds(secs) if secs <= 0.0 || !secs.is_finite() => {}
                 until => dispatch.wait(until),
             }
@@ -1628,17 +1482,14 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
 
 fn mark_match_facts(
     authority: Option<&net::AuthorityWorld>,
-    clock: Option<&net::AuthorityClock>,
-    presented: Option<&PresentedSnapshot>,
-    local: Option<&net::LocalPresentClient>,
-    adopted: Option<&net::LastAdoptedSnapshot>,
-    client_clock: Option<&net::ClientClock>,
+    clock: &net::AuthorityClock,
+    presented: &PresentedSnapshot,
+    local: &net::LocalPresentClient,
+    adopted: &net::LastAdoptedSnapshot,
+    client_clock: &net::ClientClock,
 ) -> String {
     let Some(authority) = authority else {
-        let Some(snapshot) = adopted
-            .and_then(net::LastAdoptedSnapshot::next)
-            .or_else(|| presented.and_then(PresentedSnapshot::snapshot))
-        else {
+        let Some(snapshot) = adopted.next().or_else(|| presented.snapshot()) else {
             return String::new();
         };
         let mut out = format!(
@@ -1646,26 +1497,19 @@ fn mark_match_facts(
             snapshot.tick.0,
             snapshot.players.len()
         );
-        if let Some(presented_tick) = presented
-            .and_then(PresentedSnapshot::snapshot)
-            .map(|s| s.tick.0)
-        {
+        if let Some(presented_tick) = presented.snapshot().map(|s| s.tick.0) {
             out.push_str(&format!(" presented_tick={presented_tick}"));
         }
-        if let Some(clock) = client_clock {
-            out.push_str(&format!(" clock_debt_ms={:.2}", clock.debt_ms()));
+        out.push_str(&format!(" clock_debt_ms={:.2}", client_clock.debt_ms()));
+        out.push_str(&format!(" local_id={}", local.0.0));
+        if let Some(meta) = snapshot.meta.for_client(local.0) {
+            out.push_str(&format!(" local={:?}", meta.lifecycle));
         }
-        if let Some(local) = local {
-            out.push_str(&format!(" local_id={}", local.0.0));
-            if let Some(meta) = snapshot.meta.for_client(local.0) {
-                out.push_str(&format!(" local={:?}", meta.lifecycle));
-            }
-            if let Some((_, ps)) = snapshot.players.iter().find(|(id, _)| *id == local.0) {
-                out.push_str(&format!(
-                    " origin={:.1},{:.1},{:.1} yaw={:.1}",
-                    ps.origin[0], ps.origin[1], ps.origin[2], ps.viewangles[1]
-                ));
-            }
+        if let Some((_, ps)) = snapshot.players.iter().find(|(id, _)| *id == local.0) {
+            out.push_str(&format!(
+                " origin={:.1},{:.1},{:.1} yaw={:.1}",
+                ps.origin[0], ps.origin[1], ps.origin[2], ps.viewangles[1]
+            ));
         }
         return out;
     };
@@ -1677,39 +1521,37 @@ fn mark_match_facts(
     let kills: i32 = board.iter().map(|(_, m)| m.kills).sum();
     let deaths: i32 = board.iter().map(|(_, m)| m.deaths).sum();
     let mut out = format!(
-        " tick={} clients={} alive={alive} kills={kills} deaths={deaths}",
-        clock.map(|c| c.tick).unwrap_or(0),
-        board.len()
+        " tick={} clients={} alive={alive} kills={kills} deaths={deaths} local_id={}",
+        clock.tick,
+        board.len(),
+        local.0.0,
     );
-    if let Some(local) = local {
-        out.push_str(&format!(" local_id={}", local.0.0));
-        for (id, meta) in &board {
-            out.push_str(&format!(
-                " client{}_cmds={} client{}_path={:.1}",
-                id.0, meta.input_receipt.applied_cmds, id.0, meta.input_receipt.path_units
-            ));
-        }
-        let meta = authority.0.client_meta(local.0);
-        let life = meta
-            .map(|m| format!("{:?}", m.lifecycle))
-            .unwrap_or_else(|| "absent".into());
-        out.push_str(&format!(" local={life}"));
-        if let Some(meta) = meta {
-            out.push_str(&format!(
-                " local_life={} local_deaths={} local_cmds={} local_moving_cmds={} local_path={:.1}",
-                meta.life_sequence.0,
-                meta.deaths,
-                meta.input_receipt.applied_cmds,
-                meta.input_receipt.moving_cmds,
-                meta.input_receipt.path_units
-            ));
-        }
-        if let Some(ps) = presented.and_then(|p| p.alive_player(local.0)) {
-            out.push_str(&format!(
-                " origin={:.1},{:.1},{:.1} yaw={:.1}",
-                ps.origin[0], ps.origin[1], ps.origin[2], ps.viewangles[1]
-            ));
-        }
+    for (id, meta) in &board {
+        out.push_str(&format!(
+            " client{}_cmds={} client{}_path={:.1}",
+            id.0, meta.input_receipt.applied_cmds, id.0, meta.input_receipt.path_units
+        ));
+    }
+    let meta = authority.0.client_meta(local.0);
+    let life = meta
+        .map(|m| format!("{:?}", m.lifecycle))
+        .unwrap_or_else(|| "absent".into());
+    out.push_str(&format!(" local={life}"));
+    if let Some(meta) = meta {
+        out.push_str(&format!(
+            " local_life={} local_deaths={} local_cmds={} local_moving_cmds={} local_path={:.1}",
+            meta.life_sequence.0,
+            meta.deaths,
+            meta.input_receipt.applied_cmds,
+            meta.input_receipt.moving_cmds,
+            meta.input_receipt.path_units
+        ));
+    }
+    if let Some(ps) = presented.alive_player(local.0) {
+        out.push_str(&format!(
+            " origin={:.1},{:.1},{:.1} yaw={:.1}",
+            ps.origin[0], ps.origin[1], ps.origin[2], ps.viewangles[1]
+        ));
     }
     out
 }
@@ -2073,5 +1915,8 @@ fn update_console_ui(frame: &FrameState, ui_state: &mut ui::UiState, console: &C
             }
         }
     }
-    native_ui.set(ui::native_ui::UiCanvasSlot::Console, Some(std::sync::Arc::new(canvas)));
+    native_ui.set(
+        ui::native_ui::UiCanvasSlot::Console,
+        Some(std::sync::Arc::new(canvas)),
+    );
 }

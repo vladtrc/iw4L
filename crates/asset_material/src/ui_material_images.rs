@@ -9,12 +9,14 @@ use crate::material_images::{ZoneUiImage, ZoneUiRgba};
 static NEXT_PUBLICATION: AtomicU64 = AtomicU64::new(1);
 type UiKey = (FamilyId, String);
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct UiImageBuild {
     images: HashMap<UiKey, String>,
     fallbacks: HashMap<UiKey, String>,
     zone: HashMap<UiKey, ZoneUiImage>,
+    #[serde(skip)]
     archives: HashMap<FamilyId, Arc<asset_transport::IwdIndex>>,
+    #[serde(skip)]
     archive_paths: HashMap<std::path::PathBuf, Arc<asset_transport::IwdIndex>>,
 }
 
@@ -79,13 +81,30 @@ impl UiImageBuild {
     pub fn retain_archives(&mut self, games: &asset_transport::GamesRoot) -> Result<(), String> {
         let trees = asset_transport::NamespaceTrees::discover(games);
         let mut first_error = None;
-        for namespace in asset_core::families().iter().map(|family| family.id()) {
-            if let Some(main) = trees.main_for(namespace) {
-                match asset_transport::IwdIndex::open(main) {
-                    Ok(index) => self.archive_source(namespace, main.to_path_buf(), index),
-                    Err(error) if first_error.is_none() => first_error = Some(error),
-                    Err(_) => {}
-                }
+        let opened = std::thread::scope(|scope| {
+            let jobs = asset_core::families()
+                .iter()
+                .filter_map(|family| {
+                    let namespace = family.id();
+                    let main = trees.main_for(namespace)?;
+                    Some((
+                        namespace,
+                        main,
+                        scope.spawn(move || asset_transport::IwdIndex::open(main)),
+                    ))
+                })
+                .collect::<Vec<_>>();
+            jobs.into_iter()
+                .map(|(namespace, main, job)| {
+                    (namespace, main, job.join().expect("IWD index worker"))
+                })
+                .collect::<Vec<_>>()
+        });
+        for (namespace, main, result) in opened {
+            match result {
+                Ok(index) => self.archive_source(namespace, main.to_path_buf(), index),
+                Err(error) if first_error.is_none() => first_error = Some(error),
+                Err(_) => {}
             }
         }
         first_error.map_or(Ok(()), Err)
@@ -148,7 +167,7 @@ impl UiImagePublication {
         &self,
         namespace: FamilyId,
         material: &str,
-    ) -> Option<render_material::CompiledPassState> {
+    ) -> Option<crate::runtime::CompiledPassState> {
         self.0
             .build
             .zone
@@ -165,5 +184,21 @@ impl UiImagePublication {
                 None
             }
         }
+    }
+}
+
+impl serde::Serialize for UiImagePublication {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&self.0.build, s)
+    }
+}
+impl<'de> serde::Deserialize<'de> for UiImagePublication {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut build = <UiImageBuild as serde::Deserialize>::deserialize(d)?;
+        let games = asset_transport::games_root().map_err(serde::de::Error::custom)?;
+        build
+            .retain_archives(&games)
+            .map_err(serde::de::Error::custom)?;
+        Ok(build.publish())
     }
 }

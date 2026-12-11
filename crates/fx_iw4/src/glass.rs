@@ -49,8 +49,6 @@ pub const FX_GLASS_DYN_AVEL: usize = 0x18;
 
 pub const FX_GLASS_FALL_GRAVITY: f32 = 800.0;
 
-pub const FX_GLASS_TRACE_INTERVAL_MSEC: u32 = 100;
-
 pub const FX_GLASS_MSEC_TO_SEC: f32 = 0.001;
 
 pub const FX_GLASS_AVEL_HALF: f32 = 0.5;
@@ -105,14 +103,6 @@ pub fn glass_reset_copy_piece(
 pub fn glass_reset_copy_geo(dst: &mut [u8], src: &[u8]) {
     let n = dst.len().min(src.len());
     dst[..n].copy_from_slice(&src[..n]);
-}
-
-pub fn glass_init_origin(init: &[u8; FX_GLASS_INIT_PIECE_STATE]) -> [f32; 3] {
-    [
-        read_f32(init, FX_GLASS_INIT_ORIGIN),
-        read_f32(init, FX_GLASS_INIT_ORIGIN + 4),
-        read_f32(init, FX_GLASS_INIT_ORIGIN + 8),
-    ]
 }
 
 pub fn glass_place_origin(place: &[u8; FX_GLASS_PIECE_PLACE]) -> [f32; 3] {
@@ -266,33 +256,6 @@ pub fn glass_software_rotate_quat(quat: [f32; 4], avel: [f32; 3], dt_msec: i32) 
     let c = libm::cosf(half);
     let inv = s / len;
     crate::quat_mul(quat, [avel[0] * inv, avel[1] * inv, avel[2] * inv, c])
-}
-
-pub fn glass_trace_phase(piece: u32, interval: u32) -> u32 {
-    if interval == 0 {
-        return 0;
-    }
-    piece.wrapping_mul(0x11) % interval
-}
-
-pub fn glass_last_trace_tick(t: i32, phase: u32, interval: u32) -> i32 {
-    if interval == 0 {
-        return t;
-    }
-    let interval = interval as i32;
-    let phase = phase as i32;
-    ((interval - phase).wrapping_add(t) / interval - 1) * interval + phase
-}
-
-pub fn glass_software_trace_due(
-    piece: u32,
-    start_msec: i32,
-    current_msec: i32,
-    interval: u32,
-) -> bool {
-    let phase = glass_trace_phase(piece, interval);
-    glass_last_trace_tick(current_msec, phase, interval)
-        > glass_last_trace_tick(start_msec, phase, interval)
 }
 
 pub fn glass_place_set_origin(place: &mut [u8; FX_GLASS_PIECE_PLACE], origin: [f32; 3]) {

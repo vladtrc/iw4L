@@ -15,17 +15,14 @@ use crate::assemble::drawsurf::frame_products::{
     CameraProducts, ColourDrawMethod, DistortionSettings, FrameAssemblyInputs, MaterialFrameInputs,
     MaterialGeneration, RenderFrameProducts, SpotProduct, StaticSunCasters, SunProduct,
 };
-use crate::assemble::drawsurf::list::DrawSurfList;
 use crate::assemble::drawsurf::lit_draw_method::{
-    DrawMethodDfog, MapPrimaryLightTypes, SpotShadowMapLights, SunShadowMapPresent,
-    SunShadowUnmatchedLights,
+    DrawMethodDfog, MapPrimaryLightTypes, SunShadowMapPresent, SunShadowUnmatchedLights,
 };
 use crate::assemble::drawsurf::retained_list::{
     FxDrawLane, StaticDrawLane, SunShadowCasterPlan, XModelDrawLane,
 };
 use crate::assemble::drawsurf::spot_shadow_casters::SpotShadowCasterPlan;
 use crate::assemble::drawsurf::sun_effects::{SunEffectsCameraTrack, SunEffectsFrameInput};
-use crate::assemble::drawsurf::sun_shadow::SunShadowStaging;
 use crate::assemble::drawsurf::tess::glass::{GfxGlassMeshPlan, GlassTable};
 use crate::assemble::drawsurf::tess::sky::SkyModelDrawPlan;
 use crate::assemble::drawsurf::tess::smodel::SmodelGpuPlan;
@@ -36,18 +33,16 @@ use crate::assemble::drawsurf::{
     MapDirPrimaryLight, MapOutdoor, MapPrimaryLights, MapSunEffects, MapT5SunParseExposure,
     MapT5TreeScatter, RuntimeImageHandles,
 };
-use crate::prepare::scene::cull::{DpvsFrameStats, PortalCullScratch};
+use crate::prepare::scene::cull::{DpvsFrameVisibility, PortalCullScratch};
+use crate::prepare::scene::lod_settings::LodRampDvar;
 use crate::prepare::scene::model_lighting_cache::WorldModelLightingCache;
-use crate::prepare::scene::smodel_geom_cache::{
-    FrontendWorkerCmds, LodRampDvar, PretessDvar, SmcEnableDvar, WorldStaticModelCache,
-};
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
 use crate::prepare::scene::spawn::{SkinLimitsChecked, WorldSpawnJob};
 use crate::prepare::scene::world::WorldScene;
 use crate::prepare::scene::world_gpu::{
     GpuLoadProgress, GpuSubmitDemand, PipelineDemandTracker, WorldGpuReady,
 };
-use crate::prepare::scene::world_images::ResidentGpuImages;
+use render_gpu::resources::world_images::ResidentGpuImages;
 
 #[derive(Clone, Copy, Default)]
 pub struct RenderFrontendAssets<'a> {
@@ -60,8 +55,6 @@ pub struct RenderFrontendAssets<'a> {
 pub struct RenderFrontendState {
     // App-scoped settings, dvars, and cross-match GPU caches
     pub colour_draw_method: ColourDrawMethod,
-    pub smc_enable_dvar: SmcEnableDvar,
-    pub pretess_dvar: PretessDvar,
     pub lod_ramp_dvar: LodRampDvar,
     pub fog_dvars: FogDvars,
     pub dof_dvars: DofDvars,
@@ -71,11 +64,8 @@ pub struct RenderFrontendState {
     pub(crate) applied_vision: AppliedVision,
     pub water_sheeting_view: WaterSheetingView,
     pub resident_gpu_images: ResidentGpuImages,
-    pub(crate) dpvs_portal_budget: render_frame::portal_budget::PortalBudget,
     pub(crate) dpvs_portal_scratch: PortalCullScratch,
-    pub(crate) dpvs_portal_occlusion: render_frame::portal_occlusion::PortalOcclusionHistory,
     pub(crate) logged_script_model_gaps: bool,
-    pub(crate) logged_dpvs_stats: bool,
     pub(crate) sun_shadow_previous_world: Option<usize>,
 
     // Timeline-scoped state (cleared on exit_timeline_scope and exit_match_scope)
@@ -99,10 +89,9 @@ pub struct RenderFrontendState {
     pub pipeline_demand_tracker: PipelineDemandTracker,
     pub gpu_load_progress: GpuLoadProgress,
 
-    pub dpvs_frame_stats: DpvsFrameStats,
-    pub frontend_worker_cmds: FrontendWorkerCmds,
+    pub dpvs_frame_visibility: DpvsFrameVisibility,
+    pub(crate) cell_visits: crate::prepare::scene::cell_frustum_cmds::CellVisits,
     pub world_smodel_lighting: Option<WorldSmodelLighting>,
-    pub world_static_model_cache: Option<WorldStaticModelCache>,
     pub world_model_lighting_cache: Option<WorldModelLightingCache>,
     pub runtime_image_handles: Option<RuntimeImageHandles>,
 
@@ -113,16 +102,11 @@ pub struct RenderFrontendState {
     pub(crate) drain_dpvs_last_atlas_world: Option<usize>,
     pub dyn_ent_wake_broadphase: DynEntWakeBroadphase,
     pub(crate) dyn_ent_presentation_checkpoint: DynEntPresentationCheckpoint,
-    pub(crate) dyn_ent_impacts_cursor: frame::JournalCursor,
-    pub(crate) dyn_ent_reconstruct_cursor: frame::JournalCursor,
-    pub(crate) anim_dobj_scene_submissions_cursor: frame::JournalCursor,
-    pub(crate) weapon_fire_fx: frame::EventJournal<WeaponFireFx>,
-    pub(crate) weapon_fire_fx_cursor: frame::JournalCursor,
-    pub(crate) bullet_hit_fx: frame::EventJournal<BulletHitFx>,
-    pub(crate) bullet_hit_fx_cursor: frame::JournalCursor,
+    pub(crate) weapon_fire_fx: Vec<WeaponFireFx>,
+    pub(crate) bullet_hit_fx: Vec<BulletHitFx>,
 
-    pub drawsurf_list: DrawSurfList,
     pub static_draw_lane: StaticDrawLane,
+    pub(crate) model_lod_publication: crate::scene::ModelLodPublication,
     pub xmodel_draw_lane: XModelDrawLane,
     pub fx_draw_lane: FxDrawLane,
     pub render_frame_products: RenderFrameProducts,
@@ -134,7 +118,6 @@ pub struct RenderFrontendState {
     pub sun_product: SunProduct,
     pub spot_product: SpotProduct,
     pub(crate) static_sun_casters: StaticSunCasters,
-    pub(crate) sun_shadow_staging: SunShadowStaging,
 
     pub map_frame_fog: Option<MapFrameFog>,
     pub(crate) script_fog_presentation: ScriptFogPresentation,
@@ -149,7 +132,6 @@ pub struct RenderFrontendState {
     pub draw_method_dfog: DrawMethodDfog,
     pub sun_shadow_map_present: SunShadowMapPresent,
     pub sun_shadow_unmatched_lights: SunShadowUnmatchedLights,
-    pub spot_shadow_map_lights: SpotShadowMapLights,
     pub sun_shadow_caster_plan: SunShadowCasterPlan,
     pub spot_shadow_caster_plan: SpotShadowCasterPlan,
 
@@ -165,12 +147,7 @@ impl RenderFrontendState {
         self.staged_world_scene = Some(scene);
     }
 
-    pub fn advance_journals(&mut self) {
-        self.weapon_fire_fx.advance();
-        self.bullet_hit_fx.advance();
-    }
-
-    pub fn enter_match_scope(&mut self, scene_state: &mut render_scene::RenderSceneState) {
+    pub fn enter_match_scope(&mut self, scene_state: &mut crate::scene::RenderSceneState) {
         if let Some(scene) = self.staged_world_scene.take() {
             self.world_scene = Some(scene);
         }
@@ -180,7 +157,7 @@ impl RenderFrontendState {
         }
     }
 
-    pub fn enter_timeline_scope(&self, fx: &mut render_fx::RenderFxState) {
+    pub fn enter_timeline_scope(&self, fx: &mut crate::presentation_fx::RenderFxState) {
         crate::adapters::fx::system::reset_timeline_fx(fx, self.world_scene.as_ref());
     }
 
@@ -222,9 +199,6 @@ impl RenderFrontendState {
         if let Some(lighting) = self.world_smodel_lighting.take() {
             retiring.hand_over(lighting);
         }
-        if let Some(cache) = self.world_static_model_cache.take() {
-            retiring.hand_over(cache);
-        }
         if let Some(cache) = self.world_model_lighting_cache.take() {
             retiring.hand_over(cache);
         }
@@ -242,6 +216,7 @@ impl RenderFrontendState {
         retiring.hand_over(std::mem::take(&mut self.sun_product));
         retiring.hand_over(std::mem::take(&mut self.spot_product));
         retiring.hand_over(std::mem::take(&mut self.static_draw_lane));
+        retiring.hand_over(std::mem::take(&mut self.model_lod_publication));
         retiring.hand_over(std::mem::take(&mut self.xmodel_draw_lane));
         retiring.hand_over(std::mem::take(&mut self.fx_draw_lane));
         retiring.hand_over(std::mem::take(&mut self.sun_shadow_caster_plan));
@@ -251,8 +226,8 @@ impl RenderFrontendState {
         self.gpu_submit_demand = GpuSubmitDemand::default();
         self.pipeline_demand_tracker = PipelineDemandTracker::default();
         self.gpu_load_progress = GpuLoadProgress::default();
-        self.dpvs_frame_stats = DpvsFrameStats::default();
-        self.frontend_worker_cmds = FrontendWorkerCmds::default();
+        self.dpvs_frame_visibility = DpvsFrameVisibility::default();
+        self.cell_visits = Default::default();
         self.dyn_ent_brush_cell_bits = DynEntBrushCellBits::default();
         self.dyn_ent_brush_primary_light_vis = DynEntBrushPrimaryLightVis::default();
         self.scene_ent_cell_bits = SceneEntCellBits::default();
@@ -260,17 +235,10 @@ impl RenderFrontendState {
         self.drain_dpvs_last_atlas_world = None;
         self.dyn_ent_wake_broadphase = DynEntWakeBroadphase::default();
         self.dyn_ent_presentation_checkpoint = DynEntPresentationCheckpoint::default();
-        self.dyn_ent_impacts_cursor = frame::JournalCursor::default();
-        self.dyn_ent_reconstruct_cursor = frame::JournalCursor::default();
-        self.anim_dobj_scene_submissions_cursor = frame::JournalCursor::default();
         self.weapon_fire_fx.clear();
-        self.weapon_fire_fx_cursor = frame::JournalCursor::default();
         self.bullet_hit_fx.clear();
-        self.bullet_hit_fx_cursor = frame::JournalCursor::default();
-        self.drawsurf_list = DrawSurfList::default();
         self.distortion_settings = DistortionSettings::default();
         self.static_sun_casters = StaticSunCasters::default();
-        self.sun_shadow_staging = SunShadowStaging::default();
         self.map_frame_fog = None;
         self.script_fog_presentation = ScriptFogPresentation::default();
         self.map_dir_primary_light = None;
@@ -284,6 +252,5 @@ impl RenderFrontendState {
         self.draw_method_dfog = DrawMethodDfog::default();
         self.sun_shadow_map_present = SunShadowMapPresent::default();
         self.sun_shadow_unmatched_lights = SunShadowUnmatchedLights::default();
-        self.spot_shadow_map_lights = SpotShadowMapLights::default();
     }
 }

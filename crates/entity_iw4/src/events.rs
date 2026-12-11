@@ -7,7 +7,7 @@ pub const EVENT_RING_LEN: i32 = 4;
 
 pub const LOCAL_SOUND_ENTITY: i32 = 0x7ff;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(transparent)]
 pub struct EntityEventKind(pub i32);
 
@@ -202,13 +202,6 @@ impl EntityEventKind {
         }
     }
 
-    pub fn taxonomy_name(self) -> Option<&'static str> {
-        Self::TAXONOMY
-            .iter()
-            .find(|fact| fact.event.0 == self.0)
-            .map(|fact| fact.name)
-    }
-
     pub const fn is_landing_pain(self) -> bool {
         self.0 >= Self::LANDING_PAIN_FIRST.0 && self.0 <= Self::LANDING_PAIN_LAST.0
     }
@@ -363,16 +356,6 @@ pub struct SequencedEntityEvent {
     pub sequence: i32,
     pub event: EntityEventKind,
     pub event_parm: i32,
-}
-
-pub fn add_entity_event(state: &mut EntityState, event: EntityEventKind, event_parm: i32) {
-    if event == EntityEventKind::NONE {
-        return;
-    }
-    let slot = (state.event_sequence & 3) as usize;
-    state.events[slot] = event.0;
-    state.event_parms[slot] = event_parm;
-    state.event_sequence = state.event_sequence.wrapping_add(1) & EVENT_SEQUENCE_MASK;
 }
 
 pub fn packet_entity_uses_event_ring(e_type: i32) -> bool {

@@ -13,13 +13,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use master_protocol::stream::{
+    read_frame, read_owned_frame, read_transfer, write_frame, write_transfer,
+};
 use master_protocol::{
     ALPN, AdmissionFailure, AdvertId, ControlFrame, ControlHello, ControlRequest, ControlResponse,
-    EndpointRole, MAX_BOOTSTRAP_STREAM_BYTES, MAX_CONCURRENT_BOOTSTRAP, MAX_RELAY_UNI_STREAMS,
-    MemberId, PeerEvent, RelayDatagram, RequestBody, ResponseBody, RoomPhase, RoomView,
-    SESSION_IDLE, SESSION_KEEP_ALIVE, ServiceError, SessionCloseReason, StatusResponse,
-    decode_relay, decode_relay_stream, decode_stream_payload, encode_relay, encode_relay_stream,
-    encode_stream_frame, stream_frame_len,
+    EndpointRole, MAX_CONCURRENT_BOOTSTRAP, MAX_RELAY_UNI_STREAMS, MemberId, PeerEvent,
+    RelayDatagram, RequestBody, ResponseBody, RoomPhase, RoomView, SESSION_IDLE,
+    SESSION_KEEP_ALIVE, ServiceError, SessionCloseReason, StatusResponse, decode_relay,
+    decode_relay_stream, encode_relay, encode_relay_stream, encode_stream_frame,
 };
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -1429,7 +1431,7 @@ async fn bootstrap_forward(
     _permit: tokio::sync::OwnedSemaphorePermit,
 ) -> ConnTask {
     let result = tokio::time::timeout(limits::values().transfer, async {
-        let bytes = read_transfer(&mut recv).await?;
+        let bytes = read_transfer(&mut recv, limits::values().progress).await?;
         let relay = decode_relay_stream(&bytes)?;
         let (target, outgoing) = {
             let current = state.lock().await;
@@ -1437,7 +1439,7 @@ async fn bootstrap_forward(
         };
         let mut send = target.open_uni().await?;
         send.set_priority(BOOTSTRAP_PRIORITY)?;
-        let result = write_transfer(&mut send, &outgoing).await;
+        let result = write_transfer(&mut send, &outgoing, limits::values().progress).await;
         if result.is_err() {
             let _ = send.reset(0_u8.into());
         }
@@ -1649,6 +1651,7 @@ async fn open_control(
             build: "iw4l-master".into(),
             player_name: String::new(),
         }),
+        None,
     )
     .await?;
     Ok((send, recv))
@@ -1660,7 +1663,7 @@ async fn rpc(
     request: ControlRequest,
 ) -> Result<ControlResponse> {
     let request_id = request.request_id;
-    write_frame(send, &ControlFrame::Request(request)).await?;
+    write_frame(send, &ControlFrame::Request(request), None).await?;
     loop {
         match read_frame(recv).await? {
             ControlFrame::Response(response) if response.request_id == request_id => {
@@ -1680,67 +1683,6 @@ async fn rpc(
             }
         }
     }
-}
-
-async fn read_transfer(recv: &mut quinn::RecvStream) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    loop {
-        let chunk =
-            tokio::time::timeout(limits::values().progress, recv.read_chunk(16 * 1024, true))
-                .await
-                .map_err(|_| "transfer progress deadline")??;
-        let Some(chunk) = chunk else {
-            return Ok(bytes);
-        };
-        if chunk.bytes.is_empty() || bytes.len() + chunk.bytes.len() > MAX_BOOTSTRAP_STREAM_BYTES {
-            return Err("transfer byte budget exceeded".into());
-        }
-        bytes.extend_from_slice(&chunk.bytes);
-    }
-}
-
-async fn write_transfer(send: &mut quinn::SendStream, bytes: &[u8]) -> Result<()> {
-    let mut offset = 0;
-    while offset < bytes.len() {
-        let end = (offset + 16 * 1024).min(bytes.len());
-        let written =
-            tokio::time::timeout(limits::values().progress, send.write(&bytes[offset..end]))
-                .await
-                .map_err(|_| "transfer progress deadline")??;
-        if written == 0 {
-            return Err("transfer made no progress".into());
-        }
-        offset += written;
-    }
-    send.finish()?;
-    if let Some(code) = tokio::time::timeout(limits::values().progress, send.stopped())
-        .await
-        .map_err(|_| "transfer acknowledgement deadline")??
-    {
-        return Err(format!("transfer refused with code {code}").into());
-    }
-    Ok(())
-}
-
-async fn read_owned_frame(
-    mut recv: quinn::RecvStream,
-) -> (quinn::RecvStream, Result<ControlFrame>) {
-    let frame = read_frame(&mut recv).await;
-    (recv, frame)
-}
-
-async fn read_frame(recv: &mut quinn::RecvStream) -> Result<ControlFrame> {
-    let mut header = [0_u8; 4];
-    recv.read_exact(&mut header).await?;
-    let len = stream_frame_len(header)?;
-    let mut body = vec![0_u8; len];
-    recv.read_exact(&mut body).await?;
-    Ok(decode_stream_payload(&body)?)
-}
-
-async fn write_frame(send: &mut quinn::SendStream, frame: &ControlFrame) -> Result<()> {
-    send.write_all(&encode_stream_frame(frame)?).await?;
-    Ok(())
 }
 
 fn random_bytes<const N: usize>() -> [u8; N] {

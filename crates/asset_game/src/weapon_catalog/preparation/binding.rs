@@ -124,7 +124,7 @@ impl WeaponPreparationRecipe {
                 self.record(
                     WeaponComponent::Tracer,
                     name,
-                    PreparedComponentTarget::Unsupported("component is absent from the catalog"),
+                    PreparedComponentTarget::Unsupported(ComponentGap::MissingCatalogRow),
                 );
                 combat.tracer = AssetEdge::Unresolved(AssetEdgeReason::CatalogMiss);
             }
@@ -204,12 +204,12 @@ impl WeaponPreparationRecipe {
             policy: if native {
                 ComponentPreparationPolicy::Native
             } else {
-                ComponentPreparationPolicy::Unsupported("undeclared component reference")
+                ComponentPreparationPolicy::Unsupported(ComponentGap::UndeclaredReference)
             },
             target: if native {
                 target
             } else {
-                PreparedComponentTarget::Unsupported("undeclared component reference")
+                PreparedComponentTarget::Unsupported(ComponentGap::UndeclaredReference)
             },
         });
     }
@@ -219,7 +219,7 @@ impl WeaponPreparationRecipe {
         for reference in &mut self.references {
             if reference.target == PreparedComponentTarget::Pending {
                 reference.target =
-                    PreparedComponentTarget::Unsupported("component capability was not requested");
+                    PreparedComponentTarget::Unsupported(ComponentGap::CapabilityNotRequested);
             }
         }
     }
@@ -257,7 +257,7 @@ impl WeaponPreparationRecipe {
                 if edge.is_bound() {
                     PreparedComponentTarget::Fpv(edge)
                 } else {
-                    PreparedComponentTarget::Unsupported("component is absent from the catalog")
+                    PreparedComponentTarget::Unsupported(ComponentGap::MissingCatalogRow)
                 },
             );
         }
@@ -282,7 +282,7 @@ impl WeaponPreparationRecipe {
                 if edge.is_bound() {
                     PreparedComponentTarget::World(edge)
                 } else {
-                    PreparedComponentTarget::Unsupported("component is absent from the catalog")
+                    PreparedComponentTarget::Unsupported(ComponentGap::MissingCatalogRow)
                 },
             );
         }
@@ -309,7 +309,7 @@ impl WeaponPreparationRecipe {
                 if edge.is_bound() {
                     PreparedComponentTarget::Material(edge)
                 } else {
-                    PreparedComponentTarget::Unsupported("component is absent from the catalog")
+                    PreparedComponentTarget::Unsupported(ComponentGap::MissingCatalogRow)
                 },
             );
         }
@@ -318,14 +318,14 @@ impl WeaponPreparationRecipe {
 
     pub(in crate::weapon_catalog) fn bind_anim(
         &mut self,
-        catalog: &crate::XAnimCatalog,
+        lookup: &impl Fn(Option<&str>, FamilyId) -> AssetEdge<XAnimSpace>,
         hint: Option<&str>,
     ) -> AssetEdge<XAnimSpace> {
         let hint = hint.filter(|name| !name.is_empty());
         let edge = match hint
             .and_then(|name| self.candidate_namespace(WeaponComponent::Animation, name))
         {
-            Some(namespace) => catalog.hint_edge(hint, namespace),
+            Some(namespace) => lookup(hint, namespace),
             None if hint.is_none() => AssetEdge::Absent,
             None => AssetEdge::Unresolved(AssetEdgeReason::CatalogMiss),
         };
@@ -336,7 +336,7 @@ impl WeaponPreparationRecipe {
                 if edge.is_bound() {
                     PreparedComponentTarget::Animation(edge)
                 } else {
-                    PreparedComponentTarget::Unsupported("component is absent from the catalog")
+                    PreparedComponentTarget::Unsupported(ComponentGap::MissingCatalogRow)
                 },
             );
         }
@@ -363,7 +363,7 @@ impl WeaponPreparationRecipe {
                 if edge.is_bound() {
                     PreparedComponentTarget::Effect(edge)
                 } else {
-                    PreparedComponentTarget::Unsupported("component is absent from the catalog")
+                    PreparedComponentTarget::Unsupported(ComponentGap::MissingCatalogRow)
                 },
             );
         }
@@ -394,7 +394,7 @@ impl WeaponPreparationRecipe {
                 if edge.is_bound() {
                     PreparedComponentTarget::Projectile(edge)
                 } else {
-                    PreparedComponentTarget::Unsupported("component is absent from the catalog")
+                    PreparedComponentTarget::Unsupported(ComponentGap::MissingCatalogRow)
                 },
             );
         }

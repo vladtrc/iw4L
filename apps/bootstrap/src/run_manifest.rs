@@ -103,14 +103,13 @@ pub fn insert(
         return;
     }
     let _ = std::fs::remove_file(&screenshot);
-    state
-        .render
-        .capture_queue
-        .push(render::diag::capture::CaptureRequest {
+    state.render.capture_queue.push(
+        render_frontend::composition::diag::capture::CaptureRequest {
             path: screenshot,
             exit_after_capture: false,
             any_screen: false,
-        });
+        },
+    );
     *RUN.lock().unwrap_or_else(|p| p.into_inner()) = Some(Run {
         artifacts: artifacts.to_owned(),
         progress,

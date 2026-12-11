@@ -14,196 +14,7 @@ use asset_core::ZoneOwner;
 use asset_material::MaterialCatalog;
 use asset_model::ModelSkel;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VertexColorStats {
-    pub vertices: u64,
-    pub white: u64,
-    pub alpha_zero: u64,
-    pub min_rgba: [u8; 4],
-    pub max_rgba: [u8; 4],
-    pub sum_rgba: [u64; 4],
-}
-
-impl Default for VertexColorStats {
-    fn default() -> Self {
-        Self::empty()
-    }
-}
-
-impl VertexColorStats {
-    pub const fn empty() -> Self {
-        Self {
-            vertices: 0,
-            white: 0,
-            alpha_zero: 0,
-            min_rgba: [255; 4],
-            max_rgba: [0; 4],
-            sum_rgba: [0; 4],
-        }
-    }
-
-    pub fn accumulate_rgba_u8(&mut self, rgba: [u8; 4]) {
-        self.vertices += 1;
-        if rgba == [255, 255, 255, 255] {
-            self.white += 1;
-        }
-        if rgba[3] == 0 {
-            self.alpha_zero += 1;
-        }
-        for (i, rgba_entry) in rgba[..4].iter().enumerate() {
-            self.min_rgba[i] = self.min_rgba[i].min(*rgba_entry);
-            self.max_rgba[i] = self.max_rgba[i].max(*rgba_entry);
-            self.sum_rgba[i] += u64::from(*rgba_entry);
-        }
-    }
-
-    pub fn accumulate_rgba_f32(&mut self, rgba: [f32; 4]) {
-        self.accumulate_rgba_u8(rgba_f32_to_u8(rgba));
-    }
-
-    pub fn merge(&mut self, other: &Self) {
-        if other.vertices == 0 {
-            return;
-        }
-        if self.vertices == 0 {
-            *self = *other;
-            return;
-        }
-        self.vertices += other.vertices;
-        self.white += other.white;
-        self.alpha_zero += other.alpha_zero;
-        for i in 0..4 {
-            self.min_rgba[i] = self.min_rgba[i].min(other.min_rgba[i]);
-            self.max_rgba[i] = self.max_rgba[i].max(other.max_rgba[i]);
-            self.sum_rgba[i] += other.sum_rgba[i];
-        }
-    }
-
-    pub fn finish(mut self) -> Self {
-        if self.vertices == 0 {
-            self.min_rgba = [0; 4];
-            self.max_rgba = [0; 4];
-        }
-        self
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SurfaceColorCensus {
-    pub surface_index: usize,
-    pub material: Option<usize>,
-    pub stats: VertexColorStats,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModelColorCensus {
-    pub name: String,
-    pub stats: VertexColorStats,
-    pub surfaces: Vec<SurfaceColorCensus>,
-}
-
-fn rgba_f32_to_u8(rgba: [f32; 4]) -> [u8; 4] {
-    [
-        (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u8,
-        (rgba[1].clamp(0.0, 1.0) * 255.0).round() as u8,
-        (rgba[2].clamp(0.0, 1.0) * 255.0).round() as u8,
-        (rgba[3].clamp(0.0, 1.0) * 255.0).round() as u8,
-    ]
-}
-
-pub fn census_rgba_f32(colors: &[[f32; 4]]) -> VertexColorStats {
-    let mut stats = VertexColorStats::empty();
-    for &c in colors {
-        stats.accumulate_rgba_f32(c);
-    }
-    stats.finish()
-}
-
-pub fn census_mesh_vertex_colors(mesh: &TriangleMesh) -> Option<VertexColorStats> {
-    let colors = mesh.colors.as_deref()?;
-    Some(census_rgba_f32(colors))
-}
-
-pub fn census_model_mesh(model: &ModelMesh) -> ModelColorCensus {
-    let mut surfaces = Vec::with_capacity(model.lod_surfaces[0].len());
-    let mut total = VertexColorStats::empty();
-    for (surface_index, surface) in model.lod_surfaces[0].iter().enumerate() {
-        let stats =
-            census_mesh_vertex_colors(&surface.mesh).unwrap_or_else(VertexColorStats::empty);
-        total.merge(&stats);
-        surfaces.push(SurfaceColorCensus {
-            surface_index,
-            material: surface.material,
-            stats,
-        });
-    }
-    ModelColorCensus {
-        name: model.name.clone(),
-        stats: total.finish(),
-        surfaces,
-    }
-}
-
-pub fn census_skel_vertex_colors(
-    name: impl Into<String>,
-    colors: &[[f32; 4]],
-    surface_vertex_ranges: &[(usize, usize)],
-    surface_materials: &[Option<usize>],
-) -> ModelColorCensus {
-    let mut surfaces = Vec::with_capacity(surface_vertex_ranges.len());
-    let mut total = VertexColorStats::empty();
-    if surface_vertex_ranges.is_empty() {
-        let stats = census_rgba_f32(colors);
-        return ModelColorCensus {
-            name: name.into(),
-            stats,
-            surfaces: vec![SurfaceColorCensus {
-                surface_index: 0,
-                material: surface_materials.first().copied().flatten(),
-                stats,
-            }],
-        };
-    }
-    for (surface_index, &(first, count)) in surface_vertex_ranges.iter().enumerate() {
-        let end = first.saturating_add(count).min(colors.len());
-        let start = first.min(colors.len());
-        let stats = census_rgba_f32(&colors[start..end]);
-        total.merge(&stats);
-        surfaces.push(SurfaceColorCensus {
-            surface_index,
-            material: surface_materials.get(surface_index).copied().flatten(),
-            stats,
-        });
-    }
-    ModelColorCensus {
-        name: name.into(),
-        stats: total.finish(),
-        surfaces,
-    }
-}
-
-pub fn format_vertex_color_stats(stats: &VertexColorStats) -> String {
-    format!(
-        "verts={} white={} alpha0={} min=[{},{},{},{}] max=[{},{},{},{}] sum=[{},{},{},{}]",
-        stats.vertices,
-        stats.white,
-        stats.alpha_zero,
-        stats.min_rgba[0],
-        stats.min_rgba[1],
-        stats.min_rgba[2],
-        stats.min_rgba[3],
-        stats.max_rgba[0],
-        stats.max_rgba[1],
-        stats.max_rgba[2],
-        stats.max_rgba[3],
-        stats.sum_rgba[0],
-        stats.sum_rgba[1],
-        stats.sum_rgba[2],
-        stats.sum_rgba[3],
-    )
-}
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModelSurfaceDraw {
     pub mesh: TriangleMesh,
 
@@ -220,20 +31,43 @@ pub struct ModelSurfaceDraw {
     pub collision: XSurfaceCollisionPayload,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub enum XSurfaceCollisionPayload {
     Iw4(Vec<OwnedXRigidVertListCollision>),
     Unavailable { source_layout: &'static str },
 }
 
-#[derive(Clone, Debug)]
+impl<'de> serde::Deserialize<'de> for XSurfaceCollisionPayload {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        enum Row {
+            Iw4(Vec<OwnedXRigidVertListCollision>),
+            Unavailable { source_layout: String },
+        }
+        match Row::deserialize(d)? {
+            Row::Iw4(rows) => Ok(Self::Iw4(rows)),
+            Row::Unavailable { source_layout }
+                if source_layout == "IW5 XSurface collision layout not retained" =>
+            {
+                Ok(Self::Unavailable {
+                    source_layout: "IW5 XSurface collision layout not retained",
+                })
+            }
+            Row::Unavailable { .. } => Err(serde::de::Error::custom(
+                "unknown surface collision payload",
+            )),
+        }
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnedXRigidVertListCollision {
     pub tri_offset: u16,
     pub tri_count: u16,
     pub tree: Option<OwnedXSurfaceCollisionTree>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnedXSurfaceCollisionTree {
     pub trans: [f32; 3],
     pub scale: [f32; 3],
@@ -255,7 +89,7 @@ impl Default for PackedVertexPayload {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModelMesh {
     pub name: String,
 
@@ -294,7 +128,7 @@ pub struct StaticModelInstance {
     pub flags: u8,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct StaticModelPlacement {
     pub mesh: usize,
     pub transform: crate::ModelTransform,
@@ -311,7 +145,9 @@ pub struct StaticModelPlacement {
     pub flags: u8,
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub struct MapXModelAssetKey(pub String);
 impl MapXModelAssetKey {
     pub fn atlas(world: usize, native_name: &str) -> Self {
@@ -325,18 +161,18 @@ impl Borrow<str> for MapXModelAssetKey {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MapXModelSceneAsset {
     Captured {
         family: asset_core::FamilyId,
         skel: Arc<ModelSkel>,
     },
     Unavailable {
-        reason: &'static str,
+        reason: String,
     },
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct MapXModelSceneCatalog {
     assets: BTreeMap<MapXModelAssetKey, MapXModelSceneAsset>,
 
@@ -409,10 +245,6 @@ impl MapXModelSceneCatalog {
         }
         self.resolved = true;
         census
-    }
-
-    pub fn materials_resolved(&self) -> bool {
-        self.resolved
     }
 
     pub fn surface_material(
@@ -605,7 +437,7 @@ impl MapXModelSceneCatalog {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ScriptModelMetadata {
     pub gameobject: String,
     pub targetname: String,
@@ -613,7 +445,8 @@ pub struct ScriptModelMetadata {
     pub destructible_type: String,
 
     pub destructible_def: String,
-    pub t5_destructible: Option<std::sync::Arc<xmodel_runtime::T5DestructibleDef>>,
+    #[serde(rename = "t5_destructible")]
+    pub destructible: Option<std::sync::Arc<xmodel_runtime::DestructibleDef>>,
     pub target: String,
 
     pub script_exploder: String,
@@ -628,7 +461,7 @@ pub struct ScriptModelMetadata {
     pub script_fxid: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ScriptModelSceneInstance {
     pub world: asset_core::atlas::WorldId,
     pub id: crate::ScriptModelId,

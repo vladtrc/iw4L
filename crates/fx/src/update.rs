@@ -194,14 +194,14 @@ pub fn update(
     non_bolted_only: bool,
     camera_origin: [f32; 3],
     hooks: &mut impl FxUpdateHooks,
-    collide_parallel: impl FnOnce(&[PendingCollide]) -> HashMap<u16, Option<FxElemMotionResult>>,
+    collide_parallel: impl FnOnce(&[PendingCollide], &mut HashMap<u16, Option<FxElemMotionResult>>),
 ) {
     host.iterator_count = begin_iterating_over_effects_exclusive(host.iterator_count);
 
     let start = host.first_active_effect as u32;
     let end = host.first_new_effect as u32;
-    let mut pending_apply: Vec<(usize, i32, i32)> = Vec::new();
-    let mut collide_jobs: Vec<PendingCollide> = Vec::new();
+    let mut pending_apply = std::mem::take(&mut host.pending_apply);
+    let mut collide_jobs = std::mem::take(&mut host.collide_jobs);
     let pass_count = if non_bolted_only { 1 } else { 2 };
     for pass in 0..pass_count {
         let want_bolted = pass == 1;
@@ -209,19 +209,28 @@ pub fn update(
         while cursor != end {
             let handle = host.handle_at_ring(cursor);
             if let Some(slot) = host.slot_index_for_handle(handle)
-                && let Some((prev_msec, msec_now)) =
-                    stamp_and_pending_loop(host, slot, want_bolted, hooks)
+                && let Some((prev_msec, msec_now)) = stamp_effect(host, slot, want_bolted)
             {
-                collect_collide_jobs(host, slot, prev_msec, msec_now, &mut collide_jobs);
                 pending_apply.push((slot, prev_msec, msec_now));
             }
             cursor = cursor.wrapping_add(1);
         }
     }
 
-    let collide_cache = collide_parallel(&collide_jobs);
+    // Expire the previous frame's elements before any looping emitter allocates
+    // this frame's samples. Otherwise a full pool rejects replacements even
+    // though slots are about to be freed in apply_effect_partial.
+    let mut collide_cache = std::mem::take(&mut host.collide_cache);
+    for &(slot, prev, now) in &pending_apply {
+        expire_effect_elements(host, slot, prev, now, hooks, &collide_cache);
+    }
+    for &(slot, prev, now) in &pending_apply {
+        update_pending_loop(host, slot, prev, now, hooks);
+        collect_collide_jobs(host, slot, prev, now, &mut collide_jobs);
+    }
+    collide_parallel(&collide_jobs, &mut collide_cache);
 
-    for (slot, prev_msec, msec_now) in pending_apply {
+    for (slot, prev_msec, msec_now) in pending_apply.drain(..) {
         apply_effect_partial(
             host,
             slot,
@@ -233,6 +242,11 @@ pub fn update(
         );
     }
 
+    collide_jobs.clear();
+    collide_cache.clear();
+    host.pending_apply = pending_apply;
+    host.collide_jobs = collide_jobs;
+    host.collide_cache = collide_cache;
     host.iterator_count = end_iterating_over_effects(host.iterator_count);
     if end_iterating_runs_gc(host.iterator_count, host.needs_garbage_collection) {
         host.run_garbage_collection();
@@ -276,12 +290,7 @@ fn apply_fx_update_effect_bolt_to_slot(host: &mut FxSystemHost, slot: usize) {
     }
 }
 
-fn stamp_and_pending_loop(
-    host: &mut FxSystemHost,
-    slot: usize,
-    want_bolted: bool,
-    hooks: &mut impl FxUpdateHooks,
-) -> Option<(i32, i32)> {
+fn stamp_effect(host: &mut FxSystemHost, slot: usize, want_bolted: bool) -> Option<(i32, i32)> {
     let frame = host.frame_stamp;
     let msec_now = host.msec_now;
 
@@ -316,8 +325,20 @@ fn stamp_and_pending_loop(
         e.msec_last_update
     };
 
+    Some((prev_msec, msec_now))
+}
+
+fn update_pending_loop(
+    host: &mut FxSystemHost,
+    slot: usize,
+    prev_msec: i32,
+    msec_now: i32,
+    hooks: &mut impl FxUpdateHooks,
+) {
     let (pending, def_name, msec_begin) = {
-        let e = host.effect_at(slot)?;
+        let Some(e) = host.effect_at(slot) else {
+            return;
+        };
         (
             (e.status & FX_STATUS_HAS_PENDING_LOOP_ELEMS) != 0,
             slot_def_name(e),
@@ -325,13 +346,35 @@ fn stamp_and_pending_loop(
         )
     };
     if pending
-        && let Some(msec_looping_life) =
-            hooks.pending_loop(host, slot, prev_msec, msec_now, def_name.as_str())
-        && msec_looping_life < msec_now.wrapping_sub(msec_begin)
+        && hooks
+            .pending_loop(host, slot, prev_msec, msec_now, def_name.as_str())
+            .is_none_or(|life| life < msec_now.wrapping_sub(msec_begin))
     {
         stop_pending_loop(host, slot);
     }
-    Some((prev_msec, msec_now))
+}
+
+fn expire_effect_elements(
+    host: &mut FxSystemHost,
+    effect_slot: usize,
+    prev: i32,
+    now: i32,
+    hooks: &mut impl FxUpdateHooks,
+    collide_cache: &HashMap<u16, Option<FxElemMotionResult>>,
+) {
+    for class in 0..3 {
+        let mut handle = host
+            .effect_at(effect_slot)
+            .map_or(FX_ELEM_HANDLE_NONE, |e| e.first_elem_handle[class]);
+        while let Some(slot) = elem_slot_for_handle(handle) {
+            let elem = &host.elems[slot];
+            let next = elem.next_elem_handle;
+            if now >= elem.msec_begin && now >= elem.msec_begin.wrapping_add(elem.life_span_msec) {
+                update_element(host, effect_slot, handle, prev, now, hooks, collide_cache);
+            }
+            handle = next;
+        }
+    }
 }
 
 fn collect_collide_jobs(
@@ -497,7 +540,7 @@ fn update_partial_for_class(
         let next = elem_slot_for_handle(handle)
             .and_then(|s| host.elems.get(s).map(|e| e.next_elem_handle))
             .unwrap_or(FX_ELEM_HANDLE_NONE);
-        let keep = update_element(
+        update_element(
             host,
             effect_slot,
             handle,
@@ -506,9 +549,6 @@ fn update_partial_for_class(
             hooks,
             collide_cache,
         );
-        if !keep {
-            free_elem(host, handle);
-        }
         handle = next;
     }
 }
@@ -521,15 +561,15 @@ fn update_element(
     msec_now: i32,
     hooks: &mut impl FxUpdateHooks,
     collide_cache: &HashMap<u16, Option<FxElemMotionResult>>,
-) -> bool {
+) {
     let Some(slot) = elem_slot_for_handle(handle) else {
-        return false;
+        return;
     };
     let Some(elem) = host.elems.get(slot).filter(|e| e.occupied) else {
-        return false;
+        return;
     };
     if msec_now < elem.msec_begin {
-        return true;
+        return;
     }
     let death = elem.msec_begin.wrapping_add(elem.life_span_msec);
     let def_index = elem.def_index;
@@ -554,11 +594,12 @@ fn update_element(
                 e.products,
                 e.mark_entity,
             ),
-            None => return true,
+            None => return,
         };
     let orient = elem.orientation(&now, &alt);
 
     if msec_now >= death {
+        free_elem(host, handle);
         spawn_child(
             host,
             hooks,
@@ -574,7 +615,7 @@ fn update_element(
                 msec: msec_now,
             },
         );
-        return false;
+        return;
     }
 
     let life_ms = life_msec as f32;
@@ -691,6 +732,7 @@ fn update_element(
                     Some(e) => e.origin,
                     None => origin,
                 };
+                free_elem(host, handle);
                 spawn_child(
                     host,
                     hooks,
@@ -710,7 +752,7 @@ fn update_element(
                         msec: msec_now,
                     },
                 );
-                return false;
+                return;
             }
         }
         None => {
@@ -752,7 +794,6 @@ fn update_element(
             hooks.fountain_trace(start, end)
         });
     }
-    true
 }
 
 fn drain_pending_trail_impacts(host: &mut FxSystemHost, hooks: &mut impl FxUpdateHooks) {

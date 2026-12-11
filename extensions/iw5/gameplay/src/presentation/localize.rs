@@ -29,7 +29,6 @@ pub fn load_localize_catalog_iw5(path: &Path) -> Result<LocalizeCatalog, String>
 #[derive(Default)]
 struct Iw5LocalizeSink {
     catalog: LocalizeCatalog,
-    walked: usize,
     sound: Option<asset_audio::ZoneSoundCapture>,
 }
 
@@ -96,7 +95,6 @@ impl ext_iw5_fastfile::AssetSink for Iw5LocalizeSink {
         slot: ext_iw5_fastfile::Ptr,
     ) -> ext_iw5_fastfile::Result<()> {
         ext_iw5_fastfile::load_asset_at_observed(s, ty, slot, self)?;
-        self.walked += 1;
         Ok(())
     }
 }

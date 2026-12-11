@@ -4,18 +4,36 @@ mod frame_owner;
 mod frame_schedule;
 mod launch;
 mod native_controllers;
-mod native_exit;
-mod native_frame_spans;
 mod native_render_worker;
 mod native_window;
-mod plugins;
 pub mod run_manifest;
 mod showcase;
 
-pub use args::{AcceptanceLaunch, LaunchMode, parse_cli};
+pub use args::{LaunchMode, parse_cli};
+pub use assets::pack::CookFamilies;
+pub use assets::pack::install_pack_builder;
 pub use engine_state::EngineState;
 pub use launch::launch;
-pub use plugins::assemble_listen_engine;
+pub fn configure_map_pack(
+    artifacts: &std::path::Path,
+    build: impl FnOnce(&str, &std::path::Path, &CookFamilies) -> Result<(), String>,
+) -> Result<(), String> {
+    assets::pack::configure_map_pack(&args::startup_pack_zone(), artifacts, build)
+}
+
+pub fn cook_map_products(
+    zone: &str,
+    target: std::path::PathBuf,
+    artifacts: &std::path::Path,
+    families: CookFamilies,
+) -> Result<usize, String> {
+    futures_lite::future::block_on(assets::pack::cook_map_products(
+        zone,
+        target,
+        console::stored_game_folders(artifacts),
+        families,
+    ))
+}
 
 /// Assemble the selected families and platform services once per process.
 pub fn initialize_runtime() {
@@ -32,12 +50,11 @@ pub fn initialize_runtime() {
         ])
         .expect("install game families");
         frame::install_showcase_classes(showcase::SHOWCASE).expect("install showcase classes");
+        #[cfg(feature = "arena-brains")]
+        iw4l_arena_brains::register_all();
         asset_transport::install_games_provider(desktop::DesktopGamesProvider)
             .expect("install desktop games provider");
     });
 }
 
 pub const FONT_LICENSE: (&str, &str) = ("OFL-OpenMono.txt", ui::FONT_LICENSE);
-
-#[doc(hidden)]
-pub use native_window::smoke_native_window;

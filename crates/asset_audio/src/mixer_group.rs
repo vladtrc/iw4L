@@ -1,10 +1,10 @@
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MixerGroup {
     pub parent: i32,
     pub attenuation: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MixerGroupError {
     Cycle { group: usize },
     InvalidParent { group: usize, parent: i32 },

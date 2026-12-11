@@ -13,7 +13,7 @@ use ui::native_ui::{
 use async_task::Task;
 use futures_lite::future;
 use glam::prelude::*;
-use render_scene::{ActiveSceneCamera, CameraView, RenderSceneState};
+use render_frontend::scene::{ActiveSceneCamera, CameraView, RenderSceneState};
 use replay::{Playback, PlaybackControl, ReplayState};
 use tracing::warn;
 
@@ -146,12 +146,20 @@ pub fn update_camera_step(
     frame: &FrameState,
     net: &mut net::NetState,
     scene: &mut RenderSceneState,
-    anim: &render_anim::RenderAnimState,
+    anim: &render_frontend::presentation_anim::RenderAnimState,
     replay: &ReplayState,
     console: &console::ConsoleDomain,
 ) {
     if frame.in_match() && replay.playback.is_some() {
-        update_camera(&mut theater.editor, frame, net, scene, anim, replay, console);
+        update_camera(
+            &mut theater.editor,
+            frame,
+            net,
+            scene,
+            anim,
+            replay,
+            console,
+        );
     }
 }
 
@@ -185,7 +193,7 @@ pub fn update_diag(
     frame: &mut FrameState,
     net: &net::NetState,
     scene: &RenderSceneState,
-    anim: &render_anim::RenderAnimState,
+    anim: &render_frontend::presentation_anim::RenderAnimState,
     session: &mut session::SessionState,
     replay: &mut ReplayState,
     ui: &mut ui::UiState,
@@ -214,12 +222,12 @@ pub(crate) fn release_editor(
     frame.ui_pointer_free.0 = false;
     frame.hud_draw.0 = true;
     scene.sim_camera.view_override = None;
-    frame.ui_menu_request.write(frame::UiMenuRequest::Close(
+    frame.ui_menu_request.push(frame::UiMenuRequest::Close(
         "iw4l_theater_background".into(),
     ));
     frame
         .ui_menu_request
-        .write(frame::UiMenuRequest::Open("iw4l_main".into()));
+        .push(frame::UiMenuRequest::Open("iw4l_main".into()));
 }
 
 fn attach_editor(state: &mut EditorState, replay: &mut ReplayState) {
@@ -286,10 +294,7 @@ fn route_commands(
     console: &console::ConsoleDomain,
 ) {
     let identity = frame.launch_identity.as_ref().map(|id| id.get());
-    for command in console
-        .command_journal
-        .read(&mut theater.command_cursor)
-    {
+    for command in console.command_journal.read(&mut theater.command_cursor) {
         if command.name == "ui_theater"
             || (command.name == "theater"
                 && command.args.is_empty()
@@ -301,7 +306,7 @@ fn route_commands(
             theater.browser.show();
             frame
                 .ui_menu_request
-                .write(frame::UiMenuRequest::Close("iw4l_main".into()));
+                .push(frame::UiMenuRequest::Close("iw4l_main".into()));
             continue;
         }
         if command.name != "theater" {
@@ -359,11 +364,7 @@ fn route_commands(
     }
 }
 
-fn hotkeys(
-    state: &mut EditorState,
-    frame: &FrameState,
-    console: &console::ConsoleDomain,
-) {
+fn hotkeys(state: &mut EditorState, frame: &FrameState, console: &console::ConsoleDomain) {
     if !state.active || console.state.open || frame.screen != AppScreen::InGame {
         return;
     }
@@ -435,7 +436,7 @@ fn apply_actions(
     frame: &FrameState,
     net: &net::NetState,
     scene: &RenderSceneState,
-    anim: &render_anim::RenderAnimState,
+    anim: &render_frontend::presentation_anim::RenderAnimState,
     session: &mut session::SessionState,
     replay: &mut ReplayState,
 ) {
@@ -539,14 +540,14 @@ fn apply_actions(
                     seek(state, target, playback.control)?;
                 }
                 EditorAction::CameraMode(mode) => {
-                    state.fov = view
-                        .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
+                    state.fov =
+                        view.map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     state.project.camera_mode = mode;
                     state.free = camera.and_then(ActiveSceneCamera::host_pose);
                 }
                 EditorAction::Perspective => {
-                    state.fov = view
-                        .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
+                    state.fov =
+                        view.map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     state.project.camera_mode = state.project.camera_mode.next();
                     state.free = camera.and_then(ActiveSceneCamera::host_pose);
                 }
@@ -604,8 +605,7 @@ fn apply_actions(
                         .and_then(ActiveSceneCamera::get)
                         .ok_or("camera unavailable")?;
                     let (transform, world) = (&cam.host_pose, &cam.world);
-                    let fov = view
-                        .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
+                    let fov = view.map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     state.project.add_camera(CameraKey {
                         frame,
                         origin: transform.translation.to_array(),
@@ -766,8 +766,7 @@ fn apply_actions(
                         .and_then(ActiveSceneCamera::get)
                         .ok_or("camera unavailable")?;
                     let (pose, world) = (&cam.host_pose, &cam.world);
-                    let fov = view
-                        .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
+                    let fov = view.map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     let key = state
                         .project
                         .cameras
@@ -939,6 +938,15 @@ fn apply_actions(
     }
 }
 
+fn render_pov_override() -> Option<u32> {
+    static POV: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *POV.get_or_init(|| {
+        std::env::var("IW4L_RENDER_POV")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+    })
+}
+
 fn select_player(
     state: &EditorState,
     frame: &mut FrameState,
@@ -946,12 +954,19 @@ fn select_player(
     scene: &mut RenderSceneState,
     replay: &ReplayState,
 ) {
-    if state.active && replay.playback.is_some() && frame.role == RuntimeRole::Replay {
-        net.local_present_client.0 = sim::ClientId(state.project.player);
-        if net.game_active.0 {
-            frame.screen = AppScreen::InGame;
-            scene.sim_camera.enabled = true;
-            scene.sim_camera.freeze_fly = true;
+    if replay.playback.is_some() && frame.role == RuntimeRole::Replay {
+        let player = if state.active {
+            Some(state.project.player)
+        } else {
+            render_pov_override()
+        };
+        if let Some(player) = player {
+            net.local_present_client.0 = sim::ClientId(player);
+            if net.game_active.0 {
+                frame.screen = AppScreen::InGame;
+                scene.sim_camera.enabled = true;
+                scene.sim_camera.freeze_fly = true;
+            }
         }
     }
 }
@@ -961,7 +976,7 @@ fn update_camera(
     frame: &FrameState,
     net: &mut net::NetState,
     scene: &mut RenderSceneState,
-    anim: &render_anim::RenderAnimState,
+    anim: &render_frontend::presentation_anim::RenderAnimState,
     replay: &ReplayState,
     console: &console::ConsoleDomain,
 ) {
@@ -1041,14 +1056,16 @@ fn update_camera(
             }
         }
         CameraMode::Chase => {
-            let Some(pose) = render_anim::occupancy::third_person::third_person_camera(
-                presented,
-                sim::ClientId(state.project.player),
-                collision.0.as_deref(),
-            ) else {
+            let Some(pose) =
+                render_frontend::presentation_anim::occupancy::third_person::third_person_camera(
+                    presented,
+                    sim::ClientId(state.project.player),
+                    collision.0.as_deref(),
+                )
+            else {
                 return;
             };
-            render_scene::transform_from_iw_view(pose)
+            render_frontend::scene::transform_from_iw_view(pose)
         }
         CameraMode::Attached => {
             let mut transform = state.free.unwrap_or(current);
@@ -1153,7 +1170,10 @@ fn seek_cover(
         [1.; 4],
         label,
     );
-    ui.set(ui::native_ui::UiCanvasSlot::TheaterSeek, Some(Arc::new(canvas)));
+    ui.set(
+        ui::native_ui::UiCanvasSlot::TheaterSeek,
+        Some(Arc::new(canvas)),
+    );
 }
 
 fn editor_clock_text(seconds: f64) -> String {
@@ -1356,8 +1376,10 @@ fn draw_editor(
 ) {
     let playback = replay.playback.as_ref();
     let ui: &mut NativeUi = &mut ui_state.native_ui;
-    let show =
-        state.active && state.show_controls && playback.is_some() && frame.screen == AppScreen::InGame;
+    let show = state.active
+        && state.show_controls
+        && playback.is_some()
+        && frame.screen == AppScreen::InGame;
     if !show {
         view.controls.clear();
         ui.set(ui::native_ui::UiCanvasSlot::Theater, None);
@@ -1633,7 +1655,7 @@ impl PreviewCaptureRuntime {
         theater: &mut TheaterState,
         frame: &FrameState,
         net: &net::NetState,
-        render: &mut render::RenderState,
+        render: &mut render_frontend::composition::RenderState,
         replay: &ReplayState,
         console: &console::ConsoleDomain,
     ) {
@@ -1661,7 +1683,7 @@ impl PreviewCaptureRuntime {
     fn capture(
         &mut self,
         state: &mut EditorState,
-        capture: &mut render::diag::capture::CaptureQueue,
+        capture: &mut render_frontend::composition::diag::capture::CaptureQueue,
         console_open: bool,
         recorder: &replay::ReplaySession,
         playback: Option<&replay::ReplayPlayback>,
@@ -1677,11 +1699,13 @@ impl PreviewCaptureRuntime {
                     if let Some(parent) = path.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
-                    capture.push(render::diag::capture::CaptureRequest {
-                        path: path.clone(),
-                        exit_after_capture: false,
-                        any_screen: false,
-                    });
+                    capture.push(
+                        render_frontend::composition::diag::capture::CaptureRequest {
+                            path: path.clone(),
+                            exit_after_capture: false,
+                            any_screen: false,
+                        },
+                    );
                 }
                 clean.queued = true;
             } else if clean.queued && capture.owed_at_exit() == (0, 0) {
@@ -1711,11 +1735,13 @@ impl PreviewCaptureRuntime {
         if let Some(recording) = recorder.0.as_ref() {
             if !console_open && self.previous.as_deref() != Some(recording.path()) {
                 let path = recording.path().to_path_buf();
-                capture.push(render::diag::capture::CaptureRequest {
-                    path: path.with_extension("png"),
-                    exit_after_capture: false,
-                    any_screen: false,
-                });
+                capture.push(
+                    render_frontend::composition::diag::capture::CaptureRequest {
+                        path: path.with_extension("png"),
+                        exit_after_capture: false,
+                        any_screen: false,
+                    },
+                );
                 self.previous = Some(path);
             }
         } else {
@@ -1728,11 +1754,13 @@ impl PreviewCaptureRuntime {
             {
                 let path = replay::resolve_playback_path(&identity.artifacts, "LATEST");
                 if path.is_file() {
-                    capture.push(render::diag::capture::CaptureRequest {
-                        path: path.with_extension("png"),
-                        exit_after_capture: false,
-                        any_screen: false,
-                    });
+                    capture.push(
+                        render_frontend::composition::diag::capture::CaptureRequest {
+                            path: path.with_extension("png"),
+                            exit_after_capture: false,
+                            any_screen: false,
+                        },
+                    );
                 }
             }
         }

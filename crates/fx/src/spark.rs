@@ -76,12 +76,10 @@ pub fn spark_slot_for_handle(handle: u16) -> Option<usize> {
 
 pub fn alloc_spark_cloud(host: &mut FxSystemHost) -> Option<u16> {
     let Some(dense) = host.spark_first_free else {
-        host.spark_alloc_failures = host.spark_alloc_failures.saturating_add(1);
         return None;
     };
     if dense >= host.spark_clouds.len() {
         host.spark_first_free = None;
-        host.spark_alloc_failures = host.spark_alloc_failures.saturating_add(1);
         return None;
     }
     let next = host.spark_clouds[dense].next_free;

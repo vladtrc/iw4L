@@ -56,36 +56,3 @@ pub fn apply_killcam_seat(
 
     seat
 }
-
-pub fn seat_matches_archived_except_exceptions(
-    seat: &PlayerState,
-    archived: &PlayerState,
-    viewer: &PlayerState,
-    focus: SeatFocus,
-) -> bool {
-    let expected_e_flags =
-        ((archived.e_flags ^ viewer.e_flags) & eflags::KILLCAM_PRESERVED) ^ archived.e_flags;
-    let expected_other =
-        (archived.other_flags & !other_flags::PLAYER) | other_flags::DEAD_KILLCAM_TPV;
-
-    if seat.e_flags != expected_e_flags {
-        return false;
-    }
-    if seat.other_flags != expected_other {
-        return false;
-    }
-    if seat.kill_cam_entity != focus.kill_cam_entity
-        || seat.kill_cam_look_at_entity != focus.kill_cam_look_at_entity
-        || seat.kill_cam_client_num != focus.kill_cam_client_num
-    {
-        return false;
-    }
-
-    let mut want = *archived;
-    want.e_flags = expected_e_flags;
-    want.other_flags = expected_other;
-    want.kill_cam_entity = focus.kill_cam_entity;
-    want.kill_cam_look_at_entity = focus.kill_cam_look_at_entity;
-    want.kill_cam_client_num = focus.kill_cam_client_num;
-    seat == &want
-}

@@ -8,7 +8,6 @@ use crate::portal_heap::{
     HULL_POOL_NULL, PortalHeapNode, QUEUED_PORTAL_POOL, furthest_point_on_winding, heap_pop,
     heap_push,
 };
-use crate::stats::WalkStats;
 use crate::vis::VisBits;
 
 #[derive(Clone, Copy, Debug)]
@@ -231,7 +230,6 @@ pub(crate) fn try_enqueue(
     q: Queued,
     verts: &[[f32; 3]],
     view_plane: [f32; 4],
-    stats: &mut WalkStats,
 ) {
     if let Some(slot) = alloc_hull_slot(scratch) {
         let dist = furthest_point_on_winding(view_plane, verts);
@@ -245,12 +243,7 @@ pub(crate) fn try_enqueue(
             },
         ) {
             free_hull_slot(scratch, slot);
-            stats.walk_limit_hits += 1;
-            return;
         }
-        stats.enqueued += 1;
-    } else {
-        stats.walk_limit_hits += 1;
     }
 }
 
@@ -266,6 +259,27 @@ pub(crate) fn add_winding_to_hull(q: &mut Queued, verts: &[[f32; 3]]) -> bool {
     true
 }
 
+fn build_hull_winding(
+    item: &Queued,
+    winding: &mut [[f32; 3]; crate::COM_CONVEX_HULL_MAX],
+) -> Option<usize> {
+    let axis = item.hull_axis?;
+    let n = usize::from(item.hull.count);
+    if n < 3 {
+        return None;
+    }
+    let mut compact = [[0.0f32; 2]; crate::COM_CONVEX_HULL_MAX];
+    let h = convex_hull(&item.hull.points[..n], &mut compact);
+    if h == 0 {
+        return None;
+    }
+    let origin = crate::portal_hull_origin(item.parent_plane);
+    for i in 0..h {
+        winding[i] = crate::portal_hull_point(origin, axis, compact[i][0], compact[i][1]);
+    }
+    Some(h)
+}
+
 fn finalize_queued_hull_clip(
     item: &mut Queued,
     eye: [f32; 3],
@@ -273,23 +287,13 @@ fn finalize_queued_hull_clip(
     far: Option<[f32; 4]>,
     bevels: Option<&PortalBevels>,
 ) -> bool {
-    let Some(axis) = item.hull_axis else {
+    if item.hull_axis.is_none() {
         return true;
-    };
-    let n = usize::from(item.hull.count);
-    if n < 3 {
-        return false;
     }
-    let mut compact = [[0.0f32; 2]; crate::COM_CONVEX_HULL_MAX];
-    let h = convex_hull(&item.hull.points[..n], &mut compact);
-    if h == 0 {
-        return false;
-    }
-    let origin = crate::portal_hull_origin(item.parent_plane);
     let mut winding = [[0.0f32; 3]; crate::COM_CONVEX_HULL_MAX];
-    for i in 0..h {
-        winding[i] = crate::portal_hull_point(origin, axis, compact[i][0], compact[i][1]);
-    }
+    let Some(h) = build_hull_winding(item, &mut winding) else {
+        return false;
+    };
     let clip_n = portal_clip_planes(&winding[..h], eye, false, near, far, &mut item.clip, bevels);
     if clip_n == 0 {
         return false;
@@ -299,23 +303,13 @@ fn finalize_queued_hull_clip(
 }
 
 pub(crate) fn finalize_queued_hull_no_frustum(item: &mut Queued, view_dir: [f32; 3]) -> bool {
-    let Some(axis) = item.hull_axis else {
+    if item.hull_axis.is_none() {
         return true;
-    };
-    let n = usize::from(item.hull.count);
-    if n < 3 {
-        return false;
     }
-    let mut compact = [[0.0f32; 2]; crate::COM_CONVEX_HULL_MAX];
-    let h = convex_hull(&item.hull.points[..n], &mut compact);
-    if h == 0 {
-        return false;
-    }
-    let origin = crate::portal_hull_origin(item.parent_plane);
     let mut winding = [[0.0f32; 3]; crate::COM_CONVEX_HULL_MAX];
-    for i in 0..h {
-        winding[i] = crate::portal_hull_point(origin, axis, compact[i][0], compact[i][1]);
-    }
+    let Some(h) = build_hull_winding(item, &mut winding) else {
+        return false;
+    };
     let clip_n =
         crate::portal_clip_planes_no_frustum(&winding[..h], view_dir, true, &mut item.clip);
     item.clip_n = clip_n.min(255) as u8;
@@ -342,7 +336,7 @@ impl WalkScratch {
         out: &mut VisBits<'_>,
         mut cell_clips: Option<&mut [CellClipPlanes]>,
         mut on_visit: Option<&mut CellVisit<'_>>,
-    ) -> WalkStats {
+    ) {
         let PortalWalkView {
             camera_cell,
             eye,
@@ -350,18 +344,17 @@ impl WalkScratch {
             clip_planes,
             bevels,
         } = view;
-        let mut stats = WalkStats::default();
         let near = clip_planes.first().copied();
         let far = clip_planes.get(1).copied();
         out.clear();
         for p in self.path.iter_mut() {
             *p = false;
         }
-        if graph.cell_count() == 0 || camera_cell >= graph.cell_count() {
-            return stats;
-        }
-        if camera_cell >= self.path.len() {
-            return stats;
+        if graph.cell_count() == 0
+            || camera_cell >= graph.cell_count()
+            || camera_cell >= self.path.len()
+        {
+            return;
         }
 
         reset_hull_pool(self);
@@ -390,28 +383,23 @@ impl WalkScratch {
                 };
                 popped += 1;
                 if limit == Some(popped) {
-                    stats.walk_limit_hits += 1;
                     break;
                 }
                 let slot = usize::from(node.slot);
                 (self.queue[slot], Some(slot))
             };
-            if recycle.is_some() && item.hull_axis.is_some() {
-                if !finalize_queued_hull_clip(&mut item, eye, near, far, bevels) {
-                    stats.hull_fail += 1;
-                    if let Some(slot) = recycle {
-                        free_hull_slot(self, slot);
-                    }
-                    continue;
+            if recycle.is_some()
+                && item.hull_axis.is_some()
+                && !finalize_queued_hull_clip(&mut item, eye, near, far, bevels)
+            {
+                if let Some(slot) = recycle {
+                    free_hull_slot(self, slot);
                 }
-                if usize::from(item.hull.count) >= 11 && bevels.is_none() {
-                    stats.child_clip_bevel_unread += 1;
-                }
+                continue;
             }
             let cell = usize::from(item.cell);
             if !out.get(cell) {
                 out.set(cell);
-                stats.cells_visited += 1;
                 if let Some(slots) = cell_clips.as_mut()
                     && let Some(slot) = slots.get_mut(cell)
                 {
@@ -425,28 +413,18 @@ impl WalkScratch {
             }
             let cell_planes = queued_clip_planes(&item, clip_planes);
             for (edge_i, edge) in graph.cell_portals(cell).enumerate() {
-                stats.portals_seen += 1;
                 let neighbor = usize::from(edge.neighbor);
-                if neighbor >= graph.cell_count() || neighbor >= self.path.len() {
-                    continue;
-                }
-                if cell_is_ancestor(&item, neighbor) {
-                    stats.skip_ancestor += 1;
-                    continue;
-                }
-                let dist = portal_eye_dist(edge.plane, eye);
-                if dist > 0.0 {
-                    stats.skip_facing += 1;
-                    continue;
-                }
-                if portal_behind_any_plane(edge.vertices, cell_planes) {
-                    stats.skip_clip += 1;
+                if neighbor >= graph.cell_count()
+                    || neighbor >= self.path.len()
+                    || cell_is_ancestor(&item, neighbor)
+                    || portal_eye_dist(edge.plane, eye) > 0.0
+                    || portal_behind_any_plane(edge.vertices, cell_planes)
+                {
                     continue;
                 }
                 let mut wind = [[0.0f32; 3]; crate::COM_CONVEX_HULL_MAX];
                 let wn = if item.has_parent {
                     if portal_behind_plane(item.parent_plane, edge.vertices) {
-                        stats.chop_empty += 1;
                         continue;
                     }
                     let chopped = chop_portal(
@@ -457,7 +435,6 @@ impl WalkScratch {
                         &mut self.buf_b,
                     );
                     if chopped < 3 {
-                        stats.chop_empty += 1;
                         continue;
                     }
                     let n = chopped.min(crate::COM_CONVEX_HULL_MAX);
@@ -469,20 +446,13 @@ impl WalkScratch {
                     n
                 };
                 if !portal_admits_eye(edge.plane, &wind[..wn], eye) {
-                    stats.hull_fail += 1;
                     continue;
-                }
-                if dist > -0.125 {
-                    stats.stepped_through += 1;
                 }
                 if let Some(axis) = edge.hull_axis {
                     let from = cell as u16;
                     let eidx = edge_i as u16;
                     if let Some(qi) = find_queued_portal(self, from, eidx) {
-                        stats.hull_union += 1;
-                        if !add_winding_to_hull(&mut self.queue[qi], &wind[..wn]) {
-                            stats.hull_overflow += 1;
-                        }
+                        let _ = add_winding_to_hull(&mut self.queue[qi], &wind[..wn]);
                         continue;
                     }
                     let mut q = Queued {
@@ -499,10 +469,9 @@ impl WalkScratch {
                         ancestor_bits: child_ancestor_bits(&item, edge.neighbor),
                     };
                     if !add_winding_to_hull(&mut q, &wind[..wn]) {
-                        stats.hull_overflow += 1;
                         continue;
                     }
-                    try_enqueue(self, q, edge.vertices, view_plane, &mut stats);
+                    try_enqueue(self, q, edge.vertices, view_plane);
                     continue;
                 }
                 let mut child_clip = [[0.0f32; 4]; MAX_CLIP_PLANES];
@@ -510,9 +479,6 @@ impl WalkScratch {
                     portal_clip_planes(&wind[..wn], eye, false, near, far, &mut child_clip, bevels);
                 if clip_n == 0 {
                     continue;
-                }
-                if wn >= 11 && bevels.is_none() {
-                    stats.child_clip_bevel_unread += 1;
                 }
                 try_enqueue(
                     self,
@@ -528,7 +494,6 @@ impl WalkScratch {
                     },
                     edge.vertices,
                     view_plane,
-                    &mut stats,
                 );
             }
             if let Some(slot) = recycle {
@@ -539,56 +504,5 @@ impl WalkScratch {
         for p in self.path.iter_mut() {
             *p = false;
         }
-        stats
     }
-}
-
-pub fn visit_cells_facing(
-    graph: &impl PortalGraph,
-    camera_cell: usize,
-    eye: [f32; 3],
-    out: &mut VisBits<'_>,
-    queue: &mut [usize],
-) -> WalkStats {
-    let mut stats = WalkStats::default();
-    out.clear();
-    if graph.cell_count() == 0 || camera_cell >= graph.cell_count() || queue.is_empty() {
-        return stats;
-    }
-
-    out.set(camera_cell);
-    stats.cells_visited = 1;
-    queue[0] = camera_cell;
-    let mut head = 0usize;
-    let mut tail = 1usize;
-
-    while head < tail {
-        let cell = queue[head];
-        head += 1;
-        for edge in graph.cell_portals(cell) {
-            stats.portals_seen += 1;
-            let neighbor = usize::from(edge.neighbor);
-            if neighbor >= graph.cell_count() {
-                continue;
-            }
-            if out.get(neighbor) {
-                stats.skip_ancestor += 1;
-                continue;
-            }
-            if portal_eye_dist(edge.plane, eye) > 0.0 {
-                stats.skip_facing += 1;
-                continue;
-            }
-            stats.enqueued += 1;
-            out.set(neighbor);
-            stats.cells_visited += 1;
-            if tail < queue.len() {
-                queue[tail] = neighbor;
-                tail += 1;
-            } else {
-                stats.walk_limit_hits += 1;
-            }
-        }
-    }
-    stats
 }

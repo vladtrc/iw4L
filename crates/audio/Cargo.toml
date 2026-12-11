@@ -25,7 +25,6 @@ hud_iw4 = { workspace = true }
 playerstate_iw4.workspace = true
 gamemode_iw4.workspace = true
 perf.workspace = true
-symphonia = { version = "0.5", default-features = false, features = ["mp3", "pcm", "wav", "adpcm", "flac"] }
 cpal = "=0.18.2"
 
 [lints]

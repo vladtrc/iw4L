@@ -1,109 +1,38 @@
-use std::{collections::BTreeSet, fmt, marker::PhantomData, sync::Mutex};
+use std::{fmt, marker::PhantomData, sync::Mutex};
 
 pub trait IndexSpace:
     Copy + Clone + fmt::Debug + PartialEq + Eq + std::hash::Hash + 'static
 {
-    const NAME: &'static str;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MaterialSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TechniqueSetSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TracerSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FxSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FxModelSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum LoadedSoundSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SoundAliasSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum XAnimSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MapXModelSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ProjectileModelSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FpvMeshSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WorldWeaponSpace {}
-
-impl IndexSpace for MaterialSpace {
-    const NAME: &'static str = "material";
-}
-impl IndexSpace for TechniqueSetSpace {
-    const NAME: &'static str = "technique_set";
-}
-impl IndexSpace for TracerSpace {
-    const NAME: &'static str = "tracer";
-}
-impl IndexSpace for FxSpace {
-    const NAME: &'static str = "fx";
-}
-impl IndexSpace for FxModelSpace {
-    const NAME: &'static str = "fx_model";
-}
-impl IndexSpace for LoadedSoundSpace {
-    const NAME: &'static str = "loaded_sound";
-}
-impl IndexSpace for SoundAliasSpace {
-    const NAME: &'static str = "sound_alias";
-}
-impl IndexSpace for XAnimSpace {
-    const NAME: &'static str = "xanim";
-}
-impl IndexSpace for MapXModelSpace {
-    const NAME: &'static str = "map_xmodel";
-}
-impl IndexSpace for ProjectileModelSpace {
-    const NAME: &'static str = "projectile_model";
-}
-impl IndexSpace for FpvMeshSpace {
-    const NAME: &'static str = "fpv_mesh";
-}
-impl IndexSpace for WorldWeaponSpace {
-    const NAME: &'static str = "world_weapon";
+macro_rules! index_spaces {
+    ($($space:ident => $index:ident),+ $(,)?) => {$(
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum $space {}
+        impl IndexSpace for $space {}
+        pub type $index = CatalogIndex<$space>;
+    )+};
 }
 
-pub type MaterialIndex = CatalogIndex<MaterialSpace>;
+index_spaces! {
+    MaterialSpace => MaterialIndex,
+    TechniqueSetSpace => TechniqueSetIndex,
+    TracerSpace => TracerIndex,
+    FxSpace => FxIndex,
+    FxModelSpace => FxModelIndex,
+    LoadedSoundSpace => LoadedSoundIndex,
+    SoundAliasSpace => SoundAliasIndex,
+    XAnimSpace => XAnimIndex,
+    MapXModelSpace => MapXModelIndex,
+    ProjectileModelSpace => ProjectileModelIndex,
+    FpvMeshSpace => FpvMeshIndex,
+    WorldWeaponSpace => WorldWeaponIndex,
+}
 
-pub type TechniqueSetIndex = CatalogIndex<TechniqueSetSpace>;
-
-pub type TracerIndex = CatalogIndex<TracerSpace>;
-
-pub type FxIndex = CatalogIndex<FxSpace>;
-
-pub type FxModelIndex = CatalogIndex<FxModelSpace>;
-
-pub type LoadedSoundIndex = CatalogIndex<LoadedSoundSpace>;
-
-pub type SoundAliasIndex = CatalogIndex<SoundAliasSpace>;
-
-pub type XAnimIndex = CatalogIndex<XAnimSpace>;
-
-pub type MapXModelIndex = CatalogIndex<MapXModelSpace>;
-
-pub type ProjectileModelIndex = CatalogIndex<ProjectileModelSpace>;
-
-pub type FpvMeshIndex = CatalogIndex<FpvMeshSpace>;
-
-pub type WorldWeaponIndex = CatalogIndex<WorldWeaponSpace>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(bound = "")]
 pub struct CatalogIndex<S: IndexSpace> {
     order: usize,
     _space: PhantomData<S>,
@@ -120,13 +49,9 @@ impl<S: IndexSpace> CatalogIndex<S> {
     pub fn order(self) -> usize {
         self.order
     }
-
-    pub fn space_name() -> &'static str {
-        S::NAME
-    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct WalkLocalMaterialIndex(usize);
 
 impl WalkLocalMaterialIndex {
@@ -137,13 +62,9 @@ impl WalkLocalMaterialIndex {
     pub fn get(self) -> usize {
         self.0
     }
-
-    pub fn space_name() -> &'static str {
-        "walk_local_material"
-    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AssetRef {
     Real(String),
 
@@ -237,28 +158,22 @@ impl PartialEq<String> for AssetRef {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AssetRefCensus {
-    pub n: usize,
-    pub real: usize,
-    pub reference: usize,
-}
-
-impl AssetRefCensus {
-    pub fn push(&mut self, name: &AssetRef) {
-        self.n += 1;
-        if name.is_real() {
-            self.real += 1;
-        } else {
-            self.reference += 1;
-        }
-    }
-}
-
 static ZONE_INTERN: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ZoneOwner(&'static str);
+
+impl serde::Serialize for ZoneOwner {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0)
+    }
+}
+impl<'de> serde::Deserialize<'de> for ZoneOwner {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = <String as serde::Deserialize>::deserialize(deserializer)?;
+        Ok(Self::intern(&name))
+    }
+}
 
 impl ZoneOwner {
     pub const UNKNOWN: Self = Self("");
@@ -304,14 +219,15 @@ impl Default for ZoneOwner {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AssetEdgeReason {
     TempFieldNotAliasable,
 
     CatalogMiss,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(bound = "")]
 pub struct BoundTarget<S: IndexSpace> {
     index: CatalogIndex<S>,
     zone: ZoneOwner,
@@ -327,38 +243,13 @@ impl<S: IndexSpace> BoundTarget<S> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(bound = "")]
 pub enum AssetEdge<S: IndexSpace> {
     Bound(BoundTarget<S>),
     Unresolved(AssetEdgeReason),
     #[default]
     Absent,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AssetEdgeCensus {
-    pub n: usize,
-    pub bound: usize,
-    pub unresolved: usize,
-    pub absent: usize,
-}
-
-impl AssetEdgeCensus {
-    pub fn push<S: IndexSpace>(&mut self, edge: AssetEdge<S>) {
-        self.n += 1;
-        match edge {
-            AssetEdge::Bound(_) => self.bound += 1,
-            AssetEdge::Unresolved(_) => self.unresolved += 1,
-            AssetEdge::Absent => self.absent += 1,
-        }
-    }
-
-    pub fn add_from(&mut self, other: Self) {
-        self.n += other.n;
-        self.bound += other.bound;
-        self.unresolved += other.unresolved;
-        self.absent += other.absent;
-    }
 }
 
 impl<S: IndexSpace> AssetEdge<S> {
@@ -379,23 +270,6 @@ impl<S: IndexSpace> AssetEdge<S> {
 
     pub fn bound_index(&self) -> Option<usize> {
         self.bound().map(CatalogIndex::order)
-    }
-
-    pub fn space_name() -> &'static str {
-        S::NAME
-    }
-
-    pub fn bound_zone(&self) -> Option<ZoneOwner> {
-        match self {
-            Self::Bound(bound) => Some(bound.zone),
-            Self::Unresolved(_) | Self::Absent => None,
-        }
-    }
-
-    pub fn bound_zone_name(&self) -> Option<&'static str> {
-        self.bound_zone()
-            .filter(|zone| zone.is_known())
-            .map(ZoneOwner::as_str)
     }
 
     pub fn is_bound(&self) -> bool {
@@ -419,10 +293,6 @@ impl<S: IndexSpace> AssetEdge<S> {
         }
     }
 
-    pub fn report(&self) -> &'static str {
-        self.edge_kind()
-    }
-
     pub fn unresolved_presence(has_slot: bool, has_alias: bool) -> Self {
         if !has_slot && !has_alias {
             Self::Absent
@@ -432,17 +302,4 @@ impl<S: IndexSpace> AssetEdge<S> {
             Self::Unresolved(AssetEdgeReason::CatalogMiss)
         }
     }
-}
-
-pub fn bound_zone_names<'a, S: IndexSpace + 'a, I>(edges: I) -> String
-where
-    I: IntoIterator<Item = &'a AssetEdge<S>>,
-{
-    let mut names = BTreeSet::new();
-    for edge in edges {
-        if let Some(name) = edge.bound_zone_name() {
-            names.insert(name);
-        }
-    }
-    names.into_iter().collect::<Vec<_>>().join(",")
 }

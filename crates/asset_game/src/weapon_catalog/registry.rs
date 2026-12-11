@@ -238,16 +238,6 @@ impl WeaponRegistry {
         self.rows.get(index as usize).map(|row| &row.reticle)
     }
 
-    pub fn projectile_fx_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for row in self.rows.iter().skip(1) {
-            for edge in row.projectile_fx.edges() {
-                census.push(edge);
-            }
-        }
-        census
-    }
-
     pub fn sz_xanim_edges_of(
         &self,
         index: u32,
@@ -290,16 +280,6 @@ impl WeaponRegistry {
         self.rows
             .get(index as usize)
             .map(|row| &row.sz_xanim_left_edges)
-    }
-
-    pub fn sz_xanim_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for row in self.rows.iter().skip(1) {
-            for edge in &row.sz_xanim_edges {
-                census.push(*edge);
-            }
-        }
-        census
     }
 
     pub fn bound_weapon_xanim_indices(&self) -> Vec<usize> {
@@ -477,20 +457,6 @@ impl WeaponRegistry {
         self.rows
             .get(index as usize)
             .map_or(&[], |row| row.attachment_world_mounts.as_slice())
-    }
-
-    pub fn world_model_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for row in self.rows.iter().skip(1) {
-            census.push(row.world_model_edge);
-        }
-        census
-    }
-
-    pub fn dependency_gaps(&self) -> Vec<WeaponDependencyGap> {
-        (1..self.rows.len() as u32)
-            .flat_map(|id| self.dependency_gaps_of(id))
-            .collect()
     }
 
     pub(super) fn native_dependency_gaps_of(&self, id: u32) -> Vec<WeaponDependencyGap> {
@@ -729,15 +695,6 @@ impl WeaponRegistry {
         catalog.get_at(self.world_model_edge_of(index)?.bound_index()?)
     }
 
-    pub fn world_model_entry_for<'a>(
-        &self,
-        index: u32,
-        camo: u8,
-        catalog: &'a crate::WorldWeaponCatalog,
-    ) -> Option<&'a crate::WorldWeaponEntry> {
-        self.select_appearance(index, camo)?.world_model(catalog)
-    }
-
     pub fn authored_weapon_sound(&self, index: u32, slot: WeaponSoundSlot) -> Option<&str> {
         self.sounds_of(index)?
             .hint(slot)
@@ -774,21 +731,6 @@ impl WeaponRegistry {
         let alias = self.bounce_sound_of(index, surf)?;
         let ns = self.sound_namespace_for(index, alias)?;
         sound_alias_in_bank(Some(alias), ns, catalog).map(|(_, alias)| alias)
-    }
-
-    pub fn hud_material_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for row in &self.rows {
-            census.push(row.reticle.center_edge);
-            census.push(row.reticle.side_edge);
-        }
-        for row in &self.rows {
-            census.push(row.hud_material_edges.overlay);
-            census.push(row.hud_material_edges.hud_icon);
-            census.push(row.hud_material_edges.pickup_icon);
-            census.push(row.hud_material_edges.kill_icon);
-        }
-        census
     }
 
     pub fn display_name_key_of(&self, index: u32) -> Option<&str> {
@@ -1130,13 +1072,6 @@ impl WeaponRegistry {
             .and_then(|row| row.projectile_model.as_deref())
     }
 
-    pub fn ai_scripts(&self) -> impl Iterator<Item = (String, &str)> + '_ {
-        self.rows.iter().filter_map(|row| {
-            let script = row.ai_script.as_deref()?;
-            Some((gsc_weapon_script_name(&row.name), script))
-        })
-    }
-
     pub fn rocket_model_of(&self, index: u32) -> Option<&str> {
         self.rows
             .get(index as usize)
@@ -1172,12 +1107,6 @@ impl WeaponRegistry {
             .is_some_and(|row| row.facts.silenced)
     }
 
-    pub fn thermal_scope_of(&self, index: u32) -> bool {
-        self.rows
-            .get(index as usize)
-            .is_some_and(|row| row.facts.thermal_scope)
-    }
-
     pub fn sounds_of(&self, index: u32) -> Option<&WeaponSoundAliases> {
         self.rows.get(index as usize).map(|row| &row.sounds)
     }
@@ -1192,28 +1121,6 @@ impl WeaponRegistry {
 
     pub fn flame_stream_of(&self, index: u32) -> Option<&WeaponFlameStream> {
         self.rows.get(index as usize)?.flame.as_deref()
-    }
-
-    pub fn tracer_type_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for row in self.rows.iter().skip(1) {
-            census.push(row.combat_fx.tracer);
-        }
-        census
-    }
-
-    pub fn combat_fx_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for row in self.rows.iter().skip(1) {
-            for edge in row.combat_fx.edges() {
-                census.push(edge);
-            }
-        }
-        census
-    }
-
-    pub fn sz_xanims_of(&self, index: u32) -> Option<&[Option<String>; WEAPON_ANIM_SLOTS]> {
-        self.rows.get(index as usize).map(|row| &row.sz_xanims)
     }
 
     pub fn timers_of(&self, index: u32) -> (i32, i32) {
@@ -1264,27 +1171,6 @@ impl WeaponRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
-    }
-
-    pub fn camo_census(&self) -> (usize, usize, usize) {
-        let with = self
-            .rows
-            .iter()
-            .filter(|row| !row.camo_models.view.is_empty())
-            .count();
-        let view_bound = self
-            .rows
-            .iter()
-            .flat_map(|row| &row.camo_view_edges)
-            .filter(|(_, edge)| edge.is_bound())
-            .count();
-        let world_bound = self
-            .rows
-            .iter()
-            .flat_map(|row| &row.camo_world_edges)
-            .filter(|(_, edge)| edge.is_bound())
-            .count();
-        (with, view_bound, world_bound)
     }
 
     pub fn gun_xmodel_count(&self) -> usize {

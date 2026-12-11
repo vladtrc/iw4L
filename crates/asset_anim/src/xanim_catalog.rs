@@ -7,11 +7,11 @@ use fastfile_iw4::{
     AssetLinkSink, AssetType, Ptr, Result, ScriptStrings, XAnimPartsGeometry, ZoneStream,
 };
 
-use crate::asset_graph::ZoneOwner;
-use crate::xanim_clip::{AnimClip, ClipNotify, RawDeltaQuat, RawDeltaTrans, RawXAnimParts};
 use asset_core::FamilyId;
+use asset_core::ZoneOwner;
+use xmodel_runtime::{AnimClip, ClipNotify, RawDeltaQuat, RawDeltaTrans, RawXAnimParts};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct XAnimKey {
     pub namespace: FamilyId,
     pub name: String,
@@ -30,7 +30,7 @@ impl XAnimKey {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CapturedXAnim {
     pub namespace: FamilyId,
     pub parts: Arc<RawXAnimParts>,
@@ -42,7 +42,7 @@ impl CapturedXAnim {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct XAnimCatalog {
     entries: Vec<CapturedXAnim>,
 
@@ -52,28 +52,18 @@ pub struct XAnimCatalog {
 
     zones: Vec<ZoneOwner>,
 
+    #[serde(skip)]
     decoded: Mutex<Vec<Option<Arc<AnimClip>>>>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct XAnimBuild {
     catalog: XAnimCatalog,
     capture_zone: ZoneOwner,
     capture_ns: Option<FamilyId>,
     pub capture_gaps: usize,
+    #[serde(skip)]
     strings: ScriptStrings,
-}
-
-impl Default for XAnimCatalog {
-    fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-            indices: HashMap::new(),
-            order: Vec::new(),
-            zones: Vec::new(),
-            decoded: Mutex::new(Vec::new()),
-        }
-    }
 }
 
 impl Clone for XAnimCatalog {
@@ -98,6 +88,17 @@ impl Deref for XAnimBuild {
 
     fn deref(&self) -> &Self::Target {
         &self.catalog
+    }
+}
+
+impl XAnimBuild {
+    pub fn restore_cooked_decode_slots(&mut self) {
+        let decoded = self
+            .catalog
+            .decoded
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner());
+        decoded.resize(self.catalog.entries.len(), None);
     }
 }
 
@@ -182,14 +183,6 @@ impl XAnimCatalog {
 
     pub fn namespace_count(&self, ns: FamilyId) -> usize {
         self.order.iter().filter(|k| k.namespace == ns).count()
-    }
-
-    pub fn collide_name_count(&self) -> usize {
-        let mut seen: HashMap<&str, std::collections::BTreeSet<FamilyId>> = HashMap::new();
-        for key in &self.order {
-            seen.entry(&key.name).or_default().insert(key.namespace);
-        }
-        seen.values().filter(|families| families.len() >= 2).count()
     }
 }
 

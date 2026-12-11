@@ -19,7 +19,6 @@ cargo xtask bench                          # rerun the report on the newest run
 cargo xtask bench iw4l-artifacts/runs/<uuid>
 cargo xtask scenario                       # scripted-match report on newest .pftrace
 cargo xtask chaos                          # RPG-splash report on newest .pftrace
-cargo xtask net-feel                       # input-to-photon report on newest .pftrace
 cargo xtask live swap                      # lifecycle occupancy on newest .pftrace
 cargo xtask query slices.sql
 cargo xtask query <uuid> render.sql         # render topic pack

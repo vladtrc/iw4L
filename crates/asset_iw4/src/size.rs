@@ -223,8 +223,6 @@ pub const SND_ALIAS_CUSTOM: usize = 4;
 pub const TRACER_DEF: usize = 112;
 pub const WEAPON_ANIM_COUNT: usize = 37;
 
-pub const WEAP_ANIM_IDLE: usize = weap_anim::IDLE;
-
 pub mod weap_anim {
     pub const ROOT: usize = 0x0;
     pub const IDLE: usize = 0x1;

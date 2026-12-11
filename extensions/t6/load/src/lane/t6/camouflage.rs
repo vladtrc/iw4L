@@ -79,7 +79,7 @@ fn image(
     let texels = match decoded.get(name) {
         Some(texels) => Arc::clone(texels),
         None => {
-            let texels = Arc::new(decode_map_image(load, asset, ipaks).ok()?);
+            let texels = Arc::new(decoded.decode(load, asset, ipaks).ok()?);
             decoded.insert(name.to_owned(), Arc::clone(&texels));
             texels
         }
@@ -163,11 +163,12 @@ impl CamouflageRecipe<'_> {
             .and_then(|asset| asset_name(load, asset));
         let solid_base = camo.solid_base().and_then(|asset| asset_name(load, asset));
         let mut variants = Vec::new();
-        for (name, capture) in &content.materials {
-            if !keys.contains(name) {
-                continue;
-            }
-            let Some(source) = &capture.native else {
+        for name in keys {
+            let Some(source) = content
+                .materials
+                .get(name)
+                .and_then(|capture| capture.native.as_ref())
+            else {
                 continue;
             };
             let mut material = source.clone();

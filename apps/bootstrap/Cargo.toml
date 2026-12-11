@@ -11,40 +11,31 @@ all-games = ["t5", "t6", "iw5"]
 t5 = ["dep:ext_t5"]
 t6 = ["dep:ext_t6"]
 iw5 = ["dep:ext_iw5"]
+arena-brains = ["dep:iw4l-arena-brains"]
+film-capture = ["render_frontend/film-capture", "render_gpu/film-capture"]
 
 [dependencies]
 glam.workspace = true
-tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 gilrs = "0.11.2"
-render_contracts.workspace = true
-render_scene.workspace = true
 async-task.workspace = true
 futures-lite.workspace = true
-gpu_core.workspace = true
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 asset_audio.workspace = true
 asset_core.workspace = true
-asset_iw4.workspace = true
 game_family.workspace = true
 asset_game.workspace = true
 asset_material.workspace = true
-asset_world.workspace = true
 asset_transport.workspace = true
 assets.workspace = true
 audio.workspace = true
 console.workspace = true
 diag.workspace = true
-dpvs_iw4.workspace = true
 frame.workspace = true
 master_protocol.workspace = true
-render.workspace = true
-render_anim.workspace = true
-render_fx.workspace = true
 render_gpu.workspace = true
 render_frontend.workspace = true
 sim.workspace = true
-movement_iw4.workspace = true
 net.workspace = true
 ui.workspace = true
 replay.workspace = true
@@ -57,6 +48,7 @@ sha2.workspace = true
 ext_iw5 = { workspace = true, optional = true }
 ext_t5 = { workspace = true, optional = true }
 ext_t6 = { workspace = true, optional = true }
+iw4l-arena-brains = { workspace = true, optional = true }
 desktop.workspace = true
 serde_json.workspace = true
 
@@ -68,8 +60,3 @@ libc = "0.2"
 
 [lints]
 workspace = true
-
-[[test]]
-name = "native_window_smoke"
-path = "tests/native_window_smoke.rs"
-harness = false

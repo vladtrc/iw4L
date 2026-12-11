@@ -4,13 +4,7 @@ pub const OVERHEAD_TRACE_MASK: u32 = 0x0280_1001;
 
 pub const ENEMY_NAME_FADE_MS: i32 = 250;
 
-pub const FRIENDLY_NAME_FADE_IN_DEFAULT_MS: i32 = 0;
-
 pub const FRIENDLY_NAME_FADE_OUT_DEFAULT_MS: i32 = 1500;
-
-pub const FLASHBANG_NAME_FADE_IN_DEFAULT_MS: i32 = 1000;
-
-pub const FLASHBANG_NAME_FADE_OUT_DEFAULT_MS: i32 = 50;
 
 pub const OVERHEAD_HEAD_LIFT: f32 = 10.0;
 
@@ -52,30 +46,6 @@ pub enum RelativeTeamColorChoice {
 }
 
 #[inline]
-pub fn relative_team_color_key(
-    local_client: i32,
-    local_team: i32,
-    target_client: i32,
-    target_team: i32,
-    party: PartyRelation,
-) -> RelativeTeamColorChoice {
-    if target_team == 3 {
-        return RelativeTeamColorChoice::Key(RelativeTeamColorKey::Spectator);
-    }
-    if target_client != local_client && (local_team == 0 || local_team != target_team) {
-        return RelativeTeamColorChoice::Key(RelativeTeamColorKey::EnemyTeam);
-    }
-    if target_client == local_client {
-        return RelativeTeamColorChoice::Key(RelativeTeamColorKey::MyTeam);
-    }
-    match party {
-        PartyRelation::SameParty => RelativeTeamColorChoice::Key(RelativeTeamColorKey::MyParty),
-        PartyRelation::DifferentParty => RelativeTeamColorChoice::Key(RelativeTeamColorKey::MyTeam),
-        PartyRelation::Unknown => RelativeTeamColorChoice::PartyUnknown,
-    }
-}
-
-#[inline]
 pub fn overhead_fade_alpha(
     now_ms: i32,
     start_ms: i32,
@@ -103,21 +73,6 @@ pub enum OverheadHeadResult {
     NoDObjOrHead,
 }
 
-#[inline]
-pub fn overhead_anchor(head: OverheadHeadResult, centity_origin: [f32; 3]) -> [f32; 3] {
-    match head {
-        OverheadHeadResult::Exact(mut head) => {
-            head[2] += OVERHEAD_HEAD_LIFT;
-            head
-        }
-        OverheadHeadResult::NoDObjOrHead => [
-            centity_origin[0],
-            centity_origin[1],
-            centity_origin[2] + OVERHEAD_ORIGIN_FALLBACK_Z,
-        ],
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OverheadView {
     pub origin: [f32; 3],
@@ -127,25 +82,6 @@ pub struct OverheadView {
     pub tan_half_fov_y: f32,
     pub viewport_width: f32,
     pub viewport_height: f32,
-}
-
-#[inline]
-pub fn world_pos_to_overhead_pixel(view: OverheadView, world: [f32; 3]) -> Option<[f32; 2]> {
-    let delta = [
-        world[0] - view.origin[0],
-        world[1] - view.origin[1],
-        world[2] - view.origin[2],
-    ];
-    let forward = dot(delta, view.axis[0]);
-    if forward < 0.0 {
-        return None;
-    }
-    let right = dot(delta, view.axis[1]);
-    let up = dot(delta, view.axis[2]);
-    Some([
-        (1.0 - right / view.tan_half_fov_x / forward) * view.viewport_width * 0.5,
-        (1.0 - up / view.tan_half_fov_y / forward) * view.viewport_height * 0.5,
-    ])
 }
 
 #[inline]

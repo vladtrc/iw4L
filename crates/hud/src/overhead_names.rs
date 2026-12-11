@@ -1,11 +1,11 @@
-use frame::pose::WorldPose;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
 use asset_game::MenuCatalog;
+use frame::pose::WorldPose;
 use glam::prelude::*;
 use hud_iw4::*;
 use net::FrameClock;
-use render_scene::camera_state::Camera;
+use render_frontend::scene::camera_state::Camera;
 
 use std::collections::HashMap;
 
@@ -148,7 +148,7 @@ impl OverheadNameDisplay<'_> {
         &mut self,
         presentation: net::LocalPresentation<'_>,
         surface: &crate::surface::Hud2dSurface,
-        cameras: &render_scene::ActiveSceneCamera,
+        cameras: &render_frontend::scene::ActiveSceneCamera,
         view: &frame::ViewSubject,
         effects: &frame::ScreenEffectsView,
     ) {
@@ -522,7 +522,7 @@ impl OverheadNameDisplay<'_> {
             }
         }
         let fonts = HashMap::from([(font_name.to_owned(), font)]);
-        let (quads, _) = tessellate_fonts(&list, &fonts);
+        let quads = tessellate_fonts(&list, &fonts);
         if !quads.is_empty() {
             self.pass.overhead_names = TessJob::Quads(quads);
         }
@@ -531,7 +531,7 @@ impl OverheadNameDisplay<'_> {
 
 pub(crate) fn update_overhead_names(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
@@ -671,6 +671,7 @@ fn thermal_target_quads(
             },
             layer: 1,
             clip: None,
+            vector_glyph: None,
         });
     }
     quads
@@ -744,6 +745,7 @@ fn vehicle_target_quads(
             },
             layer: 1,
             clip: None,
+            vector_glyph: None,
         });
     }
     quads

@@ -7,8 +7,6 @@ const MENU_MS_TO_SEC: f32 = 0.001;
 
 pub const MENU_TRANSITION_LERP: i32 = 1;
 
-pub const MENU_TRANSITION_STRIDE: usize = 0x1c;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MenuTransition {
     pub transition_type: i32,

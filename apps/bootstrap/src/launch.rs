@@ -1,7 +1,7 @@
 use frame::window::Window;
 use frame::window::WindowPlugin;
-use gpu_core::colour::Rgba;
-use render_scene::camera_state::ClearColor;
+use render_frontend::scene::camera_state::ClearColor;
+use render_gpu::resources::colour::Rgba;
 use std::path::PathBuf;
 
 use asset_audio::load_mp_sound_bank;
@@ -11,19 +11,14 @@ use assets::{
     LoadingPreviewSource, LoadingScreen, MatchLoadRequest, NamespaceSoundIwd, NamespaceTrees,
 };
 use frame::window::PresentMode;
-use render::diag::acceptance::{
-    ACCEPTANCE_HEIGHT, ACCEPTANCE_PRESENT_MODE, ACCEPTANCE_WIDTH, AcceptanceRun,
-};
-use render::diag::capture::CaptureRequest;
+use render_frontend::composition::diag::capture::CaptureRequest;
 use replay::{Playback, ReplayPlayback};
 use session::StartupCommands;
-use ui::{
-    AppScreen, ClassLoadoutCatalog, MenuMapList, UiAssetRoot, UiDraw,
-};
+use ui::{AppScreen, ClassLoadoutCatalog, MenuMapList, UiAssetRoot};
 
-use crate::args::{AcceptanceLaunch, LaunchMode};
+use crate::args::LaunchMode;
 use crate::engine_state::EngineState;
-use crate::plugins::{add_runtime_plugins, add_runtime_plugins_with_role};
+use crate::engine_state::{add_runtime_plugins, add_runtime_plugins_with_role};
 use crate::run_manifest;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,30 +55,38 @@ fn launch_report(
     zone: String,
     common_mp: Result<PathBuf, String>,
     zone_ff: Result<PathBuf, String>,
-) -> frame::LaunchReportValue {
-    frame::LaunchReportValue {
+) -> frame::LaunchReport {
+    frame::LaunchReport {
         zone,
         common_mp,
         zone_ff,
         sim_gap: "map loading has not reached clipmap yet".into(),
         prediction_metrics: None,
-        world_report: vec!["queued background zone load".into()],
     }
 }
 
 pub(crate) struct ShellUiImages(asset_material::UiImagePublication);
 
 pub(crate) struct ShellCommonTask {
-    task: async_task::Task<assets::ShellCommon>,
+    task: async_task::Task<Result<assets::ShellCommon, String>>,
     perk_table: Option<asset_game::CapturedStringTable>,
     started: std::time::Instant,
 }
 
 fn start_shell_common_prepare(state: &mut EngineState) {
+    // Teardown displays the main menu briefly even when a replacement map
+    // is queued. It is not a settled frontend session and must not start a
+    // source shell walk (or deselect the outgoing map pack).
     if state.frame.screen != AppScreen::MainMenu
-        || state.shell_common_task.is_some()
-        || state.shell_ui_images.is_some()
+        || state.frame.lifecycle.scope != frame::MatchScope::Absent
+        || state.session.session_swap_request.is_pending()
+        || state.session.load_runtime.pending()
+        || state.frame.retiring.busy()
+        || !assets::pack::try_activate_shell()
     {
+        return;
+    }
+    if state.shell_common_task.is_some() || state.shell_ui_images.is_some() {
         return;
     }
     let Some(identity) = state.frame.launch_identity.as_ref() else {
@@ -119,8 +122,17 @@ fn install_class_catalog(state: &mut EngineState) {
     let Some(shell) = state.shell_common_task.as_mut() else {
         return;
     };
-    let Some(common) = future::block_on(future::poll_once(&mut shell.task)) else {
+    let Some(result) = future::block_on(future::poll_once(&mut shell.task)) else {
         return;
+    };
+    let common = match result {
+        Ok(common) => common,
+        Err(error) => {
+            state.shell_common_task = None;
+            state.frame.frontend_content_loading = false;
+            diag::warn!(Launch, "shell CAC unavailable: {error}");
+            return;
+        }
     };
     let perk_table = shell.perk_table.clone();
     let started = shell.started;
@@ -193,10 +205,8 @@ fn install_class_catalog(state: &mut EngineState) {
             );
         }
     }
-    state.ui.map_presentation = ui::frontend::maps::MapPresentation::from_tables(
-        &common.tables,
-        common.ui_images.clone(),
-    );
+    state.ui.map_presentation =
+        ui::frontend::maps::MapPresentation::from_tables(&common.tables, common.ui_images.clone());
     state.shell_ui_images = Some(ShellUiImages(common.ui_images));
     let mut class_catalog =
         ClassLoadoutCatalog::from_editor_catalog(std::sync::Arc::new(common.weapons))
@@ -226,11 +236,18 @@ fn install_class_catalog(state: &mut EngineState) {
     strings.absorb(common.strings);
     state.ui.class_catalog.set(class_catalog);
     state.shell_common_task = None;
+    drop(common.player_defaults_config);
+    drop(common.challenges);
+    drop(common.player_schemas);
+    drop(common.tables);
+    drop(common.report);
+    drop(perk_table);
+    diag::trim_allocator_memory();
     state.frame.frontend_content_loading = false;
 }
 
-fn launch_identity(config: &LaunchConfig) -> frame::LaunchIdentityValue {
-    frame::LaunchIdentityValue {
+fn launch_identity(config: &LaunchConfig) -> frame::LaunchIdentity {
+    frame::LaunchIdentity {
         role_label: format!("{:?}", config.role),
         games_root: config.games_root.clone(),
         artifacts: config.artifacts.clone(),
@@ -246,7 +263,6 @@ pub fn launch(
     games: asset_transport::GamesRoot,
     artifacts: PathBuf,
     mode: LaunchMode,
-    acceptance: Option<AcceptanceLaunch>,
     cheats: sim::HostCheats,
 ) {
     crate::initialize_runtime();
@@ -266,155 +282,15 @@ pub fn launch(
     }
     match mode {
         LaunchMode::Menu => {
-            if acceptance.is_some() {
-                fatal(&format!(
-                    "render acceptance requires `iw4l map <zone>` (not menu); maps: {}",
-                    render::diag::acceptance::ACCEPTANCE_MAPS.join(", ")
-                ));
-            }
             run_menu(games, artifacts, cheats, &steam);
         }
-        LaunchMode::Map(zone) => run_map(
-            games,
-            artifacts,
-            zone,
-            acceptance,
-            Role::Listen,
-            None,
-            cheats,
-        ),
-        LaunchMode::Serve(zone) => {
-            run_map(games, artifacts, zone, None, Role::Dedicated, None, cheats)
-        }
-        LaunchMode::ExportGltf(zone) => {
-            if acceptance.is_some() {
-                fatal("render acceptance is not available for export-gltf");
-            }
-            run_export_gltf(games, artifacts, zone);
-        }
-        LaunchMode::CheckScripts(zones) => {
-            if acceptance.is_some() {
-                fatal("render acceptance is not available for check-scripts");
-            }
-            run_check_scripts(games, zones);
-        }
+        LaunchMode::Map(zone) => run_map(games, artifacts, zone, Role::Listen, None, cheats),
+        LaunchMode::Serve(zone) => run_map(games, artifacts, zone, Role::Dedicated, None, cheats),
         LaunchMode::Play {
             name,
             zone_override,
-        } => run_play(games, artifacts, name, zone_override, acceptance),
+        } => run_play(games, artifacts, name, zone_override),
     }
-}
-
-fn run_check_scripts(games: asset_transport::GamesRoot, zones: Vec<String>) {
-    struct Sources<'a>(&'a assets::ScriptSources);
-    impl sim::script::SourceResolver for Sources<'_> {
-        fn read(&self, module: &str) -> Result<String, String> {
-            self.read_bytes(module)
-                .map(|bytes| sim::script::decode_source(&bytes))
-        }
-        fn read_bytes(&self, module: &str) -> Result<Vec<u8>, String> {
-            self.0.read(module)
-        }
-    }
-    let version = asset_transport::zone_version(asset_core::FamilyId::IW4)
-        .unwrap_or_else(|| fatal("IW4 family is not installed"));
-    let mut scripts = assets::ScriptSources::default();
-    let (roots, zones): (Vec<String>, Vec<String>) =
-        zones.into_iter().partition(|arg| arg.contains('/'));
-    for zone in &zones {
-        let found = asset_transport::find_zone_file_version(&games, zone, version)
-            .unwrap_or_else(|error| fatal(&format!("check-scripts: {error}")));
-        let walked = assets::ScriptSources::walk_iw4_zone(&found.path)
-            .unwrap_or_else(|error| fatal(&format!("check-scripts: {zone}: {error}")));
-        println!("{zone}: {} scripts", walked.len());
-        scripts.overlay(walked);
-    }
-    let roots: Vec<&str> = if roots.is_empty() {
-        scripts.modules().collect()
-    } else {
-        roots.iter().map(String::as_str).collect()
-    };
-    let catalog = sim::script::Catalog::iw4_campaign();
-    let mut failures =
-        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
-    let mut faults = std::collections::BTreeMap::<String, Vec<&str>>::new();
-    for root in &roots {
-        match sim::script::Program::unresolved(&Sources(&scripts), &[root], &catalog) {
-            Ok(found) => {
-                for (message, modules) in found {
-                    failures.entry(message).or_default().extend(modules);
-                }
-            }
-            Err(fault) => faults.entry(fault.to_string()).or_default().push(root),
-        }
-    }
-    for (fault, reached_from) in &faults {
-        println!(
-            "parse: {fault}  [reached from {} roots]",
-            reached_from.len()
-        );
-    }
-    for (message, modules) in &failures {
-        let first = modules.first().map_or("", String::as_str);
-        println!("{message}  [{} modules, first {first}]", modules.len());
-    }
-    println!(
-        "check-scripts: {} unresolved, {} parse faults across {} modules",
-        failures.len(),
-        faults.len(),
-        roots.len()
-    );
-    std::process::exit(i32::from(!failures.is_empty() || !faults.is_empty()));
-}
-
-fn run_export_gltf(games: asset_transport::GamesRoot, artifacts: PathBuf, zone_arg: String) {
-    let merged = assets::MergedMap::find(&artifacts, &zone_arg)
-        .transpose()
-        .unwrap_or_else(|error| fatal(&format!("export-gltf: {error}")));
-    let zone = merged
-        .as_ref()
-        .map_or(zone_arg.as_str(), |scene| scene.zone());
-    let found = find_zone_file(&games, zone)
-        .unwrap_or_else(|error| fatal(&format!("export-gltf: {error}")));
-    let common_mp = find_runtime_common_mp(&games, &found.path).map(|zone| zone.path);
-    let atlas = assets::session_load::atlas_load(Some(&games), merged.as_ref());
-
-    let prepared =
-        match futures_lite::future::block_on(assets::session_load::load_prepared_match_with_atlas(
-            Ok(found.path),
-            common_mp,
-            asset_transport::LoadProgress::default(),
-            frame::AssetFamilies::from_inventory(
-                &content_inventory(&NamespaceTrees::discover(&games)),
-                &frame::UiMenuDvars::default(),
-            )
-            .unwrap_or_else(|error| fatal(&error)).value,
-            atlas,
-            None,
-        )) {
-            assets::MatchLoadOutcome::Ready(prepared) => *prepared,
-            assets::MatchLoadOutcome::Canceled => fatal("export-gltf: map walk canceled"),
-            assets::MatchLoadOutcome::Refused(reason) => {
-                fatal(&format!("export-gltf: map walk refused: {reason}"))
-            }
-        };
-    if let Some(directory) = std::env::var_os("IW4L_FILM_MATERIALS") {
-        assets::export_film_materials(&prepared, std::path::Path::new(&directory))
-            .unwrap_or_else(|error| fatal(&format!("export-gltf materials: {error}")));
-    }
-    let summary = if let Some(scene) = merged {
-        assets::export_prepared_scene_gltf(&artifacts, &scene.name, &prepared)
-    } else {
-        assets::export_prepared_world_gltf(
-            &artifacts,
-            &found.zone_name,
-            prepared.world,
-            &prepared.materials,
-        )
-    }
-    .unwrap_or_else(|error| fatal(&format!("export-gltf: {error}")));
-    diag::announce_stdout(&summary.scene.display().to_string());
-    diag::announce_stdout(&summary.report_line());
 }
 
 fn mw2_not_found(games: &asset_transport::GamesRoot, steam: &desktop::SteamProbe) -> String {
@@ -486,7 +362,8 @@ fn run_menu(
         diag::warn!(Launch, "{error}");
         fatal(&mw2_not_found(&games, steam))
     });
-    let shell_common = assets::spawn_load(assets::load_shell_common(games.clone()));
+    let shell_common = assets::pack::try_activate_shell()
+        .then(|| assets::spawn_load(assets::load_shell_common(games.clone())));
     let (mut menus, menu_report) = load_ui_menu_catalog(&ui_games);
     ui::install_frontend_menus(&mut menus).unwrap_or_else(|error| fatal(&error));
     for line in &menu_report {
@@ -522,7 +399,7 @@ fn run_menu(
     };
     let mut state = EngineState::new();
     if std::env::var_os("IW4L_PRESENT_MODE").is_some() {
-        state.ui.present_mode_override = Some(ui::PresentModeOverride(launch_present_mode(false)));
+        state.ui.present_mode_override = Some(ui::PresentModeOverride(launch_present_mode()));
     }
     let namespace_trees = NamespaceTrees::discover(&games);
     let have = content_inventory(&namespace_trees);
@@ -539,7 +416,7 @@ fn run_menu(
         })
     };
     state.net.master_launch_intent = master_intent;
-    crate::plugins::init_default_runtime(
+    crate::engine_state::init_default_runtime(
         &mut state,
         WindowPlugin {
             primary_window: Some(Window {
@@ -549,12 +426,12 @@ fn run_menu(
             }),
         },
     );
-    state.shell_common_task = Some(ShellCommonTask {
-        task: shell_common,
+    state.shell_common_task = shell_common.map(|task| ShellCommonTask {
+        task,
         perk_table: menus.string_table("mp/perkTable.csv").cloned(),
         started: std::time::Instant::now(),
     });
-    state.frame.frontend_content_loading = true;
+    state.frame.frontend_content_loading = state.shell_common_task.is_some();
     register_shell_common_systems(&mut state);
     let strings = match load_localized_strings_for_zone(&ui_games, "iw4:code_post_gfx_mp") {
         Ok(loc) => {
@@ -567,33 +444,35 @@ fn run_menu(
         }
     };
     state.session.frontend_content = Some(assets::FrontendContent { menus, strings });
-    let menu_bank = match load_mp_sound_bank(&ui_games, "iw4:code_post_gfx_mp") {
-        Ok(loaded) => {
-            diag::info!(Launch, "menu: sound bank ready");
-            for line in loaded.gap_lines() {
-                diag::warn!(Launch, "menu: {line}");
+    let menu_bank = if asset_transport::iwpack::selected_pack_active() {
+        None
+    } else {
+        match load_mp_sound_bank(&ui_games, "iw4:code_post_gfx_mp") {
+            Ok(loaded) => {
+                diag::info!(Launch, "menu: sound bank ready");
+                for line in loaded.gap_lines() {
+                    diag::warn!(Launch, "menu: {line}");
+                }
+                Some(std::sync::Arc::new(loaded.catalog))
             }
-            let bank = std::sync::Arc::new(loaded.catalog);
-            Some(bank)
-        }
-        Err(error) => {
-            diag::warn!(Launch, "menu: sound bank: {error}");
-            None
+            Err(error) => {
+                diag::warn!(Launch, "menu: sound bank: {error}");
+                None
+            }
         }
     };
-
-    let (menu_iwd, lines) = NamespaceSoundIwd::open(&namespace_trees);
-    for line in lines {
-        diag::info!(Launch, "menu: {line}");
-    }
-    let menu_iwd = std::sync::Arc::new(menu_iwd);
     if let Some(bank) = menu_bank {
-        let clips = audio::ClipStore::start(std::sync::Arc::clone(&bank), Some(menu_iwd));
+        let (menu_iwd, lines) = NamespaceSoundIwd::open(&namespace_trees);
+        for line in lines {
+            diag::info!(Launch, "menu: {line}");
+        }
+        let clips = audio::ClipStore::start(
+            std::sync::Arc::clone(&bank),
+            Some(std::sync::Arc::new(menu_iwd)),
+        );
         state.audio.frontend_audio = Some(audio::FrontendAudio { bank, clips });
     }
-    state.frame.launch_identity = Some(frame::Tracked::new(frame::LaunchIdentity::wrap(
-        launch_identity(&config),
-    )));
+    state.frame.launch_identity = Some(frame::Tracked::new(launch_identity(&config)));
     state.session.host_cheats = cheats;
     state.ui.menu_maps = MenuMapList(maps);
     state.frame.screen = AppScreen::MainMenu;
@@ -639,11 +518,7 @@ fn run_play(
     artifacts: PathBuf,
     name: String,
     zone_override: Option<String>,
-    acceptance: Option<AcceptanceLaunch>,
 ) {
-    if acceptance.is_some() {
-        fatal("render acceptance requires `iw4l map <zone>` (not play)");
-    }
     let playback = Playback::open(&artifacts, &name).unwrap_or_else(|e| {
         fatal(&format!("play: {e}"));
     });
@@ -663,7 +538,6 @@ fn run_play(
         games,
         artifacts,
         zone,
-        None,
         Role::Replay,
         Some(session),
         sim::HostCheats::default(),
@@ -674,7 +548,6 @@ fn run_map(
     games: asset_transport::GamesRoot,
     artifacts: PathBuf,
     zone_arg: String,
-    acceptance: Option<AcceptanceLaunch>,
     role: Role,
     playback: Option<ReplayPlayback>,
     cheats: sim::HostCheats,
@@ -792,7 +665,7 @@ fn run_map(
         assets::prewarm_match_common(
             zone_ff.as_ref().ok().cloned(),
             common_mp.as_ref().ok().cloned(),
-            families.value.clone(),
+            families.clone(),
         );
     }
     let (mut menus, menu_report) = load_ui_menu_catalog(&games);
@@ -801,15 +674,9 @@ fn run_map(
         diag::info!(Launch, "{line}");
     }
     let progress = LoadProgress::default();
-    let acceptance_run = acceptance
-        .map(|a| AcceptanceRun {
-            artifact_dir: a.dir,
-            map: zone.clone(),
-        })
-        .or_else(|| AcceptanceRun::from_env(zone.clone()));
-    let present_mode = launch_present_mode(acceptance_run.is_some());
+    let present_mode = launch_present_mode();
     let mut state = EngineState::new();
-    if acceptance_run.is_some() || std::env::var_os("IW4L_PRESENT_MODE").is_some() {
+    if std::env::var_os("IW4L_PRESENT_MODE").is_some() {
         state.ui.present_mode_override = Some(ui::PresentModeOverride(present_mode));
     }
     state.net.master_launch_intent = master_intent;
@@ -817,7 +684,7 @@ fn run_map(
     if dedicated {
         state.frame.headless = true;
     }
-    crate::plugins::init_default_runtime(
+    crate::engine_state::init_default_runtime(
         &mut state,
         WindowPlugin {
             primary_window: (!dedicated).then(|| Window {
@@ -826,7 +693,7 @@ fn run_map(
                     Role::Listen | Role::Dedicated => format!("iw4l — {}", config.zone),
                     Role::Client => format!("iw4l — join {}", config.zone),
                 },
-                resolution: (ACCEPTANCE_WIDTH, ACCEPTANCE_HEIGHT).into(),
+                resolution: (1280u32, 720u32).into(),
                 present_mode,
                 ..Default::default()
             }),
@@ -844,23 +711,22 @@ fn run_map(
         });
     }
     let ui_games_root = asset_game::ui_games_root(&games).ok().map(|root| root.0);
-    state.frame.launch_identity = Some(frame::Tracked::new(frame::LaunchIdentity::wrap(
-        launch_identity(&config),
-    )));
+    state.frame.launch_identity = Some(frame::Tracked::new(launch_identity(&config)));
     state.session.host_cheats = cheats;
-    state.frame.launch_report.set(frame::LaunchReport::wrap(probe));
+    state.frame.launch_report.set(probe);
     state.session.frontend_content = Some(assets::FrontendContent {
         menus,
         ..Default::default()
     });
     state.session.load_runtime = assets::LoadRuntime::with_request(MatchLoadRequest {
+        pack: asset_transport::iwpack::current_selection(),
         match_key: Default::default(),
         profile: None,
         zone: zone.clone(),
         zone_ff,
         common_mp,
         progress: progress.clone(),
-        families: families.value,
+        families,
         merged,
     });
     state.session.loading_screen = Some(
@@ -882,20 +748,6 @@ fn run_map(
     };
     state.scene.clear_color = ClearColor(Rgba::BLACK);
     state.frame.screen = AppScreen::Loading;
-    if let Some(run) = acceptance_run {
-        diag::info!(
-            Launch,
-            "render acceptance: dir={} map={} {}x{} {:?}",
-            run.artifact_dir.display(),
-            run.map,
-            ACCEPTANCE_WIDTH,
-            ACCEPTANCE_HEIGHT,
-            present_mode
-        );
-
-        state.frame.ui_draw = UiDraw(false);
-        state.render.acceptance_run = Some(run);
-    }
     match config.role {
         Role::Replay => add_runtime_plugins_with_role(&mut state, frame::RuntimeRole::Replay),
         Role::Listen | Role::Dedicated => add_runtime_plugins(&mut state),
@@ -977,10 +829,7 @@ const fn role_name(role: Role) -> &'static str {
     }
 }
 
-fn launch_present_mode(acceptance: bool) -> PresentMode {
-    if acceptance {
-        return ACCEPTANCE_PRESENT_MODE;
-    }
+fn launch_present_mode() -> PresentMode {
     match std::env::var("IW4L_PRESENT_MODE").ok().as_deref() {
         Some("AutoNoVsync") => PresentMode::AutoNoVsync,
         Some("Immediate") => PresentMode::Immediate,

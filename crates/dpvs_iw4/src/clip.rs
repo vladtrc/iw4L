@@ -2,8 +2,6 @@ use crate::aabb::MAX_CLIP_PLANES;
 
 pub const PORTAL_CLIP_PLANE_EPS: f32 = 0.001;
 
-pub const PORTAL_CLIP_SIDE_LIMIT: usize = 10;
-
 pub const PORTAL_PROJECT_W_MIN: f32 = 0.125;
 
 pub type GfxMatrix = [[f32; 4]; 4];
@@ -302,31 +300,4 @@ pub fn portal_vert_hull_uv(vert: [f32; 3], hull_axis: [[f32; 3]; 2]) -> [f32; 2]
         vert[0] * hull_axis[0][0] + vert[1] * hull_axis[0][1] + vert[2] * hull_axis[0][2],
         vert[0] * hull_axis[1][0] + vert[1] * hull_axis[1][1] + vert[2] * hull_axis[1][2],
     ]
-}
-
-pub fn rebuild_portal_hull_winding(
-    verts: &[[f32; 3]],
-    plane: [f32; 4],
-    hull_axis: [[f32; 3]; 2],
-    out: &mut [[f32; 3]],
-) -> usize {
-    let n = verts.len();
-    if !(3..=crate::convex_hull::COM_CONVEX_HULL_MAX).contains(&n) || out.is_empty() {
-        return 0;
-    }
-    let mut uv = [[0.0f32; 2]; crate::convex_hull::COM_CONVEX_HULL_MAX];
-    for i in 0..n {
-        uv[i] = portal_vert_hull_uv(verts[i], hull_axis);
-    }
-    let mut hull2 = [[0.0f32; 2]; crate::convex_hull::COM_CONVEX_HULL_MAX];
-    let h = crate::convex_hull(&uv[..n], &mut hull2);
-    if h == 0 {
-        return 0;
-    }
-    let origin = portal_hull_origin(plane);
-    let w = h.min(out.len());
-    for i in 0..w {
-        out[i] = portal_hull_point(origin, hull_axis, hull2[i][0], hull2[i][1]);
-    }
-    w
 }

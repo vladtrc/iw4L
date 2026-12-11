@@ -9,7 +9,6 @@ use crate::classes::setup::ClassLoadoutCatalog;
 use crate::classes::store::{ClassStoreFile, EquippedClass, SessionClassStore};
 use crate::community_servers::CommunityServers;
 use crate::frontend::maps::MapPresentation;
-use crate::gap_hud::GapHud;
 use crate::menu::MenuMapList;
 use crate::native_ui::{NativeUi, NativeUiFont};
 use crate::options::{BindingView, PresentModeOverride};
@@ -38,7 +37,6 @@ pub struct UiState {
     pub class_highlight: ClassSelectHighlight,
     pub class_icon_cache: ClassSelectIconCache,
     pub ui_asset_root: UiAssetRoot,
-    pub gap_hud: Tracked<GapHud>,
     pub loading_preview_source: Option<LoadingPreviewSource>,
 
     // Match-scoped UI state (cleared on exit_match_scope)
@@ -54,8 +52,6 @@ pub struct UiState {
     pub(crate) last_host_class_store_rev: u64,
     pub(crate) last_saved_class_store_rev: u64,
     pub(crate) last_avail_revs: Option<(u64, u64, u64)>,
-    pub(crate) last_gap_hud_rev: u64,
-    pub(crate) last_gap_publish_revs: Option<(u64, u64, u64)>,
 }
 
 impl Default for UiState {
@@ -78,7 +74,6 @@ impl Default for UiState {
             class_highlight: ClassSelectHighlight::default(),
             class_icon_cache: ClassSelectIconCache::default(),
             ui_asset_root: UiAssetRoot::default(),
-            gap_hud: Tracked::default(),
             loading_preview_source: None,
             equipped_class: EquippedClass::default(),
             pending_class_equip: PendingClassEquip::default(),
@@ -90,8 +85,6 @@ impl Default for UiState {
             last_host_class_store_rev: u64::MAX,
             last_saved_class_store_rev: u64::MAX,
             last_avail_revs: None,
-            last_gap_hud_rev: u64::MAX,
-            last_gap_publish_revs: None,
         }
     }
 }

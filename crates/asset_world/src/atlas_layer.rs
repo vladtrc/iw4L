@@ -550,7 +550,7 @@ impl WorldDraw {
                 crate::WorldVertexPayload::Captured { rows, .. },
                 crate::WorldVertexPayload::Captured { rows: more, .. },
             ) => {
-                for mut row in more {
+                for mut row in more.iter().copied() {
                     place_world_vertex(&mut row, frame);
                     rows.push(row);
                 }
@@ -592,15 +592,21 @@ impl WorldDraw {
 
         self.positions
             .extend(extra.positions.iter().map(|&p| frame.point_to_scene(p)));
-        self.normals
-            .extend(extra.normals.into_iter().map(|n| frame.vector_to_scene(n)));
-        self.tangents.extend(extra.tangents.into_iter().map(|t| {
-            let v = frame.vector_to_scene([t[0], t[1], t[2]]);
-            [v[0], v[1], v[2], t[3]]
-        }));
-        self.colors.extend(extra.colors);
-        self.texture_uvs.extend(extra.texture_uvs);
-        self.lightmap_uvs.extend(extra.lightmap_uvs);
+        self.normals.extend(
+            extra
+                .normals
+                .iter()
+                .copied()
+                .map(|n| frame.vector_to_scene(n)),
+        );
+        self.tangents
+            .extend(extra.tangents.iter().copied().map(|t| {
+                let v = frame.vector_to_scene([t[0], t[1], t[2]]);
+                [v[0], v[1], v[2], t[3]]
+            }));
+        self.colors.extend(extra.colors.iter().copied());
+        self.texture_uvs.extend(extra.texture_uvs.iter().copied());
+        self.lightmap_uvs.extend(extra.lightmap_uvs.iter().copied());
         self.packed_indices
             .extend(extra.packed_indices.iter().map(|i| i + vertex_base));
         self.surface_index_ranges.extend(
@@ -638,23 +644,6 @@ impl WorldDraw {
             .extend(extra.surface_materials.iter().map(|&slot| material(slot)));
 
         for mut batch in extra.batches {
-            {
-                let positions = &mut batch.mesh.positions;
-                for p in positions {
-                    *p = frame.point_to_scene(*p);
-                }
-            }
-            if let Some(normals) = batch.mesh.normals.as_mut() {
-                for normal in normals {
-                    *normal = frame.vector_to_scene(*normal);
-                }
-            }
-            if let Some(tangents) = batch.mesh.tangents.as_mut() {
-                for tangent in tangents {
-                    let v = frame.vector_to_scene([tangent[0], tangent[1], tangent[2]]);
-                    *tangent = [v[0], v[1], v[2], tangent[3]];
-                }
-            }
             batch.material = material(batch.material);
             batch.lightmap_index = batch.lightmap_index.saturating_add(lightmap_base);
             batch.reflection_probe_index = batch.reflection_probe_index.saturating_add(probe_base);

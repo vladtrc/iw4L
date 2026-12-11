@@ -1,8 +1,9 @@
+mod cooked;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Debug)]
 pub struct IwdFile {
@@ -10,7 +11,7 @@ pub struct IwdFile {
     entry: String,
     crc32: u32,
     size: u64,
-    reader: Arc<Mutex<OpenArchive>>,
+    archive_revision: u64,
 }
 
 impl IwdFile {
@@ -26,99 +27,145 @@ impl IwdFile {
         self.size
     }
 
-    pub fn read(&self) -> Result<Vec<u8>, String> {
-        ENTRY_PAYLOAD_READS.fetch_add(1, Ordering::Relaxed);
-        read_indexed_entry(self, None)
-    }
-
-    /// Inflate at most `limit` bytes of the entry.
-    ///
-    /// A header is a fixed prefix, and deflate stops where the reader stops:
-    /// asking whether an image is a cubemap costs the first block of it, not
-    /// the megabyte behind it.
-    pub fn read_header(&self, limit: usize) -> Result<Vec<u8>, String> {
-        ENTRY_HEADER_READS.fetch_add(1, Ordering::Relaxed);
-        read_indexed_entry(self, Some(limit))
+    /// Cooker-only source bytes. Packed image consumers read decoded mips or
+    /// cubemap products, never a redundant IWI entry from the map pack.
+    pub fn read_source(&self, limit: Option<usize>) -> Result<Vec<u8>, String> {
+        read_archive_entry(
+            &self.archive,
+            &self.entry,
+            self.archive_revision,
+            Some((self.crc32, self.size)),
+            limit,
+        )
     }
 }
 
 #[derive(Debug, Default)]
 pub struct IwdIndex {
-    images: HashMap<String, Vec<IwdFile>>,
+    images: ImageIndexStorage,
     archives: usize,
 }
 
-type IndexKey = (PathBuf, u64);
-
-fn index_cache() -> &'static RwLock<HashMap<IndexKey, Arc<IwdIndex>>> {
-    static CACHE: OnceLock<RwLock<HashMap<IndexKey, Arc<IwdIndex>>>> = OnceLock::new();
-    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+#[derive(Debug)]
+enum ImageIndexStorage {
+    Source(HashMap<String, Vec<IwdFile>>),
+    Cooked(cooked::CookedImageIndex),
 }
+
+impl Default for ImageIndexStorage {
+    fn default() -> Self {
+        Self::Source(HashMap::new())
+    }
+}
+
+pub struct IwdImageCandidates<'a>(ImageCandidatesBacking<'a>);
+
+enum ImageCandidatesBacking<'a> {
+    Source(std::slice::Iter<'a, IwdFile>),
+    Cooked(cooked::ImageCandidates<'a>),
+}
+
+impl<'a> Iterator for IwdImageCandidates<'a> {
+    type Item = std::borrow::Cow<'a, IwdFile>;
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.0 {
+            ImageCandidatesBacking::Source(rows) => rows.next().map(std::borrow::Cow::Borrowed),
+            ImageCandidatesBacking::Cooked(rows) => rows.next().map(std::borrow::Cow::Owned),
+        }
+    }
+}
+
+type IndexKey = (PathBuf, u64, u64);
 
 type IndexBuild = Arc<OnceLock<Result<Arc<IwdIndex>, String>>>;
 
-fn index_builds() -> &'static Mutex<HashMap<IndexKey, IndexBuild>> {
-    static BUILDS: OnceLock<Mutex<HashMap<IndexKey, IndexBuild>>> = OnceLock::new();
-    BUILDS.get_or_init(|| Mutex::new(HashMap::new()))
+fn index_cache() -> &'static Mutex<HashMap<IndexKey, IndexBuild>> {
+    static CACHE: OnceLock<Mutex<HashMap<IndexKey, IndexBuild>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 impl IwdIndex {
     pub fn open(directory: &Path) -> Result<Arc<Self>, String> {
-        let key = (directory.to_path_buf(), installation_revision(directory));
-        if let Some(hit) = index_cache()
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&key)
-        {
-            return Ok(Arc::clone(hit));
-        }
-
+        let key = (
+            directory.to_path_buf(),
+            installation_revision(directory),
+            crate::iwpack::selection_id(),
+        );
         let slot = {
-            let mut builds = index_builds()
+            let mut cache = index_cache()
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            Arc::clone(builds.entry(key.clone()).or_default())
+            cache.retain(|existing, _| existing.0 != key.0 || existing == &key);
+            Arc::clone(cache.entry(key.clone()).or_default())
         };
-
         let built = slot
-            .get_or_init(|| Self::open_uncached(directory).map(Arc::new))
+            .get_or_init(|| {
+                if let Some(index) = cooked::open_images(directory, key.1) {
+                    return Ok(Arc::new(index));
+                }
+                if crate::iwpack::selected_pack_active() {
+                    return Err(format!(
+                        "selected iwpack is missing image index for {}",
+                        directory.display()
+                    ));
+                }
+                let index = Self::open_uncached(directory)?;
+                let ImageIndexStorage::Source(images) = &index.images else {
+                    unreachable!("native index")
+                };
+                if cooked::store_images(directory, key.1, images, index.archives).is_some()
+                    && let Some(mapped) = cooked::open_images(directory, key.1)
+                {
+                    return Ok(Arc::new(mapped));
+                }
+                if crate::iwpack::recording() {
+                    return Err(format!(
+                        "could not publish image index for {}",
+                        directory.display()
+                    ));
+                }
+                Ok(Arc::new(index))
+            })
             .clone();
-        {
-            let mut builds = index_builds()
+        if built.is_err() {
+            let mut cache = index_cache()
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if builds
-                .get(&key)
-                .is_some_and(|live| Arc::ptr_eq(live, &slot))
-            {
-                builds.remove(&key);
+            if cache.get(&key).is_some_and(|live| Arc::ptr_eq(live, &slot)) {
+                cache.remove(&key);
             }
         }
-        let built = built?;
-        let mut cache = index_cache()
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache.retain(|existing, _| existing.0 != key.0 || existing == &key);
-        Ok(Arc::clone(
-            cache.entry(key).or_insert_with(|| Arc::clone(&built)),
-        ))
+        built
     }
 
     pub fn is_cached(directory: &Path) -> bool {
         index_cache()
-            .read()
+            .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(&(directory.to_path_buf(), installation_revision(directory)))
+            .get(&(
+                directory.to_path_buf(),
+                installation_revision(directory),
+                crate::iwpack::selection_id(),
+            ))
+            .and_then(|build| build.get())
+            .is_some_and(Result::is_ok)
     }
 
     pub fn archive_count(&self) -> usize {
         self.archives
     }
 
-    pub fn image_candidates(&self, name: &str) -> Option<&[IwdFile]> {
-        self.images
-            .get(&name.to_ascii_lowercase())
-            .map(Vec::as_slice)
+    pub fn image_candidates(&self, name: &str) -> Option<IwdImageCandidates<'_>> {
+        let name = name.to_ascii_lowercase();
+        let candidates = match &self.images {
+            ImageIndexStorage::Source(images) => {
+                ImageCandidatesBacking::Source(images.get(&name)?.iter())
+            }
+            ImageIndexStorage::Cooked(images) => {
+                ImageCandidatesBacking::Cooked(images.candidates(&name)?)
+            }
+        };
+        Some(IwdImageCandidates(candidates))
     }
 
     fn open_uncached(directory: &Path) -> Result<Self, String> {
@@ -166,7 +213,7 @@ impl IwdIndex {
             }
         }
         Ok(Self {
-            images,
+            images: ImageIndexStorage::Source(images),
             archives: archives.len(),
         })
     }
@@ -184,14 +231,9 @@ fn is_iwd_archive(path: &Path) -> bool {
 }
 
 fn index_image_entries(path: &Path) -> Result<Vec<(String, IwdFile)>, String> {
-    let file = std::fs::File::open(path)
-        .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
-    let archive = zip::ZipArchive::new(std::io::BufReader::new(file))
-        .map_err(|error| format!("cannot index {}: {error}", path.display()))?;
-    let reader = Arc::new(Mutex::new(archive));
-    let mut archive = reader
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let archive_revision = file_revision(path);
+    let mut lease = ArchiveLease::take(path, archive_revision)?;
+    let archive = lease.archive_mut();
     let mut entries = Vec::new();
     for entry_index in 0..archive.len() {
         let entry = archive
@@ -215,7 +257,7 @@ fn index_image_entries(path: &Path) -> Result<Vec<(String, IwdFile)>, String> {
                 entry: exact,
                 crc32: entry.crc32(),
                 size: entry.size(),
-                reader: reader.clone(),
+                archive_revision,
             },
         ));
     }
@@ -224,7 +266,9 @@ fn index_image_entries(path: &Path) -> Result<Vec<(String, IwdFile)>, String> {
 
 type OpenArchive = zip::ZipArchive<std::io::BufReader<std::fs::File>>;
 
-static PARKED: OnceLock<Mutex<HashMap<PathBuf, Vec<OpenArchive>>>> = OnceLock::new();
+type ArchiveKey = (PathBuf, u64);
+
+static PARKED: OnceLock<Mutex<HashMap<ArchiveKey, Vec<OpenArchive>>>> = OnceLock::new();
 
 const PARKED_LIMIT: usize = 256;
 
@@ -241,40 +285,50 @@ fn index_lane_width() -> usize {
     })
 }
 
-fn parked() -> &'static Mutex<HashMap<PathBuf, Vec<OpenArchive>>> {
+fn parked() -> &'static Mutex<HashMap<ArchiveKey, Vec<OpenArchive>>> {
     PARKED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 struct ArchiveLease {
-    path: PathBuf,
+    key: ArchiveKey,
     archive: Option<OpenArchive>,
 }
 
 impl ArchiveLease {
-    fn take(path: &Path) -> Result<Self, String> {
-        let parked = parked()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get_mut(path)
-            .and_then(Vec::pop);
-        if let Some(archive) = parked {
-            PARKED_N.fetch_sub(1, Ordering::Relaxed);
-            return Ok(Self {
-                path: path.to_path_buf(),
-                archive: Some(archive),
-            });
-        }
-        let opened_at = std::time::Instant::now();
-        let disk = std::fs::File::open(path)
-            .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
-        let archive = zip::ZipArchive::new(std::io::BufReader::new(disk))
-            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        IWD_DIRECTORY_NS.fetch_add(opened_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
-        IWD_DIRECTORY_OPENS.fetch_add(1, Ordering::Relaxed);
+    fn take(path: &Path, revision: u64) -> Result<Self, String> {
+        crate::iwpack::note_raw_archive()?;
+        let key = (path.to_path_buf(), revision);
+        let parked = {
+            let mut readers = parked()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let archive = readers.get_mut(&key).and_then(Vec::pop);
+            if archive.is_some() {
+                PARKED_N.fetch_sub(1, Ordering::Relaxed);
+            }
+            if readers.get(&key).is_some_and(Vec::is_empty) {
+                readers.remove(&key);
+            }
+            archive
+        };
+        let archive = if let Some(archive) = parked {
+            archive
+        } else {
+            let disk = std::fs::File::open(path)
+                .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
+            zip::ZipArchive::new(std::io::BufReader::new(disk))
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?
+        };
         Ok(Self {
-            path: path.to_path_buf(),
+            key,
             archive: Some(archive),
         })
+    }
+
+    fn archive_mut(&mut self) -> &mut OpenArchive {
+        self.archive
+            .as_mut()
+            .expect("lease holds its reader until drop")
     }
 }
 
@@ -291,65 +345,35 @@ impl Drop for ArchiveLease {
         parked()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(std::mem::take(&mut self.path))
+            .entry(std::mem::take(&mut self.key))
             .or_default()
             .push(archive);
     }
 }
 
-static ENTRY_PAYLOAD_READS: AtomicU64 = AtomicU64::new(0);
-static ENTRY_HEADER_READS: AtomicU64 = AtomicU64::new(0);
-
-static IWD_DIRECTORY_NS: AtomicU64 = AtomicU64::new(0);
-static IWD_DIRECTORY_OPENS: AtomicU64 = AtomicU64::new(0);
-static IWD_INFLATE_NS: AtomicU64 = AtomicU64::new(0);
-
-fn read_indexed_entry(file: &IwdFile, limit: Option<usize>) -> Result<Vec<u8>, String> {
-    let mut archive = file
-        .reader
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let inflate_at = std::time::Instant::now();
-    let mut entry = archive.by_name(&file.entry).map_err(|error| {
-        format!(
-            "cannot read {} in {}: {error}",
-            file.entry,
-            file.archive.display()
-        )
-    })?;
-    if entry.crc32() != file.crc32 || entry.size() != file.size {
-        return Err("archive changed during its publication lifetime".into());
-    }
-    let bytes = read_entry_bytes(&mut entry, limit)?;
-    IWD_INFLATE_NS.fetch_add(inflate_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
-    Ok(bytes)
-}
-
-fn read_pooled_entry(
+fn read_archive_entry(
     archive_path: &Path,
     entry_name: &str,
+    revision: u64,
+    expected: Option<(u32, u64)>,
     limit: Option<usize>,
 ) -> Result<Vec<u8>, String> {
-    let mut lease = ArchiveLease::take(archive_path)?;
-    let archive = lease
-        .archive
-        .as_mut()
-        .expect("lease holds its reader until drop");
-    let inflate_at = std::time::Instant::now();
-    let mut entry = archive.by_name(entry_name).map_err(|error| {
+    let mut lease = ArchiveLease::take(archive_path, revision)?;
+    let mut entry = lease.archive_mut().by_name(entry_name).map_err(|error| {
         format!("cannot open IWD entry {entry_name} in {archive_path:?}: {error}")
     })?;
-    let bytes = read_entry_bytes(&mut entry, limit).map_err(|error| {
-        format!("cannot read IWD entry {entry_name} in {archive_path:?}: {error}")
-    })?;
-    IWD_INFLATE_NS.fetch_add(inflate_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
-    Ok(bytes)
+    if expected.is_some_and(|(crc, size)| entry.crc32() != crc || entry.size() != size) {
+        return Err("archive changed during its publication lifetime".into());
+    }
+    read_entry_bytes(&mut entry, limit)
+        .map_err(|error| format!("cannot read IWD entry {entry_name} in {archive_path:?}: {error}"))
 }
 
 fn read_entry_bytes<R: Read>(
     entry: &mut zip::read::ZipFile<'_, R>,
     limit: Option<usize>,
 ) -> Result<Vec<u8>, String> {
+    crate::iwpack::note_raw_entry()?;
     let size = entry.size();
     // Bound a prefix before converting the archive's u64 size to usize.
     let want = limit.map_or(size, |limit| size.min(limit as u64));
@@ -390,39 +414,10 @@ fn read_entry_bytes<R: Read>(
     Ok(bytes)
 }
 
-pub fn cached_iwd_dirs() -> Vec<PathBuf> {
-    let mut dirs = index_cache()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .keys()
-        .map(|(path, _)| path.clone())
-        .collect::<Vec<_>>();
-    dirs.sort();
-    dirs.dedup();
-    dirs
-}
-
-/// Entries inflated whole, and entries inflated only far enough to read a
-/// header.
-pub fn iwd_entry_reads() -> (u64, u64) {
-    (
-        ENTRY_PAYLOAD_READS.load(Ordering::Relaxed),
-        ENTRY_HEADER_READS.load(Ordering::Relaxed),
-    )
-}
-
-pub fn iwd_read_cost() -> (f64, u64, f64) {
-    (
-        IWD_DIRECTORY_NS.load(Ordering::Relaxed) as f64 / 1.0e6,
-        IWD_DIRECTORY_OPENS.load(Ordering::Relaxed),
-        IWD_INFLATE_NS.load(Ordering::Relaxed) as f64 / 1.0e6,
-    )
-}
-
 pub fn game_main_for_zone(zone_ff: &Path) -> Result<PathBuf, String> {
     for ancestor in zone_ff.ancestors() {
         let main = ancestor.join("main");
-        if main.is_dir() {
+        if crate::iwpack::source_is_dir(&main) {
             return Ok(main);
         }
     }
@@ -440,13 +435,12 @@ pub fn game_mains_by_root(games_root: &Path) -> Vec<Vec<PathBuf>> {
             let mut stack = vec![root];
             while let Some(dir) = stack.pop() {
                 let main = dir.join("main");
-                if main.is_dir() {
+                if crate::iwpack::source_is_dir(&main) {
                     mains.push(main);
                 }
-                if let Ok(entries) = std::fs::read_dir(&dir) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if path.is_dir() {
+                if let Ok(entries) = crate::iwpack::source_directory(&dir) {
+                    for path in entries.into_iter().flatten() {
+                        if crate::iwpack::source_is_dir(&path) {
                             stack.push(path);
                         }
                     }
@@ -459,17 +453,40 @@ pub fn game_mains_by_root(games_root: &Path) -> Vec<Vec<PathBuf>> {
         .collect()
 }
 
-pub fn game_mains_under(games_root: &Path) -> Vec<PathBuf> {
-    let mut mains: Vec<PathBuf> = Vec::new();
-    for main in game_mains_by_root(games_root).into_iter().flatten() {
-        if !mains.contains(&main) {
-            mains.push(main);
+pub fn read_iwd_named(games_root: &Path, want: &str) -> Option<Vec<u8>> {
+    let name = want.replace('\\', "/").to_ascii_lowercase();
+    let revision = installation_revision(games_root);
+    let key = crate::artifact_cache::cooked_key(
+        "iwd_named",
+        &[
+            games_root.to_string_lossy().as_bytes(),
+            &revision.to_le_bytes(),
+            name.as_bytes(),
+        ],
+    );
+    if let Some(cooked) = crate::iwpack::selected_product("iwd_named", &key) {
+        match &cooked[..] {
+            [0] => return None,
+            [1, bytes @ ..] => return Some(bytes.to_vec()),
+            _ => {}
         }
     }
-    mains
+    if crate::iwpack::selected_pack_active() {
+        return None;
+    }
+    let value = read_iwd_named_uncached(games_root, want);
+    if crate::iwpack::recording() {
+        let mut bytes = Vec::with_capacity(1 + value.as_ref().map_or(0, Vec::len));
+        bytes.push(u8::from(value.is_some()));
+        if let Some(value) = value.as_ref() {
+            bytes.extend_from_slice(value);
+        }
+        let _ = crate::cache_put("iwd_named", &key, &bytes);
+    }
+    value
 }
 
-pub fn read_iwd_named(games_root: &Path, want: &str) -> Option<Vec<u8>> {
+fn read_iwd_named_uncached(games_root: &Path, want: &str) -> Option<Vec<u8>> {
     let want = want.replace('\\', "/");
     let mut stack: Vec<_> = crate::discover::search_roots(games_root)
         .into_iter()
@@ -492,12 +509,10 @@ pub fn read_iwd_named(games_root: &Path, want: &str) -> Option<Vec<u8>> {
             if !is_iwd_archive(&path) {
                 continue;
             }
-            let Ok(file) = std::fs::File::open(&path) else {
+            let Ok(mut lease) = ArchiveLease::take(&path, file_revision(&path)) else {
                 continue;
             };
-            let Ok(mut archive) = zip::ZipArchive::new(file) else {
-                continue;
-            };
+            let archive = lease.archive_mut();
             for index in 0..archive.len() {
                 let Ok(mut entry) = archive.by_index(index) else {
                     continue;
@@ -513,25 +528,44 @@ pub fn read_iwd_named(games_root: &Path, want: &str) -> Option<Vec<u8>> {
     None
 }
 
-pub fn read_text(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))
-}
-
 pub fn inflate_zlib(data: &[u8]) -> Result<Vec<u8>, String> {
-    miniz_oxide::inflate::decompress_to_vec_zlib(data)
-        .map_err(|error| format!("zlib inflate: {error:?}"))
+    let mut decoder = flate2::write::ZlibDecoder::new(Vec::new());
+    std::io::Write::write_all(&mut decoder, data)
+        .map_err(|error| format!("zlib inflate: {error}"))?;
+    decoder
+        .finish()
+        .map_err(|error| format!("zlib inflate: {error}"))
 }
 
 pub fn inflate_deflate(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
-    miniz_oxide::inflate::decompress_to_vec_with_limit(data, limit)
-        .map_err(|error| format!("deflate inflate: {error:?}"))
+    let mut output = Vec::new();
+    flate2::read::DeflateDecoder::new(data)
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut output)
+        .map_err(|error| format!("deflate inflate: {error}"))?;
+    if output.len() > limit {
+        return Err(format!("deflate inflate exceeds {limit} bytes"));
+    }
+    Ok(output)
 }
 
 #[derive(Debug, Default, Clone)]
 pub struct IwdSoundIndex {
     dir: PathBuf,
 
-    sounds: HashMap<String, (PathBuf, String)>,
+    sounds: SoundIndexStorage,
+}
+
+#[derive(Debug, Clone)]
+enum SoundIndexStorage {
+    Source(HashMap<String, (PathBuf, String)>),
+    Cooked(cooked::CookedSoundIndex),
+}
+
+impl Default for SoundIndexStorage {
+    fn default() -> Self {
+        Self::Source(HashMap::new())
+    }
 }
 
 fn sound_key(relative: &str) -> String {
@@ -559,6 +593,16 @@ fn archive_language(path: &Path) -> Option<String> {
 impl IwdSoundIndex {
     pub fn open(directory: impl AsRef<Path>) -> Result<Self, String> {
         let directory = directory.as_ref();
+        let revision = installation_revision(directory);
+        if let Some(index) = cooked::open_sounds(directory, revision) {
+            return Ok(index);
+        }
+        if crate::iwpack::selected_pack_active() {
+            return Err(format!(
+                "selected iwpack is missing sound index for {}",
+                directory.display()
+            ));
+        }
         let mut archives = std::fs::read_dir(directory)
             .map_err(|e| format!("cannot read {}: {e}", directory.display()))?
             .filter_map(std::result::Result::ok)
@@ -569,11 +613,8 @@ impl IwdSoundIndex {
 
         let mut sounds = HashMap::new();
         for path in archives {
-            let file = std::fs::File::open(&path)
-                .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-
-            let archive = zip::ZipArchive::new(std::io::BufReader::new(file))
-                .map_err(|e| format!("zip {}: {e}", path.display()))?;
+            let mut lease = ArchiveLease::take(&path, file_revision(&path))?;
+            let archive = lease.archive_mut();
             let language = archive_language(&path);
             for name in archive.file_names() {
                 let Some(rel) = sound_rel_from_zip_name(name, language.as_deref()) else {
@@ -584,9 +625,20 @@ impl IwdSoundIndex {
                     .or_insert_with(|| (path.clone(), name.to_owned()));
             }
         }
+        if cooked::store_sounds(directory, revision, &sounds).is_some()
+            && let Some(index) = cooked::open_sounds(directory, revision)
+        {
+            return Ok(index);
+        }
+        if crate::iwpack::recording() {
+            return Err(format!(
+                "could not publish sound index for {}",
+                directory.display()
+            ));
+        }
         Ok(Self {
-            dir: directory.to_path_buf(),
-            sounds,
+            dir: directory.to_owned(),
+            sounds: SoundIndexStorage::Source(sounds),
         })
     }
 
@@ -595,16 +647,67 @@ impl IwdSoundIndex {
     }
 
     pub fn sound_count(&self) -> usize {
-        self.sounds.len()
+        match &self.sounds {
+            SoundIndexStorage::Source(sounds) => sounds.len(),
+            SoundIndexStorage::Cooked(sounds) => sounds.len(),
+        }
     }
 
-    pub fn read_sound(&self, relative: &str) -> Option<Result<Vec<u8>, String>> {
-        let (archive, entry) = self.sounds.get(&sound_key(relative))?;
-        Some(read_pooled_entry(archive, entry, None))
+    fn sound_location(&self, relative: &str) -> Option<(std::borrow::Cow<'_, Path>, &str)> {
+        let name = sound_key(relative);
+        match &self.sounds {
+            SoundIndexStorage::Source(sounds) => {
+                let (archive, entry) = sounds.get(&name)?;
+                Some((std::borrow::Cow::Borrowed(archive.as_path()), entry))
+            }
+            SoundIndexStorage::Cooked(sounds) => {
+                let (archive, entry) = sounds.lookup(&name)?;
+                Some((std::borrow::Cow::Owned(self.dir.join(archive)), entry))
+            }
+        }
+    }
+
+    /// Stable cooked media identity, without inflating the archive entry.
+    pub fn cooked_pcm_key(
+        &self,
+        relative: &str,
+        family: crate::FamilyId,
+        revision: u32,
+    ) -> Option<String> {
+        let (archive, entry) = self.sound_location(relative)?;
+        let source_revision = file_revision(&archive);
+        Some(crate::artifact_cache::cooked_key(
+            "audio_stream",
+            &[
+                family.as_str().as_bytes(),
+                archive.to_string_lossy().as_bytes(),
+                entry.as_bytes(),
+                &source_revision.to_le_bytes(),
+                &revision.to_le_bytes(),
+            ],
+        ))
+    }
+
+    /// Source-only audio bytes. Packed consumers use cooked PCM products.
+    pub fn read_sound_source(&self, relative: &str) -> Option<Result<Vec<u8>, String>> {
+        let (archive, entry) = self.sound_location(relative)?;
+        Some(read_archive_entry(
+            &archive,
+            entry,
+            file_revision(&archive),
+            None,
+            None,
+        ))
     }
 }
 
 pub fn installation_revision(root: &Path) -> u64 {
+    crate::iwpack::source_revision(crate::iwpack::SourceKind::Installation, root, || {
+        installation_revision_native(root)
+    })
+}
+
+fn installation_revision_native(root: &Path) -> u64 {
     use std::hash::{Hash, Hasher};
     fn visit(
         path: &Path,
@@ -643,7 +746,13 @@ pub fn installation_revision(root: &Path) -> u64 {
     hash.finish()
 }
 
-pub(crate) fn file_revision(path: &Path) -> u64 {
+pub fn file_revision(path: &Path) -> u64 {
+    crate::iwpack::source_revision(crate::iwpack::SourceKind::File, path, || {
+        file_revision_native(path)
+    })
+}
+
+fn file_revision_native(path: &Path) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     if let Ok(meta) = std::fs::metadata(path) {

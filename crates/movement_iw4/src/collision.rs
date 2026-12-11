@@ -1,4 +1,4 @@
-use trace_iw4::Trace;
+use clipmap_iw4::trace::Trace;
 
 use crate::GroundTraceInput;
 use crate::correct_solid::{CorrectSolidOutcome, correct_solid};

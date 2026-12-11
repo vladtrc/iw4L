@@ -3,9 +3,8 @@ use fx_iw4::{
     FX_ELEM_RUN_RELATIVE_TO_SPAWN, FX_ELEM_RUNNER_USES_RAND_ROT, FX_ELEM_TYPE_SPARK_CLOUD,
     FX_ELEM_TYPE_SPARK_FOUNTAIN, FX_ELEM_TYPE_TRAIL, FX_SPARK_CLOUD_HANDLE_NONE,
     FX_WARN_ELEM_LIMIT, FxElemType, FxRandomChannel, elem_random_seed, elem_run_mode,
-    looping_catchup_begin, looping_spawn_schedule, randomly_rotate_axis, runner_rand_rot_degrees,
-    sample_life_span_msec, sample_oneshot_spawn_count, sample_u16, spawn_effect_status,
-    world_delta_to_local,
+    looping_catchup_begin, looping_spawn_schedule, randomly_rotate_axis, sample_life_span_msec,
+    sample_oneshot_spawn_count, sample_u16, spawn_effect_status, world_delta_to_local,
 };
 
 use crate::def::{FxEffectDefInfo, FxElemDefInfo};
@@ -166,13 +165,6 @@ fn free_trail_elems_on_trail(host: &mut FxSystemHost, trail_slot: usize) -> u32 
     freed
 }
 
-pub fn sort_effect_elems(host: &mut FxSystemHost, effect_handle: u16, camera_origin: [f32; 3]) {
-    let Some(slot) = host.slot_index_for_handle(effect_handle) else {
-        return;
-    };
-    crate::sort::sort_new_elems_in_effect(host, slot, camera_origin);
-}
-
 pub fn spawn_looping_partial(
     host: &mut FxSystemHost,
     effect_slot: usize,
@@ -185,6 +177,12 @@ pub fn spawn_looping_partial(
         .effect_at(effect_slot)
         .map(|e| e.msec_begin)
         .unwrap_or(msec_update_begin);
+    // A delayed update may cross the authored end of the looping emitter.
+    // Do not spawn the portion of that interval after the emitter stopped.
+    let spawn_end = msec_update_end.min(msec_when_played.saturating_add(def.msec_looping_life));
+    if spawn_end <= msec_update_begin {
+        return;
+    }
     for i in 0..looping {
         let Some(elem_def) = def.elems.get(i).copied() else {
             break;
@@ -202,9 +200,7 @@ pub fn spawn_looping_partial(
             .wrapping_add(elem_def.life_base)
             .wrapping_add(elem_def.life_amp);
         let begin = looping_catchup_begin(msec_update_begin, msec_update_end, duration);
-        for spawn in
-            looping_spawn_schedule(msec_when_played, begin, msec_update_end, interval, count)
-        {
+        for spawn in looping_spawn_schedule(msec_when_played, begin, spawn_end, interval, count) {
             let seq = spawn.sequence.min(u8::MAX as i32) as u8;
             spawn_elem(host, effect_slot, i as u8, elem_def, seq, spawn.msec);
         }
@@ -229,40 +225,15 @@ pub fn stop_pending_loop(host: &mut FxSystemHost, effect_slot: usize) {
 }
 
 pub fn stop_effect_non_recursive(host: &mut FxSystemHost, effect_slot: usize) {
-    use fx_iw4::{
-        FX_STATUS_REF_COUNT_MASK_IW4, begin_iterating_over_effects_exclusive,
-        end_iterating_over_effects, end_iterating_runs_gc, stop_effect_has_owned,
-        stop_effect_non_recursive_allows,
-    };
-    let (self_handle, status) = match host.effect_at(effect_slot) {
-        Some(e) => (e.own_handle, e.status),
-        None => return,
+    use fx_iw4::{FX_STATUS_REF_COUNT_MASK_IW4, stop_effect_non_recursive_allows};
+    let Some(status) = host.effect_at(effect_slot).map(|e| e.status) else {
+        return;
     };
     if !stop_effect_non_recursive_allows(status) {
         return;
     }
+    // Runner/impact/death children are independently released effects in this host.
     stop_pending_loop(host, effect_slot);
-    if stop_effect_has_owned(status) {
-        host.iterator_count = begin_iterating_over_effects_exclusive(host.iterator_count);
-        let mut cursor = host.first_active_effect;
-        let end = host.first_new_effect;
-        while cursor != end {
-            let handle = host.handle_at_ring(cursor as u32);
-            if handle != self_handle
-                && let Some(other) = host.slot_index_for_handle(handle)
-            {
-                let owner = host.effect_at(other).map(|e| e.own_handle);
-                if owner == Some(self_handle) {
-                    stop_effect_non_recursive(host, other);
-                }
-            }
-            cursor = cursor.wrapping_add(1);
-        }
-        host.iterator_count = end_iterating_over_effects(host.iterator_count);
-        if end_iterating_runs_gc(host.iterator_count, host.needs_garbage_collection) {
-            host.run_garbage_collection();
-        }
-    }
     let refs = host
         .effect_at(effect_slot)
         .map(|e| e.status & FX_STATUS_REF_COUNT_MASK_IW4)
@@ -357,16 +328,7 @@ fn spawn_elem(
     sequence: u8,
     spawn_msec: i32,
 ) {
-    let (
-        effect_origin,
-        effect_axis,
-        random_seed,
-        parent_name,
-        catalog_index,
-        bolt,
-        mark_entity,
-        products,
-    ) = {
+    let (effect_origin, effect_axis, random_seed, catalog_index, bolt, mark_entity, products) = {
         let e = match host.effect_at(effect_slot) {
             Some(e) if e.ring_resident => e,
             _ => return,
@@ -375,7 +337,6 @@ fn spawn_elem(
             e.origin,
             e.axis,
             e.random_seed,
-            e.def_name.as_str(),
             e.catalog_index,
             e.bolt,
             e.mark_entity,
@@ -399,9 +360,7 @@ fn spawn_elem(
             if products == crate::FxSpawnProducts::Marks {
                 return;
             }
-            let parent_name = parent_name.to_owned();
             host.pending_sounds.push(crate::PendingSoundSpawn {
-                parent_name,
                 catalog_index,
                 def_index,
                 msec_begin,
@@ -414,14 +373,11 @@ fn spawn_elem(
             if products == crate::FxSpawnProducts::Transient {
                 return;
             }
-            let parent_name = parent_name.to_owned();
 
             host.pending_decals.push(crate::PendingDecalSpawn {
                 mark_entity,
-                parent_name,
                 catalog_index,
                 def_index,
-                msec_begin,
                 random_seed: life_idx,
                 origin: effect_origin,
                 bolt,
@@ -430,28 +386,21 @@ fn spawn_elem(
             return;
         }
         Some(FxElemType::Runner) => {
-            let parent_name = parent_name.to_owned();
-
             let origin = spawn_origin_world(elem_def, effect_origin, effect_axis, life_idx);
-            let (axis, rot_deg) = if (elem_def.flags & FX_ELEM_RUNNER_USES_RAND_ROT) != 0 {
-                (
-                    randomly_rotate_axis(effect_axis, life_idx),
-                    Some(runner_rand_rot_degrees(life_idx)),
-                )
+            let axis = if (elem_def.flags & FX_ELEM_RUNNER_USES_RAND_ROT) != 0 {
+                randomly_rotate_axis(effect_axis, life_idx)
             } else {
-                (effect_axis, None)
+                effect_axis
             };
             host.pending_runners.push(crate::PendingRunnerSpawn {
                 products,
                 mark_entity,
-                parent_name,
                 catalog_index,
                 def_index,
                 msec_begin,
                 random_seed: life_idx,
                 origin,
                 axis,
-                rot_deg,
             });
             return;
         }
@@ -465,7 +414,9 @@ fn spawn_elem(
     let life = sample_life_span_msec(elem_def.life_base, elem_def.life_amp, life_rand);
 
     let life_end = msec_begin.wrapping_add(life);
-    if !elem_def.keep_alive_by_child() && host.msec_now >= life_end {
+    // Impact/emission children require motion while alive; an already expired
+    // catch-up element can only produce its death child.
+    if !elem_def.has_effect_on_death && host.msec_now >= life_end {
         return;
     }
 

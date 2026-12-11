@@ -92,17 +92,3 @@ pub const fn flesh_hit_flags(head: bool, fatal: bool) -> u32 {
 pub const fn surface_type_index(surface_flags: u32) -> usize {
     ((surface_flags >> 20) & 0x1f) as usize
 }
-
-#[inline]
-pub fn impact_entry_cell_offset(surface_type: usize, flesh_slot: Option<usize>) -> Option<usize> {
-    if let Some(slot) = flesh_slot {
-        if slot >= FX_IMPACT_FLESH_COUNT {
-            return None;
-        }
-        return Some(0x7c + slot * 4);
-    }
-    if surface_type >= FX_IMPACT_NONFLESH_COUNT {
-        return None;
-    }
-    Some(surface_type * 4)
-}

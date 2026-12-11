@@ -1,7 +1,3 @@
-pub const GFX_SHADOWABLE_SLOT_STRIDE: usize = 0x1e0;
-
-pub const GFX_SPOT_SHADOW_CMDBUF_ROW_STRIDE: usize = 0x94;
-
 pub const GFX_SPOT_SHADOW_RT_LARGE: u8 = 10;
 
 pub const GFX_SPOT_SHADOW_RT_SMALL: u8 = 11;
@@ -66,22 +62,6 @@ pub fn spot_shadow_slot_plan(fast: bool, slot_index: u32, rand_zero: bool) -> Sp
     }
 }
 
-pub fn spot_shadow_consume_order(render_target_ids: &[u8]) -> impl Iterator<Item = usize> + '_ {
-    let small = render_target_ids
-        .iter()
-        .enumerate()
-        .filter(|(_, id)| **id == GFX_SPOT_SHADOW_RT_SMALL)
-        .map(|(i, _)| i);
-    let large = render_target_ids
-        .iter()
-        .enumerate()
-        .filter(|(_, id)| **id == GFX_SPOT_SHADOW_RT_LARGE)
-        .map(|(i, _)| i);
-    small.chain(large)
-}
-
-pub const SPOT_SHADOW_BSP_PRETESS_CLAIM: i32 = 0x600;
-
 #[must_use]
 pub fn spot_shadow_scene_dobj_vis(vis: &[u8], slot: u32, scene_index: u32) -> bool {
     let i = (slot as usize)
@@ -107,24 +87,9 @@ pub fn spot_shadow_tess_bsp_surfs(walks_primary: bool, surfs: &[u16], out: &mut 
     n
 }
 
-pub fn spot_shadow_tess_smodel_ids(walks_primary: bool, ids: &[u16], out: &mut [u16]) -> usize {
-    spot_shadow_tess_bsp_surfs(walks_primary, ids, out)
-}
-
 #[must_use]
 pub fn spot_shadow_smodel_casts(flags: u8) -> bool {
     flags & crate::smodel_lighting::STATIC_MODEL_FLAG_NO_CAST_SHADOW == 0
-}
-
-#[must_use]
-pub fn spot_shadow_efd0_partition_vis(camera: u8, hide_bit_set: bool) -> u8 {
-    if hide_bit_set {
-        camera
-    } else if camera == 0 {
-        1
-    } else {
-        camera
-    }
 }
 
 #[must_use]
@@ -140,14 +105,6 @@ pub fn spot_shadow_efd0_zero_all(byte: u8, ready: bool) -> u8 {
 #[must_use]
 pub fn spot_shadow_175d0_pose_ok(cull_gate: u32) -> bool {
     cull_gate == 2
-}
-
-#[must_use]
-pub fn spot_shadow_17410_lod_ok(lod: Option<i8>) -> bool {
-    match lod {
-        None => true,
-        Some(lod) => lod >= 0,
-    }
 }
 
 pub fn spot_shadow_filter_smodel_ids(
@@ -278,25 +235,6 @@ pub fn spot_shadow_gpu_extent(render_target_id: u8) -> Option<(u32, u32)> {
     }
 }
 
-pub fn spot_shadow_gpu_targets(render_target_ids: &[u8]) -> impl Iterator<Item = u8> + '_ {
-    let mut seen_small = false;
-    let mut seen_large = false;
-    spot_shadow_consume_order(render_target_ids).filter_map(move |i| {
-        let id = render_target_ids[i];
-        match id {
-            GFX_SPOT_SHADOW_RT_SMALL if !seen_small => {
-                seen_small = true;
-                Some(id)
-            }
-            GFX_SPOT_SHADOW_RT_LARGE if !seen_large => {
-                seen_large = true;
-                Some(id)
-            }
-            _ => None,
-        }
-    })
-}
-
 pub const SPOT_SHADOW_COS_CLAMP_MIN: f32 = 0.001;
 
 pub const SPOT_SHADOW_COS_CLAMP_MAX: f32 = f32::from_bits(0x3f7f_be77);
@@ -315,8 +253,6 @@ impl SpotShadowViewAxis {
         [self.forward, self.up, self.right]
     }
 }
-
-pub const SPOT_SHADOW_LOOKUP_AFTER_VIEWPARMS: usize = hud_iw4::GFX_VIEWPARMS_SIZE;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpotShadowViewParms {
@@ -472,8 +408,6 @@ pub const SPOT_SHADOW_SCENE_MODEL_VIS_STRIDE: usize = 0x400;
 pub const SPOT_SHADOW_CFG_INDEX_ENTS: u32 = 0x800;
 
 pub const SPOT_SHADOW_ENT_MARK_LEN: usize = 0x1000;
-
-pub const SPOT_SHADOW_ENT_SKIN_WAIT: i32 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpotShadowCasterKind {
@@ -689,8 +623,6 @@ pub fn spot_shadow_dyn_brush_tess_admits(walks_primary: bool, vis_bit: bool) -> 
 
 pub const SPOT_SHADOW_LINK_ENTITY_PAD: f32 = 16.0;
 
-pub const SPOT_SHADOW_PLAYER_LINK_CG_FLAGS: u32 = 0x1800;
-
 pub const SPOT_SHADOW_ENTITY_ORIGIN_TRACK_ENTS: u32 = 0x800;
 
 #[must_use]
@@ -715,22 +647,8 @@ pub fn spot_shadow_entity_should_relink(last: [f32; 3], now: [f32; 3], thresh_sq
 }
 
 #[must_use]
-pub fn spot_shadow_link_extra_player(dobj_radius: f32) -> f32 {
-    dobj_radius
-}
-
-#[must_use]
 pub fn spot_shadow_link_extra_entity(dobj_radius: f32) -> f32 {
     dobj_radius + SPOT_SHADOW_LINK_ENTITY_PAD
-}
-
-#[must_use]
-pub fn spot_shadow_player_vis_link_allows(
-    cg_flags: u32,
-    entnum: i32,
-    local_client_entnum: i32,
-) -> bool {
-    (cg_flags & SPOT_SHADOW_PLAYER_LINK_CG_FLAGS) != 0 && entnum == local_client_entnum
 }
 
 #[must_use]
@@ -754,26 +672,6 @@ pub fn spot_shadow_primary_vis_word_count(
         return 0;
     };
     (bit as usize / 32) + 1
-}
-
-pub fn spot_shadow_link_player(
-    words: &mut [u32],
-    view: u32,
-    entnum: u32,
-    origin: [f32; 3],
-    dobj_radius: f32,
-    lights: &[crate::cull::PrimaryLightCull],
-    sun_primary: u32,
-) {
-    spot_shadow_link_primary_vis(
-        words,
-        view,
-        entnum,
-        origin,
-        spot_shadow_link_extra_player(dobj_radius),
-        lights,
-        sun_primary,
-    );
 }
 
 pub fn spot_shadow_link_entity(
@@ -811,11 +709,6 @@ pub fn spot_shadow_ent_cmd_mark(row: &mut [u8], admit: SpotShadowEntAdmit, entnu
     if admit == SpotShadowEntAdmit::Admit {
         spot_shadow_mark_ent(row, entnum);
     }
-}
-
-#[must_use]
-pub fn spot_shadow_ent_cmd_pose_acquire(admit: SpotShadowEntAdmit) -> bool {
-    admit == SpotShadowEntAdmit::Admit
 }
 
 #[must_use]

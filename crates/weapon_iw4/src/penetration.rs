@@ -58,7 +58,7 @@ pub const SURFACE_TYPE_NAMES: [&str; PEN_SURF_TYPE_COUNT] = [
     "slush",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BulletPenFacts {
     pub penetrate_type: i32,
 
@@ -87,15 +87,9 @@ impl BulletPenFacts {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct PenetrationDepthTable {
     depths: [[f32; PEN_SURF_TYPE_COUNT]; PENETRATE_TYPE_COUNT],
-}
-
-impl Default for PenetrationDepthTable {
-    fn default() -> Self {
-        Self::empty()
-    }
 }
 
 impl PenetrationDepthTable {

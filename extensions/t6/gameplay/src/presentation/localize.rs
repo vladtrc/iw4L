@@ -2,8 +2,8 @@ use asset_game::LocalizeCatalog;
 use std::path::Path;
 pub fn load_localize_catalog_t6(path: &Path) -> Result<LocalizeCatalog, String> {
     let image = crate::zone::decoder::open_t6_zone(path).map_err(|e| format!("{e:?}"))?;
-    let schema = ext_t6_fastfile::schema::parse().map_err(|e| format!("T6 load plan: {e:?}"))?;
-    let (load, walked) = ext_t6_fastfile::load_zone(&schema, &image.bytes, |_, _| true);
+    let schema = ext_t6_fastfile::schema::compiled();
+    let (load, walked) = ext_t6_fastfile::load_zone(schema, &image.bytes, |_, _| true);
     let text = |at: usize, header: &[u8]| {
         let raw = u32::from_le_bytes(header.get(at..at + 4)?.try_into().ok()?);
         let p = (raw != 0 && raw < 0xFFFF_FFFE).then(|| ext_t6_fastfile::Ptr {

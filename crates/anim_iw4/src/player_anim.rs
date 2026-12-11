@@ -181,7 +181,6 @@ pub const ANIM_COND_PLAYERANIMTYPE: u8 = 0;
 pub const ANIM_COND_WEAPONCLASS: u8 = 1;
 pub const ANIM_COND_MOUNTED: u8 = 2;
 pub const ANIM_COND_MOVETYPE: u8 = 3;
-pub const ANIM_COND_CROUCHING: u8 = 4;
 pub const ANIM_COND_FIRING: u8 = 5;
 pub const ANIM_COND_WEAPON_POSITION: u8 = 6;
 pub const ANIM_COND_STRAFING: u8 = 7;

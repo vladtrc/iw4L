@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PartBits([u32; Self::WORDS]);
 
 impl PartBits {
@@ -56,16 +56,6 @@ impl PartBits {
         let mut i = 0;
         while i < Self::WORDS {
             out.0[i] &= !other.0[i];
-            i += 1;
-        }
-        out
-    }
-
-    pub fn intersect(self, other: &PartBits) -> PartBits {
-        let mut out = self;
-        let mut i = 0;
-        while i < Self::WORDS {
-            out.0[i] &= other.0[i];
             i += 1;
         }
         out

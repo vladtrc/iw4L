@@ -14,7 +14,7 @@ pub enum AreaEntityWorldError {
     InvalidState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AreaBounds {
     mid: [f32; 3],
     half: [f32; 3],
@@ -80,7 +80,7 @@ impl AreaBounds {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AreaSector {
     pub contents_entities: u32,
     pub linkcontents_entities: u32,
@@ -95,7 +95,7 @@ pub struct AreaSector {
     pub child: [u16; 2],
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AreaEntityLink {
     pub world_sector: u16,
     pub next_entity_in_world_sector: u16,
@@ -106,7 +106,7 @@ pub struct AreaEntityLink {
     pub linkmax: [f32; 2],
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AreaEntityWorld {
     world: AreaBounds,
     free_head: u16,

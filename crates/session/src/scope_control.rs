@@ -1,7 +1,7 @@
 use crate::state::StagedMatchInstall;
 use frame::{FrameState, MatchScope};
 
-pub type ScopeControl = runtime_contracts::ScopeRequests<Box<StagedMatchInstall>>;
+pub type ScopeControl = frame::ScopeRequests<Box<StagedMatchInstall>>;
 
 pub(crate) fn accepts_install(
     session: &crate::SessionState,
@@ -20,13 +20,17 @@ pub fn resolve_scope(
     frame: &mut FrameState,
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut render_frontend::presentation_fx::RenderFxState,
     frontend: &mut render_frontend::RenderFrontendState,
     session: &mut crate::SessionState,
 ) {
     let decision = session.scope_control.take_decision();
     if let Some(target) = decision.target {
         if target == MatchScope::Absent {
+            if let Some(pending) = session.load_runtime.unresolved.take() {
+                pending.progress.cancel();
+                frame.retiring.hand_over(pending);
+            }
             if let Some(request) = session.load_runtime.request.take() {
                 request.progress.cancel();
                 frame.retiring.hand_over(request);
@@ -54,13 +58,11 @@ pub fn resolve_scope(
                     && !audio.silent
                     && audio.prepared_match_audio_key() != Some(key)
                 {
-                    frame
-                        .map_load_failed
-                        .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
-                            match_key: key,
-                            zone: String::new(),
-                            error: "Prepared audio does not belong to the current load".into(),
-                        }));
+                    frame.map_load_failed.push(frame::MapLoadFailed {
+                        match_key: key,
+                        zone: String::new(),
+                        error: "Prepared audio does not belong to the current load".into(),
+                    });
                     frame.retiring.hand_over(install);
                     return;
                 }
@@ -112,6 +114,3 @@ pub(crate) fn follow_round(net: &net::NetState, session: &mut crate::SessionStat
     }
     session.round_clock.0 = Some(next);
 }
-
-#[allow(dead_code)]
-pub(crate) struct MatchUiImages(pub asset_material::UiImagePublication);

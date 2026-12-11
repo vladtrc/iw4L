@@ -1,3 +1,4 @@
+use crate::iwpack::{source_directory, source_entry, source_is_dir, source_is_file};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,7 @@ static GAME_FOLDERS: std::sync::RwLock<Vec<PathBuf>> = std::sync::RwLock::new(Ve
 pub fn set_game_folders(folders: Vec<PathBuf>) {
     let folders = folders
         .into_iter()
-        .filter(|folder| folder.join("zone").is_dir())
+        .filter(|folder| source_is_dir(&folder.join("zone")))
         .collect();
     *GAME_FOLDERS
         .write()
@@ -40,11 +41,11 @@ pub fn folder_holds_game(folder: &Path, game: crate::FamilyId) -> bool {
     };
     let mut pending = vec![(folder.join("zone"), 0)];
     while let Some((dir, depth)) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+        let Ok(entries) = source_directory(&dir) else {
             continue;
         };
-        for path in entries.flatten().map(|entry| entry.path()) {
-            if path.is_dir() {
+        for path in entries.into_iter().flatten() {
+            if source_is_dir(&path) {
                 if depth < 2 {
                     pending.push((path, depth + 1));
                 }
@@ -71,6 +72,56 @@ pub fn peek_zone_version(path: &Path) -> Option<u32> {
 }
 
 fn read_zone_version(path: &Path) -> Result<u32, String> {
+    use std::sync::{Mutex, OnceLock};
+    type VersionKey = (PathBuf, u64, u64);
+    static VERSIONS: OnceLock<Mutex<std::collections::HashMap<VersionKey, Result<u32, String>>>> =
+        OnceLock::new();
+    let revision = crate::iwd::file_revision(path);
+    let version_key = (path.to_owned(), revision, crate::iwpack::selection_id());
+    let mut versions = VERSIONS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(version) = versions.get(&version_key) {
+        return version.clone();
+    }
+    let key = crate::artifact_cache::cooked_key(
+        "zone_envelope_v1",
+        &[path.to_string_lossy().as_bytes(), &revision.to_le_bytes()],
+    );
+    let version = if let Some(product) = crate::iwpack::selected_product("zone_envelope", &key) {
+        match product.first() {
+            Some(1) if product.len() == 5 => {
+                Ok(u32::from_le_bytes(product[1..5].try_into().unwrap()))
+            }
+            Some(0) => Err(String::from_utf8_lossy(&product[1..]).into_owned()),
+            _ => Err(format!(
+                "invalid cooked zone envelope for {}",
+                path.display()
+            )),
+        }
+    } else if crate::iwpack::selected_pack_active() {
+        Err(format!(
+            "selected iwpack is missing zone envelope for {}",
+            path.display()
+        ))
+    } else {
+        let result = read_zone_version_native(path);
+        if crate::iwpack::recording() {
+            let bytes = match &result {
+                Ok(version) => [vec![1], version.to_le_bytes().to_vec()].concat(),
+                Err(error) => [vec![0], error.as_bytes().to_vec()].concat(),
+            };
+            let _ = crate::cache_put("zone_envelope", &key, &bytes);
+        }
+        result
+    };
+    versions.insert(version_key, version.clone());
+    version
+}
+
+fn read_zone_version_native(path: &Path) -> Result<u32, String> {
+    crate::iwpack::note_raw_zone_header(path)?;
     let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
     let mut header = [0u8; 12];
     use std::io::Read;
@@ -120,37 +171,23 @@ pub fn files_under(roots: Vec<PathBuf>) -> impl Iterator<Item = Result<PathBuf, 
             if is_not_game_dir(&path) {
                 continue;
             }
-            let canonical = match std::fs::canonicalize(&path) {
-                Ok(path) => path,
-                Err(error) => {
-                    return Some(Err(format!("cannot access {}: {error}", path.display())));
-                }
+            let entry = match source_entry(&path) {
+                Ok(entry) => entry,
+                Err(error) => return Some(Err(error)),
             };
-            if !visited.insert(canonical) {
+            if !visited.insert(entry.canonical) {
                 continue;
             }
-            let metadata = match std::fs::metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(error) => return Some(Err(format!("cannot stat {}: {error}", path.display()))),
-            };
-            if metadata.is_file() {
+            if entry.is_file {
                 return Some(Ok(path));
             }
-            if !metadata.is_dir() {
+            if !entry.is_dir {
                 continue;
             }
-            let entries = match std::fs::read_dir(&path) {
-                Ok(entries) => entries,
-                Err(error) => return Some(Err(format!("cannot read {}: {error}", path.display()))),
+            let children = match source_directory(&path) {
+                Ok(children) => children,
+                Err(error) => return Some(Err(error)),
             };
-            let mut children = entries
-                .map(|entry| {
-                    entry.map(|entry| entry.path()).map_err(|error| {
-                        format!("cannot read entry in {}: {error}", path.display())
-                    })
-                })
-                .collect::<Vec<_>>();
-            children.sort();
             pending.extend(children);
         }
     })
@@ -250,15 +287,6 @@ pub fn map_load_title(key: &str, game: Option<crate::FamilyId>) -> String {
     }
 }
 
-pub fn group_mp_maps(maps: &[String]) -> BTreeMap<FamilyId, Vec<&str>> {
-    let mut groups: BTreeMap<FamilyId, Vec<&str>> = BTreeMap::new();
-    for map in maps {
-        let family = split_zone_key(map).0.unwrap_or(FamilyId::IW4);
-        groups.entry(family).or_default().push(map.as_str());
-    }
-    groups
-}
-
 pub fn find_zone_file(root: &GamesRoot, zone: &str) -> Result<ZoneFile, String> {
     let zone = zone.trim().to_ascii_lowercase();
     if zone.is_empty() {
@@ -320,10 +348,6 @@ pub fn find_common_mp_for_envelope(root: &GamesRoot, version: u32) -> Result<Zon
     find_zone_file_version(root, "common_mp", version)
 }
 
-pub fn find_localized_common_mp_for_zone(zone_ff: &Path) -> Result<ZoneFile, String> {
-    find_named_zone_for_tree(zone_ff, "localized_common_mp")
-}
-
 pub fn find_zone_for_tree(zone_ff: &Path, zone: &str) -> Result<ZoneFile, String> {
     find_named_zone_for_tree(zone_ff, zone)
 }
@@ -341,7 +365,7 @@ fn find_named_zone_for_tree(zone_ff: &Path, zone: &str) -> Result<ZoneFile, Stri
 pub fn game_root_for_zone(zone_ff: &Path) -> Result<PathBuf, String> {
     let mut cursor = zone_ff.parent();
     while let Some(dir) = cursor {
-        if dir.join("zone").is_dir() {
+        if source_is_dir(&dir.join("zone")) {
             return Ok(dir.to_path_buf());
         }
         cursor = dir.parent();
@@ -405,7 +429,7 @@ impl LocalizedZones {
     pub fn zone(&self, stem: &str) -> Option<ZoneFile> {
         let zone_name = format!("{}{stem}", self.prefix);
         let path = self.dir.join(format!("{zone_name}.ff"));
-        path.is_file().then_some(ZoneFile { path, zone_name })
+        source_is_file(&path).then_some(ZoneFile { path, zone_name })
     }
 }
 
@@ -591,12 +615,6 @@ fn map_pack_folder(zone_ff: &Path) -> String {
 
 static ARTIFACTS_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-pub fn install_artifacts_root(path: PathBuf) -> Result<(), &'static str> {
-    ARTIFACTS_ROOT
-        .set(path)
-        .map_err(|_| "artifact root already installed")
-}
-
 pub fn ensure_artifacts_dir() -> Result<PathBuf, String> {
     let dir = ARTIFACTS_ROOT.get().cloned().unwrap_or_else(|| {
         std::env::var_os("IW4L_ARTIFACTS_DIR")
@@ -628,10 +646,12 @@ pub fn games_root() -> Result<GamesRoot, String> {
 }
 
 pub fn search_roots(root: &Path) -> Vec<PathBuf> {
-    PROVIDER
-        .get()
-        .expect("builder must install a games provider before discovery")
-        .search_roots(root)
+    crate::iwpack::source_roots(root, || {
+        PROVIDER
+            .get()
+            .expect("builder must install a games provider before discovery")
+            .search_roots(root)
+    })
 }
 
 pub fn configured_search_roots(root: &Path) -> Vec<PathBuf> {
@@ -684,30 +704,18 @@ fn sp_maps_in(
         .collect()
 }
 
-pub fn is_campaign_level(root: &GamesRoot, zone: &str) -> bool {
-    let zone = zone.trim().to_ascii_lowercase();
-    let (game, stem) = split_zone_key(&zone);
-    if !matches!(game, None | Some(crate::FamilyId::IW4)) || stem.starts_with("mp_") {
-        return false;
-    }
-    video_dirs(&root.0)
-        .iter()
-        .any(|dir| dir.join(format!("{stem}_load.bik")).is_file())
-        && find_zone_file_version(root, stem, IW4_ZONE_VERSION).is_ok()
-}
-
 pub fn video_dirs(root: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     for folder in search_roots(root) {
-        let children = std::fs::read_dir(&folder)
+        let children = source_directory(&folder)
             .into_iter()
             .flatten()
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.is_dir());
+            .filter_map(Result::ok)
+            .filter(|p| source_is_dir(p));
         for base in std::iter::once(folder.clone()).chain(children) {
             for sub in ["main/video", "video"] {
                 let dir = base.join(sub);
-                if dir.is_dir() && !dirs.contains(&dir) {
+                if source_is_dir(&dir) && !dirs.contains(&dir) {
                     dirs.push(dir);
                 }
             }

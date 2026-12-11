@@ -3,7 +3,8 @@ use std::sync::Arc;
 /// Shared match content, installed directly from the prepared session.
 pub struct ClientLevel {
     pub content: Arc<sim::SimContent>,
-    pub schemas: std::collections::BTreeMap<String, Arc<structured_data_iw4::DefinitionSet>>,
+    pub schemas:
+        std::collections::BTreeMap<String, Arc<asset_core::structured_data::DefinitionSet>>,
     pub fingerprint: crate::ContentFingerprint,
     pub root_seed: u64,
     pub content_digest: u64,

@@ -1,5 +1,5 @@
+use crate::runtime::PassColorSpace;
 use asset_core::FamilyId;
-use render_material::PassColorSpace;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MaterialDrawInputs {
@@ -9,6 +9,9 @@ pub struct MaterialDrawInputs {
 }
 
 pub trait MaterialCompiler: Send + Sync {
+    fn vertex_layout(&self) -> crate::runtime::VertexLayout {
+        crate::runtime::IW4_VERTEX_LAYOUT
+    }
     fn alternate_techset_name(&self, name: &str) -> String {
         name.to_owned()
     }
@@ -29,8 +32,8 @@ pub trait MaterialCompiler: Send + Sync {
         &self,
         material: &MaterialDrawInputs,
         unlit: bool,
-    ) -> render_material::MaterialDrawRules;
-    fn compile_state(&self, words: [u32; 2]) -> render_material::CompiledPassState;
+    ) -> crate::runtime::MaterialDrawRules;
+    fn compile_state(&self, words: [u32; 2]) -> crate::runtime::CompiledPassState;
     fn color_space(&self, slot: u8) -> PassColorSpace;
     fn hardware_shadow_compare(&self) -> bool;
     fn depth_to_colour(&self, _slot: u8) -> bool {

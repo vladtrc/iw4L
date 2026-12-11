@@ -1,12 +1,8 @@
-pub const OFFSET_NAME: usize = 0x00;
-
 pub const OFFSET_STREAM_COUNT: usize = 0x04;
 
 pub const OFFSET_HAS_OPTIONAL_SOURCE: usize = 0x05;
 
 pub const OFFSET_ROUTING_DATA: usize = 0x08;
-
-pub const OFFSET_DECL: usize = 0x24;
 
 pub const ROUTING_COUNT: usize = 13;
 
@@ -58,12 +54,14 @@ pub fn emissive_tess_compile_vertex_types(technique_flags: u16, world_vert_forma
     [world, layer, packed, cached, POS_TEX_VERTEX_TYPE]
 }
 
-pub use d3d9_decl::{
+pub use d3d9_sm3::decl::{
     D3DDECLUSAGE_COLOR, D3DDECLUSAGE_DEPTH, D3DDECLUSAGE_NORMAL, D3DDECLUSAGE_POSITION,
     D3DDECLUSAGE_TEXCOORD, DeclType as D3dDeclType, Semantic,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
 pub struct StreamSourceLayout {
     pub stream: u8,
 

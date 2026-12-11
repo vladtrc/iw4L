@@ -1,12 +1,12 @@
 pub const MAX_KNOTS: usize = 16;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AiAccuracyGraph {
     knots: [[f32; 2]; MAX_KNOTS],
     len: u8,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AiAccuracyGraphs {
     pub vs_ai: AiAccuracyGraph,
     pub vs_player: AiAccuracyGraph,

@@ -1,27 +1,22 @@
-pub use render_scene::{
+pub use crate::scene::{
     HostGfxScene, SceneEntSkinInput, SceneEntSkinInputs, SceneEntSkinModel, SceneEntSkinPending,
     SceneEntSkinPendingModel, SceneEntSurfaceCache, ScriptMoverBmodelClaim,
     SpotShadowEntityOriginTrack, SpotShadowSceneOccupancy, expand_scene_ent_pending,
-    gfx_scene_spot_shadow_dobj_slots, gfx_scene_spot_shadow_model_slots,
-    hide_part_bits_from_tags, occupy_add_bmodel, occupy_add_dobj, occupy_add_dobj_fx,
-    occupy_script_brushes, scene_quat_from_angles, scene_quat_from_viewmodel_axes,
-    store_scene_ent_pending,
+    gfx_scene_spot_shadow_dobj_slots, gfx_scene_spot_shadow_model_slots, hide_part_bits_from_tags,
+    occupy_add_bmodel, occupy_add_dobj, occupy_add_dobj_fx, occupy_script_brushes,
+    scene_quat_from_angles, scene_quat_from_viewmodel_axes, store_scene_ent_pending,
 };
 
-use render_scene::AddDObjPose;
+use crate::scene::AddDObjPose;
 
 pub fn apply_anim_dobj_scene_submissions(
-    anim: &render_anim::RenderAnimState,
-    frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let scene = &mut scene_state.host_gfx_scene;
     let skin_inputs = &mut scene_state.scene_ent_skin_inputs;
-    for submission in anim
-        .scene_submissions
-        .read(&mut frontend.anim_dobj_scene_submissions_cursor)
-    {
-        apply_anim_dobj_scene_submission(submission, scene, skin_inputs);
+    for submission in anim.scene_submissions.drain(..) {
+        apply_anim_dobj_scene_submission(&submission, scene, skin_inputs);
     }
 }
 
@@ -65,7 +60,7 @@ fn apply_anim_dobj_scene_submission(
 pub fn occupy_script_brush_scene(
     frontend: &crate::RenderFrontendState,
     net: &net::NetState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let Some(world) = frontend.world_scene.as_ref() else {
         return;

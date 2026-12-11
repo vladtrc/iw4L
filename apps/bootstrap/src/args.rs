@@ -1,19 +1,8 @@
-use std::path::PathBuf;
-
-use render::diag::acceptance::{ACCEPTANCE_ENV, ACCEPTANCE_FLAG, ACCEPTANCE_MAPS};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AcceptanceLaunch {
-    pub dir: PathBuf,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LaunchMode {
     Menu,
     Map(String),
     Serve(String),
-    ExportGltf(String),
-    CheckScripts(Vec<String>),
     Play {
         name: String,
         zone_override: Option<String>,
@@ -25,18 +14,45 @@ const GAMETYPE_FLAG: &str = "--gametype";
 
 pub fn parse_cli(
     args: impl Iterator<Item = String>,
-) -> Result<(LaunchMode, Option<AcceptanceLaunch>, sim::HostCheats), String> {
-    let (args, acceptance) = parse_acceptance_flag(args)?;
-    let args = apply_gametype_flag(args)?;
+) -> Result<(LaunchMode, sim::HostCheats), String> {
+    let (mode, cheats, gametype) = parse_cli_options(args)?;
+    if let Some(kind) = gametype {
+        sim::set_host_game_mode_kind(kind.kind())?;
+    }
+    Ok((mode, sim::HostCheats(cheats)))
+}
+
+fn parse_cli_options(
+    args: impl Iterator<Item = String>,
+) -> Result<(LaunchMode, bool, Option<sim::HostGameModeSelection>), String> {
+    let (args, gametype) = extract_gametype_flag(args.collect())?;
     let args = console::strip_cmds_flag(args.into_iter());
     let (args, no_cheats): (Vec<String>, Vec<String>) =
         args.into_iter().partition(|arg| arg != NO_CHEATS_FLAG);
     let mode = parse_launch_args(args.into_iter())?;
-    Ok((mode, acceptance, sim::HostCheats(no_cheats.is_empty())))
+    Ok((mode, no_cheats.is_empty(), gametype))
 }
 
-/// `--gametype <token>` is the host's game mode for this process (default `dm`).
-fn apply_gametype_flag(args: Vec<String>) -> Result<Vec<String>, String> {
+/// Pure preflight for startup pack selection. The updater still owns its
+/// helper flags and the real CLI parser applies game-mode state exactly once.
+pub(crate) fn startup_pack_zone() -> String {
+    let mut args = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .peekable();
+    if args.peek().is_some_and(|arg| arg == "--iw4l-updated") {
+        args.next();
+    }
+    match parse_cli_options(args) {
+        Ok((LaunchMode::Map(zone) | LaunchMode::Serve(zone), _, _)) => zone,
+        _ => String::new(),
+    }
+}
+
+/// Extract the host game mode without mutating global runtime state.
+fn extract_gametype_flag(
+    args: Vec<String>,
+) -> Result<(Vec<String>, Option<sim::HostGameModeSelection>), String> {
     let mut out = Vec::new();
     let mut kind = None;
     let mut iter = args.into_iter();
@@ -52,62 +68,13 @@ fn apply_gametype_flag(args: Vec<String>) -> Result<Vec<String>, String> {
         };
         kind = Some(
             sim::HostGameModeSelection::from_token(&token)
-                .ok_or_else(|| format!("{GAMETYPE_FLAG} `{token}` names no known gametype"))?
-                .kind(),
+                .ok_or_else(|| format!("{GAMETYPE_FLAG} `{token}` names no known gametype"))?,
         );
     }
-    if let Some(kind) = kind {
-        sim::set_host_game_mode_kind(kind)?;
-    }
-    Ok(out)
+    Ok((out, kind))
 }
 
-fn parse_acceptance_flag(
-    args: impl Iterator<Item = String>,
-) -> Result<(Vec<String>, Option<AcceptanceLaunch>), String> {
-    let mut out = Vec::new();
-    let mut acceptance = None;
-    let mut iter = args.peekable();
-    while let Some(arg) = iter.next() {
-        if arg == ACCEPTANCE_FLAG {
-            match iter.next() {
-                Some(dir) if !dir.is_empty() && !dir.starts_with('-') => {
-                    acceptance = Some(AcceptanceLaunch {
-                        dir: PathBuf::from(dir),
-                    });
-                }
-                _ => {
-                    return Err(format!(
-                        "usage: iw4l --render-acceptance <artifact-dir> map <zone>\n\
-                         env alternative: {env}=<artifact-dir>\n\
-                         expected maps later: {maps}",
-                        env = ACCEPTANCE_ENV,
-                        maps = ACCEPTANCE_MAPS.join(", ")
-                    ));
-                }
-            }
-        } else if let Some(dir) = arg.strip_prefix(&(ACCEPTANCE_FLAG.to_owned() + "=")) {
-            if dir.is_empty() {
-                return Err("empty --render-acceptance path".into());
-            }
-            acceptance = Some(AcceptanceLaunch {
-                dir: PathBuf::from(dir),
-            });
-        } else {
-            out.push(arg);
-        }
-    }
-    if acceptance.is_none()
-        && let Some(dir) = std::env::var_os(ACCEPTANCE_ENV)
-    {
-        acceptance = Some(AcceptanceLaunch {
-            dir: PathBuf::from(dir),
-        });
-    }
-    Ok((out, acceptance))
-}
-
-const USAGE: &str = "usage: iw4l [--no-cheats] [--gametype <dm|dom|dd|...>] [--cmds '<script>'] map <zone> | serve <zone> | menu | play <demo>\n       iw4l export-gltf <zone>\n       iw4l check-scripts <zone>... [<root module>...]\n       iw4l --help";
+const USAGE: &str = "usage: iw4l [--no-cheats] [--gametype <dm|dom|dd|...>] [--cmds '<script>'] map <zone> | serve <zone> | menu | play <demo>\n       iw4l --help";
 
 pub fn parse_launch_args(mut args: impl Iterator<Item = String>) -> Result<LaunchMode, String> {
     match args.next().as_deref() {
@@ -129,24 +96,6 @@ pub fn parse_launch_args(mut args: impl Iterator<Item = String>) -> Result<Launc
             };
             Ok(LaunchMode::Serve(zone))
         }
-        Some("export-gltf") => {
-            let Some(zone) = args.next().filter(|zone| !zone.is_empty()) else {
-                return Err("usage: iw4l export-gltf <zone>".into());
-            };
-            if args.next().is_some() {
-                return Err("usage: iw4l export-gltf <zone>".into());
-            }
-            Ok(LaunchMode::ExportGltf(zone))
-        }
-        Some("check-scripts") => {
-            let zones: Vec<String> = args.filter(|zone| !zone.is_empty()).collect();
-            if zones.is_empty() {
-                return Err(
-                    "usage: iw4l check-scripts <zone>... [<root module>...] (load order; later zones win)".into(),
-                );
-            }
-            Ok(LaunchMode::CheckScripts(zones))
-        }
         Some("menu") => {
             if args.next().is_some() {
                 return Err("usage: iw4l menu [--cmds '<script>']".into());
@@ -155,7 +104,7 @@ pub fn parse_launch_args(mut args: impl Iterator<Item = String>) -> Result<Launc
         }
         Some("play") => parse_play_args(args),
         Some(other) => Err(format!(
-            "unknown launch args starting with `{other}` — expected: map <zone> | serve <zone> | menu | play <demo> [--cmds '<script>'] | export-gltf <zone> | check-scripts <zone>..."
+            "unknown launch args starting with `{other}` — expected: map <zone> | serve <zone> | menu | play <demo> [--cmds '<script>']"
         )),
         None => Err(USAGE.into()),
     }

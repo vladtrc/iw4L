@@ -289,6 +289,62 @@ macro_rules! wire_struct {
             }
         }
     };
+    (
+        $t:ty { $($body:tt)* }
+        $(rest $rest:expr;)?
+        $(check $check:expr => $message:literal;)?
+    ) => {
+        impl $crate::transport::codec::Wire for $t {
+            fn put(&self, out: &mut $crate::transport::wire::WireWriter) {
+                $crate::transport::codec::wire_struct!(@put self, out; { $($body)* });
+            }
+            fn get(
+                input: &mut $crate::transport::wire::WireReader<'_>,
+            ) -> Result<Self, $crate::transport::wire::WireError> {
+                $crate::transport::codec::wire_struct!(
+                    @get input; []; { $($body)* } $(rest $rest;)? $(check $check => $message;)?
+                )
+            }
+        }
+    };
+    (@put $self:ident, $out:ident; {}) => {};
+    (@put $self:ident, $out:ident; { bits($($b:ident),+ $(,)?) $(, $($tail:tt)*)? }) => {
+        let mut _bits = 0u8;
+        let mut _shift = 0u32;
+        $(if $self.$b { _bits |= 1 << _shift; } _shift += 1;)+
+        let _ = _shift;
+        $out.put_u8(_bits);
+        $($crate::transport::codec::wire_struct!(@put $self, $out; { $($tail)* });)?
+    };
+    (@put $self:ident, $out:ident; { $field:ident $(: $via:ty)? $(, $($tail:tt)*)? }) => {
+        $crate::transport::codec::wire_field_put!(&$self.$field, $out $(, $via)?);
+        $($crate::transport::codec::wire_struct!(@put $self, $out; { $($tail)* });)?
+    };
+    (@get $input:ident; [$($init:ident,)*]; {} $(rest $rest:expr;)? $(check $check:expr => $message:literal;)?) => {{
+        let value = Self {
+            $($init,)*
+            $(..$rest)?
+        };
+        $(if !($check)(&value) {
+            return Err($crate::transport::wire::WireError::Malformed($message));
+        })?
+        Ok(value)
+    }};
+    (@get $input:ident; [$($init:ident,)*]; { bits($($b:ident),+ $(,)?) $(, $($tail:tt)*)? } $(rest $rest:expr;)? $(check $check:expr => $message:literal;)?) => {{
+        let _bits = $input.get_u8()?;
+        let mut _shift = 0u32;
+        $(let $b = { let _v = (_bits & (1 << _shift)) != 0; _shift += 1; _v };)+
+        let _ = _shift;
+        $crate::transport::codec::wire_struct!(
+            @get $input; [$($init,)* $($b,)+]; { $($($tail)*)? } $(rest $rest;)? $(check $check => $message;)?
+        )
+    }};
+    (@get $input:ident; [$($init:ident,)*]; { $field:ident $(: $via:ty)? $(, $($tail:tt)*)? } $(rest $rest:expr;)? $(check $check:expr => $message:literal;)?) => {{
+        let $field = $crate::transport::codec::wire_field_get!($input $(, $via)?);
+        $crate::transport::codec::wire_struct!(
+            @get $input; [$($init,)* $field,]; { $($($tail)*)? } $(rest $rest;)? $(check $check => $message;)?
+        )
+    }};
 }
 
 macro_rules! wire_enum {

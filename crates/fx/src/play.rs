@@ -1,4 +1,4 @@
-use fx_iw4::{FX_PLAY_BOLT_NONE, FX_SPAWN_BOLT_NONE};
+use fx_iw4::FX_SPAWN_BOLT_NONE;
 
 use crate::def::FxEffectDefInfo;
 use crate::spawn::start_new_effect;
@@ -42,11 +42,6 @@ pub struct FxPlayRequest<'a> {
 }
 
 pub fn play_oriented(host: &mut FxSystemHost, req: FxPlayRequest<'_>) -> PlayResult {
-    play_with_bolt(host, req, None, true)
-}
-
-pub fn play_at_origin(host: &mut FxSystemHost, req: FxPlayRequest<'_>) -> PlayResult {
-    let _ = FX_PLAY_BOLT_NONE;
     play_with_bolt(host, req, None, true)
 }
 
@@ -107,10 +102,6 @@ fn play_with_bolt(
 
 pub fn axis_from_hit_normal(normal: [f32; 3]) -> [[f32; 3]; 3] {
     fx_iw4::vector_vectors(normal)
-}
-
-pub fn axis_from_impact_velocity(pre_vel: [f32; 3]) -> [[f32; 3]; 3] {
-    fx_iw4::vector_vectors(pre_vel)
 }
 
 pub fn spawn_impact_or_death_effect(host: &mut FxSystemHost, req: FxPlayRequest<'_>) -> PlayResult {

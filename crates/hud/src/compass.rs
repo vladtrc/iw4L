@@ -366,10 +366,8 @@ impl CompassRenderer<'_> {
             self.hide();
             return;
         };
-        let Some(drawable) = resolve(
-            self.compass.and_then(|c| c.at(ps.origin)),
-            self.hud_images,
-        ) else {
+        let Some(drawable) = resolve(self.compass.and_then(|c| c.at(ps.origin)), self.hud_images)
+        else {
             self.hide();
             return;
         };
@@ -555,7 +553,7 @@ impl CompassRenderer<'_> {
             &live,
             jam_fade,
         ));
-        let (mut quads, _) = crate::draw2d::tessellate_fonts(&list, &fonts);
+        let mut quads = crate::draw2d::tessellate_fonts(&list, &fonts);
         if let Some(snapshot) = presentation.snapshot() {
             for vehicle in &snapshot.meta.objectives.vehicles {
                 let friendly = vehicle.owner == presentation.client_id().0
@@ -639,7 +637,7 @@ impl CompassRenderer<'_> {
 
 pub(crate) fn update_compass(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
@@ -902,6 +900,7 @@ fn compass_icon_quad(
         provenance,
         layer: 1,
         clip: None,
+        vector_glyph: None,
     }
 }
 
@@ -955,12 +954,7 @@ pub(crate) fn resolve(
     })
 }
 
-fn set_ping(
-    actors: &mut CompassPings,
-    slots: &net::CEntitySlots,
-    number: u32,
-    ping: PingActor,
-) {
+fn set_ping(actors: &mut CompassPings, slots: &net::CEntitySlots, number: u32, ping: PingActor) {
     if let Some(entity) = u16::try_from(number)
         .ok()
         .and_then(|number| slots.entity_for_number(number))

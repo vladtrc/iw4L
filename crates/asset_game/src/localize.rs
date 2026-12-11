@@ -5,7 +5,7 @@ use fastfile_iw4::{AssetLinkSink, AssetType, Ptr, Result as ZoneResult, ZoneStre
 
 use crate::{FamilyId, ZoneMemory, open_zone};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct LocalizeCatalog {
     entries: HashMap<String, String>,
     raw_entries: HashMap<String, Vec<u8>>,
@@ -33,15 +33,6 @@ impl LocalizeCatalog {
 
     pub fn raw_text(&self, key: &str) -> Option<&[u8]> {
         self.raw_entries.get(&key.to_uppercase()).map(Vec::as_slice)
-    }
-
-    pub fn raw_text_asset(&self, key: &asset_core::AssetKey) -> Option<&[u8]> {
-        if key.kind != asset_core::AssetKind::Localize {
-            return None;
-        }
-        self.raw_by_namespace
-            .get(&(key.namespace, key.name.to_uppercase()))
-            .map(Vec::as_slice)
     }
 
     pub fn text_asset(&self, key: &asset_core::AssetKey) -> Option<&str> {
@@ -357,7 +348,10 @@ pub fn load_localize_catalog_in_lane(path: &Path) -> Result<LocalizeCatalog, Str
 }
 
 fn cached_localize_catalog(key: Option<&str>, russian: bool) -> Option<LocalizeCatalog> {
-    LocalizeCatalog::cache_decode(&asset_transport::cache_get("localize", key?)?, russian)
+    LocalizeCatalog::cache_decode(
+        &asset_transport::cooked_bundle::MappedCache::open("localize", key?)?,
+        russian,
+    )
 }
 
 pub const MP_LOCALIZED_ZONES: &[&str] = &[

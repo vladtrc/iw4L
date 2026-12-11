@@ -7,29 +7,16 @@ quinn-proto = { git = "https://github.com/quinn-rs/quinn", rev = "f650e0f213b01e
 [workspace]
 resolver = "3"
 members = [
-    "utils/scenario",
-    "utils/scenario_runtime",
-    "utils/content_gen",
-    "utils/content_tool",
     "extensions/iw5/load",
+    "extensions/iw5/content",
     "extensions/iw5/gameplay",
-    "extensions/iw5/audio",
-    "extensions/iw5/world",
-    "extensions/iw5/material",
-    "extensions/iw5/zone",
     "extensions/t6/load",
+    "extensions/t6/content",
     "extensions/t6/gameplay",
-    "extensions/t6/audio",
-    "extensions/t6/world",
-    "extensions/t6/material",
-    "extensions/t6/zone",
     "extensions/t5/load",
-    "extensions/t5/script",
+    "extensions/t5/content",
     "extensions/t5/gameplay",
-    "extensions/t5/audio",
-    "extensions/t5/world",
-    "extensions/t5/material",
-    "extensions/t5/zone",
+    "extensions/t5/script",
     "crates/anim_iw4",
     "crates/asset_anim",
     "crates/asset_audio",
@@ -40,22 +27,18 @@ members = [
     "crates/asset_model",
     "crates/asset_transport",
     "crates/asset_world",
-    "crates/assets",
     "crates/bink",
     "crates/audio",
     "crates/bots",
     "crates/clipmap_iw4",
     "crates/community",
     "crates/console",
-    "crates/d3d9_decl",
     "crates/d3d9_sm3",
-    "crates/d3d9_state",
     "crates/diag",
     "crates/dpvs_iw4",
     "crates/entity_iw4",
     "crates/fastfile_iw4",
     "crates/frame",
-    "crates/runtime_contracts",
     "crates/fx",
     "crates/fx_iw4",
     "crates/game_family",
@@ -63,33 +46,21 @@ members = [
     "crates/hud",
     "crates/hud_iw4",
     "crates/input_iw4",
+    "crates/iw_cook",
+    "crates/iw_gpu",
+    "crates/iw_sim",
     "crates/iw4l-master",
-    "crates/killcam_iw4",
     "crates/lighting_iw4",
-    "crates/marks_iw4",
     "crates/master_protocol",
     "crates/math_iw4",
     "crates/movement_iw4",
     "crates/net",
     "crates/perf",
     "crates/playerstate_iw4",
-    "crates/render",
-    "crates/render_anim",
-    "crates/render_backend",
-    "crates/render_frame",
     "crates/render_frontend",
-    "crates/render_fx",
-    "crates/render_gpu",
-    "crates/gpu_core",
-    "crates/render_contracts",
-    "crates/render_material",
-    "crates/render_scene",
     "crates/replay",
     "crates/session",
-    "crates/sim",
-    "crates/structured_data_iw4",
     "crates/theater",
-    "crates/trace_iw4",
     "crates/ui",
     "crates/weapon_iw4",
     "crates/xmodel_runtime",
@@ -105,6 +76,8 @@ members = [
     "extensions/t6",
     "extensions/iw5/fastfile",
     "extensions/iw5",
+    "extras/1v1rustai/brains",
+    "extras/blender/gltf-export",
     "xtask",
 ]
 
@@ -122,26 +95,16 @@ dbg_macro = "warn"
 todo = "warn"
 
 [workspace.dependencies]
-content_gen = { path = "utils/content_gen" }
+ext_iw5_content = { path = "extensions/iw5/content" }
 ext_iw5_load = { path = "extensions/iw5/load" }
 ext_iw5_gameplay = { path = "extensions/iw5/gameplay" }
-ext_iw5_audio = { path = "extensions/iw5/audio" }
-ext_iw5_world = { path = "extensions/iw5/world" }
-ext_iw5_material = { path = "extensions/iw5/material" }
-ext_iw5_zone = { path = "extensions/iw5/zone" }
+ext_t6_content = { path = "extensions/t6/content" }
 ext_t6_load = { path = "extensions/t6/load" }
 ext_t6_gameplay = { path = "extensions/t6/gameplay" }
-ext_t6_audio = { path = "extensions/t6/audio" }
-ext_t6_world = { path = "extensions/t6/world" }
-ext_t6_material = { path = "extensions/t6/material" }
-ext_t6_zone = { path = "extensions/t6/zone" }
+ext_t5_content = { path = "extensions/t5/content" }
 ext_t5_load = { path = "extensions/t5/load" }
-ext_t5_script = { path = "extensions/t5/script" }
 ext_t5_gameplay = { path = "extensions/t5/gameplay" }
-ext_t5_audio = { path = "extensions/t5/audio" }
-ext_t5_world = { path = "extensions/t5/world" }
-ext_t5_material = { path = "extensions/t5/material" }
-ext_t5_zone = { path = "extensions/t5/zone" }
+ext_t5_script = { path = "extensions/t5/script" }
 anim_iw4 = { path = "crates/anim_iw4" }
 asset_anim = { path = "crates/asset_anim" }
 asset_audio = { path = "crates/asset_audio" }
@@ -152,7 +115,7 @@ asset_material = { path = "crates/asset_material" }
 asset_model = { path = "crates/asset_model" }
 asset_transport = { path = "crates/asset_transport" }
 asset_world = { path = "crates/asset_world" }
-assets = { path = "crates/assets" }
+assets = { package = "iw_cook", path = "crates/iw_cook" }
 async-lock = "3"
 audio = { path = "crates/audio" }
 bink = { path = "crates/bink" }
@@ -167,9 +130,7 @@ bots = { path = "crates/bots" }
 clipmap_iw4 = { path = "crates/clipmap_iw4" }
 community = { path = "crates/community" }
 console = { path = "crates/console" }
-d3d9_decl = { path = "crates/d3d9_decl" }
 d3d9_sm3 = { path = "crates/d3d9_sm3" }
-d3d9_state = { path = "crates/d3d9_state" }
 desktop = { path = "apps/desktop" }
 diag = { path = "crates/diag" }
 dotenvy = "0.15"
@@ -182,9 +143,8 @@ ext_t5_fastfile = { path = "extensions/t5/fastfile" }
 ext_t6_fastfile = { path = "extensions/t6/fastfile" }
 flate2 = { default-features = false, features = ["zlib-rs"], version = "1.1" }
 frame = { path = "crates/frame" }
-gpu_core = { path = "crates/gpu_core" }
-render_contracts = { path = "crates/render_contracts" }
-runtime_contracts = { path = "crates/runtime_contracts" }
+# Theater retains its existing dependency spelling; there is no separate package.
+gpu_core = { package = "iw_gpu", path = "crates/iw_gpu" }
 fx = { path = "crates/fx" }
 fx_iw4 = { path = "crates/fx_iw4" }
 game_family = { path = "crates/game_family" }
@@ -194,39 +154,27 @@ hud = { path = "crates/hud" }
 hud_iw4 = { path = "crates/hud_iw4" }
 input_iw4 = { path = "crates/input_iw4" }
 ext_iw5 = { path = "extensions/iw5" }
-killcam_iw4 = { path = "crates/killcam_iw4" }
+iw4l-arena-brains = { path = "extras/1v1rustai/brains" }
 lighting_iw4 = { path = "crates/lighting_iw4" }
 lzokay-native = "0.1"
-marks_iw4 = { path = "crates/marks_iw4" }
 master_protocol = { path = "crates/master_protocol" }
 math_iw4 = { path = "crates/math_iw4" }
-miniz_oxide = "0.8"
 movement_iw4 = { path = "crates/movement_iw4" }
 net = { path = "crates/net" }
 perf = { path = "crates/perf" }
 playerstate_iw4 = { path = "crates/playerstate_iw4" }
 png = "0.18"
-render = { path = "crates/render" }
-render_anim = { path = "crates/render_anim" }
-render_backend = { path = "crates/render_backend" }
-render_frame = { path = "crates/render_frame" }
 render_frontend = { path = "crates/render_frontend" }
-render_fx = { path = "crates/render_fx" }
-render_gpu = { path = "crates/render_gpu" }
-render_material = { path = "crates/render_material" }
-render_scene = { path = "crates/render_scene" }
+render_gpu = { package = "iw_gpu", path = "crates/iw_gpu" }
 replay = { path = "crates/replay" }
-serde = { features = ["derive"], version = "1" }
+serde = { features = ["derive", "rc"], version = "1" }
 serde_json = "1"
-serde_yaml_ng = "0.10"
 session = { path = "crates/session" }
 sha2 = "0.10"
-sim = { path = "crates/sim" }
-structured_data_iw4 = { path = "crates/structured_data_iw4" }
+sim = { package = "iw_sim", path = "crates/iw_sim" }
 ext_t5 = { path = "extensions/t5" }
 ext_t6 = { path = "extensions/t6" }
 theater = { path = "crates/theater" }
-trace_iw4 = { path = "crates/trace_iw4" }
 ui = { path = "crates/ui" }
 updater = { path = "crates/updater" }
 weapon_iw4 = { path = "crates/weapon_iw4" }

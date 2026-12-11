@@ -3,7 +3,7 @@ use dpvs_iw4::{GfxDrawSurf, fill_surface_materials};
 
 use crate::SurfaceCastsSunShadow;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MaterialSortTrigger {
     UnreadIw4Caller,
 }
@@ -12,7 +12,7 @@ impl MaterialSortTrigger {
     pub const IW4: Self = Self::UnreadIw4Caller;
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct WorldCapture {
     pub packed_draw_surfs: Vec<GfxDrawSurf>,
     pub casters: SurfaceCastsSunShadow,

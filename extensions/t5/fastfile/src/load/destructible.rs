@@ -1,61 +1,98 @@
-use super::{AssetLinkSink, always_alloc, asset_ptr_at, follow_name};
+use super::{AssetLinkSink, always_alloc, asset_ptr_at};
 use crate::asset_type::AssetType;
 use crate::size as sz;
 use crate::zone::{Ptr, Result, XFILE_BLOCK_VIRTUAL, ZoneStream};
+
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct DestructibleDefFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        header(s, p, 4, sz::DESTRUCTIBLE_DEF);
+        piece_count: usize = s.i32_at(p, 12)?.max(0) as usize;
+        #[block(XFILE_BLOCK_VIRTUAL)]
+        {
+            #[string(0)] _name: Option<Ptr>;
+            #[custom(asset_ptr_at(s, links, AssetType::XModel, p.at(4))?)] _model: ();
+            #[custom(asset_ptr_at(s, links, AssetType::XModel, p.at(8))?)] _destroyed_model: ();
+            #[custom(load_pieces(s, links, p.at(16), piece_count)?)] _pieces: ();
+            #[custom(links.capture_destructible(s, p)?)] _capture: ();
+        }
+    }
+}
+
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct PieceFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        embedded(s, p);
+        {
+            #[custom(load_stages(s, links, p)?)] _stages: ();
+            #[custom(asset_ptr_at(s, links, AssetType::PhysConstraints, p.at(sz::DESTRUCTIBLE_PIECE_PHYS_OFF))?)] _constraints: ();
+            #[string(sz::DESTRUCTIBLE_PIECE_DAMAGE_SOUND_OFF)] _damage_sound: Option<Ptr>;
+            #[custom(asset_ptr_at(s, links, AssetType::Fx, p.at(sz::DESTRUCTIBLE_PIECE_BURN_FX_OFF))?)] _burn_fx: ();
+            #[string(sz::DESTRUCTIBLE_PIECE_BURN_SOUND_OFF)] _burn_sound: Option<Ptr>;
+        }
+    }
+}
+
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct StageFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        embedded(s, p);
+        {
+            #[custom(asset_ptr_at(s, links, AssetType::Fx, p.at(16))?)] _effect: ();
+            #[string(20)] _name: Option<Ptr>;
+            #[string(24)] _secondary_name: Option<Ptr>;
+            #[string(28)] _tertiary_name: Option<Ptr>;
+            #[custom(load_stage_models(s, links, p)?)] _models: ();
+            #[custom(asset_ptr_at(s, links, AssetType::PhysPreset, p.at(44))?)] _phys_preset: ();
+        }
+    }
+}
 
 pub(super) fn load_destructible_def(
     s: &mut ZoneStream<'_>,
     links: &mut dyn AssetLinkSink,
 ) -> Result<()> {
-    let p = s.alloc_load(4, sz::DESTRUCTIBLE_DEF)?;
-    let num_pieces = s.i32_at(p, 12)?.max(0) as usize;
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    asset_ptr_at(s, links, AssetType::XModel, p.at(4))?;
-    asset_ptr_at(s, links, AssetType::XModel, p.at(8))?;
-
-    if always_alloc(s, p.at(16))? {
-        let arr = s.alloc_load(4, sz::DESTRUCTIBLE_PIECE * num_pieces)?;
-        s.fixup_slot(p.at(16), arr)?;
-        for i in 0..num_pieces {
-            load_piece(s, links, arr.at(i * sz::DESTRUCTIBLE_PIECE))?;
-        }
-    }
-    links.capture_destructible(s, p)?;
-    s.pop()
+    DestructibleDefFields::read(s, links).map(|_| ())
 }
 
-fn load_piece(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<()> {
-    for i in 0..5 {
-        load_stage(s, links, p.at(i * sz::DESTRUCTIBLE_STAGE))?;
+fn load_pieces(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    slot: Ptr,
+    count: usize,
+) -> Result<()> {
+    if always_alloc(s, slot)? {
+        let pieces = s.alloc_load(4, sz::DESTRUCTIBLE_PIECE * count)?;
+        s.fixup_slot(slot, pieces)?;
+        for i in 0..count {
+            PieceFields::read(s, pieces.at(i * sz::DESTRUCTIBLE_PIECE), links)?;
+        }
     }
-    asset_ptr_at(
-        s,
-        links,
-        AssetType::PhysConstraints,
-        p.at(sz::DESTRUCTIBLE_PIECE_PHYS_OFF),
-    )?;
-    follow_name(s, p, sz::DESTRUCTIBLE_PIECE_DAMAGE_SOUND_OFF)?;
-    asset_ptr_at(
-        s,
-        links,
-        AssetType::Fx,
-        p.at(sz::DESTRUCTIBLE_PIECE_BURN_FX_OFF),
-    )?;
-    follow_name(s, p, sz::DESTRUCTIBLE_PIECE_BURN_SOUND_OFF)?;
-
     Ok(())
 }
 
-fn load_stage(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<()> {
-    asset_ptr_at(s, links, AssetType::Fx, p.at(16))?;
-    follow_name(s, p, 20)?;
-    follow_name(s, p, 24)?;
-    follow_name(s, p, 28)?;
+fn load_stages(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<()> {
+    for i in 0..5 {
+        StageFields::read(s, p.at(i * sz::DESTRUCTIBLE_STAGE), links)?;
+    }
+    Ok(())
+}
+
+fn load_stage_models(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<()> {
     for i in 0..3 {
         asset_ptr_at(s, links, AssetType::XModel, p.at(32 + i * 4))?;
     }
-    asset_ptr_at(s, links, AssetType::PhysPreset, p.at(44))?;
     Ok(())
 }

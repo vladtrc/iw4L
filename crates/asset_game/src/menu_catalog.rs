@@ -15,8 +15,6 @@ use asset_iw4::size as sz;
 use asset_material::{TS_2D, TS_COLOR_MAP, decode_zone_image_rgba};
 use asset_transport::{GamesRoot, ZoneMemory, game_root_for_zone, open_zone};
 
-pub const ITEM_TYPE_BUTTON: i32 = 1;
-
 pub const ITEM_TYPE_TEXT: i32 = 0;
 
 pub const ITEM_TYPE_SLIDER: i32 = 10;
@@ -243,7 +241,7 @@ pub struct MenuSetLocalVar {
     pub expr: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct FontDef {
     pub name: String,
     pub pixel_height: i32,
@@ -284,7 +282,7 @@ impl FontDef {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ZoneUiImage {
     pub material: String,
     pub image: String,
@@ -292,14 +290,15 @@ pub struct ZoneUiImage {
     pub height: u32,
     pub rgba: Arc<Vec<u8>>,
 
-    pub source: &'static str,
+    pub source: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageProductRevision(pub u64);
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct MenuCatalog {
+    #[serde(skip)]
     image_revision: std::sync::OnceLock<ImageProductRevision>,
     pub menus: BTreeMap<String, MenuDef>,
     pub fonts: BTreeMap<String, FontDef>,
@@ -322,10 +321,11 @@ pub struct MenuCatalog {
     pub font_headers: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct HudMaterialPlan {
     pub texture_atlas: [u8; 2],
     pub technique_slots: Option<u64>,
+    #[serde(with = "optional_state_bits")]
     pub state_bits_entry: Option<[u8; asset_iw4::size::TECHNIQUE_SLOT_COUNT]>,
     pub state_rows: Vec<[u32; 2]>,
     pub unlit_pass_states: Vec<[u32; 2]>,
@@ -333,7 +333,7 @@ pub struct HudMaterialPlan {
     pub textures: Vec<HudMaterialTextureBinding>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct HudMaterialTextureBinding {
     pub name_hash: u32,
     pub name_start: u8,
@@ -341,6 +341,28 @@ pub struct HudMaterialTextureBinding {
     pub sampler_state: u8,
     pub semantic: u8,
     pub image: Option<String>,
+}
+
+mod optional_state_bits {
+    const N: usize = asset_iw4::size::TECHNIQUE_SLOT_COUNT;
+    pub fn serialize<S: serde::Serializer>(
+        value: &Option<[u8; N]>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&value.as_ref().map(|array| array.as_slice()), s)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<[u8; N]>, D::Error> {
+        let value = <Option<Vec<u8>> as serde::Deserialize>::deserialize(d)?;
+        value
+            .map(|bytes| {
+                bytes
+                    .try_into()
+                    .map_err(|_| serde::de::Error::custom("invalid UI state table length"))
+            })
+            .transpose()
+    }
 }
 
 impl MenuCatalog {
@@ -660,6 +682,20 @@ pub fn load_ui_menu_catalog(games: &GamesRoot) -> (MenuCatalog, Vec<String>) {
         Ok(root) => root,
         Err(error) => return (catalog, vec![format!("menu catalog unavailable: {error}")]),
     };
+    let revision = asset_transport::installation_revision(&games.0);
+    let key = asset_transport::artifact_cache::cooked_key(
+        "ui_menu_catalog_v1",
+        &[
+            games.0.to_string_lossy().as_bytes(),
+            &revision.to_le_bytes(),
+        ],
+    );
+    if let Some(mapped) = asset_transport::iwpack::selected_product("ui_menu_catalog", &key)
+        && let Ok((catalog, report)) = bincode::deserialize::<(MenuCatalog, Vec<String>)>(&mapped)
+    {
+        catalog.publish_image_products();
+        return (catalog, report);
+    }
     report.push(format!("menu asset root (IW4): {}", games.0.display()));
     for zone in UI_MENU_ZONES {
         match asset_transport::find_zone_file(&games, &format!("iw4:{zone}")) {
@@ -691,6 +727,16 @@ pub fn load_ui_menu_catalog(games: &GamesRoot) -> (MenuCatalog, Vec<String>) {
         catalog.menus.len(),
         catalog.zone_image_n()
     ));
+    if asset_transport::iwpack::recording() {
+        match bincode::serialize(&(&catalog, &report)) {
+            Ok(bytes) => {
+                if let Err(error) = asset_transport::cache_put("ui_menu_catalog", &key, &bytes) {
+                    diag::warn!(Zone, "cooked menu catalog: {error}");
+                }
+            }
+            Err(error) => diag::warn!(Zone, "cooked menu catalog: {error}"),
+        }
+    }
     (catalog, report)
 }
 
@@ -1239,7 +1285,7 @@ impl MenuSink {
             width,
             height,
             rgba: Arc::new(rgba),
-            source,
+            source: source.to_owned(),
         };
         diag::info!(
             Zone,
