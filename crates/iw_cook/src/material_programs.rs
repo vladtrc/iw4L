@@ -53,17 +53,25 @@ enum CookedPortOutcome {
     Refused(String),
 }
 
+const PORTS_DOMAIN: &str = "compiled_ports_v5";
+
+fn uber_mode() -> u8 {
+    u8::from(asset_material::runtime::uber::uber_shaders_enabled())
+}
+
+pub(crate) fn ports_variant() -> String {
+    format!("{PORTS_DOMAIN}-uber{}", uber_mode())
+}
+
 fn cooked_ports_key(
     catalog: &RuntimeMaterialCatalog,
     unique: &[(CompileJob, u32)],
 ) -> Option<String> {
     let source = catalog.parts().source_key.as_ref()?;
     let jobs = bincode::serialize(unique).ok()?;
-    let uber = [u8::from(
-        asset_material::runtime::uber::uber_shaders_enabled(),
-    )];
+    let uber = [uber_mode()];
     Some(asset_transport::artifact_cache::cooked_key(
-        "compiled_ports_v5",
+        PORTS_DOMAIN,
         &[source.as_bytes(), &uber, &jobs],
     ))
 }
@@ -210,11 +218,20 @@ pub(crate) fn compile_jobs_parallel(
                 }
                 diag::warn!(World, "{error}");
             }
-        } else if asset_transport::iwpack::recording() {
-            return Err("cannot publish compiled ports without a source identity".into());
         }
         outcomes
     };
+    // Record the exact product on both cache hits and fresh compiles.
+    if asset_transport::iwpack::recording() {
+        let key = cache_key
+            .as_deref()
+            .ok_or("cannot publish compiled ports without a source identity")?;
+        asset_transport::cache_put(
+            crate::pack::PACK_IDENTITY_KIND,
+            &ports_variant(),
+            key.as_bytes(),
+        )?;
+    }
     Ok(jobs
         .iter()
         .zip(indices)

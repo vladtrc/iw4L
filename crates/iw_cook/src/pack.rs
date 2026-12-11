@@ -1,5 +1,6 @@
 //! Map pack admission. The host stages a target pack for discovery, then
 //! activates it only after the previous load has retired.
+use crate::material_programs::ports_variant;
 use asset_transport::iwpack::{self, PackSelection};
 use asset_transport::{LoadProgress, StageId};
 use std::path::{Path, PathBuf};
@@ -149,7 +150,7 @@ impl CookFamilies {
     }
 }
 
-const PACK_IDENTITY_KIND: &str = "pack_identity";
+pub(crate) const PACK_IDENTITY_KIND: &str = "pack_identity";
 const PACK_IDENTITY_KEY: &str = "v1";
 
 fn pack_identity(zone: &str, families: &CookFamilies) -> Vec<u8> {
@@ -200,6 +201,34 @@ fn automatic_candidates(zone: &str, artifacts: &Path, families: &CookFamilies) -
     candidates
 }
 
+fn versioned_path(path: &Path) -> PathBuf {
+    path.with_extension(format!("{}.iwpack", ports_variant()))
+}
+
+// A previous cook may already own the conventional immutable name.
+// Prefer the current variant for either spelling of an IW4 map.
+fn existing_candidate(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates
+        .iter()
+        .map(|path| versioned_path(path))
+        .chain(candidates.iter().cloned())
+        .find(|path| path.is_file())
+}
+
+fn has_current_ports(path: &Path) -> Result<bool, String> {
+    let selection = PackSelection::open(path.to_owned())?;
+    selection.scope(|| {
+        let variant = ports_variant();
+        if !iwpack::selected_contains(PACK_IDENTITY_KIND, &variant) {
+            return Ok(false);
+        }
+        let bytes = iwpack::selected_product(PACK_IDENTITY_KIND, &variant)
+            .ok_or("invalid compiled ports identity")?;
+        let key = std::str::from_utf8(&bytes).map_err(|_| "invalid compiled ports key")?;
+        Ok(iwpack::selected_contains("compiled_ports", key))
+    })
+}
+
 pub(crate) fn selection_for_variant(
     zone: &str,
     families: &CookFamilies,
@@ -210,9 +239,7 @@ pub(crate) fn selection_for_variant(
         PackSelection::default()
     } else {
         let artifacts = asset_transport::ensure_artifacts_dir()?;
-        automatic_candidates(zone, &artifacts, families)
-            .into_iter()
-            .find(|path| path.is_file())
+        existing_candidate(&automatic_candidates(zone, &artifacts, families))
             .map(PackSelection::open)
             .transpose()?
             .unwrap_or_default()
@@ -257,23 +284,25 @@ fn ensure_automatic_pack(
         && crate::MergedMap::find(artifacts, zone).is_none()
     {
         let candidates = automatic_candidates(zone, artifacts, families);
-        if let Some(target) = candidates.first()
-            && !candidates.iter().any(|path| path.is_file())
-        {
-            diag::info!(Zone, "iwpack: preparing missing pack {}", target.display());
-            let result = build(zone, target);
-            // Another cooker may have won the exclusive publication race.
-            // Only a valid selected pack is allowed to replace this result.
-            if !target.is_file() {
-                result?;
-                return Err(format!("cooker did not publish {}", target.display()));
-            }
+        let target = match existing_candidate(&candidates) {
+            Some(path) if has_current_ports(&path)? => return Ok(()),
+            Some(path) if candidates.contains(&path) => versioned_path(&path),
+            Some(path) => return Err(format!("invalid compiled ports in {}", path.display())),
+            None => candidates[0].clone(),
+        };
+        diag::info!(Zone, "iwpack: preparing {}", target.display());
+        let result = build(zone, &target);
+        // Another cooker may have won the exclusive publication race.
+        // Only a valid selected pack is allowed to replace this result.
+        if !target.is_file() {
+            result?;
+            return Err(format!("cooker did not publish {}", target.display()));
         }
     }
     Ok(())
 }
 
-/// Resolve a missing ordinary local-session pack on the load worker. The
+/// Resolve a missing or outdated ordinary local-session pack on the load worker. The
 /// child cook owns its source state; selection is still published by the
 /// main load schedule only after all prior workers retire.
 pub(crate) fn ensure_session_pack(

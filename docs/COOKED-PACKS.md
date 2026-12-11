@@ -15,9 +15,14 @@ For direct use, run `target/play/iw4l cook-products MAP PATH`
 `--family-overrides TOKEN=0,TOKEN=1` for a local selection policy).
 
 Direct ordinary multiplayer map launches select a matching pack from
-`iw4l-artifacts/packs`. With no explicit pack and no existing candidate,
-the startup host runs the CPU-only cooker in an isolated child process
-before initializing the runtime. A failed cook refuses startup rather than
+`iw4l-artifacts/packs`. Automatic preparation checks the compiled material
+product key recorded for the current shader cache version and uber shader
+setting. If the pack is missing or lacks this record, the host runs the
+CPU-only cooker in an isolated child process. When the original path is
+occupied, the cooker writes a versioned sibling such as
+`mp_boneyard.compiled_ports_v5-uber1.iwpack`. Subsequent launches prefer
+that sibling. Explicit and strict selections skip automatic preparation.
+A failed cook refuses startup rather than
 falling back to raw assets. Existing packs are never overwritten.
 Set `IW4L_PACK_DIR` for a different directory or `IW4L_PACK` for a specific
 pack. Set `IW4L_PACK_STRICT=1` to refuse raw source access. The source-loader
