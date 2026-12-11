@@ -5,7 +5,7 @@ Pipeline:
   1. Run a fast headless `serve` match between two registered BotBrain IDs,
      recording both the `.iw4ldemo` (through final killcam) and per-tick bot inputs.
   2. Render two deterministic FPV videos from that single demo (Bot A POV and Bot B POV).
-  3. Composite top/bottom FPVs + live nickname badges + animated controller input icons
+  3. Composite both FPVs with scores, a live minimap and animated controllers
      into a vertical 1080x1920 MP4 via Pillow + ffmpeg.
 
 Usage:
@@ -16,7 +16,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
@@ -25,7 +24,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -51,10 +52,8 @@ OUT_H = 1920
 HALF_H = OUT_H // 2  # 960
 SIM_HZ = 20
 
-ACCENT_A = (56, 189, 248, 255)   # Sky cyan
-ACCENT_B = (249, 115, 22, 255)   # Vivid orange
-BG_CARD = (12, 16, 24, 200)
-BORDER_CARD = (255, 255, 255, 42)
+ACCENT_A = (56, 189, 248)
+ACCENT_B = (249, 115, 22)
 
 
 @dataclass
@@ -72,6 +71,7 @@ class TickInput:
     kills: int
     deaths: int
     score: int
+    pos: tuple[float, float] | None = None
 
 
 def find_font(bold: bool = True, mono: bool = False) -> Optional[str]:
@@ -94,6 +94,9 @@ def find_font(bold: bool = True, mono: bool = False) -> Optional[str]:
     else:
         candidates = (
             [
+                "/usr/share/fonts/urw-base35/NimbusSans-Bold.otf",
+                "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+                "/usr/share/fonts/julietaula-montserrat-fonts/Montserrat-Bold.otf",
                 "/usr/share/fonts/google-carlito-fonts/Carlito-Bold.ttf",
                 "/usr/share/fonts/google-droid-sans-fonts/DroidSans-Bold.ttf",
                 "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -120,7 +123,10 @@ def load_font(
     path = find_font(bold=bold, mono=mono)
     if path:
         return ImageFont.truetype(path, size)
-    return ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 def load_dotenv(root: Path) -> Dict[str, str]:
@@ -148,275 +154,262 @@ def angle_delta_deg(curr: float, prev: float) -> float:
     return d
 
 
-CTRL_W = 248
-CTRL_H = 144
+HUD_H = 360
+VIEW_H = (OUT_H - HUD_H) // 2
+MAP_SIZE = HUD_H
+PAD_W, PAD_H = 320, 176
+INK = (17, 17, 16)
+WHITE = (241, 240, 232)
+RULE = (73, 73, 69)
+BUTTONS = {
+    "LT": BTN_ADS,
+    "RT": BTN_ATTACK,
+    "LB": BTN_SMOKE,
+    "RB": BTN_FRAG,
+    "X": BTN_RELOAD | BTN_USE_RELOAD | BTN_USE,
+    "Y": 0,
+    "A": BTN_JUMP,
+    "B": BTN_CROUCH | BTN_PRONE,
+    "LS": BTN_SPRINT | BTN_BREATH,
+    "RS": BTN_MELEE,
+}
 
 
-def _centered_text(
-    draw: ImageDraw.ImageDraw,
-    cx: float,
-    cy: float,
-    text: str,
-    font: ImageFont.ImageFont,
-    fill: Tuple[int, int, int, int],
-) -> None:
-    bb = draw.textbbox((0, 0), text, font=font)
-    tw, th = bb[2] - bb[0], bb[3] - bb[1]
-    draw.text((cx - tw / 2 - bb[0], cy - th / 2 - bb[1]), text, font=font, fill=fill)
+def mix(a, b, amount):
+    return tuple(round(x + (y - x) * amount) for x, y in zip(a, b, strict=True))
 
 
-def draw_controller(
-    inp: Optional[TickInput],
-    dyaw: float,
-    dpitch: float,
-    weap_switched: bool,
-    accent: Tuple[int, int, int, int],
-    font_btn: ImageFont.ImageFont,
-    font_trig: ImageFont.ImageFont,
-    scale: int = 2,
-) -> Image.Image:
-    """Draw a crisp, modern standalone gamepad showing live bot inputs."""
-    base_w, base_h = 320, 186
-    w, h = base_w * scale, base_h * scale
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    dg = ImageDraw.Draw(glow)
-    s = scale
-
-    btn = inp.btn if inp else 0
-    fwd = inp.fwd if inp else 0
-    right = inp.right if inp else 0
-
-    ads_on = bool(btn & BTN_ADS)
-    atk_on = bool(btn & BTN_ATTACK)
-    sprint_on = bool(btn & BTN_SPRINT)
-    melee_on = bool(btn & BTN_MELEE)
-    jump_on = bool(btn & BTN_JUMP)
-    crouch_on = bool(btn & (BTN_CROUCH | BTN_PRONE))
-    reload_on = bool(btn & (BTN_RELOAD | BTN_USE | BTN_USE_RELOAD))
-    frag_on = bool(btn & BTN_FRAG)
-    smoke_on = bool(btn & BTN_SMOKE)
-
-    # Soft drop shadow under controller silhouette
-    shadow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ds = ImageDraw.Draw(shadow)
-    sh_col = (0, 0, 0, 150)
-    ds.ellipse([22 * s, 56 * s, 114 * s, 178 * s], fill=sh_col)
-    ds.ellipse([206 * s, 56 * s, 298 * s, 178 * s], fill=sh_col)
-    ds.rounded_rectangle([40 * s, 48 * s, 280 * s, 144 * s], radius=40 * s, fill=sh_col)
-    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=6 * s))
-    img.alpha_composite(shadow)
-
-    # Pre-glow for active triggers/buttons
-    if ads_on:
-        dg.rounded_rectangle([36 * s, 4 * s, 102 * s, 28 * s], radius=10 * s, fill=(56, 220, 255, 220))
-    if atk_on:
-        dg.rounded_rectangle([218 * s, 4 * s, 284 * s, 28 * s], radius=10 * s, fill=(255, 68, 58, 230))
-    if smoke_on:
-        dg.rounded_rectangle([42 * s, 28 * s, 108 * s, 44 * s], radius=7 * s, fill=(125, 211, 252, 210))
-    if frag_on:
-        dg.rounded_rectangle([212 * s, 28 * s, 278 * s, 44 * s], radius=7 * s, fill=(251, 191, 36, 220))
-
-    fb_cx, fb_cy = 238 * s, 88 * s
-    off_d = 21 * s
-    gr = 14 * s
-    if weap_switched:
-        dg.ellipse([fb_cx - gr, fb_cy - off_d - gr, fb_cx + gr, fb_cy - off_d + gr], fill=(250, 204, 21, 215))
-    if crouch_on:
-        dg.ellipse([fb_cx + off_d - gr, fb_cy - gr, fb_cx + off_d + gr, fb_cy + gr], fill=(248, 113, 113, 215))
-    if jump_on:
-        dg.ellipse([fb_cx - gr, fb_cy + off_d - gr, fb_cx + gr, fb_cy + off_d + gr], fill=(74, 222, 128, 215))
-    if reload_on:
-        dg.ellipse([fb_cx - off_d - gr, fb_cy - gr, fb_cx - off_d + gr, fb_cy + gr], fill=(96, 165, 250, 215))
-
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=6 * s))
-    img.alpha_composite(glow)
-
-    d = ImageDraw.Draw(img)
-
-    body_outer = (18, 23, 35, 232)
-    body_inner = (26, 33, 49, 238)
-    rim = (210, 224, 245, 175)
-    subtle_rim = (150, 168, 196, 115)
-    off_trig = (34, 42, 60, 225)
-    off_btn = (40, 49, 68, 235)
-
-    # --- Top triggers (L2 / R2) ---
-    l2_fill = (56, 220, 255, 255) if ads_on else off_trig
-    r2_fill = (255, 72, 64, 255) if atk_on else off_trig
-    d.rounded_rectangle([40 * s, 8 * s, 98 * s, 27 * s], radius=8 * s, fill=l2_fill, outline=rim, width=2 * s)
-    d.rounded_rectangle([222 * s, 8 * s, 280 * s, 27 * s], radius=8 * s, fill=r2_fill, outline=rim, width=2 * s)
-    _centered_text(d, 69 * s, 17.5 * s, "L2", font_trig, (10, 14, 22, 255) if ads_on else (180, 196, 220, 210))
-    _centered_text(d, 251 * s, 17.5 * s, "R2", font_trig, (255, 255, 255, 255) if atk_on else (180, 196, 220, 210))
-
-    # --- Bumpers (L1 / R1) ---
-    l1_fill = (125, 211, 252, 255) if smoke_on else (42, 52, 72, 228)
-    r1_fill = (251, 191, 36, 255) if frag_on else (42, 52, 72, 228)
-    d.rounded_rectangle([46 * s, 30 * s, 106 * s, 44 * s], radius=6 * s, fill=l1_fill, outline=subtle_rim, width=1 * s)
-    d.rounded_rectangle([214 * s, 30 * s, 274 * s, 44 * s], radius=6 * s, fill=r1_fill, outline=subtle_rim, width=1 * s)
-    _centered_text(d, 76 * s, 37 * s, "L1", font_trig, (10, 14, 22, 255) if smoke_on else (165, 180, 205, 190))
-    _centered_text(d, 244 * s, 37 * s, "R1", font_trig, (10, 14, 22, 255) if frag_on else (165, 180, 205, 190))
-
-    # --- Ergonomic controller shell ---
-    # Outer silhouette with rim
-    d.ellipse([22 * s, 50 * s, 114 * s, 174 * s], fill=body_outer, outline=rim, width=2 * s)
-    d.ellipse([206 * s, 50 * s, 298 * s, 174 * s], fill=body_outer, outline=rim, width=2 * s)
-    d.rounded_rectangle([38 * s, 44 * s, 282 * s, 140 * s], radius=38 * s, fill=body_outer, outline=rim, width=2 * s)
-    # Seamless interior fill
-    d.rounded_rectangle([41 * s, 47 * s, 279 * s, 137 * s], radius=35 * s, fill=body_inner)
-    d.ellipse([25 * s, 53 * s, 111 * s, 171 * s], fill=body_inner)
-    d.ellipse([209 * s, 53 * s, 295 * s, 171 * s], fill=body_inner)
-
-    # Center touchpad + colored lightbar
-    d.rounded_rectangle([126 * s, 50 * s, 194 * s, 86 * s], radius=9 * s, fill=(14, 18, 28, 240), outline=subtle_rim, width=1 * s)
-    d.rounded_rectangle([134 * s, 53 * s, 186 * s, 58 * s], radius=3 * s, fill=accent)
-
-    # --- Left Analog Stick (Movement + Sprint L3) ---
-    ls_cx, ls_cy = 84 * s, 88 * s
-    ls_r = 24 * s
-    d.ellipse([ls_cx - ls_r, ls_cy - ls_r, ls_cx + ls_r, ls_cy + ls_r], fill=(11, 15, 24, 245), outline=subtle_rim, width=2 * s)
-    nx = max(-1.0, min(1.0, right / 127.0))
-    ny = max(-1.0, min(1.0, -fwd / 127.0))
-    mag = math.hypot(nx, ny)
-    if mag > 1.0:
-        nx /= mag
-        ny /= mag
-    kx = ls_cx + int(nx * 12 * s)
-    ky = ls_cy + int(ny * 12 * s)
-    kr = 14 * s
-    ls_col = (74, 222, 128, 255) if sprint_on else ((226, 238, 255, 255) if mag > 0.1 else (96, 112, 140, 240))
-    d.ellipse([kx - kr, ky - kr, kx + kr, ky + kr], fill=ls_col, outline=(255, 255, 255, 220), width=2 * s)
-    d.ellipse([kx - 7 * s, ky - 7 * s, kx + 7 * s, ky + 7 * s], outline=(16, 22, 34, 140), width=1 * s)
-
-    # --- D-pad (lower-left) ---
-    dp_x, dp_y = 122 * s, 118 * s
-    d.rounded_rectangle([dp_x - 6 * s, dp_y - 16 * s, dp_x + 6 * s, dp_y + 16 * s], radius=3 * s, fill=(36, 44, 62, 235), outline=subtle_rim, width=1 * s)
-    d.rounded_rectangle([dp_x - 16 * s, dp_y - 6 * s, dp_x + 16 * s, dp_y + 6 * s], radius=3 * s, fill=(36, 44, 62, 235), outline=subtle_rim, width=1 * s)
-    d.rectangle([dp_x - 5 * s, dp_y - 5 * s, dp_x + 5 * s, dp_y + 5 * s], fill=(36, 44, 62, 235))
-
-    # --- Right Analog Stick (Aim delta + Melee R3) ---
-    rs_cx, rs_cy = 192 * s, 118 * s
-    rs_r = 22 * s
-    d.ellipse([rs_cx - rs_r, rs_cy - rs_r, rs_cx + rs_r, rs_cy + rs_r], fill=(11, 15, 24, 245), outline=subtle_rim, width=2 * s)
-    rx = max(-1.0, min(1.0, -dyaw / 18.0))
-    ry = max(-1.0, min(1.0, dpitch / 12.0))
-    rmag = math.hypot(rx, ry)
-    if rmag > 1.0:
-        rx /= rmag
-        ry /= rmag
-    rkx = rs_cx + int(rx * 11 * s)
-    rky = rs_cy + int(ry * 11 * s)
-    rkr = 13 * s
-    rs_col = (255, 86, 86, 255) if melee_on else ((250, 204, 21, 255) if rmag > 0.15 else (96, 112, 140, 240))
-    d.ellipse([rkx - rkr, rky - rkr, rkx + rkr, rky + rkr], fill=rs_col, outline=(255, 255, 255, 220), width=2 * s)
-    d.ellipse([rkx - 6 * s, rky - 6 * s, rkx + 6 * s, rky + 6 * s], outline=(16, 22, 34, 140), width=1 * s)
-
-    # --- Face Buttons (Y top, B right, A bottom, X left) ---
-    br = 10 * s
-    buttons_spec = [
-        (fb_cx, fb_cy - off_d, "Y", weap_switched, (250, 204, 21, 255), (16, 20, 28, 255)),
-        (fb_cx + off_d, fb_cy, "B", crouch_on, (248, 113, 113, 255), (255, 255, 255, 255)),
-        (fb_cx, fb_cy + off_d, "A", jump_on, (74, 222, 128, 255), (16, 20, 28, 255)),
-        (fb_cx - off_d, fb_cy, "X", reload_on, (96, 165, 250, 255), (255, 255, 255, 255)),
-    ]
-    for bx, by, lbl, active, active_col, active_txt in buttons_spec:
-        fill = active_col if active else off_btn
-        txt_col = active_txt if active else (175, 190, 215, 200)
-        d.ellipse([bx - br, by - br, bx + br, by + br], fill=fill, outline=rim if active else subtle_rim, width=2 * s)
-        _centered_text(d, bx, by, lbl, font_btn, txt_col)
-
-    return img.resize((CTRL_W, CTRL_H), Image.Resampling.LANCZOS)
+def parse_accent(value: str):
+    if not re.fullmatch(r"#?[0-9a-fA-F]{6}", value):
+        raise argparse.ArgumentTypeError("expected a six-digit RGB color")
+    return tuple(bytes.fromhex(value.lstrip("#")))
 
 
-def draw_center_hud(
-    canvas: Image.Image,
-    name_a: str,
-    score_a: int,
-    ctrl_a: Image.Image,
-    name_b: str,
-    score_b: int,
-    ctrl_b: Image.Image,
-    font_name: ImageFont.ImageFont,
-    font_score: ImageFont.ImageFont,
-) -> None:
-    """Draw the two-row center HUD right across the split seam:
-      Row 1 (above seam):  [cyan] player1  score      <controller1>
-      Row 2 (below seam):  [orng] player2  score      <controller2>
-    """
+def _centered_text(draw, cx, cy, text, font, fill):
+    left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+    draw.text((cx - (left + right) / 2, cy - (top + bottom) / 2), text, font=font, fill=fill)
+
+
+class Player:
+    def __init__(self, name, accent):
+        self.name = name
+        self.accent = accent
+        self.last = None
+        self.live = False
+        self.move = self.look = (0, 0)
+        self.age = dict.fromkeys((*BUTTONS, "move", "look"), math.inf)
+
+    def update(self, inp: TickInput | None, dt: float) -> None:
+        previous = self.last if self.live else None
+        self.live = inp is not None
+        self.move = self.look = (0, 0)
+        switched = False
+        pressed = 0
+        if inp:
+            self.move = inp.right / 127, -inp.fwd / 127
+            pressed = inp.btn
+            if previous:
+                self.look = (-angle_delta_deg(inp.yaw, previous.yaw) / 18, (inp.pitch - previous.pitch) / 12)
+                switched = inp.weap != previous.weap
+            self.last = inp
+        for key, mask in BUTTONS.items():
+            down = switched if key == "Y" else pressed & mask
+            self.age[key] = 0.0 if down else self.age[key] + dt
+
+        # Ignore drift below half a pixel of stick travel.
+        for key, vector in (("move", self.move), ("look", self.look)):
+            self.age[key] = 0.0 if math.hypot(*vector) >= 0.05 else self.age[key] + dt
+
+    def light(self, key: str) -> float:
+        hold, fade = (0.05, 0.25) if key in ("move", "look") else (0.15, 0.45)
+        t = min(1.0, max(0.0, (self.age[key] - hold) / fade))
+        return 1 - t * t * (3 - 2 * t)
+
+
+def shell_path():
+    side = [(160, 46), (75, 46)]
+    for p1, p2, p3 in [
+        ((43, 46), (30, 65), (20, 118)),
+        ((11, 164), (39, 177), (67, 149)),
+        ((83, 133), (88, 130), (105, 130)),
+    ]:
+        p0 = side[-1]
+        for i in range(1, 21):
+            t = i / 20
+            u = 1 - t
+            side.append(
+                tuple(
+                    u**3 * a + 3 * u * u * t * b + 3 * u * t * t * c + t**3 * d
+                    for a, b, c, d in zip(p0, p1, p2, p3, strict=True)
+                )
+            )
+    side.append((160, 130))
+    return side + [(PAD_W - x, y) for x, y in reversed(side)]
+
+
+@lru_cache(maxsize=1)
+def controller_base():
+    # Draw at double resolution so the silhouettes and stick travel stay smooth.
+    pad = Image.new("RGBA", (PAD_W * 2, PAD_H * 2))
+    d = ImageDraw.Draw(pad)
+    d.polygon([(round(2 * x), round(2 * y)) for x, y in shell_path()], fill=WHITE)
+    d.rectangle((217, 180, 239, 248), fill=INK)
+    d.rectangle((194, 203, 262, 225), fill=INK)
+    return pad
+
+
+@lru_cache(maxsize=2)
+def pad_font(size):
+    return load_font(size)
+
+
+def draw_controller(player: Player) -> Image.Image:
+    pad = controller_base().copy()
+    d = ImageDraw.Draw(pad)
+    d.rectangle((305, 110, 335, 140), fill=player.accent)
+    for key, x, y in (
+        ("LT", 75, 30),
+        ("LB", 119, 30),
+        ("RB", 201, 30),
+        ("RT", 245, 30),
+        ("X", 221, 88),
+        ("Y", 244, 65),
+        ("A", 244, 111),
+        ("B", 267, 88),
+    ):
+        light = player.light(key)
+        face = len(key) == 1
+        fill = mix(INK if face else RULE, player.accent, light)
+        cx, cy = 2 * x, 2 * y
+        if face:
+            d.ellipse((cx - 29, cy - 29, cx + 29, cy + 29), fill=fill)
+        else:
+            d.rectangle((cx - 40, cy - 23, cx + 40, cy + 23), fill=fill)
+        label = INK if 0.299 * fill[0] + 0.587 * fill[1] + 0.114 * fill[2] > 140 else WHITE
+        _centered_text(d, cx, cy, key, pad_font(36 if face else 30), label)
+
+    # The moving cap indicates deflection. A separate ring shows a stick click.
+    for key, x, y, (dx, dy), motion in (
+        ("LS", 69, 84, player.move, player.light("move")),
+        ("RS", 177, 101, player.look, player.light("look")),
+    ):
+        mag = max(1, math.hypot(dx, dy))
+        cx = round(2 * x + 20 * dx / mag)
+        cy = round(2 * y + 20 * dy / mag)
+        click = player.light(key)
+        d.ellipse(
+            (2 * x - 49, 2 * y - 49, 2 * x + 49, 2 * y + 49),
+            fill=INK,
+            outline=mix(INK, player.accent, click),
+            width=7,
+        )
+        radius = 24 - round(6 * click)
+        d.ellipse(
+            (cx - radius, cy - radius, cx + radius, cy + radius),
+            fill=mix(WHITE, player.accent, max(motion, click)),
+        )
+    return pad.resize((PAD_W, PAD_H), Image.Resampling.LANCZOS)
+
+
+class Minimap:
+    def __init__(self, nodes, grid, positions):
+        xs, ys, zs = zip(*nodes, strict=True)
+        xs, ys = list(xs), list(ys)
+        for x, y in positions:
+            xs.append(x)
+            ys.append(y)
+        self.cx = (max(xs) + min(xs)) / 2
+        self.cy = (max(ys) + min(ys)) / 2
+        span = max(max(xs) - min(xs), max(ys) - min(ys))
+        self.scale = (MAP_SIZE - 56) / max(span, grid)
+        size = 2 * MAP_SIZE
+        terrain = Image.new("L", (size, size))
+        d = ImageDraw.Draw(terrain)
+        floor = sorted(zs)[len(zs) // 2]
+        r = max(1, round(grid * self.scale))
+        for x, y, z in sorted(nodes, key=lambda node: node[2]):
+            u, v = self.project(x, y)
+            shade = 142 if z - floor > grid else 87
+            d.rectangle((u - r, v - r, u + r, v + r), fill=shade)
+        # Suppress small gaps between cells, keeping two distinct floor heights.
+        terrain = terrain.filter(ImageFilter.GaussianBlur(3))
+        self.base = terrain.point(lambda v: 30 if v < 47 else 89 if v < 112 else 139).convert("RGB")
+
+    def project(self, x, y):
+        return (
+            round(MAP_SIZE + 2 * (x - self.cx) * self.scale),
+            round(MAP_SIZE - 2 * (y - self.cy) * self.scale),
+        )
+
+    def draw(self, players):
+        img = self.base.copy()
+        d = ImageDraw.Draw(img)
+        points = [(p, *self.project(*p.last.pos)) for p in players if p.last and p.last.pos]
+        if len(points) == 2:
+            (a, x, y), (b, u, v) = points
+            distance = math.hypot(u - x, v - y)
+            if distance < 54:
+                angle = math.atan2(v - y, u - x)
+                dx, dy = 27 * math.cos(angle), 27 * math.sin(angle)
+                mx, my = (x + u) / 2, (y + v) / 2
+                points = [(a, mx - dx, my - dy), (b, mx + dx, my + dy)]
+        for p, x, y in points:
+            if p.live:
+                angle = -math.radians(p.last.yaw)
+                arrow = [
+                    (x + r * math.cos(angle + t), y + r * math.sin(angle + t))
+                    for r, t in [(49, 0), (27, -0.47), (27, 0.47)]
+                ]
+                d.polygon(arrow, fill=p.accent, outline=INK, width=3)
+        for p, x, y in points:
+            d.ellipse((x - 26, y - 26, x + 26, y + 26), fill=INK)
+            d.ellipse(
+                (x - 21, y - 21, x + 21, y + 21),
+                fill=p.accent if p.live else INK,
+                outline=None if p.live else p.accent,
+                width=7,
+            )
+        return img.resize((MAP_SIZE, MAP_SIZE), Image.Resampling.LANCZOS)
+
+
+@lru_cache(maxsize=8)
+def score_panel(name, score, accent):
+    panel = Image.new("RGB", (360, HUD_H // 2), INK)
+    d = ImageDraw.Draw(panel)
+    d.rectangle((32, 23, 54, 45), fill=accent)
+    for text, x, y, size in [(name, 68, 23, 30), (str(score), 32, 63, 130)]:
+        font = load_font(size)
+        width = font.getlength(text)
+        if width > 336 - x:
+            font = load_font(max(16, int(size * (336 - x) / width)))
+            if font.getlength(text) > 336 - x:
+                while text and font.getlength(text + "…") > 336 - x:
+                    text = text[:-1]
+                text += "…"
+        left, top, _, _ = font.getbbox(text)
+        d.text((x - left, y - top), text, font=font, fill=WHITE)
+    return panel
+
+
+def draw_center_hud(canvas, players, minimap):
     d = ImageDraw.Draw(canvas)
-    # Sleek center divider line
-    d.rectangle([0, HALF_H - 2, OUT_W, HALF_H + 2], fill=(10, 13, 20, 230))
-    d.rectangle([0, HALF_H - 1, OUT_W, HALF_H], fill=(255, 255, 255, 70))
-
-    row_h = CTRL_H + 14
-    gap = 10
-    rows = [
-        (HALF_H - gap - row_h, name_a, score_a, ctrl_a, ACCENT_A),
-        (HALF_H + gap, name_b, score_b, ctrl_b, ACCENT_B),
-    ]
-
-    pad_x = 28
-    for ry, name, score, ctrl_img, accent in rows:
-        cy = ry + row_h / 2
-        # Soft dark pill behind the left nickname + score block
-        score_str = str(score)
-        bb_n = d.textbbox((0, 0), name, font=font_name)
-        bb_s = d.textbbox((0, 0), score_str, font=font_score)
-        nw = bb_n[2] - bb_n[0]
-        sw = bb_s[2] - bb_s[0]
-
-        pill_x = pad_x
-        pill_h = 84
-        pill_y = int(cy - pill_h / 2)
-        bar_w = 8
-        inner_gap = 26
-        pill_w = min(OUT_W - CTRL_W - pad_x * 2 - 24, 24 + bar_w + 18 + nw + inner_gap + sw + 28)
-
-        d.rounded_rectangle(
-            [pill_x, pill_y, pill_x + pill_w, pill_y + pill_h],
-            radius=20,
-            fill=(10, 14, 22, 224),
-            outline=(255, 255, 255, 95),
-            width=2,
-        )
-        # Left colored accent stripe
-        d.rounded_rectangle(
-            [pill_x + 12, pill_y + 14, pill_x + 12 + bar_w, pill_y + pill_h - 14],
-            radius=4,
-            fill=accent,
-        )
-
-        # Nickname + in-game score (e.g. 50, 100, ..., 1000)
-        nx = pill_x + 12 + bar_w + 18
-        _centered_text(d, nx + nw / 2, cy, name, font_name, (242, 247, 255, 255))
-        sx = nx + nw + inner_gap
-        _centered_text(d, sx + sw / 2, cy, score_str, font_score, accent)
-
-        # Standalone controller on the right side of the same row
-        ctrl_x = OUT_W - pad_x - CTRL_W
-        ctrl_y = int(cy - CTRL_H / 2)
-        canvas.alpha_composite(ctrl_img, (ctrl_x, ctrl_y))
+    d.rectangle((0, VIEW_H, OUT_W, VIEW_H + HUD_H - 1), fill=INK)
+    for i, player in enumerate(players):
+        top = VIEW_H + i * (HUD_H // 2)
+        score = player.last.score if player.last else 0
+        canvas.paste(score_panel(player.name, score, player.accent), (0, top))
+        canvas.alpha_composite(draw_controller(player), (OUT_W - PAD_W - 20, top + 2))
+    d.line((0, HALF_H, OUT_W, HALF_H), fill=RULE, width=2)
+    if minimap:
+        canvas.paste(minimap.draw(players), ((OUT_W - MAP_SIZE) // 2, HALF_H - MAP_SIZE // 2))
 
 
 def draw_ff_badge(canvas: Image.Image, speed: float, font: ImageFont.ImageFont) -> None:
-    """Draw a sleek '>> 3x' fast-forward indicator pill at top-center."""
     d = ImageDraw.Draw(canvas)
     label = f">> {speed:g}x"
-    bb = d.textbbox((0, 0), label, font=font)
-    tw = bb[2] - bb[0]
-    th = bb[3] - bb[1]
-    pill_w = tw + 44
-    pill_h = th + 24
-    x0 = (OUT_W - pill_w) // 2
-    y0 = 28
-    d.rounded_rectangle(
-        [x0, y0, x0 + pill_w, y0 + pill_h],
-        radius=pill_h // 2,
-        fill=(12, 16, 26, 224),
-        outline=(250, 204, 21, 240),
-        width=3,
-    )
-    _centered_text(d, OUT_W / 2, y0 + pill_h / 2, label, font, (250, 204, 21, 255))
+    half_width = int(font.getlength(label) / 2) + 18
+    d.rectangle((OUT_W // 2 - half_width, 28, OUT_W // 2 + half_width, 80), fill=INK)
+    _centered_text(d, OUT_W // 2, 54, label, font, WHITE)
 
 
 def extract_kill_times(
@@ -566,7 +559,7 @@ def pick_video_encoder() -> List[str]:
                 "-f",
                 "lavfi",
                 "-i",
-                "color=c=black:s=64x64:d=0.05",
+                f"color=c=black:s={OUT_W}x{OUT_H}:d=0.05",
                 "-c:v",
                 "h264_nvenc",
                 "-f",
@@ -672,16 +665,18 @@ def run_step(
     return "".join(lines)
 
 
-def load_input_log(path: Path) -> Dict[int, Dict[int, TickInput]]:
+def load_input_log(path: Path) -> tuple[dict[int, dict[int, TickInput]], Minimap | None]:
     by_client: Dict[int, Dict[int, TickInput]] = {}
-    if not path.exists():
-        return by_client
+    nodes, grid = [], 0
     with path.open() as f:
         for line in f:
             line = line.strip()
             if not line:
                 continue
             row = json.loads(line)
+            if "nodes" in row:
+                nodes, grid = row["nodes"], row["grid"]
+                continue
             cid = int(row["id"])
             t = int(row["tick"])
             by_client.setdefault(cid, {})[t] = TickInput(
@@ -698,8 +693,10 @@ def load_input_log(path: Path) -> Dict[int, Dict[int, TickInput]]:
                 kills=int(row["k"]),
                 deaths=int(row["d"]),
                 score=int(row["score"]),
+                pos=(row["x"], row["y"]) if "x" in row and "y" in row else None,
             )
-    return by_client
+    positions = (i.pos for ticks in by_client.values() for i in ticks.values() if i.pos)
+    return by_client, Minimap(nodes, grid, positions) if nodes else None
 
 
 def composite_vertical_video(
@@ -715,6 +712,9 @@ def composite_vertical_video(
     fk_end: Optional[int],
     output: Path,
     fps: int,
+    minimap: Minimap | None,
+    accent_a: tuple[int, int, int],
+    accent_b: tuple[int, int, int],
     idle_threshold: float = 20.0,
     idle_speed: float = 3.0,
     idle_pre_kill: float = 4.0,
@@ -743,27 +743,27 @@ def composite_vertical_video(
         idle_post_kill=idle_post_kill,
     )
 
+    filter_parts = []
+    top = "0:v"
     if fk_start_sec is not None:
-        # Split-screen during match, seamlessly switching to single-screen final killcam
-        # (crisp 16:9 centered over dimmed blurred full-height backdrop) at fk_start_sec.
-        filter_parts = [
-            "[0:v]split=3[a_top][a_fk_bg][a_fk_fg]",
-            f"[a_top]scale=-2:{HALF_H}:flags=lanczos,crop={OUT_W}:{HALF_H}:(iw-{OUT_W})/2:0,setsar=1[top]",
-            f"[1:v]scale=-2:{HALF_H}:flags=lanczos,crop={OUT_W}:{HALF_H}:(iw-{OUT_W})/2:0,setsar=1[bot]",
-            "[top][bot]vstack=inputs=2[stacked]",
-            "[stacked][2:v]overlay=0:0:shortest=1:eof_action=pass[dual_hud]",
+        filter_parts.append("[0:v]split=3[a_top][a_fk_bg][a_fk_fg]")
+        top = "a_top"
+    view = f"scale=-2:{VIEW_H}:flags=lanczos,crop={OUT_W}:{VIEW_H},setsar=1"
+    filter_parts.extend([
+        f"[{top}]{view},pad={OUT_W}:{VIEW_H + HUD_H}:0:0[top]",
+        f"[1:v]{view}[bot]",
+        "[top][bot]vstack=inputs=2[stacked]",
+        "[stacked][2:v]overlay=0:0:shortest=1:eof_action=pass[dual_hud]",
+    ])
+    if fk_start_sec is not None:
+        filter_parts.extend([
             f"[a_fk_bg]scale=-2:{OUT_H}:flags=bilinear,crop={OUT_W}:{OUT_H}:(iw-{OUT_W})/2:0,boxblur=28:2,eq=brightness=-0.18,setsar=1[fk_bg]",
             f"[a_fk_fg]scale={OUT_W}:-2:flags=lanczos,setsar=1[fk_fg]",
             "[fk_bg][fk_fg]overlay=(W-w)/2:(H-h)/2[fk_full]",
             f"[dual_hud][fk_full]overlay=0:0:enable='gte(t,{fk_start_sec:.3f})'[vbase]",
-        ]
+        ])
     else:
-        filter_parts = [
-            f"[0:v]scale=-2:{HALF_H}:flags=lanczos,crop={OUT_W}:{HALF_H}:(iw-{OUT_W})/2:0,setsar=1[top]",
-            f"[1:v]scale=-2:{HALF_H}:flags=lanczos,crop={OUT_W}:{HALF_H}:(iw-{OUT_W})/2:0,setsar=1[bot]",
-            "[top][bot]vstack=inputs=2[stacked]",
-            "[stacked][2:v]overlay=0:0:shortest=1:eof_action=pass[vbase]",
-        ]
+        filter_parts.append("[dual_hud]null[vbase]")
 
     audio_src = "0:a" if audio_a else ("1:a" if audio_b else None)
     map_audio: List[str] = []
@@ -841,124 +841,22 @@ def composite_vertical_video(
     proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
 
-    font_score = load_font(48, bold=True, mono=True)
-    font_name = load_font(30, bold=True, mono=True)
-    font_btn = load_font(22, bold=True, mono=True)
-    font_trig = load_font(18, bold=True, mono=True)
     font_ff = load_font(32, bold=True, mono=True)
-
-    map_a = inputs_by_client.get(id_a, {})
-    map_b = inputs_by_client.get(id_b, {})
-
-    last_a: Optional[TickInput] = None
-    last_b: Optional[TickInput] = None
-    prev_yaw_a: Optional[float] = None
-    prev_pitch_a: Optional[float] = None
-    prev_yaw_b: Optional[float] = None
-    prev_pitch_b: Optional[float] = None
-    weap_flash_a = 0
-    weap_flash_b = 0
-
+    players = (Player(name_a, accent_a), Player(name_b, accent_b))
+    logs = (inputs_by_client.get(id_a, {}), inputs_by_client.get(id_b, {}))
+    dt = 1 / SIM_HZ
     try:
         for i in range(total_overlay_frames):
             sim_tick = first_tick + i
-            cur_a = map_a.get(sim_tick)
-            cur_b = map_b.get(sim_tick)
-
-            dyaw_a = dpitch_a = 0.0
-            if cur_a is not None:
-                if prev_yaw_a is not None and prev_pitch_a is not None:
-                    dyaw_a = angle_delta_deg(cur_a.yaw, prev_yaw_a)
-                    dpitch_a = cur_a.pitch - prev_pitch_a
-                if last_a is not None and cur_a.weap != last_a.weap:
-                    weap_flash_a = 6
-                prev_yaw_a, prev_pitch_a = cur_a.yaw, cur_a.pitch
-                last_a = cur_a
-            elif last_a is not None:
-                # Bot is dead/respawning or postgame: clear active buttons but keep score
-                cur_a = TickInput(
-                    tick=sim_tick,
-                    ms=last_a.ms,
-                    btn=0,
-                    fwd=0,
-                    right=0,
-                    pitch=last_a.pitch,
-                    yaw=last_a.yaw,
-                    weap=last_a.weap,
-                    ads=0.0,
-                    hp=0,
-                    kills=last_a.kills,
-                    deaths=last_a.deaths,
-                    score=last_a.score,
-                )
-
-            dyaw_b = dpitch_b = 0.0
-            if cur_b is not None:
-                if prev_yaw_b is not None and prev_pitch_b is not None:
-                    dyaw_b = angle_delta_deg(cur_b.yaw, prev_yaw_b)
-                    dpitch_b = cur_b.pitch - prev_pitch_b
-                if last_b is not None and cur_b.weap != last_b.weap:
-                    weap_flash_b = 6
-                prev_yaw_b, prev_pitch_b = cur_b.yaw, cur_b.pitch
-                last_b = cur_b
-            elif last_b is not None:
-                cur_b = TickInput(
-                    tick=sim_tick,
-                    ms=last_b.ms,
-                    btn=0,
-                    fwd=0,
-                    right=0,
-                    pitch=last_b.pitch,
-                    yaw=last_b.yaw,
-                    weap=last_b.weap,
-                    ads=0.0,
-                    hp=0,
-                    kills=last_b.kills,
-                    deaths=last_b.deaths,
-                    score=last_b.score,
-                )
-
-            in_fk = fk_start is not None and sim_tick >= fk_start
-
-            canvas = Image.new("RGBA", (OUT_W, OUT_H), (0, 0, 0, 0))
-            if not in_fk:
-                ctrl_a = draw_controller(
-                    cur_a,
-                    dyaw_a,
-                    dpitch_a,
-                    weap_flash_a > 0,
-                    ACCENT_A,
-                    font_btn=font_btn,
-                    font_trig=font_trig,
-                )
-                ctrl_b = draw_controller(
-                    cur_b,
-                    dyaw_b,
-                    dpitch_b,
-                    weap_flash_b > 0,
-                    ACCENT_B,
-                    font_btn=font_btn,
-                    font_trig=font_trig,
-                )
-                draw_center_hud(
-                    canvas,
-                    name_a=name_a,
-                    score_a=last_a.score if last_a else 0,
-                    ctrl_a=ctrl_a,
-                    name_b=name_b,
-                    score_b=last_b.score if last_b else 0,
-                    ctrl_b=ctrl_b,
-                    font_name=font_name,
-                    font_score=font_score,
-                )
-                sim_sec = i / float(SIM_HZ)
-                if any(s <= sim_sec < e for s, e in ff_intervals):
+            canvas = Image.new("RGBA", (OUT_W, OUT_H))
+            if fk_start is None or sim_tick < fk_start:
+                for player, log in zip(players, logs, strict=True):
+                    player.update(log.get(sim_tick), dt)
+                draw_center_hud(canvas, players, minimap)
+                fast = any(s <= i / SIM_HZ < e for s, e in ff_intervals)
+                dt = 1 / (SIM_HZ * (idle_speed if fast else 1))
+                if fast:
                     draw_ff_badge(canvas, idle_speed, font_ff)
-
-            if weap_flash_a > 0:
-                weap_flash_a -= 1
-            if weap_flash_b > 0:
-                weap_flash_b -= 1
 
             proc.stdin.write(canvas.tobytes())
     except BrokenPipeError:
@@ -1080,6 +978,8 @@ def main() -> int:
     ap.add_argument("bot_b", help="Bottom FPV BotBrain ID (e.g. default)")
     ap.add_argument("--name-a", default=None, help="Display nickname for Bot A (default: bot_a)")
     ap.add_argument("--name-b", default=None, help="Display nickname for Bot B (default: bot_b)")
+    ap.add_argument("--color-a", type=parse_accent, default=ACCENT_A, help="Top player color (RRGGBB)")
+    ap.add_argument("--color-b", type=parse_accent, default=ACCENT_B, help="Bottom player color (RRGGBB)")
     ap.add_argument("--score", type=int, default=1000, help="Score limit (default: 1000 = 20 kills)")
     ap.add_argument("--time-min", type=int, default=10, help="Time limit in minutes (default: 10)")
     ap.add_argument("--seed", type=int, default=1, help="Base bot RNG seed (default: 1)")
@@ -1097,6 +997,8 @@ def main() -> int:
     ap.add_argument("--keep-temp", action="store_true", help="Keep intermediate POV videos and input log")
     ap.add_argument("--sequential", action="store_true", help="Render Top and Bottom FPVs sequentially instead of in parallel")
     args = ap.parse_args()
+    if args.color_a == args.color_b:
+        ap.error("choose distinct player colors")
 
     root = Path(__file__).resolve().parents[2]
     env = load_dotenv(root)
@@ -1256,11 +1158,14 @@ def main() -> int:
             )
 
         # 4. Composite vertical phone video with nicknames + live controllers + idle speedup
-        inputs_by_client = load_input_log(input_log)
+        inputs_by_client, minimap = load_input_log(input_log)
         composite_vertical_video(
             pov_a=pov_a_mp4,
             pov_b=pov_b_mp4,
             inputs_by_client=inputs_by_client,
+            minimap=minimap,
+            accent_a=args.color_a,
+            accent_b=args.color_b,
             id_a=id_a,
             id_b=id_b,
             name_a=name_a,

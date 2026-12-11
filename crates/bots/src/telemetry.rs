@@ -1,11 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 
 use playerstate_iw4::{UserCmd, buttons};
-use sim::ClientId;
 use sim::match_state::ClientMatchState;
+use sim::{ClientId, SimWorld};
 
+use crate::nav::{GRID_IN, NavGraph, SNAP_IN, nearest_within};
 use crate::observation::{BotEvent, BotObservation, Stance, WeaponAction, WeaponClass};
 
 #[derive(Default)]
@@ -56,6 +57,29 @@ impl ArenaTelemetry {
                 && std::env::var_os("IW4L_BOT_INPUT_LOG").is_some_and(|v| !v.is_empty()))
     }
 
+    pub(crate) fn record_minimap(&mut self, world: &SimWorld, nav: &NavGraph) {
+        if self.input_log_checked {
+            return;
+        }
+        let Some(log) = self.ensure_input_log() else {
+            return;
+        };
+        let spawn_regions: HashSet<_> = world
+            .authored_spawn_origins()
+            .into_iter()
+            .filter_map(|pos| nearest_within(nav, pos, SNAP_IN))
+            .map(|i| nav.component[i as usize])
+            .collect();
+        let nodes: Vec<_> = nav
+            .nodes
+            .iter()
+            .zip(&nav.component)
+            .filter(|(_, region)| spawn_regions.is_empty() || spawn_regions.contains(*region))
+            .map(|(node, _)| node)
+            .collect();
+        let _ = writeln!(log, "{{\"grid\":{GRID_IN},\"nodes\":{nodes:?}}}");
+    }
+
     pub fn reset(&mut self) {
         self.prev.clear();
         if let Some(log) = self.input_log.as_mut() {
@@ -86,11 +110,13 @@ impl ArenaTelemetry {
                 .unwrap_or((0, 0, 0));
             let _ = writeln!(
                 log,
-                "{{\"tick\":{tick},\"ms\":{time_ms},\"id\":{},\"name\":{name:?},\"brain\":{brain:?},\"btn\":{},\"fwd\":{},\"right\":{},\"pitch\":{:.2},\"yaw\":{:.2},\"weap\":{},\"ads\":{:.3},\"hp\":{},\"k\":{kills},\"d\":{deaths},\"score\":{score}}}",
+                "{{\"tick\":{tick},\"ms\":{time_ms},\"id\":{},\"name\":{name:?},\"brain\":{brain:?},\"btn\":{},\"fwd\":{},\"right\":{},\"x\":{:.2},\"y\":{:.2},\"pitch\":{:.2},\"yaw\":{:.2},\"weap\":{},\"ads\":{:.3},\"hp\":{},\"k\":{kills},\"d\":{deaths},\"score\":{score}}}",
                 client_id.0,
                 cmd.buttons,
                 cmd.forwardmove,
                 cmd.rightmove,
+                s.origin[0],
+                s.origin[1],
                 s.viewangles[0],
                 s.viewangles[1],
                 s.weapon,

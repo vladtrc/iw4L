@@ -24,6 +24,7 @@ ARENA_ZONE ?= mp_rust
 FPS ?= 30
 SIMS ?= 1
 OUT ?=
+ARENA_COLORS = $(if $(COLOR_A),--color-a '$(COLOR_A)') $(if $(COLOR_B),--color-b '$(COLOR_B)')
 OUT_ARG = $(if $(OUT),--out '$(OUT)',)
 
 .PHONY: arena arena-video brains help
@@ -40,8 +41,8 @@ arena: require-games
 	cd $(ROOT) && $(CARGO) run -q -p xtask -- query extras/1v1rustai/perfetto/arena_notes.sql
 
 arena-video: require-games
-	cd $(ROOT) && python3 $(ROOT)/extras/1v1rustai/arena-video.py $(A) $(B) --name-a '$(NAME_A)' --name-b '$(NAME_B)' --score $(SCORE) --time-min $(TIME_MIN) --seed $(SEED) --sims $(SIMS) --zone $(ARENA_ZONE) --class-preset $(CLASS) --fps $(FPS) --profile $(PROFILE) $(OUT_ARG)
+	cd $(ROOT) && python3 $(ROOT)/extras/1v1rustai/arena-video.py $(A) $(B) --name-a '$(NAME_A)' --name-b '$(NAME_B)' $(ARENA_COLORS) --score $(SCORE) --time-min $(TIME_MIN) --seed $(SEED) --sims $(SIMS) --zone $(ARENA_ZONE) --class-preset $(CLASS) --fps $(FPS) --profile $(PROFILE) $(OUT_ARG)
 
 help:
 	@echo "make -f extras/1v1rustai/Makefile arena [A=osprey] [B=grok] [SCORE=1000] [SEED=1]"
-	@echo "make -f extras/1v1rustai/Makefile arena-video A=kestrel B=default [SCORE=1000] [FPS=30] [SIMS=1]"
+	@echo "make -f extras/1v1rustai/Makefile arena-video A=kestrel B=default [SCORE=1000] [FPS=30] [SIMS=1] [COLOR_A=RRGGBB COLOR_B=RRGGBB]"

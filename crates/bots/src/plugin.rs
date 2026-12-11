@@ -359,6 +359,7 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
     let start = (net.authority_clock.tick as usize / 2) % count.max(1);
     let seed = bots.roster.seed;
     let locked_class = bots.roster.locked_class.clone();
+    bots.telemetry.record_minimap(&world.0, &bots.nav.graph);
     let telemetry_active = bots.telemetry.is_active();
     let scoreboard = telemetry_active
         .then(|| world.0.clients_scoreboard())

@@ -10,7 +10,7 @@ Standalone AI duel arena and video pipeline for `mp_rust` 1v1 Intervention match
   - `gemini_apex`
   - `osprey`
   - `grok`
-- `arena-video.py`: simulates one or more headless duels, renders both POVs, and composites a 9:16 dual-FPV MP4 with live controller overlays and final killcam.
+- `arena-video.py`: simulates one or more headless duels, renders both POVs, and composites a 9:16 dual-FPV MP4 with live scores, player positions on a shared minimap, controller inputs and the final killcam.
 - `perfetto/`: PerfettoSQL queries (`arena_bots.sql`, `arena_events.sql`, `arena_notes.sql`).
 - `Makefile`: standalone `arena` and `arena-video` targets.
 
@@ -23,5 +23,11 @@ Contestant brains are **off by default** in core builds and enabled via the `are
 make -f extras/1v1rustai/Makefile arena A=osprey B=grok SCORE=1000 SEED=1
 
 # 9:16 dual-FPV phone video
-make -f extras/1v1rustai/Makefile arena-video A=kestrel B=default SCORE=1000 FPS=30
+make -f extras/1v1rustai/Makefile arena-video A=osprey B=meridian SCORE=1000 SEED=1 FPS=30 \
+  NAME_A='Osprey · opus55' NAME_B='Meridian · astra63' COLOR_A=E47D5D COLOR_B=34D6C1
 ```
+
+The video uses `NAME_A` and `NAME_B` as display labels. Spaces and punctuation
+such as `·` become underscores in game commands and filenames. Set `COLOR_A`
+and `COLOR_B` to distinct six-digit RGB values to match each label to its map
+marker and controller. The first player appears above the second.
