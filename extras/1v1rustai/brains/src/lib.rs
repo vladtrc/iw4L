@@ -7,6 +7,7 @@
 mod gemini_apex;
 mod grok;
 mod kestrel;
+mod meridian;
 mod osprey;
 
 use bots::{BotBrain, BrainSpec};
@@ -29,6 +30,11 @@ fn build_osprey(seed: u64) -> Box<dyn BotBrain> {
 
 /// All contestant brains packaged in `extras/1v1rustai`.
 pub const ARENA_BRAINS: &[BrainSpec] = &[
+    BrainSpec {
+        id: "meridian",
+        summary: "Rust duelist with lane-aware search and predictive quickscopes",
+        build: |seed| Box::new(meridian::Meridian::new(seed)),
+    },
     BrainSpec {
         id: "kestrel",
         summary: "Rust duel controller with exposure-aware aim",

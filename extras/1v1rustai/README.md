@@ -6,6 +6,7 @@ Standalone AI duel arena and video pipeline for `mp_rust` 1v1 Intervention match
 
 - `brains/` (`iw4l-arena-brains` crate): contestant `bots::BotBrain` implementations:
   - `kestrel`
+  - `meridian`
   - `gemini_apex`
   - `osprey`
   - `grok`
