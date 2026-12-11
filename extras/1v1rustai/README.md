@@ -27,7 +27,9 @@ make -f extras/1v1rustai/Makefile arena-video A=osprey B=meridian SCORE=1000 SEE
   NAME_A='Osprey · opus55' NAME_B='Meridian · astra63' COLOR_A=E47D5D COLOR_B=34D6C1
 ```
 
-The video uses `NAME_A` and `NAME_B` as display labels. Spaces and punctuation
-such as `·` become underscores in game commands and filenames. Set `COLOR_A`
-and `COLOR_B` to distinct six-digit RGB values to match each label to its map
-marker and controller. The first player appears above the second.
+The video uses `NAME_A` and `NAME_B` on the live HUD and the results panel
+after the final killcam. Game commands and filenames use underscores for spaces
+and punctuation such as `·`. The in-game name has a 15-byte limit. Longer names
+drop underscores if that makes them fit, otherwise they use the first 15 bytes.
+Set `COLOR_A` and `COLOR_B` to distinct six-digit RGB values to match each label
+to its map marker and controller. The first player appears above the second.

@@ -404,6 +404,25 @@ def draw_center_hud(canvas, players, minimap):
         canvas.paste(minimap.draw(players), ((OUT_W - MAP_SIZE) // 2, HALF_H - MAP_SIZE // 2))
 
 
+def draw_result(players):
+    card = Image.new("RGBA", (OUT_W, OUT_H), (0, 0, 0, 95))
+    d = ImageDraw.Draw(card)
+    d.rectangle((0, HALF_H - 320, OUT_W, HALF_H + 320), fill=INK)
+    for x, label, anchor in [(64, "1V1   /   FINAL", "lm"), (780, "KILLS", "rm"), (1016, "SCORE", "rm")]:
+        d.text((x, 727), label, font=load_font(32), fill=WHITE, anchor=anchor)
+    for i, player in enumerate(sorted(players, key=lambda p: p.last.score, reverse=True)):
+        y = 906 + 216 * i
+        d.line((64, y - 108, 1016, y - 108), fill=RULE, width=2)
+        d.rectangle((64, y - 45, 80, y + 45), fill=player.accent)
+        font = load_font(52)
+        if font.getlength(player.name) > 510:
+            font = load_font(max(1, int(52 * 510 / font.getlength(player.name))))
+        d.text((112, y), player.name, font=font, fill=WHITE, anchor="lm")
+        d.text((780, y), str(player.last.kills), font=load_font(100), fill=player.accent, anchor="rm")
+        d.text((1016, y), str(player.last.score), font=load_font(64), fill=WHITE, anchor="rm")
+    return card
+
+
 def draw_ff_badge(canvas: Image.Image, speed: float, font: ImageFont.ImageFont) -> None:
     d = ImageDraw.Draw(canvas)
     label = f">> {speed:g}x"
@@ -753,17 +772,17 @@ def composite_vertical_video(
         f"[{top}]{view},pad={OUT_W}:{VIEW_H + HUD_H}:0:0[top]",
         f"[1:v]{view}[bot]",
         "[top][bot]vstack=inputs=2[stacked]",
-        "[stacked][2:v]overlay=0:0:shortest=1:eof_action=pass[dual_hud]",
     ])
     if fk_start_sec is not None:
         filter_parts.extend([
             f"[a_fk_bg]scale=-2:{OUT_H}:flags=bilinear,crop={OUT_W}:{OUT_H}:(iw-{OUT_W})/2:0,boxblur=28:2,eq=brightness=-0.18,setsar=1[fk_bg]",
             f"[a_fk_fg]scale={OUT_W}:-2:flags=lanczos,setsar=1[fk_fg]",
             "[fk_bg][fk_fg]overlay=(W-w)/2:(H-h)/2[fk_full]",
-            f"[dual_hud][fk_full]overlay=0:0:enable='gte(t,{fk_start_sec:.3f})'[vbase]",
+            f"[stacked][fk_full]overlay=0:0:enable='gte(t,{fk_start_sec:.3f})'[views]",
         ])
     else:
-        filter_parts.append("[dual_hud]null[vbase]")
+        filter_parts.append("[stacked]null[views]")
+    filter_parts.append("[views][2:v]overlay=0:0:shortest=1:eof_action=pass[vbase]")
 
     audio_src = "0:a" if audio_a else ("1:a" if audio_b else None)
     map_audio: List[str] = []
@@ -844,6 +863,7 @@ def composite_vertical_video(
     font_ff = load_font(32, bold=True, mono=True)
     players = (Player(name_a, accent_a), Player(name_b, accent_b))
     logs = (inputs_by_client.get(id_a, {}), inputs_by_client.get(id_b, {}))
+    result_card = None
     dt = 1 / SIM_HZ
     try:
         for i in range(total_overlay_frames):
@@ -857,6 +877,11 @@ def composite_vertical_video(
                 dt = 1 / (SIM_HZ * (idle_speed if fast else 1))
                 if fast:
                     draw_ff_badge(canvas, idle_speed, font_ff)
+            elif fk_end is not None and sim_tick >= fk_end and i / SIM_HZ >= duration - 5:
+                if result_card is None and all(p.last for p in players):
+                    result_card = draw_result(players)
+                if result_card is not None:
+                    canvas = result_card
 
             proc.stdin.write(canvas.tobytes())
     except BrokenPipeError:
@@ -884,6 +909,14 @@ class SimResult:
     kills_b: int
     total_kills: int
     time_ms: int
+
+
+def client_name(token: str) -> str:
+    # IW4 snapshots reserve the last byte of a 16-byte name for the terminator.
+    if len(token) <= 15:
+        return token
+    compact = token.replace("_", "")
+    return compact if 0 < len(compact) <= 15 else token[:15]
 
 
 def run_single_simulation(
@@ -915,8 +948,8 @@ def run_single_simulation(
     )
     serve_cmds = (
         f"wait world; force_match_start; record {demo_name}; "
-        f"bot add 1 brain={args.bot_a} name={safe_a}; "
-        f"bot add 1 brain={args.bot_b} name={safe_b}; "
+        f"bot add 1 brain={args.bot_a} name={client_name(safe_a)}; "
+        f"bot add 1 brain={args.bot_b} name={client_name(safe_b)}; "
         f"wait match_end; bot stats; wait torn; stoprecord; quit"
     )
     serve_out = run_step(
