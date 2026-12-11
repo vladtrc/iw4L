@@ -128,7 +128,11 @@ BENCH_MAP_CMDS ?= wait world; spawn 0; wait ambient; force_match_start; wait 10s
 BENCH_DEMO_CMDS ?=
 bench: require-games
 	@test -n "$(or $(BENCH_DEMO),$(ZONE),$(ARGS))" || { echo "usage: make bench <demo>            e.g. make bench demo0011"; echo "       make bench ZONE=<zone>       e.g. make bench ZONE=mp_boneyard"; exit 1; }
-	cd $(ROOT) && IW4L_BENCH_STARTED_NS=$$(date +%s%N) IW4L_BENCH=1 IW4L_PERF=1 IW4L_PRESENT_MODE=AutoNoVsync $(CARGO) run $(PROFILE_ARG) -p launcher -- $(GAMETYPE_ARG) $(BENCH_TARGET)
+	@cd $(ROOT) && bash -o pipefail -ec 'log=$$(mktemp); trap "rm -f \"$$log\"" EXIT; \
+	  IW4L_BENCH_STARTED_NS=$$(date +%s%N) IW4L_BENCH=1 IW4L_PERF=1 IW4L_PRESENT_MODE=AutoNoVsync "$$@" | tee "$$log"; \
+	  trace=$$(sed -n "s/^perf: wrote \(.*\.pftrace\) (.* bytes)$$/\1/p" "$$log" | tail -n 1); \
+	  test -n "$$trace" || { echo "bench: no flushed trace found" >&2; exit 1; }; \
+	  $(CARGO) run --quiet -p xtask -- bench "$$trace"' -- $(CARGO) run $(PROFILE_ARG) -p launcher -- $(GAMETYPE_ARG) $(BENCH_TARGET)
 
 # `play <demo>` when a demo was named, `map <zone>` otherwise. A demo carries
 # its own zone in the header, so ZONE= only overrides it.
@@ -335,8 +339,8 @@ help:
 	@echo "                  CMDS='wait world; wait 5s; quit' mid-play"
 	@echo "make render <clip> render a Library clip to iw4l-artifacts/renders/<clip>.mp4 [FPS=60]"
 	@echo "make bench <demo>  the bench: map-load breakdown, frame time by span,"
-	@echo "                  render/GPU/work counters; printed at exit, written to"
-	@echo "                  iw4l-artifacts/bench/ and the run dir as a package"
+	@echo "                  worst frames and render/GPU/work counters; printed at exit;"
+	@echo "                  trace and manifest retained in iw4l-artifacts/runs/"
 	@echo "                  a goal is always a demo name; ZONE=mp_boneyard benches"
 	@echo "                  a live map instead, DEMO=demo0011 is the goal form"
 	@echo "                  same [profile.play] as map/play"

@@ -1,8 +1,13 @@
 # Benchmark reports
 
 `make bench` records a native Perfetto trace and a manifest. Analysis runs
-outside the game through Trace Processor. Benchmarks keep running when
-unfocused; `IW4L_BENCH=1` also enables load-job observations and a settled
+outside the game through Trace Processor, automatically after the launcher exits.
+The terminal report includes frame-time percentiles, FPS, hitches, hot spans,
+the ten slowest gameplay frames with their five largest overlapping spans,
+load milestones and counters. The final wall interval is excluded because it
+ends at trace flush rather than at the next frame boundary. Span overlap is
+inclusive and concurrent or nested measurements must not be added.
+Benchmarks keep running when unfocused; `IW4L_BENCH=1` also enables load-job observations and a settled
 screenshot. `IW4L_PERF=1` records the trace.
 
 ```bash
@@ -13,6 +18,7 @@ cargo xtask bench iw4l-artifacts/runs/<uuid>
 cargo xtask query <uuid> bench_spans.sql
 cargo xtask query <uuid> bench_counters.sql
 cargo xtask query <uuid> bench_frames.sql
+cargo xtask query <uuid> bench_worst_frames.sql
 cargo xtask query <uuid> bench_waterfall.sql
 cargo xtask query <uuid> bench_load.sql
 cargo xtask query <uuid> bench_jobs.sql

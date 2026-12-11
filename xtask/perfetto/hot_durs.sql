@@ -5,7 +5,7 @@ WITH active AS (
     MIN(CASE WHEN name = 'player_tick' THEN ts END),
     MIN(CASE WHEN name = 'world_ready' THEN ts END),
     MIN(ts)
-  ) AS start
+  ) AS start, MAX(CASE WHEN name = 'wall' THEN ts END) AS last_wall
   FROM slice
 )
 SELECT name, dur
@@ -46,4 +46,6 @@ WHERE name IN (
   'Bookkeeping'
 )
 AND ts >= active.start
+-- The final wall interval ends at trace flush, not at a frame boundary.
+AND (name != 'wall' OR ts < active.last_wall)
 ORDER BY name, dur;

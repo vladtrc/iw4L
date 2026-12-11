@@ -105,6 +105,21 @@ fn bench_inner(root: &Path, trace_arg: Option<&Path>) -> Result<(), String> {
 
     println!("\nactive gameplay frame summary (ms)");
     print_hot_percentiles(&hot)?;
+    println!("\nworst 10 active gameplay frames (top 5 overlapping spans each)");
+    println!("Overlap is inclusive; nested/concurrent spans are not additive.");
+    print_table(&run_sql_file(
+        root,
+        &processor,
+        &trace,
+        "xtask/perfetto/bench_worst_frames.sql",
+    )?);
+    println!("\nmap-load milestones (ms)");
+    print_table(&run_sql_file(
+        root,
+        &processor,
+        &trace,
+        "xtask/perfetto/bench_waterfall.sql",
+    )?);
     println!("\ncounters");
     print_table(&counters);
     Ok(())
@@ -759,8 +774,9 @@ fn print_hot_percentiles(table: &Table) -> Result<(), String> {
         let hitch_30 = values.iter().filter(|ms| **ms >= 1000.0 / 30.0).count();
         let hitch_20 = values.iter().filter(|ms| **ms >= 50.0).count();
         println!(
-            "wall: fps_p50={:.1} hitches>=33.3ms={} >=50ms={} avg={:.3}ms",
+            "wall: fps_p50={:.1} avg_fps={:.1} hitches>=33.3ms={} >=50ms={} avg={:.3}ms",
             1000.0 / wall.p50.max(f64::EPSILON),
+            1000.0 / wall.avg.max(f64::EPSILON),
             hitch_30,
             hitch_20,
             wall.avg
