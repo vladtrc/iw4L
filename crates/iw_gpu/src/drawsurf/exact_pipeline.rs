@@ -80,12 +80,6 @@ pub(super) struct ExactPipelineRegistry {
     by_canonical: HashMap<CanonicalPipelineKey, ExactPipelineSlot>,
     modules_built: usize,
     deduped_pipelines: usize,
-    pipeline_cache: Option<wgpu::PipelineCache>,
-    pipeline_cache_key: Option<String>,
-    pipeline_cache_dirty: bool,
-    pipeline_cache_saved_once: bool,
-    pipeline_cache_write_done: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
-
     queued: HashMap<
         ModuleKey,
         (
@@ -237,34 +231,16 @@ impl ExactPipelineRegistry {
             return;
         }
 
-        let gpu = device.wgpu_device();
-        if self.pipeline_cache.is_none() && gpu.features().contains(wgpu::Features::PIPELINE_CACHE)
-        {
-            let key = "exact_v1".to_owned();
-            let bytes =
-                asset_transport::cooked_bundle::MappedCache::open("vk_pipeline_cache", &key);
-            // SAFETY: cache bytes are from wgpu's get_data; wgpu validates the backend header.
-            self.pipeline_cache = Some(unsafe {
-                gpu.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
-                    label: Some("iw4_exact_pipeline_cache"),
-                    data: bytes.as_deref(),
-                    fallback: true,
-                })
-            });
-            self.pipeline_cache_key = Some(key);
-        }
         for (module, (source, plans)) in self.queued.drain() {
-            let cache = self.pipeline_cache.clone();
             let device = device.wgpu_device().clone();
             self.jobs.push(frame::workers::spawn_load(async move {
-                build_port(&device, module, source, plans, cache.as_ref())
+                build_port(&device, module, source, plans)
             }));
         }
     }
 
     fn install_build(&mut self, build: PortBuild) {
         self.modules_built += 1;
-        self.pipeline_cache_dirty = true;
         for (slot, pipeline) in build.pipelines {
             self.slots[slot.0 as usize] = SlotState::Ready(pipeline);
         }
@@ -279,15 +255,13 @@ impl ExactPipelineRegistry {
         }
     }
 
-    pub fn persist_pipeline_cache(&mut self) {
-        // Warmup has consumed the transient module-source and task queues.
-        // Keep only the live pipeline registry and cache, not warmup capacity.
+    pub fn complete_warmup(&mut self) {
+        if self.slots.is_empty() {
+            return;
+        }
         if self.queued.is_empty() && self.jobs.is_empty() {
             self.queued = HashMap::new();
             self.jobs = Vec::new();
-        }
-        if self.pipeline_cache_saved_once || !self.pipeline_cache_dirty {
-            return;
         }
         diag::info!(
             World,
@@ -297,24 +271,6 @@ impl ExactPipelineRegistry {
             self.deduped_pipelines,
             self.modules_built,
         );
-        self.pipeline_cache_saved_once = true;
-        if let (Some(cache), Some(key)) = (&self.pipeline_cache, &self.pipeline_cache_key)
-            && let Some(data) = cache.get_data()
-        {
-            let key = key.clone();
-            let (done, completion) = std::sync::mpsc::channel();
-            *self
-                .pipeline_cache_write_done
-                .get_mut()
-                .expect("cache write completion") = Some(completion);
-            // Runtime persistence never waits for the filesystem. Keep only a
-            // completion receiver so shutdown can order its final cache write.
-            std::thread::spawn(move || {
-                let _ = asset_transport::cache_put("vk_pipeline_cache", &key, &data);
-                let _ = done.send(());
-            });
-            self.pipeline_cache_dirty = false;
-        }
     }
 
     pub(super) fn module_n(&self) -> usize {
@@ -326,32 +282,11 @@ impl ExactPipelineRegistry {
     }
 }
 
-impl Drop for ExactPipelineRegistry {
-    fn drop(&mut self) {
-        // Do not let an older warmup snapshot overwrite the final cache.
-        if let Some(done) = self
-            .pipeline_cache_write_done
-            .get_mut()
-            .expect("cache write completion")
-            .take()
-        {
-            let _ = done.recv();
-        }
-        if self.pipeline_cache_dirty
-            && let (Some(cache), Some(key)) = (&self.pipeline_cache, &self.pipeline_cache_key)
-            && let Some(data) = cache.get_data()
-        {
-            let _ = asset_transport::cache_put("vk_pipeline_cache", key, &data);
-        }
-    }
-}
-
 fn build_port(
     device: &wgpu::Device,
     module: ModuleKey,
     source: ExactModuleSource,
     plans: Vec<(ExactPipelineSlot, ExactPipelinePlan)>,
-    cache: Option<&wgpu::PipelineCache>,
 ) -> PortBuild {
     let digest: String = module
         .wgsl_hash
@@ -367,7 +302,7 @@ fn build_port(
     let pipelines = {
         plans
             .into_iter()
-            .map(|(slot, plan)| (slot, build_pipeline(device, &shader, &plan, cache)))
+            .map(|(slot, plan)| (slot, build_pipeline(device, &shader, &plan)))
             .collect()
     };
     // Drop `shader` immediately: `wgpu::RenderPipeline` does not need the
@@ -390,7 +325,6 @@ fn build_pipeline(
     device: &wgpu::Device,
     shader: &ShaderModule,
     plan: &ExactPipelinePlan,
-    cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
     let buffers: Vec<Option<wgpu::VertexBufferLayout>> = plan
         .vertex_buffers
@@ -420,6 +354,6 @@ fn build_pipeline(
         depth_stencil: Some(plan.depth_stencil.clone()),
         multisample: plan.multisample,
         multiview_mask: None,
-        cache,
+        cache: None,
     })
 }

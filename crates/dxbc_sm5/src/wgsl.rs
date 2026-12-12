@@ -1169,6 +1169,15 @@ pub fn lower_pass_with_exit_clip(
     } else {
         "vec4<f32>(varyings.position.z)"
     };
+    out.push_str("\nfn dx_pixel_main(varyings: DxVaryings) -> vec4<f32> {\n");
+    out.push_str(&stage_body(
+        pixel,
+        Stage::Pixel,
+        abi,
+        format!("return {colour};"),
+        &prologue,
+    )?);
+    out.push_str("}\n");
     let entries = core::iter::once((FRAGMENT_ENTRY.to_string(), String::new()))
         .chain(abi.alpha_tests.iter().cloned());
     out.push_str(
@@ -1208,8 +1217,11 @@ pub fn lower_pass_with_exit_clip(
             } else {
                 format!("return {output};")
             };
-            let epilogue = format!("{{ let dx_colour = {colour}; {test} {clip_test} {returned} }}");
-            out.push_str(&stage_body(pixel, Stage::Pixel, abi, epilogue, &prologue)?);
+            writeln!(
+                out,
+                "    let dx_colour = dx_pixel_main(varyings); {test} {clip_test} {returned}"
+            )
+            .unwrap();
             out.push_str("}\n");
         }
     }

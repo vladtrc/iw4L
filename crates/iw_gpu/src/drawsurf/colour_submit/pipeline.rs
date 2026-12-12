@@ -59,17 +59,15 @@ pub(super) fn kick_extracted_colour_pipelines(
     registry.flush(&device);
     registry.finish_pending();
     warmup.ready = warmup.total;
-    if warmup.initialized && warmup.ready == warmup.total {
-        registry.persist_pipeline_cache();
-        if !kicked.sources_released {
-            for port in &pipeline.ports {
-                port.port.module.release_clean_pages();
-                for clipped in port.port.clipped.iter().flatten() {
-                    clipped.release_clean_pages();
-                }
+    if warmup.initialized && warmup.ready == warmup.total && !kicked.sources_released {
+        registry.complete_warmup();
+        for port in &pipeline.ports {
+            port.port.module.release_clean_pages();
+            for clipped in port.port.clipped.iter().flatten() {
+                clipped.release_clean_pages();
             }
-            kicked.sources_released = true;
         }
+        kicked.sources_released = true;
     }
 }
 

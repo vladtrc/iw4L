@@ -70,8 +70,15 @@ fn cooked_ports_key(
     let source = catalog.parts().source_key.as_ref()?;
     let jobs = bincode::serialize(unique).ok()?;
     let uber = [uber_mode()];
+    // The packed entry ABI is unchanged. Loose WGSL needs a new key after lowering changes.
+    let packed =
+        asset_transport::iwpack::selected_pack_active() || asset_transport::iwpack::recording();
     Some(asset_transport::artifact_cache::cooked_key(
-        PORTS_DOMAIN,
+        if packed {
+            PORTS_DOMAIN
+        } else {
+            "compiled_ports_v6"
+        },
         &[source.as_bytes(), &uber, &jobs],
     ))
 }

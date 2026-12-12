@@ -101,6 +101,7 @@ impl NativeRenderer {
             {
                 pass.reset();
             }
+            diag::trim_allocator_memory();
         }
         if boundaries.live_scope || boundaries.timeline {
             if let Some(hud) = self.passes.hud.as_mut() {
