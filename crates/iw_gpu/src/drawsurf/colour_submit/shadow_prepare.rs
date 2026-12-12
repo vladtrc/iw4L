@@ -40,7 +40,7 @@ pub(super) fn open_shadow_table_epoch(
 #[derive(Default)]
 struct ShadowExecScratch {
     executor: MaterialDrawExecutor,
-    code_sources: RuntimeCodeSources,
+    sun_sources: [RuntimeCodeSources; 2],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -211,6 +211,17 @@ struct ShadowFlush<'a> {
 }
 
 #[derive(Clone, Copy)]
+struct ShadowDraw {
+    item: RetainedDrawItem,
+    tech: TechType,
+    kind: ShadowFlushKind,
+    start: u32,
+    count: u32,
+    ring_epoch: u32,
+    single_owner: bool,
+}
+
+#[derive(Clone, Copy)]
 enum ShadowFlushKind {
     World,
     Smodel,
@@ -312,6 +323,7 @@ pub(super) struct SunStaticPreparation {
     world_draws: Vec<PreparedExactDraw>,
     smodel_draws: Vec<PreparedExactDraw>,
     dynamic_draws: [Vec<PreparedExactDraw>; 2],
+    flat_draws: Vec<ShadowDraw>,
     static_revision: u64,
 }
 
@@ -356,73 +368,6 @@ impl SunStaticPreparation {
     }
 }
 
-impl ExactPrepare<'_> {
-    fn prepare_shadow_flush_draws(
-        &mut self,
-        executor: &mut MaterialDrawExecutor,
-        view: Option<MaterialExecView<'_>>,
-        flush: ShadowFlush<'_>,
-        product: &FrameProduct,
-        target: ExactPrepareTarget,
-        out: &mut Vec<PreparedExactDraw>,
-    ) -> Result<(), String> {
-        let result: Result<(), String> = (|| {
-            if flush.draw_count == 0 {
-                return Err("EmptyFlush".into());
-            }
-            let (item, tech) = shadow_flush_owner(
-                &product.ordered_draws,
-                &product.draw_tech,
-                flush.owner_draws,
-                flush.draw_offset,
-                flush.kind,
-            )?;
-            let view = view.ok_or_else(|| "MaterialTablesMissing".to_string())?;
-
-            let pipeline = self.pipeline_res;
-            executor
-                .execute_structured(view, item, tech, |rows| {
-                    pipeline.all_passes_structured(rows)
-                })
-                .map_err(|_| "ExecRefused".to_string())?;
-            let start_idx = out.len();
-            self.slice_plane = match item.kind {
-                RetainedDrawKind::XModel { portal_slice, .. } => portal_slice,
-                _ => None,
-            };
-            self.prepare_ready_hit(
-                item,
-                executor,
-                target,
-                &mut None,
-                super::ShadowProductDependencies::NONE,
-                out,
-            )
-            .map_err(|cause| format!("{cause:?}"))?;
-            if self.static_draw_mode && !self.last_all_structured {
-                out.truncate(start_idx);
-                return Err("NonStructuredStaticShadow".into());
-            }
-            for draw in &mut out[start_idx..] {
-                if product.kind() != FrameProductKind::SunShadow {
-                    draw.model_authored_bounds = None;
-                    draw.model_lod = None;
-                }
-                if draw.tess != ExactTessBind::SmodelSkinned {
-                    draw.start = flush.draw_start;
-                    draw.count = flush.draw_count;
-                    draw.ring_epoch = flush.ring_epoch;
-                    if flush.owner_draws.len() != 1 {
-                        draw.cull_bounds = None;
-                    }
-                }
-            }
-            Ok(())
-        })();
-        result.map_err(|cause| format!("{}:{cause}", flush.kind.family()))
-    }
-}
-
 struct ShadowPassContext<'a, 'b> {
     prepare: ExactPrepare<'a>,
     executor: &'b mut MaterialDrawExecutor,
@@ -431,6 +376,7 @@ struct ShadowPassContext<'a, 'b> {
     target: ExactPrepareTarget,
     miss: u32,
     miss_rows: Option<BTreeMap<String, u32>>,
+    deferred_flat_draws: Option<Vec<ShadowDraw>>,
 }
 
 impl ShadowPassContext<'_, '_> {
@@ -442,15 +388,99 @@ impl ShadowPassContext<'_, '_> {
     }
 
     fn prepare_flush(&mut self, flush: ShadowFlush<'_>, out: &mut Vec<PreparedExactDraw>) {
-        if let Err(cause) = self.prepare.prepare_shadow_flush_draws(
-            self.executor,
-            self.view,
-            flush,
-            self.product,
-            self.target,
-            out,
+        if flush.draw_count == 0 {
+            self.record_miss(format!("{}:EmptyFlush", flush.kind.family()));
+            return;
+        }
+        let (item, tech) = match shadow_flush_owner(
+            &self.product.ordered_draws,
+            &self.product.draw_tech,
+            flush.owner_draws,
+            flush.draw_offset,
+            flush.kind,
         ) {
-            self.record_miss(cause);
+            Ok(owner) => owner,
+            Err(cause) => {
+                self.record_miss(format!("{}:{cause}", flush.kind.family()));
+                return;
+            }
+        };
+        self.prepare_draw(
+            &ShadowDraw {
+                item: *item,
+                tech,
+                kind: flush.kind,
+                start: flush.draw_start,
+                count: flush.draw_count,
+                ring_epoch: flush.ring_epoch,
+                single_owner: flush.owner_draws.len() == 1,
+            },
+            out,
+        );
+    }
+
+    fn prepare_draw(&mut self, draw: &ShadowDraw, out: &mut Vec<PreparedExactDraw>) {
+        let start = out.len();
+        let result = (|| {
+            let item = &draw.item;
+            let view = self.view.ok_or("MaterialTablesMissing")?;
+            let pipeline = self.prepare.pipeline_res;
+            let mut structured = true;
+            let execution = self
+                .executor
+                .execute_structured(view, item, draw.tech, |rows| {
+                    structured = pipeline.all_passes_structured(rows);
+                    structured
+                });
+            if let Some(draws) = self.deferred_flat_draws.as_mut()
+                && !structured
+                && asset_material::runtime::resolve_sorted_material(
+                    view.catalog,
+                    crate::drawsurf::backend::material_exec::draw_material_key(item),
+                )
+                .is_ok_and(|material| material.namespace == asset_core::FamilyId::new("t6"))
+            {
+                // T6's native depth passes bind view constants per cascade.
+                draws.push(*draw);
+                return Ok(());
+            }
+            execution.map_err(|_| "ExecRefused")?;
+            self.prepare.slice_plane = match item.kind {
+                RetainedDrawKind::XModel { portal_slice, .. } => portal_slice,
+                _ => None,
+            };
+            self.prepare
+                .prepare_ready_hit(
+                    item,
+                    self.executor,
+                    self.target,
+                    &mut None,
+                    super::ShadowProductDependencies::NONE,
+                    out,
+                )
+                .map_err(|cause| format!("{cause:?}"))?;
+            if self.prepare.static_draw_mode && !self.prepare.last_all_structured {
+                return Err("NonStructuredStaticShadow".into());
+            }
+            for prepared in &mut out[start..] {
+                if self.product.kind() != FrameProductKind::SunShadow {
+                    prepared.model_authored_bounds = None;
+                    prepared.model_lod = None;
+                }
+                if prepared.tess != ExactTessBind::SmodelSkinned {
+                    prepared.start = draw.start;
+                    prepared.count = draw.count;
+                    prepared.ring_epoch = draw.ring_epoch;
+                    if !draw.single_owner {
+                        prepared.cull_bounds = None;
+                    }
+                }
+            }
+            Ok::<(), String>(())
+        })();
+        if let Err(cause) = result {
+            out.truncate(start);
+            self.record_miss(format!("{}:{cause}", draw.kind.family()));
         }
     }
 
@@ -554,7 +584,7 @@ impl ShadowPassContext<'_, '_> {
 
 #[derive(Clone, Default)]
 pub(super) struct SunShadowSubmit {
-    pub(super) gpu: u32,
+    pub(super) ready: bool,
     pub(super) miss: u32,
 }
 
@@ -769,7 +799,10 @@ impl PreparedSunWork {
 
 impl SunShadowSubmit {
     fn refused() -> Self {
-        Self { gpu: 0, miss: 1 }
+        Self {
+            ready: false,
+            miss: 1,
+        }
     }
 }
 
@@ -899,6 +932,7 @@ impl<'a> ShadowPrepareInput<'a> {
             },
             miss: 0,
             miss_rows: Some(BTreeMap::new()),
+            deferred_flat_draws: None,
         };
         let mut all_prepared = Vec::new();
         let mut prepared_slots = Vec::new();
@@ -1170,28 +1204,50 @@ impl<'a> ShadowPrepareInput<'a> {
         let generation = extracted.world.generation.get();
 
         shadow_exec.executor.begin_list();
-        shadow_exec
-            .code_sources
-            .clone_from(&extracted.frame.exec_frame.code_sources);
-        if let Some(sun_frame) = extracted.frame.sun_shadow.as_ref() {
-            shadow_exec.code_sources.set_constant(
-                crate::drawsurf::CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0,
-                crate::drawsurf::code_transpose_matrix_rows(
-                    sun_frame.partitions[0].clip_from_world,
-                ),
-            );
-        }
-        let view = extracted.frame.sun_shadow.as_ref().and_then(|sun_frame| {
+        let frame = &extracted.frame.exec_frame;
+        let sources = &mut shadow_exec.sun_sources;
+        let views = extracted.frame.sun_shadow.as_ref().and_then(|sun_frame| {
             let (catalog, prepared_table) = exec_tables(extracted)?;
-            Some(MaterialExecView::shadow_partition(
-                catalog,
-                prepared_table,
-                &extracted.frame.exec_frame,
-                sun_frame.partitions[0].clip_from_world,
-                sun_frame.partitions[0].view,
-                &shadow_exec.code_sources,
-            ))
+            for (part, codes) in sun_frame.partitions.iter().zip(sources.iter_mut()) {
+                use crate::contracts::code_math::{
+                    camera_relative_view_projection, code_transpose_matrix_row4,
+                };
+                use crate::drawsurf::backend::overlay::{
+                    CODE_TRANSPOSE_PROJECTION, CODE_TRANSPOSE_VIEW_PROJECTION,
+                };
+                codes.clone_from(&frame.code_sources);
+                // Flat casters may multiply camera-relative WORLD0 by VP instead of reading WVP0.
+                for (index, matrix) in [
+                    (
+                        crate::drawsurf::CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0,
+                        part.clip_from_world,
+                    ),
+                    (
+                        CODE_TRANSPOSE_VIEW_PROJECTION,
+                        camera_relative_view_projection(part.clip_from_world, frame.view_origin),
+                    ),
+                    (CODE_TRANSPOSE_PROJECTION, part.projection),
+                ] {
+                    codes.set_constant_rows(index, &code_transpose_matrix_row4(matrix));
+                }
+                codes.set_constant_rows(
+                    crate::drawsurf::CODE_SHADOWMAP_POLYGON_OFFSET,
+                    &[part.polygon_offset.map(f32::to_bits)],
+                );
+            }
+            Some(std::array::from_fn::<_, 2, _>(|i| {
+                let part = &sun_frame.partitions[i];
+                MaterialExecView::shadow_partition(
+                    catalog,
+                    prepared_table,
+                    frame,
+                    part.clip_from_world,
+                    part.view,
+                    &sources[i],
+                )
+            }))
         });
+        let view = views.map(|views| views[0]);
         let table_clear_epoch = shadow_table.clear_epoch();
         let mut ctx = ShadowPassContext {
             prepare: self.exact_prepare(
@@ -1212,6 +1268,7 @@ impl<'a> ShadowPrepareInput<'a> {
             },
             miss: 0,
             miss_rows: None,
+            deferred_flat_draws: None,
         };
         let mut clear_partition_zero = false;
         let mut partitions = Vec::new();
@@ -1231,6 +1288,7 @@ impl<'a> ShadowPrepareInput<'a> {
             ctx.prepare.scene.reset_static_draws();
             ctx.prepare.static_draw_mode = true;
             ctx.product = static_product;
+            ctx.deferred_flat_draws = Some(Vec::new());
             let miss_before = ctx.miss;
             let mut world = Vec::with_capacity(static_packed.world.len());
             let mut smodel =
@@ -1261,6 +1319,7 @@ impl<'a> ShadowPrepareInput<'a> {
             ctx.prepare.scene.finalize_static_draws();
             let static_miss = ctx.miss.saturating_sub(miss_before);
             static_draws.replace(world, smodel, static_miss, static_miss != 0);
+            static_draws.flat_draws = ctx.deferred_flat_draws.take().unwrap_or_default();
             ctx.miss = miss_before;
             ctx.prepare.static_draw_mode = false;
         }
@@ -1272,6 +1331,7 @@ impl<'a> ShadowPrepareInput<'a> {
         // and thousands of direct draw_indexed commands.
         let mut shared_dynamic_by_part: [Vec<PreparedExactDraw>; 2] = [Vec::new(), Vec::new()];
         let mut shared_dynamic_miss = 0u32;
+        let mut dynamic_flat = [Vec::new(), Vec::new()];
         if let (Some(dynamic), Some(packed)) = (dynamic_product, dynamic_packed) {
             let miss_before = ctx.miss;
             ctx.product = dynamic;
@@ -1286,6 +1346,7 @@ impl<'a> ShadowPrepareInput<'a> {
                 })
             });
             let xmodel_src_len = extracted.frame.xmodel_indices.len();
+            ctx.deferred_flat_draws = Some(Vec::new());
             let mut single = Vec::with_capacity(2);
             for (owner, entry) in packed.xmodel.iter().enumerate() {
                 let (vis0, vis1) = if let Some(ref cascades) = cascade_planes
@@ -1297,8 +1358,8 @@ impl<'a> ShadowPrepareInput<'a> {
                     } = item.kind
                 {
                     (
-                        sun_aabb_visible(lo, hi, &cascades[0].0, cascades[0].1.as_slice()),
-                        sun_aabb_visible(lo, hi, &cascades[1].0, cascades[1].1.as_slice()),
+                        conservative_aabb_visible(lo, hi, &cascades[0].0, cascades[0].1.as_slice()),
+                        conservative_aabb_visible(lo, hi, &cascades[1].0, cascades[1].1.as_slice()),
                     )
                 } else {
                     (true, true)
@@ -1334,6 +1395,15 @@ impl<'a> ShadowPrepareInput<'a> {
                     },
                     &mut single,
                 );
+                if let Some(draw) = ctx.deferred_flat_draws.as_mut().and_then(Vec::pop) {
+                    if vis0 {
+                        dynamic_flat[0].push(draw);
+                    }
+                    if vis1 {
+                        dynamic_flat[1].push(draw);
+                    }
+                    continue;
+                }
                 if vis0 && vis1 {
                     shared_dynamic_by_part[0].extend(single.iter().cloned());
                     shared_dynamic_by_part[1].append(&mut single);
@@ -1354,6 +1424,11 @@ impl<'a> ShadowPrepareInput<'a> {
                 shared_dynamic_by_part[0].extend(single.iter().cloned());
                 shared_dynamic_by_part[1].append(&mut single);
             }
+            if let Some(skinned) = ctx.deferred_flat_draws.take() {
+                for list in &mut dynamic_flat {
+                    list.extend_from_slice(&skinned);
+                }
+            }
             for list in &mut shared_dynamic_by_part {
                 coalesce_shadow_draws(list);
             }
@@ -1361,6 +1436,29 @@ impl<'a> ShadowPrepareInput<'a> {
             ctx.miss = miss_before;
         }
 
+        let flat_draws = &static_draws.flat_draws;
+        let model_lods = sun
+            .sun_lod
+            .as_ref()
+            .filter(|_| !flat_draws.is_empty())
+            .map(select_sun_model_lods);
+        let visible_flat: Vec<_> = flat_draws
+            .iter()
+            .filter(|draw| {
+                let RetainedDrawKind::Smodel {
+                    visibility_slot,
+                    lod,
+                    ..
+                } = draw.item.kind
+                else {
+                    return true;
+                };
+                visibility_slot == u32::MAX
+                    || model_lods.as_ref().is_none_or(|selected| {
+                        selected.get(visibility_slot as usize) == Some(&Some(lod))
+                    })
+            })
+            .collect();
         for partition in 0..crate::drawsurf::SUN_SHADOW_PARTITION_COUNT {
             let pi = partition as usize;
             let draws = if pi == 0 {
@@ -1382,6 +1480,7 @@ impl<'a> ShadowPrepareInput<'a> {
             let Some(envelope) = draw_sun_shadow_map_forced(partition) else {
                 continue;
             };
+            ctx.view = views.map(|views| views[pi]);
             ctx.product = sun;
             let mut dynamic_draws = Vec::new();
             ctx.prepare_world_flushes(
@@ -1405,6 +1504,18 @@ impl<'a> ShadowPrepareInput<'a> {
                 draw_offset,
                 &mut dynamic_draws,
             );
+            if !visible_flat.is_empty() {
+                ctx.product = static_product;
+                for draw in &visible_flat {
+                    ctx.prepare_draw(draw, &mut dynamic_draws);
+                }
+            }
+            if let Some(dynamic) = dynamic_product {
+                ctx.product = dynamic;
+                for draw in &dynamic_flat[pi] {
+                    ctx.prepare_draw(draw, &mut dynamic_draws);
+                }
+            }
             if !dynamic_draws.is_empty() {
                 coalesce_shadow_draws(&mut dynamic_draws);
             }
@@ -1422,6 +1533,9 @@ impl<'a> ShadowPrepareInput<'a> {
                 && static_draws.smodel_draws.is_empty()
                 && dynamic_draws.is_empty()
             {
+                if pi == 0 && !flat_draws.is_empty() && visible_flat.is_empty() {
+                    clear_partition_zero = true;
+                }
                 continue;
             }
             let Some(frame) = extracted.frame.sun_shadow else {
@@ -1455,6 +1569,29 @@ impl<'a> ShadowPrepareInput<'a> {
             miss,
         }
     }
+}
+
+fn select_sun_model_lods(frame: &crate::contracts::ModelLodFrame) -> Vec<Option<u8>> {
+    frame
+        .owners
+        .iter()
+        .map(|owner| {
+            let Some(eye) = frame.eye.map(glam::Vec3::from_array) else {
+                return Some(0);
+            };
+            let cull = f32::from(owner.cull_distance);
+            if cull > 0.0 {
+                let scale = frame.scale_last.unwrap_or(1.0);
+                let distance2 = eye.distance_squared(glam::Vec3::from_array(owner.cull_origin));
+                if cull * cull <= distance2 * scale * scale {
+                    return None;
+                }
+            }
+            owner
+                .program
+                .select_distance(eye.distance(glam::Vec3::from_array(owner.origin)))
+        })
+        .collect()
 }
 
 fn world_spans_to_flushes(
@@ -1872,7 +2009,7 @@ impl ShadowRecorder<'_> {
         };
         if !work.clear_partition_zero && work.partitions.is_empty() {
             return SunShadowSubmit {
-                gpu: 0,
+                ready: false,
                 miss: work.miss,
             };
         }
@@ -1949,7 +2086,10 @@ impl ShadowRecorder<'_> {
         }
         gpu_span.end(encoder);
         SunShadowSubmit {
-            gpu: indexed,
+            ready: indexed != 0
+                || (work.clear_partition_zero
+                    && work.partitions.is_empty()
+                    && !static_draws.flat_draws.is_empty()),
             miss: work.miss,
         }
     }
@@ -2000,7 +2140,7 @@ impl ShadowSubmitScratch {
             skinned,
         );
         if let Some(key) = self.pending_sun_key.take() {
-            self.cached_sun = (sun.miss == 0 && sun.gpu > 0).then(|| (key, sun.clone()));
+            self.cached_sun = (sun.miss == 0 && sun.ready).then(|| (key, sun.clone()));
         }
         let spot = recorder.record_shadowmap_spot(
             spot_prepared,
@@ -2027,7 +2167,7 @@ pub(super) struct ShadowSubmitResult {
 }
 
 #[inline]
-fn sun_aabb_visible(
+pub(super) fn conservative_aabb_visible(
     lo: [f32; 3],
     hi: [f32; 3],
     frustum: &[[f32; 4]; 6],

@@ -496,7 +496,15 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             run_dynamic_row(planned);
         }
     } else {
-        for &row_idx in &scratch.resident_flat_rows {
+        let frustum = exec_frame
+            .clip_from_world
+            .map(super::gpu_cull::extract_frustum_planes);
+        for &(row_idx, bounds) in &scratch.resident_flat_rows {
+            if let (Some((lo, hi)), Some(planes)) = (bounds, &frustum)
+                && !super::shadow_prepare::conservative_aabb_visible(lo, hi, planes, &[])
+            {
+                continue;
+            }
             run_dynamic_row(&colour_plan.resident_rows[row_idx]);
         }
     }
@@ -663,7 +671,7 @@ fn admit_resident_row(
     viewmodel_prepared: &mut Vec<PreparedExactDraw>,
     resident_opaque: &mut Vec<PreparedExactDraw>,
     resident_blended: &mut Vec<(u8, PreparedExactDraw)>,
-    resident_flat_rows: &mut Vec<usize>,
+    resident_flat_rows: &mut Vec<(usize, Option<([f32; 3], [f32; 3])>)>,
     resident_pending_rows: &mut Vec<usize>,
     resident_ready: &mut u32,
     resident_refused: &mut u32,
@@ -690,7 +698,11 @@ fn admit_resident_row(
         }
         *resident_ready = resident_ready.saturating_add(outcome.ready);
     } else {
-        resident_flat_rows.push(row_idx);
+        let bounds = match row_buf.as_slice() {
+            [draw] if !outcome.was_viewmodel => draw.cull_bounds,
+            _ => None,
+        };
+        resident_flat_rows.push((row_idx, bounds));
     }
 }
 
@@ -1397,7 +1409,7 @@ pub(crate) struct ColourSubmitScratch {
     resident_published_rev: u64,
     resident_opaque: Vec<PreparedExactDraw>,
     resident_blended: Vec<(u8, PreparedExactDraw)>,
-    resident_flat_rows: Vec<usize>,
+    resident_flat_rows: Vec<(usize, Option<([f32; 3], [f32; 3])>)>,
     resident_pending_rows: Vec<usize>,
     resident_ready: u32,
     resident_refused: u32,
