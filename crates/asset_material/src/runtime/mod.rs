@@ -44,19 +44,16 @@ pub use code_sources::{
     RuntimeCodeSources, compile_constant_overlay,
 };
 pub use execute::{
-    ExecutablePass, ExecutablePassView, MaterialDrawKey, MaterialExecution, MaterialPassRows,
-    MaterialRefusal, MaterialVertexType, PackedCodeConstantLane, PackedCodeConstants,
-    PackedCodeSamplerLane, PackedCodeSamplers, add_surf_has_technique, draw_binds_code_texture,
-    draw_code_sampler_mask, execute_material, hash_packed_code_lanes, prepared_draw_technique,
+    ExecutablePassView, MaterialDrawKey, MaterialExecution, MaterialPassRows, MaterialRefusal,
+    MaterialVertexType, PackedCodeConstantLane, PackedCodeSamplerLane, add_surf_has_technique,
+    draw_binds_code_texture, draw_code_sampler_mask, execute_material, prepared_draw_technique,
     prepared_material_rows, rebind_stable_material, resolve_material_technique,
     resolve_sorted_material,
 };
 pub use pass_color_space::PassColorSpace;
 pub use prepared::{
-    AdmittedPortFacts, ExecutableArgumentBinding, PackedCodeArg, PackedLocalBanks,
-    PackedLocalSamplerLane, PackedLocalSamplers, PreparedArgBelts, PreparedArgSlice,
-    PreparedMaterial, PreparedMaterialTable, PreparedPass, PreparedTechnique, pack_local_banks,
-    pack_local_samplers,
+    AdmittedPortFacts, PackedCodeArg, PackedLocalBanks, PackedLocalSamplerLane,
+    PackedLocalSamplers, PreparedMaterial, PreparedMaterialTable, PreparedPass, PreparedTechnique,
 };
 pub use setup::TechType;
 pub use sm3::{

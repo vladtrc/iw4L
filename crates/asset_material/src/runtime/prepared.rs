@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
 use crate::runtime::catalog::{
-    MaterialAssetId, PortId, RemapResolution, RuntimeImageId, RuntimeMaterial,
-    RuntimeMaterialCatalog, RuntimePass, RuntimeShaderPair, RuntimeTextureBinding,
-    TECHNIQUE_SLOT_COUNT,
+    MaterialAssetId, PortId, RemapResolution, RuntimeMaterial, RuntimeMaterialCatalog, RuntimePass,
+    RuntimeShaderPair, RuntimeTextureBinding, TECHNIQUE_SLOT_COUNT,
 };
 use crate::runtime::{RuntimeArgumentBinding, RuntimeShaderStage, TechType};
 
@@ -14,42 +13,6 @@ pub struct AdmittedPortFacts {
     pub id: PortId,
     pub vertex_constant_len: usize,
     pub pixel_constant_len: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum ExecutableArgumentBinding {
-    MaterialTexture {
-        destination: u16,
-        name_hash: u32,
-        texture: RuntimeTextureBinding,
-    },
-    CodeTexture {
-        destination: u16,
-        index: u32,
-        sampler_state: u8,
-
-        image: Option<RuntimeImageId>,
-    },
-    MaterialConstant {
-        stage: RuntimeShaderStage,
-        destination: u16,
-        name_hash: u32,
-        words: [u32; 4],
-    },
-    LiteralConstant {
-        stage: RuntimeShaderStage,
-        destination: u16,
-        words: [u32; 4],
-    },
-    CodeConstant {
-        stage: RuntimeShaderStage,
-        destination: u16,
-        index: u16,
-        first_row: u8,
-        row_count: u8,
-
-        rows: Arc<[[u32; 4]]>,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,18 +33,7 @@ pub enum PackedCodeArg {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct PreparedArgSlice {
-    pub local: Vec<Option<ExecutableArgumentBinding>>,
-    pub code: Vec<PackedCodeArg>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct PreparedArgBelts {
-    pub per_prim: PreparedArgSlice,
-    pub per_obj: PreparedArgSlice,
-    pub stable: PreparedArgSlice,
-}
+type LocalConstant = (RuntimeShaderStage, u16, [u32; 4]);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PackedLocalBanks {
@@ -91,42 +43,23 @@ pub struct PackedLocalBanks {
     pub written_pixel: Vec<bool>,
 }
 
-pub fn pack_local_banks(
+fn pack_local_banks(
     vertex_len: usize,
     pixel_len: usize,
-    belts: &PreparedArgBelts,
+    constants: &[LocalConstant],
 ) -> Option<PackedLocalBanks> {
     let mut vertex = vec![[0u32; 4]; vertex_len];
     let mut pixel = vec![[0u32; 4]; pixel_len];
     let mut written_vertex = vec![false; vertex_len];
     let mut written_pixel = vec![false; pixel_len];
-    for slice in [&belts.per_prim, &belts.per_obj, &belts.stable] {
-        for bound in slice.local.iter().flatten() {
-            match bound {
-                ExecutableArgumentBinding::MaterialConstant {
-                    stage,
-                    destination,
-                    words,
-                    ..
-                }
-                | ExecutableArgumentBinding::LiteralConstant {
-                    stage,
-                    destination,
-                    words,
-                } => seed_write(
-                    *stage,
-                    *destination,
-                    std::slice::from_ref(words),
-                    &mut vertex,
-                    &mut pixel,
-                    &mut written_vertex,
-                    &mut written_pixel,
-                )?,
-                ExecutableArgumentBinding::MaterialTexture { .. }
-                | ExecutableArgumentBinding::CodeTexture { .. }
-                | ExecutableArgumentBinding::CodeConstant { .. } => {}
-            }
-        }
+    for &(stage, destination, words) in constants {
+        let (bank, written) = match stage {
+            RuntimeShaderStage::Vertex => (&mut vertex, &mut written_vertex),
+            RuntimeShaderStage::Pixel => (&mut pixel, &mut written_pixel),
+        };
+        let index = usize::from(destination);
+        *bank.get_mut(index)? = words;
+        written[index] = true;
     }
     Some(PackedLocalBanks {
         vertex,
@@ -167,30 +100,6 @@ impl PackedLocalSamplers {
     }
 }
 
-pub fn pack_local_samplers(belts: &PreparedArgBelts) -> PackedLocalSamplers {
-    let mut lanes = Vec::new();
-    for slice in [&belts.per_prim, &belts.per_obj, &belts.stable] {
-        for bound in slice.local.iter().flatten() {
-            if let ExecutableArgumentBinding::MaterialTexture {
-                destination,
-                name_hash,
-                texture,
-            } = bound
-            {
-                lanes.push(PackedLocalSamplerLane {
-                    register: *destination,
-                    name_hash: *name_hash,
-                    texture: *texture,
-                });
-            }
-        }
-    }
-    PackedLocalSamplers {
-        id: hash_packed_local_lanes(&lanes),
-        lanes,
-    }
-}
-
 fn hash_packed_local_lanes(lanes: &[PackedLocalSamplerLane]) -> u64 {
     let mut hash = crate::runtime::catalog::fnv1a64(&(lanes.len() as u64).to_le_bytes());
     for lane in lanes {
@@ -205,29 +114,6 @@ fn hash_packed_local_lanes(lanes: &[PackedLocalSamplerLane]) -> u64 {
     hash
 }
 
-fn seed_write(
-    stage: RuntimeShaderStage,
-    destination: u16,
-    rows: &[[u32; 4]],
-    vertex: &mut [[u32; 4]],
-    pixel: &mut [[u32; 4]],
-    written_vertex: &mut [bool],
-    written_pixel: &mut [bool],
-) -> Option<()> {
-    let (bank, written) = match stage {
-        RuntimeShaderStage::Vertex => (&mut *vertex, &mut *written_vertex),
-        RuntimeShaderStage::Pixel => (&mut *pixel, &mut *written_pixel),
-    };
-    for (row, words) in rows.iter().enumerate() {
-        let register = destination.checked_add(u16::try_from(row).ok()?)?;
-        let index = usize::from(register);
-        let slot = bank.get_mut(index)?;
-        *slot = *words;
-        *written.get_mut(index)? = true;
-    }
-    Some(())
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedPass {
     pub port: Arc<[Option<PortId>; VERTEX_TYPE_COUNT]>,
@@ -235,43 +121,17 @@ pub struct PreparedPass {
     pub shader_pair: Option<RuntimeShaderPair>,
     pub state: crate::runtime::CompiledPassState,
 
-    pub per_prim_arg_count: u8,
-    pub per_obj_arg_count: u8,
-    pub stable_arg_count: u8,
-    pub belts: Option<Arc<PreparedArgBelts>>,
-
+    pub code: Option<Arc<Vec<PackedCodeArg>>>,
     pub local_banks: Arc<BankRow>,
 
     pub local_samplers: Option<Arc<PackedLocalSamplers>>,
 }
 
-impl PreparedArgBelts {
-    fn from_pass(material: &RuntimeMaterial, pass: &RuntimePass) -> Option<Self> {
-        let prim = usize::from(pass.per_prim_arg_count);
-        let obj = usize::from(pass.per_obj_arg_count);
-        let stable = usize::from(pass.stable_arg_count);
-        if prim.saturating_add(obj).saturating_add(stable) != pass.arguments.len() {
-            return None;
-        }
-        Some(Self {
-            per_prim: PreparedArgSlice::bind_local(material, &pass.arguments[..prim]),
-            per_obj: PreparedArgSlice::bind_local(material, &pass.arguments[prim..prim + obj]),
-            stable: PreparedArgSlice::bind_local(material, &pass.arguments[prim + obj..]),
-        })
-    }
-}
-
-impl PreparedArgSlice {
-    fn bind_local(material: &RuntimeMaterial, args: &[RuntimeArgumentBinding]) -> Self {
-        Self {
-            local: prebind_local_slice(material, args),
-            code: pack_code_args(args),
-        }
-    }
-}
-
-fn pack_code_args(args: &[RuntimeArgumentBinding]) -> Vec<PackedCodeArg> {
-    args.iter()
+fn pack_code_args(args: &[RuntimeArgumentBinding], local_count: usize) -> Vec<PackedCodeArg> {
+    // Execute stable, per-primitive and per-object arguments in that order.
+    args[local_count..]
+        .iter()
+        .chain(&args[..local_count])
         .filter_map(|argument| match argument {
             RuntimeArgumentBinding::CodeConstant {
                 stage,
@@ -302,15 +162,6 @@ fn pack_code_args(args: &[RuntimeArgumentBinding]) -> Vec<PackedCodeArg> {
         .collect()
 }
 
-fn is_material_local(argument: &RuntimeArgumentBinding) -> bool {
-    matches!(
-        argument,
-        RuntimeArgumentBinding::MaterialTexture { .. }
-            | RuntimeArgumentBinding::MaterialConstant { .. }
-            | RuntimeArgumentBinding::LiteralConstant { .. }
-    )
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedTechnique {
     pub source_selection: Option<crate::runtime::SourceTechniqueSelection>,
@@ -330,14 +181,10 @@ impl PreparedTechnique {
             self.code_sampler_mask & (1u64 << index) != 0
         } else {
             self.passes.iter().any(|pass| {
-                pass.belts.as_ref().is_some_and(|belts| {
-                    [&belts.per_prim, &belts.per_obj, &belts.stable]
-                        .into_iter()
-                        .any(|slice| {
-                            slice.code.iter().any(|arg| {
-                                matches!(arg, PackedCodeArg::Sampler { index: slot, .. } if *slot == index)
-                            })
-                        })
+                pass.code.as_ref().is_some_and(|code| {
+                    code.iter().any(|arg| {
+                    matches!(arg, PackedCodeArg::Sampler { index: slot, .. } if *slot == index)
+                })
                 })
             })
         }
@@ -455,83 +302,47 @@ type BankRow = [Option<Arc<PackedLocalBanks>>; VERTEX_TYPE_COUNT];
 #[derive(Default)]
 struct SharedPacks {
     banks: std::collections::HashSet<Arc<PackedLocalBanks>>,
-    belts: std::collections::HashSet<Arc<PreparedArgBelts>>,
-    belt_banks: std::collections::HashMap<(usize, usize, usize), Option<Arc<PackedLocalBanks>>>,
-    belt_samplers: std::collections::HashMap<usize, Arc<PackedLocalSamplers>>,
+    constants: std::collections::HashSet<Arc<Vec<LocalConstant>>>,
+    code: std::collections::HashSet<Arc<Vec<PackedCodeArg>>>,
+    constant_banks: std::collections::HashMap<(usize, usize, usize), Option<Arc<PackedLocalBanks>>>,
     samplers: std::collections::HashSet<Arc<PackedLocalSamplers>>,
     ports: std::collections::HashSet<Arc<[Option<PortId>; VERTEX_TYPE_COUNT]>>,
     bank_rows: std::collections::HashMap<[Option<usize>; VERTEX_TYPE_COUNT], Arc<BankRow>>,
 }
 
-impl SharedPacks {
-    fn belts(&mut self, belts: PreparedArgBelts) -> Arc<PreparedArgBelts> {
-        if let Some(shared) = self.belts.get(&belts) {
-            return Arc::clone(shared);
-        }
-        let belts = Arc::new(belts);
-        self.belts.insert(Arc::clone(&belts));
-        belts
+fn intern<T: Eq + std::hash::Hash>(
+    set: &mut std::collections::HashSet<Arc<T>>,
+    value: T,
+) -> Arc<T> {
+    if let Some(shared) = set.get(&value) {
+        return Arc::clone(shared);
     }
+    let value = Arc::new(value);
+    set.insert(Arc::clone(&value));
+    value
+}
 
+impl SharedPacks {
     fn local_bank(
         &mut self,
-        belts: &Arc<PreparedArgBelts>,
+        constants: &Arc<Vec<LocalConstant>>,
         vertex_len: usize,
         pixel_len: usize,
     ) -> Option<Arc<PackedLocalBanks>> {
-        let key = (Arc::as_ptr(belts) as usize, vertex_len, pixel_len);
-        if let Some(hit) = self.belt_banks.get(&key) {
+        let key = (Arc::as_ptr(constants) as usize, vertex_len, pixel_len);
+        if let Some(hit) = self.constant_banks.get(&key) {
             return hit.clone();
         }
-        let bank = pack_local_banks(vertex_len, pixel_len, belts).map(|bank| self.bank(bank));
-        self.belt_banks.insert(key, bank.clone());
+        let bank = pack_local_banks(vertex_len, pixel_len, constants)
+            .map(|bank| intern(&mut self.banks, bank));
+        self.constant_banks.insert(key, bank.clone());
         bank
-    }
-
-    fn local_samplers(&mut self, belts: &Arc<PreparedArgBelts>) -> Arc<PackedLocalSamplers> {
-        let key = Arc::as_ptr(belts) as usize;
-        if let Some(hit) = self.belt_samplers.get(&key) {
-            return Arc::clone(hit);
-        }
-        let samplers = self.samplers(pack_local_samplers(belts));
-        self.belt_samplers.insert(key, Arc::clone(&samplers));
-        samplers
-    }
-
-    fn bank(&mut self, bank: PackedLocalBanks) -> Arc<PackedLocalBanks> {
-        if let Some(shared) = self.banks.get(&bank) {
-            return Arc::clone(shared);
-        }
-        let bank = Arc::new(bank);
-        self.banks.insert(Arc::clone(&bank));
-        bank
-    }
-
-    fn ports(
-        &mut self,
-        ports: [Option<PortId>; VERTEX_TYPE_COUNT],
-    ) -> Arc<[Option<PortId>; VERTEX_TYPE_COUNT]> {
-        if let Some(shared) = self.ports.get(&ports) {
-            return Arc::clone(shared);
-        }
-        let ports = Arc::new(ports);
-        self.ports.insert(Arc::clone(&ports));
-        ports
     }
 
     fn bank_row(&mut self, row: BankRow) -> Arc<BankRow> {
         let key =
             std::array::from_fn(|index| row[index].as_ref().map(|bank| Arc::as_ptr(bank) as usize));
         Arc::clone(self.bank_rows.entry(key).or_insert_with(|| Arc::new(row)))
-    }
-
-    fn samplers(&mut self, samplers: PackedLocalSamplers) -> Arc<PackedLocalSamplers> {
-        if let Some(shared) = self.samplers.get(&samplers) {
-            return Arc::clone(shared);
-        }
-        let samplers = Arc::new(samplers);
-        self.samplers.insert(Arc::clone(&samplers));
-        samplers
     }
 }
 
@@ -591,26 +402,37 @@ fn prepare_one_material(
                     }
                 }
             }
-            let belts =
-                PreparedArgBelts::from_pass(material, pass).map(|belts| shared.belts(belts));
+            let prim = usize::from(pass.per_prim_arg_count);
+            let split = prim + usize::from(pass.per_obj_arg_count);
             let mut local_banks = [const { None }; VERTEX_TYPE_COUNT];
-            if let Some(belts) = belts.as_ref() {
+            let mut local_samplers = None;
+            let mut code = None;
+            let args = &pass.arguments;
+            if split + usize::from(pass.stable_arg_count) == args.len() {
+                let mut constants = Vec::new();
+                let mut lanes = Vec::new();
+                for slice in [&args[..prim], &args[prim..split], &args[split..]] {
+                    bind_locals(material, slice, &mut constants, &mut lanes);
+                }
+                let constants = intern(&mut shared.constants, constants);
+                let samplers = PackedLocalSamplers {
+                    id: hash_packed_local_lanes(&lanes),
+                    lanes,
+                };
+                local_samplers = Some(intern(&mut shared.samplers, samplers));
+                code = Some(intern(&mut shared.code, pack_code_args(args, split)));
                 for (vertex_type, lens) in bank_lens.iter().copied().enumerate() {
                     let Some((vertex_len, pixel_len)) = lens else {
                         continue;
                     };
-                    local_banks[vertex_type] = shared.local_bank(belts, vertex_len, pixel_len);
+                    local_banks[vertex_type] = shared.local_bank(&constants, vertex_len, pixel_len);
                 }
             }
-            let local_samplers = belts.as_ref().map(|belts| shared.local_samplers(belts));
             passes.push(PreparedPass {
-                port: shared.ports(port),
+                port: intern(&mut shared.ports, port),
                 shader_pair: pass.shader_pair,
                 state,
-                per_prim_arg_count: pass.per_prim_arg_count,
-                per_obj_arg_count: pass.per_obj_arg_count,
-                stable_arg_count: pass.stable_arg_count,
-                belts,
+                code,
                 local_banks: shared.bank_row(local_banks),
                 local_samplers,
             });
@@ -622,7 +444,7 @@ fn prepare_one_material(
             } else {
                 passes.iter().fold(u16::MAX, |mask, pass| {
                     if pass.shader_pair.is_none()
-                        || pass.belts.is_none()
+                        || pass.code.is_none()
                         || pass.state.unsupported_host_fields().is_some()
                     {
                         return 0;
@@ -666,11 +488,6 @@ fn prepare_one_material(
     prepared
 }
 
-struct HashWalk {
-    tex: usize,
-    kst: usize,
-}
-
 fn hashed_lookup<T: Copy>(table: &[(u32, T)], cursor: &mut usize, name_hash: u32) -> Option<T> {
     // Remapped code samplers can request hashes outside the authored walk order.
     if table.get(*cursor).is_none_or(|(hash, _)| *hash > name_hash) {
@@ -689,150 +506,78 @@ fn hashed_lookup<T: Copy>(table: &[(u32, T)], cursor: &mut usize, name_hash: u32
     None
 }
 
-fn bind_material_texture_cursor(
-    material: &RuntimeMaterial,
-    walk: &mut HashWalk,
-    destination: u16,
-    name_hash: u32,
-) -> Option<ExecutableArgumentBinding> {
-    let texture = hashed_lookup(&material.textures, &mut walk.tex, name_hash).flatten()?;
-    Some(ExecutableArgumentBinding::MaterialTexture {
-        destination,
-        name_hash,
-        texture,
-    })
-}
-
-fn bind_material_constant_cursor(
-    material: &RuntimeMaterial,
-    walk: &mut HashWalk,
-    stage: RuntimeShaderStage,
-    destination: u16,
-    name_hash: u32,
-) -> Option<ExecutableArgumentBinding> {
-    let words = hashed_lookup(&material.constants, &mut walk.kst, name_hash)?;
-    Some(ExecutableArgumentBinding::MaterialConstant {
-        stage,
-        destination,
-        name_hash,
-        words,
-    })
-}
-
-fn bind_local_argument(
-    material: &RuntimeMaterial,
-    argument: &RuntimeArgumentBinding,
-    walk: &mut HashWalk,
-) -> Option<ExecutableArgumentBinding> {
-    match argument {
-        RuntimeArgumentBinding::MaterialTexture {
-            destination,
-            name_hash,
-        } => bind_material_texture_cursor(material, walk, *destination, *name_hash),
-        RuntimeArgumentBinding::MaterialConstant {
-            stage,
-            destination,
-            name_hash,
-        } => bind_material_constant_cursor(material, walk, *stage, *destination, *name_hash),
-        RuntimeArgumentBinding::LiteralConstant {
-            stage,
-            destination,
-            words,
-        } => Some(ExecutableArgumentBinding::LiteralConstant {
-            stage: *stage,
-            destination: *destination,
-            words: (*words)?,
-        }),
-        RuntimeArgumentBinding::CodeTexture { .. }
-        | RuntimeArgumentBinding::CodeConstant { .. }
-        | RuntimeArgumentBinding::Unknown { .. } => None,
-    }
-}
-
-fn prebind_local_slice(
+fn bind_locals(
     material: &RuntimeMaterial,
     args: &[RuntimeArgumentBinding],
-) -> Vec<Option<ExecutableArgumentBinding>> {
-    let n = args.len();
-    let mut local = vec![None; n];
-    let mut walk = HashWalk { tex: 0, kst: 0 };
-    let mut i = 0usize;
-    let mut take_type = |ty: u16, walk: &mut HashWalk, i: &mut usize| {
-        while *i < n && args[*i].mtl_arg_type() == ty {
-            if is_material_local(&args[*i]) {
-                local[*i] = bind_local_argument(material, &args[*i], walk);
-            }
-            *i += 1;
-        }
-    };
-    take_type(
-        asset_iw4::size::mtl_arg::MATERIAL_VERTEX_CONST,
-        &mut walk,
-        &mut i,
-    );
-    take_type(
-        asset_iw4::size::mtl_arg::LITERAL_VERTEX_CONST,
-        &mut walk,
-        &mut i,
-    );
-    take_type(
-        asset_iw4::size::mtl_arg::MATERIAL_PIXEL_SAMPLER,
-        &mut walk,
-        &mut i,
-    );
-    take_type(
-        asset_iw4::size::mtl_arg::CODE_VERTEX_CONST,
-        &mut walk,
-        &mut i,
-    );
-    take_type(
-        asset_iw4::size::mtl_arg::CODE_PIXEL_SAMPLER,
-        &mut walk,
-        &mut i,
-    );
-    take_type(
-        asset_iw4::size::mtl_arg::CODE_PIXEL_CONST,
-        &mut walk,
-        &mut i,
-    );
-    walk.kst = 0;
-    take_type(
-        asset_iw4::size::mtl_arg::MATERIAL_PIXEL_CONST,
-        &mut walk,
-        &mut i,
-    );
-    take_type(
-        asset_iw4::size::mtl_arg::LITERAL_PIXEL_CONST,
-        &mut walk,
-        &mut i,
-    );
-    if i < n {
-        while i < n {
-            if is_material_local(&args[i]) {
-                local[i] = bind_local_argument(material, &args[i], &mut walk);
-            }
-            i += 1;
+    constants: &mut Vec<LocalConstant>,
+    lanes: &mut Vec<PackedLocalSamplerLane>,
+) {
+    use asset_iw4::size::mtl_arg::*;
+    // The pixel constant walk starts over after this ordered prefix.
+    // Unsorted trailing arguments still follow the authored fallback order.
+    let mut split = 0;
+    for ty in [
+        MATERIAL_VERTEX_CONST,
+        LITERAL_VERTEX_CONST,
+        MATERIAL_PIXEL_SAMPLER,
+        CODE_VERTEX_CONST,
+        CODE_PIXEL_SAMPLER,
+        CODE_PIXEL_CONST,
+    ] {
+        while args.get(split).is_some_and(|arg| arg.mtl_arg_type() == ty) {
+            split += 1;
         }
     }
-    local
+    let mut tex = 0;
+    for slice in [&args[..split], &args[split..]] {
+        let mut kst = 0;
+        for arg in slice {
+            match *arg {
+                RuntimeArgumentBinding::MaterialTexture {
+                    destination,
+                    name_hash,
+                } => {
+                    if let Some(texture) =
+                        hashed_lookup(&material.textures, &mut tex, name_hash).flatten()
+                    {
+                        lanes.push(PackedLocalSamplerLane {
+                            register: destination,
+                            name_hash,
+                            texture,
+                        });
+                    }
+                }
+                RuntimeArgumentBinding::MaterialConstant {
+                    stage,
+                    destination,
+                    name_hash,
+                } => {
+                    if let Some(words) = hashed_lookup(&material.constants, &mut kst, name_hash) {
+                        constants.push((stage, destination, words));
+                    }
+                }
+                RuntimeArgumentBinding::LiteralConstant {
+                    stage,
+                    destination,
+                    words: Some(words),
+                } => {
+                    constants.push((stage, destination, words));
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn code_masks_from_passes(passes: &[PreparedPass]) -> (u64, u128) {
     let mut samplers = 0u64;
     let mut constants = 0u128;
     for pass in passes {
-        let Some(belts) = pass.belts.as_ref() else {
-            continue;
-        };
-        for slice in [&belts.per_prim, &belts.per_obj, &belts.stable] {
-            for arg in &slice.code {
-                match *arg {
-                    PackedCodeArg::Sampler { index, .. } if index < 64 => samplers |= 1u64 << index,
-                    PackedCodeArg::Constant { index, .. } if index < 128 => {
-                        constants |= 1u128 << index
-                    }
-                    _ => {}
-                }
+        for arg in pass.code.as_deref().into_iter().flatten() {
+            match *arg {
+                PackedCodeArg::Sampler { index, .. } if index < 64 => samplers |= 1u64 << index,
+                PackedCodeArg::Constant { index, .. } if index < 128 => constants |= 1u128 << index,
+                _ => {}
             }
         }
     }

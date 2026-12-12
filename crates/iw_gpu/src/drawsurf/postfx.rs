@@ -785,10 +785,10 @@ fn water_sources(
 ) -> Result<RuntimeCodeSources, PostFxSubmitRefusal> {
     let mut sources =
         film_sources(size.x, size.y, None).map_err(PostFxSubmitRefusal::FilmSource)?;
-    let time = frame.constant_arc(7).ok_or_else(|| {
+    let time = frame.constant_rows(7).ok_or_else(|| {
         PostFxSubmitRefusal::FilmSource("water sheeting needs frame game time".into())
     })?;
-    sources.set_constant_rows(7, &time);
+    sources.set_constant_rows(7, time);
     sources.set_constant_rows(54, &[water.distortion.map(f32::to_bits)]);
     sources.set_constant_rows(55, &[[0.0, 1.0, 0.0, water.fade].map(f32::to_bits)]);
     sources.set_constant_rows(56, &[[0.0, 0.0, 1.0, 1.0].map(f32::to_bits)]);

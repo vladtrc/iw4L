@@ -1,6 +1,9 @@
-use std::sync::Arc;
+use smallvec::SmallVec;
 
 use crate::runtime::RuntimeImageId;
+
+// The common case is a single vector or a matrix. Larger sources remain valid.
+pub type ConstantRows = SmallVec<[[u32; 4]; 4]>;
 
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeCodeSources {
@@ -17,19 +20,19 @@ pub struct RuntimeCodeSources {
 
 #[derive(Clone, Debug, Default)]
 struct CodeConstantSlot {
-    rows: Option<Arc<[[u32; 4]]>>,
+    rows: ConstantRows,
     live: bool,
 }
 
 impl CodeConstantSlot {
-    fn live_rows(&self) -> Option<&Arc<[[u32; 4]]>> {
-        self.live.then_some(self.rows.as_ref()).flatten()
+    fn live_rows(&self) -> Option<&[[u32; 4]]> {
+        self.live.then_some(&self.rows)
     }
 }
 
 impl PartialEq for RuntimeCodeSources {
     fn eq(&self, other: &Self) -> bool {
-        fn live(bank: &RuntimeCodeSources) -> Vec<Option<&Arc<[[u32; 4]]>>> {
+        fn live(bank: &RuntimeCodeSources) -> Vec<Option<&[[u32; 4]]>> {
             bank.constants
                 .iter()
                 .map(CodeConstantSlot::live_rows)
@@ -44,7 +47,7 @@ impl PartialEq for RuntimeCodeSources {
 impl Eq for RuntimeCodeSources {}
 
 pub trait CodeSourceLookup {
-    fn constant_arc(&self, index: u16) -> Option<Arc<[[u32; 4]]>>;
+    fn constant_rows(&self, index: u16) -> Option<&[[u32; 4]]>;
     fn texture(&self, index: u32) -> Option<u8>;
     fn texture_image(&self, index: u32) -> Option<RuntimeImageId>;
 }
@@ -55,8 +58,8 @@ pub struct LayeredCodeSources<'a> {
 }
 
 impl CodeSourceLookup for RuntimeCodeSources {
-    fn constant_arc(&self, index: u16) -> Option<Arc<[[u32; 4]]>> {
-        RuntimeCodeSources::constant_arc(self, index)
+    fn constant_rows(&self, index: u16) -> Option<&[[u32; 4]]> {
+        RuntimeCodeSources::constant_rows(self, index)
     }
 
     fn texture(&self, index: u32) -> Option<u8> {
@@ -69,10 +72,10 @@ impl CodeSourceLookup for RuntimeCodeSources {
 }
 
 impl CodeSourceLookup for LayeredCodeSources<'_> {
-    fn constant_arc(&self, index: u16) -> Option<Arc<[[u32; 4]]>> {
+    fn constant_rows(&self, index: u16) -> Option<&[[u32; 4]]> {
         self.overlay
-            .constant_arc(index)
-            .or_else(|| self.base.constant_arc(index))
+            .constant_rows(index)
+            .or_else(|| self.base.constant_rows(index))
     }
 
     fn texture(&self, index: u32) -> Option<u8> {
@@ -159,14 +162,8 @@ impl RuntimeCodeSources {
         }
         let slot = &mut self.constants[index];
         slot.live = true;
-        if let Some(existing) = slot.rows.as_mut()
-            && existing.len() == rows.len()
-            && let Some(unique) = Arc::get_mut(existing)
-        {
-            unique.copy_from_slice(rows);
-            return;
-        }
-        slot.rows = Some(Arc::from(rows));
+        slot.rows.clear();
+        slot.rows.extend_from_slice(rows);
     }
 
     pub fn set_texture(&mut self, index: u32, sampler_state: u8) -> Result<(), CodeSourceError> {
@@ -198,39 +195,21 @@ impl RuntimeCodeSources {
         Ok(())
     }
 
-    fn constant_rows(&self, index: u16) -> Option<&[[u32; 4]]> {
+    pub fn constant_rows(&self, index: u16) -> Option<&[[u32; 4]]> {
         self.constants
             .get(usize::from(index))
             .and_then(CodeConstantSlot::live_rows)
-            .map(|rows| &rows[..])
-    }
-
-    pub fn overlay_constant_indices(&self) -> &[u16] {
-        &self.written_const
-    }
-
-    pub fn constant_len(&self, index: u16) -> Option<usize> {
-        self.constant_rows(index).map(<[_]>::len)
     }
 
     pub fn constant_word(&self, index: u16, row: u16) -> Option<[u32; 4]> {
         self.constant_rows(index)?.get(usize::from(row)).copied()
     }
 
-    pub fn constant_arc(&self, index: u16) -> Option<Arc<[[u32; 4]]>> {
-        self.constants
-            .get(usize::from(index))
-            .and_then(CodeConstantSlot::live_rows)
-            .cloned()
-    }
-
     pub fn live_constants(&self) -> impl Iterator<Item = (u16, &[[u32; 4]])> {
         self.constants
             .iter()
             .enumerate()
-            .filter_map(|(index, slot)| {
-                Some((u16::try_from(index).ok()?, slot.live_rows()?.as_ref()))
-            })
+            .filter_map(|(index, slot)| Some((u16::try_from(index).ok()?, slot.live_rows()?)))
     }
 
     pub fn has_constant(&self, index: u16) -> bool {

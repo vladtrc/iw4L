@@ -5,8 +5,8 @@ use dpvs_iw4::GfxDrawSurf;
 
 use crate::runtime::catalog::{fnv1a64, fnv1a64_more};
 use crate::runtime::prepared::{
-    PackedCodeArg, PackedLocalBanks, PackedLocalSamplers, PreparedArgBelts, PreparedMaterialTable,
-    PreparedPass, PreparedTechnique,
+    PackedCodeArg, PackedLocalBanks, PackedLocalSamplers, PreparedMaterialTable, PreparedPass,
+    PreparedTechnique,
 };
 use crate::runtime::{
     CatalogBuildError, CodeSourceLookup, CompiledPassState, MaterialAssetId, MaterialGenerationId,
@@ -14,18 +14,6 @@ use crate::runtime::{
     RuntimeShaderPair, RuntimeShaderStage, RuntimeSortedMaterialTable, RuntimeTechnique,
     RuntimeTechniqueSetId, TechType, UnsupportedStateFields,
 };
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExecutablePass {
-    pub pass_index: u8,
-    pub port: PortId,
-    pub shader_pair: RuntimeShaderPair,
-    pub state: CompiledPassState,
-    pub local_banks: Option<Arc<PackedLocalBanks>>,
-    pub local_samplers: Option<Arc<PackedLocalSamplers>>,
-    pub code_constants: PackedCodeConstants,
-    pub code_samplers: PackedCodeSamplers,
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct ExecutablePassView<'a> {
@@ -38,34 +26,14 @@ pub struct ExecutablePassView<'a> {
     pub code_constants: &'a [PackedCodeConstantLane],
     pub code_samplers: &'a [PackedCodeSamplerLane],
 
-    pub code_constant_id: u64,
-
     pub code_sampler_id: u64,
-}
-
-impl ExecutablePass {
-    pub fn view(&self) -> ExecutablePassView<'_> {
-        ExecutablePassView {
-            pass_index: self.pass_index,
-            port: self.port,
-            shader_pair: self.shader_pair,
-            state: self.state,
-            local_banks: self.local_banks.as_ref(),
-            local_samplers: self.local_samplers.as_ref(),
-            code_constants: &self.code_constants.lanes,
-            code_samplers: &self.code_samplers.lanes,
-            code_constant_id: self.code_constants.id,
-            code_sampler_id: self.code_samplers.id,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
 pub struct MaterialExecution {
     pub vertex_type: u8,
     shell: MaterialPassRows,
-    code_constants: Vec<PackedCodeConstants>,
-    code_samplers: Vec<PackedCodeSamplers>,
+    bindings: Vec<PassBindings>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -76,34 +44,6 @@ pub struct PackedCodeSamplerLane {
     pub image: Option<RuntimeImageId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct PackedCodeSamplers {
-    pub id: u64,
-    pub lanes: Vec<PackedCodeSamplerLane>,
-}
-
-impl Default for PackedCodeSamplers {
-    fn default() -> Self {
-        Self::from_lanes(Vec::new())
-    }
-}
-
-impl PackedCodeSamplers {
-    pub fn from_lanes(lanes: Vec<PackedCodeSamplerLane>) -> Self {
-        Self {
-            id: hash_packed_code_lanes(&lanes),
-            lanes,
-        }
-    }
-
-    pub fn texture(&self, register: u16, index: u32) -> Option<PackedCodeSamplerLane> {
-        self.lanes
-            .iter()
-            .copied()
-            .find(|lane| lane.register == register && lane.index == index)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackedCodeConstantLane {
     pub stage: RuntimeShaderStage,
@@ -111,71 +51,17 @@ pub struct PackedCodeConstantLane {
     pub index: u16,
     pub first_row: u8,
     pub row_count: u8,
-    pub rows: Arc<[[u32; 4]]>,
+    pub rows: super::code_sources::ConstantRows,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PackedCodeConstants {
-    pub id: u64,
-    pub lanes: Vec<PackedCodeConstantLane>,
+#[derive(Clone, Debug, Default)]
+struct PassBindings {
+    constants: Vec<PackedCodeConstantLane>,
+    samplers: Vec<PackedCodeSamplerLane>,
+    sampler_id: u64,
 }
 
-impl Default for PackedCodeConstants {
-    fn default() -> Self {
-        Self::from_lanes(Vec::new())
-    }
-}
-
-impl PackedCodeConstants {
-    pub fn from_lanes(lanes: Vec<PackedCodeConstantLane>) -> Self {
-        Self {
-            id: Self::hash_lanes(&lanes),
-            lanes,
-        }
-    }
-
-    pub fn hash_lanes(lanes: &[PackedCodeConstantLane]) -> u64 {
-        hash_packed_code_constants(lanes)
-    }
-
-    fn refresh_id(&mut self) {
-        self.id = Self::hash_lanes(&self.lanes);
-    }
-}
-
-fn hash_packed_code_constants(lanes: &[PackedCodeConstantLane]) -> u64 {
-    // The id keys packed constant caches with no second comparison: keep a
-    // full-strength mix.
-    let mut hash = fold_mix(FOLD_SEED, lanes.len() as u64);
-    for lane in lanes {
-        let stage = match lane.stage {
-            RuntimeShaderStage::Vertex => 0u64,
-            RuntimeShaderStage::Pixel => 1u64,
-        };
-        let header = stage
-            | u64::from(lane.destination) << 8
-            | u64::from(lane.index) << 24
-            | u64::from(lane.first_row) << 40
-            | u64::from(lane.row_count) << 48;
-        hash = fold_mix(hash, header);
-        for row in lane.rows.iter() {
-            let low = u64::from(row[0]) | u64::from(row[1]) << 32;
-            let high = u64::from(row[2]) | u64::from(row[3]) << 32;
-            hash = fold_mix(fold_mix(hash, low), high);
-        }
-    }
-    fold_mix(hash, FOLD_SEED)
-}
-
-const FOLD_SEED: u64 = 0x243f_6a88_85a3_08d3;
-const FOLD_MULTIPLIER: u64 = 0x9e37_79b9_7f4a_7c15;
-
-fn fold_mix(hash: u64, word: u64) -> u64 {
-    let product = u128::from(hash ^ word) * u128::from(FOLD_MULTIPLIER);
-    (product as u64) ^ ((product >> 64) as u64)
-}
-
-pub fn hash_packed_code_lanes(lanes: &[PackedCodeSamplerLane]) -> u64 {
+fn hash_packed_code_lanes(lanes: &[PackedCodeSamplerLane]) -> u64 {
     let mut hash = fnv1a64(&(lanes.len() as u64).to_le_bytes());
     for lane in lanes {
         hash = fnv1a64_more(hash, &lane.register.to_le_bytes());
@@ -482,24 +368,25 @@ fn missing_prepared_technique(
     }
 }
 
-fn resolve_code_descriptors_into(
+fn resolve_pass_code_into(
+    code: &[PackedCodeArg],
     code_sources: &impl CodeSourceLookup,
     pass_index: u8,
-    descriptors: impl IntoIterator<Item = PackedCodeArg>,
-    constants: &mut PackedCodeConstants,
-    samplers: &mut PackedCodeSamplers,
+    bindings: &mut PassBindings,
+    samplers_only: bool,
 ) -> Result<(), MaterialRefusal> {
-    constants.lanes.clear();
-    samplers.lanes.clear();
-    for argument in descriptors {
+    bindings.constants.clear();
+    bindings.samplers.clear();
+    for &argument in code {
         match argument {
+            PackedCodeArg::Constant { .. } if samplers_only => {}
             PackedCodeArg::Constant {
                 stage,
                 destination,
                 index,
                 first_row,
                 row_count,
-            } => constants.lanes.push(resolve_code_constant(
+            } => bindings.constants.push(resolve_code_constant(
                 code_sources,
                 pass_index,
                 stage,
@@ -509,7 +396,7 @@ fn resolve_code_descriptors_into(
                 row_count,
             )?),
             PackedCodeArg::Sampler { destination, index } => {
-                samplers.lanes.push(resolve_code_sampler(
+                bindings.samplers.push(resolve_code_sampler(
                     code_sources,
                     pass_index,
                     destination,
@@ -524,8 +411,7 @@ fn resolve_code_descriptors_into(
             }
         }
     }
-    samplers.id = hash_packed_code_lanes(&samplers.lanes);
-    constants.refresh_id();
+    bindings.sampler_id = hash_packed_code_lanes(&bindings.samplers);
     Ok(())
 }
 
@@ -538,7 +424,7 @@ fn resolve_code_constant(
     first_row: u8,
     row_count: u8,
 ) -> Result<PackedCodeConstantLane, MaterialRefusal> {
-    let source = CodeSourceLookup::constant_arc(code_sources, index).ok_or(
+    let source = CodeSourceLookup::constant_rows(code_sources, index).ok_or(
         MaterialRefusal::MissingCodeConstant {
             pass_index,
             stage,
@@ -563,7 +449,7 @@ fn resolve_code_constant(
         index,
         first_row,
         row_count,
-        rows: source,
+        rows: source.into(),
     })
 }
 
@@ -582,67 +468,6 @@ fn resolve_code_sampler(
         sampler_state,
         image: code_sources.texture_image(index),
     })
-}
-
-fn resolve_pass_samplers_only_into(
-    belts: &PreparedArgBelts,
-    code_sources: &impl CodeSourceLookup,
-    pass_index: u8,
-    constants: &mut PackedCodeConstants,
-    samplers: &mut PackedCodeSamplers,
-) -> Result<(), MaterialRefusal> {
-    constants.lanes.clear();
-    samplers.lanes.clear();
-    for argument in belts
-        .stable
-        .code
-        .iter()
-        .copied()
-        .chain(belts.per_prim.code.iter().copied())
-        .chain(belts.per_obj.code.iter().copied())
-    {
-        match argument {
-            PackedCodeArg::Constant { .. } => {}
-            PackedCodeArg::Sampler { destination, index } => {
-                samplers.lanes.push(resolve_code_sampler(
-                    code_sources,
-                    pass_index,
-                    destination,
-                    index,
-                )?);
-            }
-            PackedCodeArg::Unknown { argument_type } => {
-                return Err(MaterialRefusal::UnknownArgumentType {
-                    pass_index,
-                    argument_type,
-                });
-            }
-        }
-    }
-    samplers.id = hash_packed_code_lanes(&samplers.lanes);
-    Ok(())
-}
-
-fn resolve_pass_code_into(
-    belts: &PreparedArgBelts,
-    code_sources: &impl CodeSourceLookup,
-    pass_index: u8,
-    constants: &mut PackedCodeConstants,
-    samplers: &mut PackedCodeSamplers,
-) -> Result<(), MaterialRefusal> {
-    resolve_code_descriptors_into(
-        code_sources,
-        pass_index,
-        belts
-            .stable
-            .code
-            .iter()
-            .copied()
-            .chain(belts.per_prim.code.iter().copied())
-            .chain(belts.per_obj.code.iter().copied()),
-        constants,
-        samplers,
-    )
 }
 
 fn validate_prepared_generation(
@@ -785,7 +610,7 @@ pub fn prepared_material_rows(
                 word1,
             });
         }
-        if prepared_pass.belts.is_none() {
+        if prepared_pass.code.is_none() {
             return Err(MaterialRefusal::PassArgCountMismatch {
                 pass_index,
                 per_prim: pass.per_prim_arg_count,
@@ -818,9 +643,7 @@ pub fn execute_material(
         tech_type,
         MaterialVertexType::Fixed(vertex_type),
     )?;
-    let mut execution = MaterialExecution::vacant();
-    execution.rebind_into(&rows, catalog, code_sources)?;
-    Ok(execution)
+    rebind_stable_material(&rows, catalog, code_sources)
 }
 
 pub fn rebind_stable_material(
@@ -829,7 +652,7 @@ pub fn rebind_stable_material(
     code_sources: &impl CodeSourceLookup,
 ) -> Result<MaterialExecution, MaterialRefusal> {
     let mut execution = MaterialExecution::vacant();
-    execution.rebind_into(shell, catalog, code_sources)?;
+    execution.rebind_into(shell, catalog, code_sources, false)?;
     Ok(execution)
 }
 
@@ -843,8 +666,7 @@ impl MaterialExecution {
                 passes: Arc::from([]),
                 code_constant_mask: 0,
             },
-            code_constants: Vec::new(),
-            code_samplers: Vec::new(),
+            bindings: Vec::new(),
         }
     }
 
@@ -852,27 +674,13 @@ impl MaterialExecution {
         self.shell.passes.len()
     }
 
-    pub fn release_code_rows(&mut self) {
-        for constants in &mut self.code_constants {
-            constants.lanes.clear();
-        }
-        for samplers in &mut self.code_samplers {
-            samplers.lanes.clear();
-        }
-    }
-
     pub fn pass_rows(&self) -> &MaterialPassRows {
         &self.shell
     }
 
-    pub fn code_constants(&self) -> &[PackedCodeConstants] {
-        &self.code_constants
-    }
-
     pub fn pass(&self, index: usize) -> Option<ExecutablePassView<'_>> {
         let pass = self.shell.passes.get(index)?;
-        let constants = self.code_constants.get(index)?;
-        let samplers = self.code_samplers.get(index)?;
+        let bindings = self.bindings.get(index)?;
         Some(ExecutablePassView {
             pass_index: u8::try_from(index).ok()?,
             port: pass
@@ -887,10 +695,9 @@ impl MaterialExecution {
                 .get(usize::from(self.vertex_type))?
                 .as_ref(),
             local_samplers: pass.local_samplers.as_ref(),
-            code_constants: &constants.lanes,
-            code_samplers: &samplers.lanes,
-            code_constant_id: constants.id,
-            code_sampler_id: samplers.id,
+            code_constants: &bindings.constants,
+            code_samplers: &bindings.samplers,
+            code_sampler_id: bindings.sampler_id,
         })
     }
 
@@ -898,47 +705,12 @@ impl MaterialExecution {
         (0..self.pass_count()).filter_map(|index| self.pass(index))
     }
 
-    pub fn rebind_samplers_only_into(
-        &mut self,
-        shell: &MaterialPassRows,
-        catalog: &RuntimeMaterialCatalog,
-        code_sources: &impl CodeSourceLookup,
-    ) -> Result<(), MaterialRefusal> {
-        let generation = catalog.generation_id();
-        if shell.generation_id != generation {
-            return Err(MaterialRefusal::StaleMaterialGeneration {
-                retained: shell.generation_id,
-                current: generation,
-            });
-        }
-        self.vertex_type = shell.vertex_type;
-        self.shell = shell.clone();
-        let n = shell.passes.len();
-        if self.code_constants.len() > n {
-            self.code_constants.truncate(n);
-            self.code_samplers.truncate(n);
-        }
-        while self.code_constants.len() < n {
-            self.code_constants.push(PackedCodeConstants::default());
-            self.code_samplers.push(PackedCodeSamplers::default());
-        }
-        for (index, pass) in shell.passes.iter().enumerate() {
-            resolve_pass_samplers_only_into(
-                pass.belts.as_ref().expect("admitted pass belts"),
-                code_sources,
-                index as u8,
-                &mut self.code_constants[index],
-                &mut self.code_samplers[index],
-            )?;
-        }
-        Ok(())
-    }
-
     pub fn rebind_into(
         &mut self,
         shell: &MaterialPassRows,
         catalog: &RuntimeMaterialCatalog,
         code_sources: &impl CodeSourceLookup,
+        samplers_only: bool,
     ) -> Result<(), MaterialRefusal> {
         let generation = catalog.generation_id();
         if shell.generation_id != generation {
@@ -949,23 +721,16 @@ impl MaterialExecution {
         }
         self.vertex_type = shell.vertex_type;
         self.shell = shell.clone();
-        let n = shell.passes.len();
-        if self.code_constants.len() > n {
-            self.code_constants.truncate(n);
-            self.code_samplers.truncate(n);
-        }
-        while self.code_constants.len() < n {
-            self.code_constants.push(PackedCodeConstants::default());
-            self.code_samplers.push(PackedCodeSamplers::default());
-        }
+        self.bindings
+            .resize_with(shell.passes.len(), PassBindings::default);
         for (index, pass) in shell.passes.iter().enumerate() {
             // MaterialPassRows is admitted by prepared_material_rows.
             resolve_pass_code_into(
-                pass.belts.as_ref().expect("admitted pass belts"),
+                pass.code.as_ref().expect("admitted pass arguments"),
                 code_sources,
                 index as u8,
-                &mut self.code_constants[index],
-                &mut self.code_samplers[index],
+                &mut self.bindings[index],
+                samplers_only,
             )?;
         }
         Ok(())

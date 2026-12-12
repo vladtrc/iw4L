@@ -338,7 +338,6 @@ impl MaterialDrawExecutor {
             .execution
             .take()
             .unwrap_or_else(MaterialExecution::vacant);
-        execution.release_code_rows();
         let resolved;
         let rows = match admitted {
             Some(Ok(rows)) => rows,
@@ -366,9 +365,9 @@ impl MaterialDrawExecutor {
                     base: view.code_sources,
                     overlay: &self.scratch,
                 };
-                execution.rebind_samplers_only_into(rows, view.catalog, &sources)?;
+                execution.rebind_into(rows, view.catalog, &sources, true)?;
             } else {
-                execution.rebind_samplers_only_into(rows, view.catalog, view.code_sources)?;
+                execution.rebind_into(rows, view.catalog, view.code_sources, true)?;
             }
         } else {
             overlay_draw_execution(
@@ -381,7 +380,7 @@ impl MaterialDrawExecutor {
                 base: view.code_sources,
                 overlay: &self.scratch,
             };
-            execution.rebind_into(rows, view.catalog, &sources)?;
+            execution.rebind_into(rows, view.catalog, &sources, false)?;
         }
         self.execution = Some(execution);
         Ok(())

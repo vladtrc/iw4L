@@ -579,7 +579,7 @@ pub(super) fn portal_dump_section(
                     portal.exit_plane_in(aperture.child, frame.view_origin.to_array()),
                     portal.worlds.get(aperture.child).and_then(|world| frame.world_fog_colors.get(*world)),
                     frame.world_cameras.get(aperture.child).and_then(Option::as_ref).map(|c| c.sun_shadow),
-                    frame.world_cameras.get(aperture.child).and_then(Option::as_ref).map(|c| c.code_sources.constant_arc(0x5a).is_some()),
+                    frame.world_cameras.get(aperture.child).and_then(Option::as_ref).map(|c| c.code_sources.has_constant(0x5a)),
                 ));
             }
         }

@@ -822,8 +822,7 @@ impl SceneGpuBuffers {
                 {
                     let constants =
                         patched_constants.get_or_insert_with(|| executable.code_constants.to_vec());
-                    for (row, words) in Arc::make_mut(&mut constants[i].rows).iter_mut().enumerate()
-                    {
+                    for (row, words) in constants[i].rows.iter_mut().enumerate() {
                         if let Some(value) = source(row) {
                             *words = value;
                         }
@@ -839,11 +838,7 @@ impl SceneGpuBuffers {
             .static_const_reserved_rows
             .checked_add((self.dynamic_flat_bytes.len() / 16) as u32)
             .expect("flat constant base fits u32");
-        let start = self.dynamic_flat_bytes.len();
-        if let Err(err) = port.pack_hit_into(executable, &mut self.dynamic_flat_bytes) {
-            self.dynamic_flat_bytes.truncate(start);
-            return Err(err);
-        }
+        port.pack_hit_into(executable, &mut self.dynamic_flat_bytes)?;
         if !slots.is_empty() {
             let row = [mat_slot_base, 0, 0, 0];
             self.dynamic_flat_bytes

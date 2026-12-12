@@ -294,6 +294,7 @@ dependencies = [
  "naga",
  "rayon",
  "serde",
+ "smallvec",
  "wgpu-types",
 ]
 

@@ -299,7 +299,7 @@ pub(super) fn prepare_defaults(steps: &mut Vec<FrameStep>, requested: &[u16]) {
         requested,
         requested
             .iter()
-            .filter_map(|&i| bank.constant_arc(i).map(|r| (i, r[0])))
+            .filter_map(|&i| bank.constant_rows(i).map(|r| (i, r[0])))
             .collect(),
     );
 }
@@ -342,7 +342,7 @@ pub(super) fn prepare_environment_defaults(steps: &mut Vec<FrameStep>, requested
         requested,
         requested
             .iter()
-            .filter_map(|&i| bank.constant_arc(i).map(|r| (i, r[0])))
+            .filter_map(|&i| bank.constant_rows(i).map(|r| (i, r[0])))
             .collect(),
     );
     if requested.contains(&CODE_LEFTOVER_T5_TREECANOPY_PARMS) {
