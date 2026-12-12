@@ -190,8 +190,8 @@ pub struct DpvsWorldData {
 
     pub cleared_boxes: usize,
 
-    /// Derived for the current sun direction after world publication.
-    pub cell_caster_bits: Vec<u32>,
+    // Keep the retired sun caster field in the bincode layout of existing packs.
+    _legacy_cell_caster_bits: Vec<u32>,
 }
 
 impl DpvsWorldData {
@@ -219,7 +219,7 @@ impl DpvsWorldData {
             emissive_surfs_end: 0,
             sky_start_surfs: CookedRows::default(),
             cleared_boxes: 0,
-            cell_caster_bits: Vec::new(),
+            _legacy_cell_caster_bits: Vec::new(),
         }
     }
 
@@ -781,7 +781,7 @@ impl DpvsWorldData {
             portal_verts: CookedRows::from_section(bundle, 17)?,
             sky_start_surfs: CookedRows::from_section(bundle, 18)?,
             cleared_boxes: 0,
-            cell_caster_bits: Vec::new(),
+            _legacy_cell_caster_bits: Vec::new(),
         };
         if data.cell_roots.len() != data.cell_count
             || data.aabb_trees.len() != data.cell_count

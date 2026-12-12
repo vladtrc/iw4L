@@ -14,31 +14,20 @@ For direct use, run `target/play/iw4l cook-products MAP PATH`
 (optionally `--families TOKEN,TOKEN` for an explicit set, or
 `--family-overrides TOKEN=0,TOKEN=1` for a local selection policy).
 
-Direct ordinary multiplayer map launches select a matching pack from
-`iw4l-artifacts/packs`. Automatic preparation checks the compiled material
-product key recorded for the current shader cache version and uber shader
-setting. If the pack is missing or lacks this record, the host runs the
-CPU-only cooker in an isolated child process. When the original path is
-occupied, the cooker writes a versioned sibling such as
-`mp_boneyard.compiled_ports_v5-uber1.iwpack`. Subsequent launches prefer
-that sibling. Explicit and strict selections skip automatic preparation.
-A failed cook refuses startup rather than
-falling back to raw assets. Existing packs are never overwritten.
+Multiplayer loads use a matching immutable pack from `iw4l-artifacts/packs`
+when one is available. Automatic selection prefers a versioned pack for the
+current shader settings, such as `mp_boneyard.compiled_ports_v5-uber1.iwpack`.
+If no pack matches, the map loads from source.
+Pack preparation is an explicit `cook-pack` or `cook-products` command.
 Set `IW4L_PACK_DIR` for a different directory or `IW4L_PACK` for a specific
-pack. Set `IW4L_PACK_STRICT=1` to refuse raw source access. The source-loader
-remains available for uncooked workloads outside this lane
-(composed/campaign/replay).
-Negotiated plain multiplayer requests use a distinct immutable filename
-variant keyed by the canonical family set. The isolated cooker receives
-that exact family set; the default startup pack cannot substitute for it.
-Local family overrides and environment overrides also select a canonical
-policy variant and are passed explicitly to the isolated cooker.
-New packs include their normalized map and family-policy identity, checked
-before activation. All map packs lacking that identity must be recooked.
-Ordinary local in-session requests resolve and cook
-on the load worker with cancellation; only the main schedule activates
-the resulting pack after prior loader leases retire.
-Set `IW4L_PACK_DISABLE_AUTO=1` for explicit source-loader diagnostics.
+pack. Set `IW4L_PACK_STRICT=1` to require a pack, or
+`IW4L_PACK_DISABLE_AUTO=1` to bypass automatic selection.
+
+Negotiated multiplayer requests look for a filename variant keyed by the
+exact family set. Local family and environment overrides use their own
+canonical variant. Pass the corresponding policy to the explicit cooker.
+Map packs include their normalized map and family-policy identity, checked
+before activation. Packs lacking that identity must be recooked.
 
 The cooker verifies the full pack directory and every product checksum before
 publication. For a standalone check without launching the renderer, run

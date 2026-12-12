@@ -5,7 +5,6 @@ mod aabb;
 mod admit;
 mod bsp_drawsurf;
 mod cell;
-mod cell_caster;
 mod chop;
 mod clip;
 mod convex_hull;
@@ -40,17 +39,12 @@ pub use bsp_drawsurf::{
     BspSurfaceDrawFields, bsp_draw_surf_run_continues, bsp_draw_surf_setup_key,
 };
 pub use cell::DpvsPlanes;
-pub use cell_caster::{
-    cell_caster_matrix_words, cell_caster_row_words, generate_shadow_map_caster_cells,
-    or_caster_rows_for_visible, visit_portals_no_frustum,
-};
 pub use chop::{chop_portal, chop_portal_winding, winding_survives_planes};
 pub use clip::{
     GfxMatrix, PORTAL_CLIP_PLANE_EPS, PORTAL_PROJECT_W_MIN, PortalBevels, add_bevel_planes,
     clip_space_winding_aabb, gfx_matrix_from_d3d_row_major, nearest_point_on_winding,
-    portal_bevels_from_d3d_row_major, portal_clip_planes, portal_clip_planes_no_frustum,
-    portal_hull_origin, portal_hull_point, portal_vert_hull_uv, side_plane_normals,
-    unproject_clip_xy,
+    portal_bevels_from_d3d_row_major, portal_clip_planes, portal_hull_origin, portal_hull_point,
+    portal_vert_hull_uv, side_plane_normals, unproject_clip_xy,
 };
 pub use convex_hull::{
     COM_CONVEX_HULL_MAX, PortalHullPoints, add_vert_to_portal_hull_points, convex_hull,
@@ -114,7 +108,7 @@ pub use sun_shadow_smodel::{
 };
 pub use vis::{MsbBitIter, MsbBits, VisBits, msb_get, msb_iter, msb_set, words_for_bits};
 pub use walk::{
-    CellClipPlanes, CellPortalGraph, PortalGraph, PortalView, PortalWalkView, WalkScratch,
+    CellClipPlanes, PortalGraph, PortalView, PortalWalkView, WalkScratch,
     effective_portal_walk_limit,
 };
 pub use xmodel_lod::{

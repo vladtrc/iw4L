@@ -598,7 +598,7 @@ impl FpvPreparationJob {
             self.melee.push(registry.melee_weapon_of(id));
             self.guns.push(Self::gun_index(&registry, fpv, id));
         }
-        let built: Vec<_> = assets::load_pool().install(|| {
+        let build = || {
             jobs.par_iter()
                 .map(|(id, parent, viewmodel)| {
                     if cancel.load(Ordering::Relaxed) {
@@ -614,7 +614,13 @@ impl FpvPreparationJob {
                     result
                 })
                 .collect()
-        });
+        };
+        let built: Vec<_> = if self.progress.is_some() {
+            // Stay on the FPV compute pool during loading to avoid the pipeline queue.
+            build()
+        } else {
+            assets::load_pool().install(build)
+        };
         if cancel.load(Ordering::Relaxed) {
             return;
         }

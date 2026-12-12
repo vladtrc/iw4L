@@ -91,6 +91,7 @@ impl RuntimeProgramPort {
         catalog: &std::sync::Arc<RuntimeMaterialCatalog>,
         pass: &RuntimePass,
         vertex_type: u8,
+        portal_clips: bool,
     ) -> Result<Self, ProgramRegistryError> {
         let prepared = super::prepare_program_abi(catalog, pass, vertex_type)
             .map_err(ProgramRegistryError::Preparation)?;
@@ -117,21 +118,25 @@ impl RuntimeProgramPort {
                 super::derive_wgpu_pass_layout(&abi).map_err(ProgramRegistryError::WgpuLayout)?;
             (std::sync::Arc::new(module), wgpu_layout)
         };
-        let clipped = [
-            d3d9_sm3::ExitClipMode::ClipDistance,
-            d3d9_sm3::ExitClipMode::FragmentDiscard,
-        ]
-        .map(|mode| {
-            programs
-                .lower_exit_clip(&abi, mode)
-                .ok()
-                .filter(|module| super::shader_wgsl::validate_wgsl(&module.source).is_ok())
-                .map(|module| {
-                    super::CompiledShaderVariant::new(super::CompiledPassWgsl::from_native(
-                        std::sync::Arc::new(module),
-                    ))
-                })
-        });
+        let clipped = if portal_clips {
+            [
+                d3d9_sm3::ExitClipMode::ClipDistance,
+                d3d9_sm3::ExitClipMode::FragmentDiscard,
+            ]
+            .map(|mode| {
+                programs
+                    .lower_exit_clip(&abi, mode)
+                    .ok()
+                    .filter(|module| super::shader_wgsl::validate_wgsl(&module.source).is_ok())
+                    .map(|module| {
+                        super::CompiledShaderVariant::new(super::CompiledPassWgsl::from_native(
+                            std::sync::Arc::new(module),
+                        ))
+                    })
+            })
+        } else {
+            [None, None]
+        };
         Ok(Self {
             id,
             pair,

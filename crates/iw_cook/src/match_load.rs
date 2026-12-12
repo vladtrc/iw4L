@@ -192,18 +192,6 @@ fn resolve_map_load(
         Some(families) => crate::pack::CookFamilies::Exact(families.clone()),
         None => crate::pack::CookFamilies::from_dvars(dvars).map_err(fail)?,
     };
-    if merged.is_none()
-        && (server_selection.is_some() || role.runs_authority())
-        && request.profile != Some(asset_core::RuntimeProfile::Campaign)
-    {
-        crate::pack::ensure_session_pack(
-            &request.zone,
-            &identity.artifacts,
-            &cook_families,
-            &progress,
-        )
-        .map_err(fail)?;
-    }
     if progress.is_canceled() {
         return Err(fail("map admission canceled".into()));
     }

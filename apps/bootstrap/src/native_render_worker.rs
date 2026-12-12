@@ -237,14 +237,24 @@ impl NativeFrameLoop {
             }
             main.frame.messages_ready = true;
         } else {
+            let golden_listen = main.frame.role == frame::RuntimeRole::Listen
+                && frame::visual_golden::tick_limit().is_some();
+            // Loopback receives the first snapshot on the frame after it is sent.
+            // Let presentation start at tick one even if another step is already due.
+            let awaiting_first_presentation =
+                golden_listen && main.net.authority_clock.tick == 1 && !main.net.game_active.get();
             clocks.begin_fixed_steps();
-            while clocks.next_fixed_step() {
+            while !awaiting_first_presentation && clocks.next_fixed_step() {
                 main.frame.time_fixed = clocks.fixed;
                 main.frame.time = clocks.fixed.sample();
                 if has_runtime {
                     crate::frame_schedule::fixed_update(main);
                 }
                 main.frame.messages_ready = true;
+                // Let loopback reconcile and present each tick before the next one.
+                if golden_listen {
+                    break;
+                }
             }
         }
         main.frame.time_fixed = clocks.fixed;

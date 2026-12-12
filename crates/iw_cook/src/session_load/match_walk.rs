@@ -611,8 +611,12 @@ pub async fn load_prepared_match_with_atlas(
         merge_image_batch(&mut global, label, batch, job, &mut report);
     }
     // Only image payloads and world/model links remain mutable from here.
-    let early_programs = if world.draw.is_some() {
-        match crate::prepared_world::start_early_programs(&global, &progress) {
+    let early_programs = if let Some(draw) = &world.draw {
+        match crate::prepared_world::start_early_programs(
+            &global,
+            &progress,
+            !draw.atlas_doors.is_empty(),
+        ) {
             Ok(work) => Some(work),
             Err(error) => return MatchLoadOutcome::Refused(error),
         }

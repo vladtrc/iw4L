@@ -27,13 +27,17 @@ pub enum PassOutcome {
     },
 }
 
-fn compile_one_job(catalog: &Arc<RuntimeMaterialCatalog>, job: CompileJob) -> PassOutcome {
+fn compile_one_job(
+    catalog: &Arc<RuntimeMaterialCatalog>,
+    job: CompileJob,
+    portal_clips: bool,
+) -> PassOutcome {
     let Some(pass) =
         RuntimeProgramRegistry::catalog_pass(catalog, TechType(job.tech), job.set_i, job.pass_i)
     else {
         return PassOutcome::Missing;
     };
-    match RuntimeProgramPort::compile(catalog, pass, job.vertex_type) {
+    match RuntimeProgramPort::compile(catalog, pass, job.vertex_type, portal_clips) {
         Ok(port) => PassOutcome::Port {
             tech: job.tech,
             port: Arc::new(port),
@@ -66,6 +70,7 @@ pub(crate) fn ports_variant() -> String {
 fn cooked_ports_key(
     catalog: &RuntimeMaterialCatalog,
     unique: &[(CompileJob, u32)],
+    portal_clips: bool,
 ) -> Option<String> {
     let source = catalog.parts().source_key.as_ref()?;
     let jobs = bincode::serialize(unique).ok()?;
@@ -74,10 +79,11 @@ fn cooked_ports_key(
     let packed =
         asset_transport::iwpack::selected_pack_active() || asset_transport::iwpack::recording();
     Some(asset_transport::artifact_cache::cooked_key(
-        if packed {
-            PORTS_DOMAIN
-        } else {
-            "compiled_ports_v6"
+        match (packed, portal_clips) {
+            (true, true) => PORTS_DOMAIN,
+            (false, true) => "compiled_ports_v6",
+            (true, false) => "compiled_ports_no_portals_v1",
+            (false, false) => "compiled_ports_no_portals_v2",
         },
         &[source.as_bytes(), &uber, &jobs],
     ))
@@ -149,6 +155,7 @@ pub(crate) fn compile_jobs_parallel(
     catalog: Arc<RuntimeMaterialCatalog>,
     jobs: Vec<CompileJob>,
     stage: &asset_transport::StageHandle,
+    portal_clips: bool,
 ) -> Result<Vec<PassOutcome>, String> {
     if jobs.is_empty() {
         return Ok(Vec::new());
@@ -184,11 +191,19 @@ pub(crate) fn compile_jobs_parallel(
     let nthreads = crate::load_workers().clamp(1, unique.len());
     let chunk_len = unique.len().div_ceil(nthreads * 16);
 
-    let cache_key = cooked_ports_key(&catalog, &unique);
-    let outcomes = if let Some(outcomes) = cache_key
+    let cache_key = cooked_ports_key(&catalog, &unique, portal_clips);
+    let cached = cache_key
         .as_deref()
         .and_then(|key| restore_cooked_ports(key, &catalog, &unique))
-    {
+        .or_else(|| {
+            // Older packs and loose caches include exit-clip variants for every map.
+            if portal_clips || asset_transport::iwpack::recording() {
+                return None;
+            }
+            let key = cooked_ports_key(&catalog, &unique, true)?;
+            restore_cooked_ports(&key, &catalog, &unique)
+        });
+    let outcomes = if let Some(outcomes) = cached {
         let count = jobs.len() as u32;
         stage.advance(u64::from(count));
         diag::info!(
@@ -208,7 +223,7 @@ pub(crate) fn compile_jobs_parallel(
                     .map(|chunk| {
                         let mut out = Vec::with_capacity(chunk.len());
                         for &(job, count) in chunk {
-                            out.push(compile_one_job(&catalog, job));
+                            out.push(compile_one_job(&catalog, job, portal_clips));
                             stage.advance(u64::from(count));
                         }
                         out

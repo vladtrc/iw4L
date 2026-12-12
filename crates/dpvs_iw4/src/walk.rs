@@ -76,28 +76,11 @@ pub struct PortalView<'a> {
     pub hull_axis: Option<[[f32; 3]; 2]>,
 }
 
-pub struct CellPortalGraph<'a> {
-    pub portals: &'a [&'a [PortalView<'a>]],
-}
-
 /// Borrow a map's native portal storage directly. Implementations retain the
 /// graph at load time; walking must not rebuild all cell/edge rows per view.
 pub trait PortalGraph {
     fn cell_count(&self) -> usize;
     fn cell_portals(&self, cell: usize) -> impl Iterator<Item = PortalView<'_>>;
-}
-
-impl PortalGraph for CellPortalGraph<'_> {
-    fn cell_count(&self) -> usize {
-        self.portals.len()
-    }
-
-    fn cell_portals(&self, cell: usize) -> impl Iterator<Item = PortalView<'_>> {
-        self.portals
-            .get(cell)
-            .into_iter()
-            .flat_map(|edges| edges.iter().copied())
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -193,10 +176,6 @@ fn ancestor_set(bits: &mut [u64; 8], cell: usize) {
     if cell < 512 {
         bits[cell / 64] |= 1u64 << (cell % 64);
     }
-}
-
-pub(crate) fn mark_seed_ancestor(q: &mut Queued, cell: usize) {
-    ancestor_set(&mut q.ancestor_bits, cell);
 }
 
 fn ancestor_get(bits: &[u64; 8], cell: usize) -> bool {
@@ -299,20 +278,6 @@ fn finalize_queued_hull_clip(
         return false;
     }
     item.clip_n = clip_n as u8;
-    true
-}
-
-pub(crate) fn finalize_queued_hull_no_frustum(item: &mut Queued, view_dir: [f32; 3]) -> bool {
-    if item.hull_axis.is_none() {
-        return true;
-    }
-    let mut winding = [[0.0f32; 3]; crate::COM_CONVEX_HULL_MAX];
-    let Some(h) = build_hull_winding(item, &mut winding) else {
-        return false;
-    };
-    let clip_n =
-        crate::portal_clip_planes_no_frustum(&winding[..h], view_dir, true, &mut item.clip);
-    item.clip_n = clip_n.min(255) as u8;
     true
 }
 

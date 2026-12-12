@@ -47,17 +47,7 @@ fn main() {
         }
         return;
     }
-    bootstrap::install_pack_builder(cook_missing_pack)
-        .unwrap_or_else(|e| diag::exit_launch_error(&e));
-    bootstrap::configure_map_pack(&artifacts, |zone, target, families| {
-        cook_missing_pack(
-            zone,
-            target,
-            families,
-            &asset_transport::LoadProgress::new(),
-        )
-    })
-    .unwrap_or_else(|e| diag::exit_launch_error(&e));
+    bootstrap::configure_map_pack().unwrap_or_else(|e| diag::exit_launch_error(&e));
     let games = games_root().unwrap_or_else(|e| diag::exit_launch_error(&e));
     let mut args = match updater::startup(&games.0, &artifacts)
         .unwrap_or_else(|e| diag::exit_launch_error(&e))
@@ -75,43 +65,6 @@ fn main() {
     )
     .unwrap_or_else(|e| diag::exit_launch_error(&e));
     bootstrap::launch(games, artifacts, mode, cheats);
-}
-
-fn cook_missing_pack(
-    zone: &str,
-    target: &std::path::Path,
-    families: &bootstrap::CookFamilies,
-    progress: &asset_transport::LoadProgress,
-) -> Result<(), String> {
-    let executable = std::env::current_exe().map_err(|e| format!("locate CPU cooker: {e}"))?;
-    let mut command = std::process::Command::new(executable);
-    command.args(["cook-products", zone]).arg(target);
-    if let Some((flag, value)) = families.cli_argument() {
-        command.arg(flag).arg(value);
-    }
-    let mut child = command
-        .env_remove("IW4L_PACK")
-        .env_remove("IW4L_PACK_STRICT")
-        .env_remove("IW4L_LOG")
-        .spawn()
-        .map_err(|e| format!("start CPU cooker: {e}"))?;
-    loop {
-        if progress.is_canceled() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("CPU cooker canceled".into());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => return Err(format!("CPU cooker exited {status}")),
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("wait for CPU cooker: {error}"));
-            }
-        }
-    }
 }
 
 fn cook_products(artifacts: &std::path::Path) -> Result<(), String> {

@@ -246,9 +246,25 @@ impl ExactPipelineRegistry {
         }
     }
 
+    pub(super) fn poll_pending(&mut self) {
+        let mut index = 0;
+        while index < self.jobs.len() {
+            if self.jobs[index].is_finished() {
+                let task = self.jobs.swap_remove(index);
+                self.install_build(future::block_on(task));
+            } else {
+                index += 1;
+            }
+        }
+    }
+
     /// A target-format/settings change outside loading is an admission
     /// barrier, not permission to publish a partial draw list.
     pub(super) fn finish_pending(&mut self) {
+        if self.jobs.is_empty() {
+            return;
+        }
+        let _wait = perf::span!("finish_exact_pipelines", "iw4l.render");
         while let Some(task) = self.jobs.pop() {
             let build = future::block_on(task);
             self.install_build(build);

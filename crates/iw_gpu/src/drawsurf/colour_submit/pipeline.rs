@@ -44,21 +44,35 @@ pub(super) fn init_or_update_pipeline(
 )]
 pub(super) fn kick_extracted_colour_pipelines(
     views: &NativeFrameViews,
-    frame: Option<&PublishedRenderFrame>,
+    frame: &PublishedRenderFrame,
     device: &NativeDevice,
     registry: &mut ExactPipelineRegistry,
     pipeline: &ExactColourPipeline,
     kicked: &mut ExactPipelineKickCache,
     warmup: &mut WorldPipelineWarmup,
 ) {
-    let extracted = frame.map(ExtractedColourRefs::new);
+    let extracted = ExtractedColourRefs::new(frame);
 
-    kick_admitted_pipelines(
-        extracted, views, &device, registry, pipeline, kicked, warmup,
-    );
-    registry.flush(&device);
-    registry.finish_pending();
-    warmup.ready = warmup.total;
+    let _warmup = perf::span!("exact_pipeline_warmup", "iw4l.render");
+    let initialized = kick_admitted_pipelines(extracted, views, device, registry, pipeline, kicked);
+    registry.flush(device);
+    if frame.warm_pipelines {
+        // The loading overlay keeps the readiness gate closed while workers build.
+        registry.poll_pending();
+    } else {
+        registry.finish_pending();
+    }
+    if initialized {
+        *warmup = WorldPipelineWarmup {
+            initialized: true,
+            total: kicked.current.len() as u32,
+            ready: kicked
+                .current
+                .iter()
+                .filter(|slot| registry.ready(**slot).is_some())
+                .count() as u32,
+        };
+    }
     if warmup.initialized && warmup.ready == warmup.total && !kicked.sources_released {
         registry.complete_warmup();
         for port in &pipeline.ports {
@@ -75,21 +89,16 @@ pub(super) fn kick_extracted_colour_pipelines(
     clippy::type_complexity,
     reason = "Explicit native GPU preparation inputs."
 )]
-pub(super) fn kick_admitted_pipelines(
-    extracted: Option<ExtractedColourRefs<'_>>,
+fn kick_admitted_pipelines(
+    extracted: ExtractedColourRefs<'_>,
     views: &NativeFrameViews,
     device: &NativeDevice,
     registry: &mut ExactPipelineRegistry,
     pipeline: &ExactColourPipeline,
     kicked: &mut ExactPipelineKickCache,
-    warmup: &mut WorldPipelineWarmup,
-) {
-    let Some(extracted) = extracted else {
-        return;
-    };
-
+) -> bool {
     let Some((_, prepared_table)) = exec_tables(extracted) else {
-        return;
+        return false;
     };
 
     let mut view_sig: Vec<(TextureFormat, u32)> = views
@@ -182,15 +191,7 @@ pub(super) fn kick_admitted_pipelines(
             kicked.current.len()
         );
     }
-    *warmup = WorldPipelineWarmup {
-        initialized: true,
-        total: kicked.current.len() as u32,
-        ready: kicked
-            .current
-            .iter()
-            .filter(|slot| registry.ready(**slot).is_some())
-            .count() as u32,
-    };
+    true
 }
 
 impl ExactPipelineKickCache {

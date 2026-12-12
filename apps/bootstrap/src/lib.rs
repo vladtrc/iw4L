@@ -11,14 +11,10 @@ mod showcase;
 
 pub use args::{LaunchMode, parse_cli};
 pub use assets::pack::CookFamilies;
-pub use assets::pack::install_pack_builder;
 pub use engine_state::EngineState;
 pub use launch::launch;
-pub fn configure_map_pack(
-    artifacts: &std::path::Path,
-    build: impl FnOnce(&str, &std::path::Path, &CookFamilies) -> Result<(), String>,
-) -> Result<(), String> {
-    assets::pack::configure_map_pack(&args::startup_pack_zone(), artifacts, build)
+pub fn configure_map_pack() -> Result<(), String> {
+    assets::pack::configure_map_pack(&args::startup_pack_zone())
 }
 
 pub fn cook_map_products(

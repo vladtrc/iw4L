@@ -1,9 +1,6 @@
 use frame::pose::LocalPose;
 
-use dpvs_iw4::{
-    Bounds, CellPortalGraph, PortalView, bounds_from_origin_axis, cell_caster_matrix_words,
-    generate_shadow_map_caster_cells,
-};
+use dpvs_iw4::{Bounds, bounds_from_origin_axis};
 use glam::prelude::*;
 
 pub use crate::scene::WorldCameraPose;
@@ -1006,7 +1003,7 @@ pub fn world_scene_from_draw(
     };
 
     let scene_space = draw.space.clone();
-    let mut dpvs = draw.dpvs;
+    let dpvs = draw.dpvs;
     let material_layers: Vec<_> = draw
         .atlas_layers
         .iter()
@@ -1073,13 +1070,6 @@ pub fn world_scene_from_draw(
             light_grid: layer.light_grid,
         })
         .collect();
-    if let Some(light) = draw
-        .primary_lights
-        .iter()
-        .find(|light| is_directional_sun(light))
-    {
-        dpvs.cell_caster_bits = cell_caster_bits(&dpvs, light.direction);
-    }
     let sun_lights: Vec<(u8, MapDirPrimaryLight)> = draw
         .primary_lights
         .iter()
@@ -1407,34 +1397,6 @@ pub(super) fn map_dir_primary_light(light: &asset_world::WorldPrimaryLight) -> M
         t5_diffuse_color: light.t5_diffuse_color,
         t5_specular_color: light.t5_specular_color,
     }
-}
-
-pub(crate) fn cell_caster_bits(dpvs: &WorldDpvs, sun_dir: [f32; 3]) -> Vec<u32> {
-    let len_sq = sun_dir[0] * sun_dir[0] + sun_dir[1] * sun_dir[1] + sun_dir[2] * sun_dir[2];
-    if len_sq < 1e-12 {
-        return Vec::new();
-    }
-    let view_dir = [-sun_dir[0], -sun_dir[1], -sun_dir[2]];
-    let mut per_cell: Vec<Vec<PortalView<'_>>> = Vec::with_capacity(dpvs.cell_count);
-    for cell_portals in &dpvs.portals_per_cell {
-        let mut views = Vec::with_capacity(cell_portals.len());
-        for p in cell_portals {
-            let end = p.vert_start + p.vert_count;
-            let verts = dpvs.portal_verts.get(p.vert_start..end).unwrap_or(&[]);
-            views.push(PortalView {
-                plane: p.plane,
-                neighbor: p.neighbor,
-                vertices: verts,
-                hull_axis: p.hull_axis,
-            });
-        }
-        per_cell.push(views);
-    }
-    let slices: Vec<&[PortalView<'_>]> = per_cell.iter().map(|v| v.as_slice()).collect();
-    let graph = CellPortalGraph { portals: &slices };
-    let mut bits = vec![0u32; cell_caster_matrix_words(dpvs.cell_count)];
-    generate_shadow_map_caster_cells(&graph, view_dir, &mut bits);
-    bits
 }
 
 fn presentation_transform(pose: asset_world::ModelTransform) -> LocalPose {

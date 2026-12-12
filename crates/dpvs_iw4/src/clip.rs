@@ -267,15 +267,6 @@ pub fn portal_clip_planes(
     written
 }
 
-pub fn portal_clip_planes_no_frustum(
-    winding: &[[f32; 3]],
-    eye: [f32; 3],
-    view_org_is_dir: bool,
-    out: &mut [[f32; 4]],
-) -> usize {
-    portal_clip_planes(winding, eye, view_org_is_dir, None, None, out, None)
-}
-
 #[must_use]
 pub fn portal_hull_origin(plane: [f32; 4]) -> [f32; 3] {
     [

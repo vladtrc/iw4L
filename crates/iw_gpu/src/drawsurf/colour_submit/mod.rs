@@ -2061,13 +2061,16 @@ impl super::NativeScenePass for ColourPass {
     ) {
         pipeline::kick_extracted_colour_pipelines(
             views,
-            Some(&shared.frame),
+            &shared.frame,
             &gpu.device,
             &mut self.state.registry,
             &self.state.pipeline,
             &mut self.state.kicked,
             &mut shared.warmup,
         );
+        if shared.warmup.ready != shared.warmup.total {
+            return;
+        }
         shared
             .uploaded
             .ensure_spot_shadow_fallback(&gpu.device, &gpu.queue);
@@ -2096,6 +2099,10 @@ impl super::NativeScenePass for ColourPass {
         context: &mut RenderContext,
         gpu: &crate::contracts::device::NativeGpuHandles,
     ) {
+        if shared.warmup.ready != shared.warmup.total {
+            shared.working_set = Default::default();
+            return;
+        }
         record::draw_exact_colour(shared, &mut self.state, view, context, gpu);
     }
     fn retire(&mut self, queue: &NativeQueue) {

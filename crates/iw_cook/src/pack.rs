@@ -2,7 +2,6 @@
 //! activates it only after the previous load has retired.
 use crate::material_programs::ports_variant;
 use asset_transport::iwpack::{self, PackSelection};
-use asset_transport::{LoadProgress, StageId};
 use std::path::{Path, PathBuf};
 
 fn valid_zone(zone: &str) -> bool {
@@ -215,20 +214,6 @@ fn existing_candidate(candidates: &[PathBuf]) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-fn has_current_ports(path: &Path) -> Result<bool, String> {
-    let selection = PackSelection::open(path.to_owned())?;
-    selection.scope(|| {
-        let variant = ports_variant();
-        if !iwpack::selected_contains(PACK_IDENTITY_KIND, &variant) {
-            return Ok(false);
-        }
-        let bytes = iwpack::selected_product(PACK_IDENTITY_KIND, &variant)
-            .ok_or("invalid compiled ports identity")?;
-        let key = std::str::from_utf8(&bytes).map_err(|_| "invalid compiled ports key")?;
-        Ok(iwpack::selected_contains("compiled_ports", key))
-    })
-}
-
 pub(crate) fn selection_for_variant(
     zone: &str,
     families: &CookFamilies,
@@ -254,93 +239,8 @@ pub(crate) fn selection_for_variant(
     Ok(selected)
 }
 
-/// Process-specific CPU cooker service installed by the application host.
-/// Libraries and headless tools need not know how to launch that process.
-pub type PackBuilder = fn(&str, &Path, &CookFamilies, &LoadProgress) -> Result<(), String>;
-static PACK_BUILDER: std::sync::OnceLock<PackBuilder> = std::sync::OnceLock::new();
-
-pub fn install_pack_builder(builder: PackBuilder) -> Result<(), String> {
-    PACK_BUILDER
-        .set(builder)
-        .map_err(|_| "pack builder already installed".into())
-}
-
-fn ensure_automatic_pack(
-    zone: &str,
-    artifacts: &Path,
-    families: &CookFamilies,
-    build: impl FnOnce(&str, &Path) -> Result<(), String>,
-) -> Result<(), String> {
-    if std::env::var_os("IW4L_PACK").is_none()
-        && !auto_disabled()
-        && !iwpack::strict_requested()
-        && valid_zone(zone)
-        && asset_transport::split_zone_key(zone)
-            .1
-            .to_ascii_lowercase()
-            .starts_with("mp_")
-        && (matches!(families, CookFamilies::Exact(_))
-            || std::env::var_os("IW4L_MASTER_JOIN").is_none())
-        && crate::MergedMap::find(artifacts, zone).is_none()
-    {
-        let candidates = automatic_candidates(zone, artifacts, families);
-        let target = match existing_candidate(&candidates) {
-            Some(path) if has_current_ports(&path)? => return Ok(()),
-            Some(path) if candidates.contains(&path) => versioned_path(&path),
-            Some(path) => return Err(format!("invalid compiled ports in {}", path.display())),
-            None => candidates[0].clone(),
-        };
-        diag::info!(Zone, "iwpack: preparing {}", target.display());
-        let result = build(zone, &target);
-        // Another cooker may have won the exclusive publication race.
-        // Only a valid selected pack is allowed to replace this result.
-        if !target.is_file() {
-            result?;
-            return Err(format!("cooker did not publish {}", target.display()));
-        }
-    }
-    Ok(())
-}
-
-/// Resolve a missing or outdated ordinary local-session pack on the load worker. The
-/// child cook owns its source state; selection is still published by the
-/// main load schedule only after all prior workers retire.
-pub(crate) fn ensure_session_pack(
-    zone: &str,
-    artifacts: &Path,
-    families: &CookFamilies,
-    progress: &LoadProgress,
-) -> Result<(), String> {
-    let Some(builder) = PACK_BUILDER.get() else {
-        return Ok(());
-    };
-    ensure_automatic_pack(zone, artifacts, families, |zone, target| {
-        if progress.is_canceled() {
-            return Err("pack preparation canceled".into());
-        }
-        let stage = progress.begin_scoped(StageId::MapAssets, "offline pack preparation", None);
-        let result = builder(zone, target, families, progress);
-        if progress.is_canceled() {
-            stage.cancel();
-        } else if result.is_ok() {
-            stage.done();
-        } else {
-            stage.fail();
-        }
-        result
-    })
-}
-
-/// Startup selection uses the same candidate and publication policy.
-pub fn configure_map_pack(
-    zone: &str,
-    artifacts: &Path,
-    build: impl FnOnce(&str, &Path, &CookFamilies) -> Result<(), String>,
-) -> Result<(), String> {
+pub fn configure_map_pack(zone: &str) -> Result<(), String> {
     let families = CookFamilies::from_environment()?;
-    ensure_automatic_pack(zone, artifacts, &families, |zone, target| {
-        build(zone, target, &families)
-    })?;
     let selection = selection_for_variant(zone, &families)?;
     if !iwpack::try_activate(&selection) {
         return Err("cannot configure iwpack while asset loads are active".into());

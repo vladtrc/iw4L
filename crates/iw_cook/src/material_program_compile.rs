@@ -160,6 +160,7 @@ impl MaterialProgramCompile {
     fn compile(
         catalog: Arc<RuntimeMaterialCatalog>,
         progress: &asset_transport::LoadProgress,
+        portal_clips: bool,
     ) -> Result<Self, String> {
         let started = std::time::Instant::now();
         log_catalog_generation(&catalog);
@@ -172,7 +173,7 @@ impl MaterialProgramCompile {
             "world spawn compile pool: jobs={total} workers={}",
             crate::load_workers()
         );
-        let outcomes = match compile_jobs_parallel(catalog, jobs, &stage) {
+        let outcomes = match compile_jobs_parallel(catalog, jobs, &stage, portal_clips) {
             Ok(outcomes) => outcomes,
             Err(error) => {
                 stage.fail();
@@ -529,6 +530,7 @@ impl PendingProgramWork {
 pub(crate) fn start_early_programs(
     source: &asset_material::MaterialDefinitions,
     progress: &asset_transport::LoadProgress,
+    portal_clips: bool,
 ) -> Result<PendingProgramWork, String> {
     // The runtime generation uses the finalized IDs, not the decoded pixels.
     let catalog = Arc::new(
@@ -538,7 +540,7 @@ pub(crate) fn start_early_programs(
     let worker_catalog = Arc::clone(&catalog);
     let progress = progress.clone();
     let task = crate::spawn_load(async move {
-        MaterialProgramCompile::compile(worker_catalog.clone(), &progress)?
+        MaterialProgramCompile::compile(worker_catalog.clone(), &progress, portal_clips)?
             .admit(&worker_catalog, &progress)
     });
     Ok(PendingProgramWork {
