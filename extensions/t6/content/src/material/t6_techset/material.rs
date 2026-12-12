@@ -62,8 +62,10 @@ impl T6MaterialBindings<'_> {
             .chain(
                 selected_techniques
                     .iter()
-                    .flat_map(|t| &t.passes)
-                    .any(reads_float_z)
+                    .any(|t| {
+                        *t.reads_float_z
+                            .get_or_init(|| t.passes.iter().any(reads_float_z))
+                    })
                     .then_some(FLOAT_Z_HASH),
             )
             .collect();

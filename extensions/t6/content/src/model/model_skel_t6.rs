@@ -6,7 +6,7 @@ use asset_model::{
 use ext_t6_fastfile::{Ptr, ZoneLoad};
 pub use xmodel_runtime::BoneCollision;
 
-use super::packed_vertex::repack_vertex_t6;
+use super::packed_vertex::T6VertexPacker;
 
 mod off {
     pub const NAME: u32 = 0;
@@ -145,7 +145,15 @@ impl<'z> T6Model<'z> {
 
 pub fn capture_model_skel_t6(
     model: T6Model<'_>,
+    material_of: impl FnMut(usize) -> Option<WalkLocalMaterialIndex>,
+) -> Option<ModelSkel> {
+    capture_model_skel_t6_with_packer(model, material_of, &mut T6VertexPacker::default())
+}
+
+pub fn capture_model_skel_t6_with_packer(
+    model: T6Model<'_>,
     mut material_of: impl FnMut(usize) -> Option<WalkLocalMaterialIndex>,
+    vertex_packer: &mut T6VertexPacker,
 ) -> Option<ModelSkel> {
     let r = Reader(model.load);
     let name = model.name()?.to_owned();
@@ -223,7 +231,7 @@ pub fn capture_model_skel_t6(
             tri_count,
             |vertex_index| {
                 let vertex = vertices.at(vertex_index as u32 * GFX_PACKED_VERTEX);
-                let packed = repack_vertex_t6(
+                let packed = vertex_packer.repack(
                     r.bytes(vertex, GFX_PACKED_VERTEX as usize)?
                         .try_into()
                         .ok()?,

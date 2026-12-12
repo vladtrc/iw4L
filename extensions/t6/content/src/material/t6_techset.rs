@@ -59,6 +59,7 @@ pub struct T6Pass {
 pub struct T6Technique {
     pub flags: u16,
     pub passes: Vec<T6Pass>,
+    pub reads_float_z: std::sync::OnceLock<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -688,16 +689,12 @@ impl NativeTechniqueSets for MaterialCatalog {
         let vertex =
             Shader::parse(&pass.vertex).map_err(|e| format!("{}: {e}", pass.vertex_name))?;
         let pixel = Shader::parse(&pass.pixel).map_err(|e| format!("{}: {e}", pass.pixel_name))?;
-        let rows = |shader: &Shader| -> Result<Vec<ConstantRow>, String> {
-            Ok(shader
-                .constant_rows()
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .collect())
-        };
+        let vs = vertex.constant_rows().map_err(|e| e.to_string())?;
+        let ps = pixel.constant_rows().map_err(|e| e.to_string())?;
+        let pixel_count = ps.len();
         let mut arguments = Vec::new();
-        for (stage, shader) in [(Stage::Vertex, &vertex), (Stage::Pixel, &pixel)] {
-            for (destination, row) in (0u16..).zip(rows(shader)?) {
+        for (stage, shader, rows) in [(Stage::Vertex, &vertex, vs), (Stage::Pixel, &pixel, ps)] {
+            for (destination, row) in (0u16..).zip(rows) {
                 arguments.push(constant_argument(
                     stage,
                     destination,
@@ -708,21 +705,18 @@ impl NativeTechniqueSets for MaterialCatalog {
                 ));
             }
         }
-        let samples_decoded_texture = pixel
-            .texture_slots()
-            .map_err(|e| e.to_string())?
-            .iter()
-            .any(|slot| {
-                texture_name(&pixel.reflection, slot.texture).is_some_and(|name| {
-                    let n = name.to_ascii_lowercase();
-                    n.contains("modellighting") || n.contains("reflectionprobe")
-                })
-            });
+        let pixel_slots = pixel.texture_slots().map_err(|e| e.to_string())?;
+        let samples_decoded_texture = pixel_slots.iter().any(|slot| {
+            texture_name(&pixel.reflection, slot.texture).is_some_and(|name| {
+                let n = name.to_ascii_lowercase();
+                n.contains("modellighting") || n.contains("reflectionprobe")
+            })
+        });
         if samples_decoded_texture {
             arguments.push((
                 Tier::Object,
                 OwnedShaderArgument::CodePixelConstant {
-                    destination: rows(&pixel)?.len() as u16,
+                    destination: pixel_count as u16,
                     index: CODE_T6_SAMPLE_DECODE,
                     first_row: 0,
                     row_count: 1,
@@ -730,7 +724,7 @@ impl NativeTechniqueSets for MaterialCatalog {
             ));
         }
         let mut slots = vertex.texture_slots().map_err(|e| e.to_string())?;
-        slots.extend(pixel.texture_slots().map_err(|e| e.to_string())?);
+        slots.extend(pixel_slots);
         for (destination, slot) in (0u16..).zip(slots) {
             arguments.extend(sampler_argument(
                 destination,

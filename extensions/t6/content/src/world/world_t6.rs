@@ -1,4 +1,4 @@
-use crate::model::packed_vertex::repack_vertex_t6;
+use crate::model::packed_vertex::T6VertexPacker;
 use asset_core::TriangleMesh;
 use asset_material::WORLD_LAYER_HOST_STRIDE;
 use asset_world::native_world;
@@ -91,6 +91,7 @@ pub fn build_world_draw(
     materials: &asset_material::MaterialCatalog,
     surface_materials: Vec<Option<usize>>,
     surface_layer_formats: &[u8],
+    vertex_packer: &mut T6VertexPacker,
 ) -> Result<WorldDraw, String> {
     use asset_model::{
         half_to_f32, normalize_or_up, unpack_color, unpack_packed_tex_coords, unpack_unit_vec,
@@ -139,7 +140,7 @@ pub fn build_world_draw(
                     min[axis] = min[axis].min(pos[axis]);
                     max[axis] = max[axis].max(pos[axis]);
                 }
-                let model = repack_vertex_t6(vertex.bytes[..32].try_into().unwrap());
+                let model = vertex_packer.repack(vertex.bytes[..32].try_into().unwrap());
                 let word = |at| Reader::word(&model, at).unwrap();
                 let uv = unpack_packed_tex_coords(word(20));
                 let lmap = Reader::word(vertex.bytes, 32)?;

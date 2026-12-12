@@ -144,7 +144,7 @@ pub(super) fn admit_material(
         material_sorted_index: Some(ordinal.get()),
     };
     let row = admission.materials.len() as u32;
-    admission.materials.push(material);
+    admission.materials.push(Arc::new(material));
     admission.by_authored.insert(mat_i, row);
     FpvSurfaceVerdict::Admitted(row)
 }

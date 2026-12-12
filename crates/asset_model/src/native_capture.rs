@@ -228,7 +228,7 @@ impl CapturedMesh {
         &mut self,
         skins: &[VertSkin],
         tri_count: usize,
-        read_vertex: impl Fn(usize) -> Option<([f32; 3], [u8; sz::GFX_PACKED_VERTEX])>,
+        mut read_vertex: impl FnMut(usize) -> Option<([f32; 3], [u8; sz::GFX_PACKED_VERTEX])>,
         read_index: impl Fn(usize) -> Option<u16>,
     ) -> Option<()> {
         let base = self.positions.len();

@@ -1,4 +1,7 @@
+use std::collections::HashMap;
+
 use asset_model::pack_unit_vec;
+
 pub fn unpack_unit_vec_t6(packed: u32) -> [f32; 3] {
     let axis = |shift: u32| {
         let bits = (packed >> shift) & 0x3FF;
@@ -10,13 +13,25 @@ pub fn unpack_unit_vec_t6(packed: u32) -> [f32; 3] {
     [axis(0), axis(10), axis(20)]
 }
 
-pub fn repack_vertex_t6(mut vertex: [u8; 32]) -> [u8; 32] {
-    let word = |v: &[u8; 32], o: usize| u32::from_le_bytes(v[o..o + 4].try_into().unwrap());
-    let uv = word(&vertex, 20);
-    vertex[20..24].copy_from_slice(&uv.rotate_left(16).to_le_bytes());
-    for o in [24, 28] {
-        let packed = pack_unit_vec(unpack_unit_vec_t6(word(&vertex, o)));
-        vertex[o..o + 4].copy_from_slice(&packed.to_le_bytes());
+#[derive(Default)]
+pub struct T6VertexPacker {
+    directions: HashMap<u32, u32>,
+}
+
+impl T6VertexPacker {
+    pub fn repack(&mut self, mut vertex: [u8; 32]) -> [u8; 32] {
+        let word = |v: &[u8; 32], o: usize| u32::from_le_bytes(v[o..o + 4].try_into().unwrap());
+        let uv = word(&vertex, 20);
+        vertex[20..24].copy_from_slice(&uv.rotate_left(16).to_le_bytes());
+        for o in [24, 28] {
+            // The decoder reads three 10-bit components; the high bits do not affect them.
+            let direction = word(&vertex, o) & 0x3fff_ffff;
+            let packed = self
+                .directions
+                .entry(direction)
+                .or_insert_with(|| pack_unit_vec(unpack_unit_vec_t6(direction)));
+            vertex[o..o + 4].copy_from_slice(&packed.to_le_bytes());
+        }
+        vertex
     }
-    vertex
 }

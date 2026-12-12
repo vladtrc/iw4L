@@ -20,7 +20,8 @@ use crate::presentation_anim::anim::fpv_rig::{
 
 type FpvLayoutCache = HashMap<(usize, Option<[u32; 6]>), Result<Arc<PreparedFpvModel>, String>>;
 
-type CamoMaterialSwaps = Vec<(u8, Result<Arc<HashMap<usize, SmodelPassMaterial>>, String>)>;
+pub type CamoMaterials = HashMap<usize, Arc<SmodelPassMaterial>>;
+type CamoMaterialSwaps = Arc<[(u8, Result<CamoMaterials, String>)]>;
 
 const NO_COLOUR_MAP: &str = "technique samples no colour map";
 
@@ -484,7 +485,7 @@ impl FpvPreparationJob {
             .expect("lazy builder active in Weapons")
             .admission;
         let Some(base) = fpv.get_at(gun.order()) else {
-            return Vec::new();
+            return Arc::default();
         };
         let authored = |entry: &asset_model::FpvMeshEntry, surface: usize| {
             entry
@@ -533,7 +534,7 @@ impl FpvPreparationJob {
                             .view_model(fpv)
                             .ok_or_else(|| "appearance owner mismatch".to_owned())?;
                         if order == gun.order() {
-                            return Ok(Arc::new(swaps));
+                            return Ok(swaps);
                         }
                         if camo.skel.surfaces_for_lod(0) != base.skel.surfaces_for_lod(0)
                             || camo.skel.bone_names != base.skel.bone_names
@@ -567,7 +568,7 @@ impl FpvPreparationJob {
                             swaps.entry(from).or_insert_with(|| material.clone());
                         }
                     }
-                    Ok(Arc::new(swaps))
+                    Ok(swaps)
                 })();
                 (appearance.slot(), result)
             })

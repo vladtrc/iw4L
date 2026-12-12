@@ -256,7 +256,7 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
                 &self.materials,
             )
             .map(|skel| {
-                let skel = std::sync::Arc::new(skel);
+                let skel = self.shared_surfaces.share_geometry(skel);
                 if !self.shell_only {
                     crate::model::capture::retain_surfaces(
                         &mut self.shared_surfaces,

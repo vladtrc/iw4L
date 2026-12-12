@@ -104,6 +104,7 @@ pub fn skin_packed_transform_point(p: [f32; 3], esi: &[f32; 16]) -> [f32; 3] {
 }
 
 #[must_use]
+#[inline]
 pub fn skin_unpack_unit_vec(packed: u32) -> [f32; 3] {
     let b = packed.to_le_bytes();
     let scale = (f32::from(b[3]) - SKIN_UNIT_VEC_W_BIAS) / SKIN_UNIT_VEC_DECODE;

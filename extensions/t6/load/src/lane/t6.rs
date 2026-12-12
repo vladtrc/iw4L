@@ -202,7 +202,20 @@ fn t6_script_model_instance(
     definitions: &BTreeMap<String, Arc<xmodel_runtime::DestructibleDef>>,
 ) -> asset_world::ScriptModelSceneInstance {
     use glam::{EulerRot, Quat, Vec3};
-    let current_model = asset_world::MapXModelAssetKey(placement.model.clone());
+    let definition = definitions.get(&placement.destructible_def).cloned();
+    // Some placements name an editor proxy. Use the authored model when that proxy is absent.
+    let mut current_model = asset_world::MapXModelAssetKey(placement.model.clone());
+    if let Some(def) = &definition
+        && scene_assets.get(&current_model).is_none()
+    {
+        let model = asset_world::MapXModelAssetKey(def.model.clone());
+        if matches!(
+            scene_assets.get(&model),
+            Some(asset_world::MapXModelSceneAsset::Captured { .. })
+        ) {
+            current_model = model;
+        }
+    }
     if scene_assets.get(&current_model).is_none() {
         scene_assets.insert(
             current_model.clone(),
@@ -211,11 +224,10 @@ fn t6_script_model_instance(
             },
         );
     }
-    let definition = definitions.get(&placement.destructible_def).cloned();
     let mut dobj_state =
-        xmodel_runtime::DObjSemanticState::bind_pose(placement.model.clone(), 1, 1);
+        xmodel_runtime::DObjSemanticState::bind_pose(current_model.0.clone(), 1, 1);
     if let Some(def) = &definition
-        && placement.model == def.model
+        && current_model.0 == def.model
         && let Some(asset_world::MapXModelSceneAsset::Captured { family, skel }) =
             scene_assets.get(&current_model)
         && *family == crate::ID
@@ -648,7 +660,11 @@ fn read_technique_set(load: &ZoneLoad, header: &[u8]) -> Option<T6TechniqueSet> 
                     })
                 })
                 .collect::<Option<Vec<_>>>()?;
-            Some(T6Technique { flags, passes })
+            Some(T6Technique {
+                flags,
+                passes,
+                reads_float_z: Default::default(),
+            })
         })
         .collect();
     Some(T6TechniqueSet {
@@ -889,12 +905,16 @@ fn link_native_material(
     material: &LoadedAsset,
     native: T6NativeMaterial,
     is_sky: bool,
+    linked: &mut BTreeSet<String>,
     techsets: &BTreeMap<String, T6TechniqueSet>,
     materials: &mut asset_material::MaterialCatalog,
     report: &mut Vec<String>,
 ) -> Result<(usize, u8), String> {
     let set = &techsets[&native.technique_set];
-    materials.link_t6_technique_set(set, T6Draw::Lit, report);
+    // Every material in this walk uses the same Lit graph for a given set.
+    if linked.insert(native.technique_set) {
+        materials.link_t6_technique_set(set, T6Draw::Lit, report);
+    }
     let seed = materials.link_material(native_material_definition(
         path,
         name,
@@ -1292,21 +1312,12 @@ fn capture_content(
         .collect();
     use rayon::prelude::*;
     let pool = assets::session_load::load_pool();
-    let chunk_size = jobs
-        .len()
-        .div_ceil(pool.current_num_threads().max(1) * 16)
-        .max(1);
     let captured = pool.install(|| {
-        jobs.par_chunks(chunk_size)
-            .map(|chunk| {
-                chunk
-                    .iter()
-                    .map(|m| m.and_then(|m| capture_model_skel_t6(m, |_| None)))
-                    .collect::<Vec<_>>()
-            })
+        jobs.par_iter()
+            .map(|m| m.and_then(|m| capture_model_skel_t6(m, |_| None)))
             .collect::<Vec<_>>()
     });
-    for ((name, (view, hands)), skel) in wanted.into_iter().zip(captured.into_iter().flatten()) {
+    for ((name, (view, hands)), skel) in wanted.into_iter().zip(captured) {
         let copy = copies.get(&name);
         let source = copy.map_or(name.as_str(), |(m, _)| m.as_str());
         let Some(&(load, asset)) = models.get(source) else {
@@ -1637,6 +1648,7 @@ fn capture_soldiers(
     let zones: Vec<_> = factions.iter().chain(shared).collect();
     let mut decoded = DecodedTextures::default();
     let mut techsets = BTreeMap::new();
+    let mut linked = BTreeSet::new();
     let mut bound = BTreeMap::new();
     for kit in [kits.allies.as_ref(), kits.axis.as_ref()]
         .into_iter()
@@ -1702,6 +1714,7 @@ fn capture_soldiers(
                     material,
                     native,
                     false,
+                    &mut linked,
                     &techsets,
                     materials,
                     report,
@@ -2159,7 +2172,8 @@ fn load_world_inner(
     mut materials: asset_material::MaterialCatalog,
     common_film_visions: &assets::FilmVisionCatalog,
 ) -> Result<LoadedWorld, String> {
-    use crate::model::model_skel_t6::{T6Model, capture_model_skel_t6};
+    use crate::model::model_skel_t6::{T6Model, capture_model_skel_t6_with_packer};
+    use crate::model::packed_vertex::T6VertexPacker;
     use crate::world::world_t6::{Reader, build_clip_collision, build_world_draw, entity_string};
 
     let (load, walked) = ext_t6_fastfile::load_zone(schema()?, &image.bytes, |_, _| true);
@@ -2185,6 +2199,7 @@ fn load_world_inner(
     let image_loads: Vec<_> = std::iter::once(&load).chain(&shared_loads).collect();
     let mut decoded = DecodedTextures::default();
     let mut techsets = BTreeMap::new();
+    let mut linked = BTreeSet::new();
     let mut material_rows = BTreeMap::new();
     let mut layer_formats = BTreeMap::new();
 
@@ -2280,6 +2295,7 @@ fn load_world_inner(
                 material,
                 native,
                 is_sky,
+                &mut linked,
                 &techsets,
                 &mut materials,
                 &mut report,
@@ -2294,12 +2310,14 @@ fn load_world_inner(
     surface_materials.truncate(world_materials.len());
     surface_layer_formats.truncate(world_materials.len());
 
+    let mut vertex_packer = T6VertexPacker::default();
     let mut draw = build_world_draw(
         &load,
         world_asset,
         &materials,
         surface_materials,
         &surface_layer_formats,
+        &mut vertex_packer,
     )?;
     let model_material = |model: T6Model, surface| {
         let material = load.asset_at(model.material_slot(surface)?)?;
@@ -2310,25 +2328,39 @@ fn load_world_inner(
             .map(WalkLocalMaterialIndex::from_walk)
     };
     if let Some(model) = sky_model {
-        let skel = capture_model_skel_t6(model, |s| {
+        let sky_material = |s| {
             let m = load.asset_at(model.material_slot(s)?)?;
             material_rows
                 .get(header_str(&load, &m.header, 0)?)
                 .copied()
                 .map(WalkLocalMaterialIndex::from_walk)
-        })
-        .ok_or("T6 sky model geometry missing")?;
+        };
+        let skel = capture_model_skel_t6_with_packer(model, sky_material, &mut vertex_packer)
+            .ok_or("T6 sky model geometry missing")?;
         draw.sky_model = Some(crate::world::world_t6::model_mesh(&load, model, skel)?);
     }
+    drop(vertex_packer);
+    use rayon::prelude::*;
+    // Indexed collection keeps authored mesh and script order independent of scheduling.
+    let capture = |packer: &mut T6VertexPacker, model: T6Model| {
+        capture_model_skel_t6_with_packer(model, |s| model_material(model, s), packer)
+    };
+    let pool = assets::session_load::load_pool();
+    let meshes = pool.install(|| {
+        smodels
+            .par_iter()
+            .map_init(T6VertexPacker::default, |packer, &(asset, model)| {
+                let skel = capture(packer, model)?;
+                let mesh = crate::world::world_t6::model_mesh(&load, model, skel).ok()?;
+                Some((asset, mesh))
+            })
+            .collect::<Vec<_>>()
+    });
     let mut static_model_meshes = Vec::new();
     let mut smodel_mesh = Vec::with_capacity(smodels.len());
-    for &(asset, model) in &smodels {
-        if let Some(Ok(mesh)) = capture_model_skel_t6(model, |s| model_material(model, s))
-            .map(|skel| crate::world::world_t6::model_mesh(&load, model, skel))
-        {
-            smodel_mesh.push((asset, static_model_meshes.len()));
-            static_model_meshes.push(mesh);
-        }
+    for (asset, mesh) in meshes.into_iter().flatten() {
+        smodel_mesh.push((asset, static_model_meshes.len()));
+        static_model_meshes.push(mesh);
     }
     let static_model_instances =
         crate::world::world_t6::static_model_placements(&load, world_asset, |slot| {
@@ -2340,19 +2372,22 @@ fn load_world_inner(
         })?;
 
     let mut map_xmodel_scene_assets = asset_world::MapXModelSceneCatalog::default();
-    for &model in &script_xmodels {
-        if let (Some(name), Some(skel)) = (
-            model.name(),
-            capture_model_skel_t6(model, |s| model_material(model, s)),
-        ) {
-            map_xmodel_scene_assets.insert(
-                asset_world::MapXModelAssetKey(name.to_owned()),
-                asset_world::MapXModelSceneAsset::Captured {
-                    family: crate::ID,
-                    skel: Arc::new(skel),
-                },
-            );
-        }
+    let scripts = pool.install(|| {
+        script_xmodels
+            .par_iter()
+            .map_init(T6VertexPacker::default, |packer, &model| {
+                Some((model.name()?, capture(packer, model)?))
+            })
+            .collect::<Vec<_>>()
+    });
+    for (name, skel) in scripts.into_iter().flatten() {
+        map_xmodel_scene_assets.insert(
+            asset_world::MapXModelAssetKey(name.to_owned()),
+            asset_world::MapXModelSceneAsset::Captured {
+                family: crate::ID,
+                skel: Arc::new(skel),
+            },
+        );
     }
     let script_model_instances = script_placements
         .iter()

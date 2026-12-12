@@ -31,7 +31,7 @@ pub enum FpvSurfaceVerdict {
 pub(super) struct FpvMaterialAdmission {
     meshes: Arc<FpvMeshCatalog>,
     material_catalog: Arc<asset_material::runtime::RuntimeMaterialCatalog>,
-    pub(super) materials: Vec<SmodelPassMaterial>,
+    pub(super) materials: Vec<Arc<SmodelPassMaterial>>,
     pub(super) by_authored: HashMap<usize, u32>,
     verdicts: HashMap<usize, Vec<(usize, FpvSurfaceVerdict)>>,
 }
@@ -568,7 +568,7 @@ impl PreparedFpvRig {
                     .push((index_base + surface.index_start, surface.index_count));
                 let material_index = *material_key.entry(surface.authored).or_insert_with(|| {
                     let index = geometry.materials.len() as u32;
-                    geometry.materials.push(material.clone());
+                    geometry.materials.push(material.as_ref().clone());
                     geometry.material_authored.push(surface.authored);
                     index
                 });

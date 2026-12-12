@@ -872,7 +872,7 @@ fn skin_fpv_geometry(
                 crate::presentation_anim::install_prepared_fpv_plan(
                     fpv_plan,
                     &rig.geometry,
-                    camo.map(|swaps| &**swaps),
+                    camo,
                     handle,
                 );
                 fpv_plan.rig_generation = rig.generation();

@@ -442,7 +442,7 @@ fn stamp_fpv_geometry(plan: &mut FpvDrawPlan) {
 pub fn install_prepared_fpv_plan(
     plan: &mut FpvDrawPlan,
     geometry: &crate::presentation_anim::anim::fpv_rig::PreparedFpvGeometry,
-    camo: Option<&std::collections::HashMap<usize, SmodelPassMaterial>>,
+    camo: Option<&super::anim::fpv_prepared::CamoMaterials>,
     lighting_handle: u32,
 ) {
     geometry.write_indices(&mut plan.indices);
@@ -457,6 +457,7 @@ pub fn install_prepared_fpv_plan(
             .zip(&geometry.material_authored)
             .map(|(material, authored)| {
                 camo.and_then(|swaps| swaps.get(authored))
+                    .map(AsRef::as_ref)
                     .unwrap_or(material)
                     .clone()
             }),

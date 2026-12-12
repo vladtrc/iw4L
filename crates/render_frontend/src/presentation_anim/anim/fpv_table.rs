@@ -1,8 +1,8 @@
+use super::{BuildCache, CamoMaterialSwaps, CamoMaterials};
 use crate::presentation_anim::anim::fpv_rig::{
     FpvMaterialAdmission, FpvPlanKey, PreparedFpvComposition, PreparedFpvPlan, PreparedFpvRig,
     compose_clip_tracks,
 };
-use crate::scene::SmodelPassMaterial;
 use crate::scene::TextureHandle;
 use asset_anim::XAnimCatalog;
 use asset_core::FamilyId;
@@ -12,32 +12,16 @@ use asset_model::{FpvHands, FpvMeshCatalog};
 use assets::FpvMeshIndex;
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 
-type CamoMaterialSwaps = Vec<(u8, Result<Arc<HashMap<usize, SmodelPassMaterial>>, String>)>;
 type LazyRigKey = (usize, bool, Vec<Option<usize>>, Vec<Option<usize>>);
-
-struct LazyBuildCache<K, V>(RwLock<HashMap<K, Arc<OnceLock<V>>>>);
-
-impl<K: Eq + std::hash::Hash, V: Clone> LazyBuildCache<K, V> {
-    fn new() -> Self {
-        Self(RwLock::new(HashMap::new()))
-    }
-
-    fn get_or_build(&self, key: K, build: impl FnOnce() -> V) -> V {
-        let existing = self.0.read().unwrap().get(&key).cloned();
-        let cell =
-            existing.unwrap_or_else(|| self.0.write().unwrap().entry(key).or_default().clone());
-        cell.get_or_init(build).clone()
-    }
-}
 
 pub(super) struct FpvLazyRigBuilder {
     pub(super) owner: FpvPreparationOwner,
     pub(super) admission: FpvMaterialAdmission,
-    tracks: LazyBuildCache<(usize, usize), Option<Arc<[u16]>>>,
-    plans: LazyBuildCache<FpvPlanKey, Arc<PreparedFpvPlan>>,
-    rigs: LazyBuildCache<LazyRigKey, Arc<PreparedFpvRig>>,
+    tracks: BuildCache<(usize, usize), Option<Arc<[u16]>>>,
+    plans: BuildCache<FpvPlanKey, Arc<PreparedFpvPlan>>,
+    rigs: BuildCache<LazyRigKey, Arc<PreparedFpvRig>>,
 }
 
 impl FpvLazyRigBuilder {
@@ -45,9 +29,9 @@ impl FpvLazyRigBuilder {
         Self {
             owner,
             admission,
-            tracks: LazyBuildCache::new(),
-            plans: LazyBuildCache::new(),
-            rigs: LazyBuildCache::new(),
+            tracks: BuildCache::new(),
+            plans: BuildCache::new(),
+            rigs: BuildCache::new(),
         }
     }
 
@@ -204,7 +188,7 @@ pub struct FpvWeaponView {
 }
 
 impl FpvWeaponView {
-    pub fn camo(&self, slot: u8) -> Result<Option<&Arc<HashMap<usize, SmodelPassMaterial>>>, &str> {
+    pub fn camo(&self, slot: u8) -> Result<Option<&CamoMaterials>, &str> {
         if slot == 0 {
             return Ok(None);
         }
