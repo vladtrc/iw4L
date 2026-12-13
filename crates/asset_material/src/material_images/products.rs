@@ -1,4 +1,7 @@
-use super::decode::{DecodedCubemap, DecodedMips, MipStorage, decode_iwi_cubemap, decode_iwi_mips};
+use super::decode::{
+    DecodedCubemap, DecodedMips, MipStorage, decode_iwi_cubemap, decode_iwi_mips,
+    decode_iwi_mips_with,
+};
 use asset_iw4::{IWI_V8_HEADER_LEN, IwiHeader};
 use asset_transport::cooked_bundle::MappedCache;
 use std::io::Write;
@@ -151,6 +154,66 @@ pub(super) fn read_cached_mips_tail(key: &str, max_dim: u32) -> Option<DecodedMi
         return Some(tail);
     }
     decode_mapped_mips(bytes, max_dim, key)
+}
+
+pub(super) fn load_or_decode_native_mips(
+    key: &str,
+    tail_stream: bool,
+    read_bytes: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> Result<DecodedMips, String> {
+    let max_dim = if tail_stream { tail_mip_max_dim() } else { 0 };
+    if let Some(mips) = read_cached_mips_tail(key, max_dim) {
+        return Ok(mips);
+    }
+    let _flight = crate::cache_flight("mips", key);
+    if let Some(mips) = read_cached_mips_tail(key, max_dim) {
+        return Ok(mips);
+    }
+    let bytes = read_bytes()?;
+    let mips = decode_iwi_mips_with(&bytes, true)?;
+    let stored_ok =
+        match asset_transport::cache_put_with("mips", key, |file| encode_cache(&mips, file)) {
+            Ok(()) => true,
+            Err(error) => {
+                diag::warn!(Zone, "mip cache store {key}: {error}");
+                false
+            }
+        };
+    if stored_ok {
+        Ok(read_cached_mips_tail(key, max_dim).unwrap_or_else(|| {
+            if max_dim > 0 {
+                mips.slice_tail(max_dim, Arc::from(key))
+            } else {
+                mips
+            }
+        }))
+    } else {
+        Ok(mips)
+    }
+}
+
+pub(super) fn load_or_derive_opaque_mips(
+    source_key: &str,
+    transform: impl FnOnce(&mut [u8]),
+) -> Option<DecodedMips> {
+    let opaque_key = format!("{source_key}-opaque");
+    let max_dim = tail_mip_max_dim();
+    if let Some(mips) = read_cached_mips_tail(&opaque_key, max_dim) {
+        return Some(mips);
+    }
+    let _flight = crate::cache_flight("mips", &opaque_key);
+    if let Some(mips) = read_cached_mips_tail(&opaque_key, max_dim) {
+        return Some(mips);
+    }
+    let mut full = load_full_mips_by_key(source_key)?;
+    transform(full.payload_mut());
+    if let Err(error) =
+        asset_transport::cache_put_with("mips", &opaque_key, |file| encode_cache(&full, file))
+    {
+        diag::warn!(Zone, "mip cache store {opaque_key}: {error}");
+        return None;
+    }
+    read_cached_mips_tail(&opaque_key, max_dim)
 }
 
 pub(crate) fn load_full_mips_by_key(key: &str) -> Option<DecodedMips> {

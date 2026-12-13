@@ -43,6 +43,21 @@ pub(crate) fn rgb_bleed_transparent(width: u32, height: u32, rgba: &mut [u8]) {
     if w == 0 || h == 0 || rgba.len() < w * h * 4 {
         return;
     }
+    let mut any_transparent = false;
+    let mut any_opaque = false;
+    for i in 0..w * h {
+        if rgba[i * 4 + 3] == 0 {
+            any_transparent = true;
+        } else {
+            any_opaque = true;
+        }
+        if any_transparent && any_opaque {
+            break;
+        }
+    }
+    if !any_transparent || !any_opaque {
+        return;
+    }
     let mut mask: Vec<bool> = (0..w * h).map(|i| rgba[i * 4 + 3] > 0).collect();
     let mut next_rgb = rgba.to_vec();
     let mut next_mask = mask.clone();

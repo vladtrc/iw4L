@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::resources::pipeline::VertexLayout as VertexBufferLayout;
 use async_task::Task;
+use frame::collections::HashMap;
 use futures_lite::future;
-use std::collections::HashMap;
 use wgpu::{
     ColorTargetState, DepthStencilState, FragmentState, MultisampleState,
     PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, RenderPipelineDescriptor,
@@ -230,17 +230,99 @@ impl ExactPipelineRegistry {
         if self.queued.is_empty() {
             return;
         }
+        let queued: Vec<_> = self.queued.drain().collect();
+        let mut stage_sources: Vec<String> = Vec::new();
+        let mut stage_index: HashMap<String, usize> = HashMap::default();
+        let mut intern = |src: String| -> usize {
+            if let Some(&idx) = stage_index.get(&src) {
+                idx
+            } else {
+                let idx = stage_sources.len();
+                stage_index.insert(src.clone(), idx);
+                stage_sources.push(src);
+                idx
+            }
+        };
+        // First collect all fragment entries needed per unique full PS source so
+        // each PS ShaderModule retains only the entry points actually referenced
+        // by pipelines in this flush instead of all 10 alpha-test/depth wrappers.
+        let mut parsed: Vec<(
+            Option<(String, String)>,
+            ExactModuleSource,
+            Vec<(ExactPipelineSlot, ExactPipelinePlan)>,
+        )> = Vec::with_capacity(queued.len());
+        let mut ps_needed_entries: HashMap<String, Vec<String>> = HashMap::default();
+        for (_module, (source, plans)) in queued {
+            let split = split_pass_wgsl(source.source());
+            if let Some((_, ref ps_src)) = split {
+                let entry_list = ps_needed_entries.entry(ps_src.clone()).or_default();
+                for (_, plan) in &plans {
+                    if !entry_list.contains(&plan.fragment_entry) {
+                        entry_list.push(plan.fragment_entry.clone());
+                    }
+                }
+            }
+            parsed.push((split, source, plans));
+        }
+        let mut ps_trimmed: HashMap<String, usize> = HashMap::default();
+        let mut port_stages: Vec<(usize, usize, Vec<(ExactPipelineSlot, ExactPipelinePlan)>)> =
+            Vec::with_capacity(parsed.len());
+        for (split, source, plans) in parsed {
+            let (vs_idx, ps_idx) = if let Some((vs_src, ps_src)) = split {
+                let vs_idx = intern(vs_src);
+                let ps_idx = if let Some(&idx) = ps_trimmed.get(&ps_src) {
+                    idx
+                } else {
+                    let needed = ps_needed_entries
+                        .get(&ps_src)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    let trimmed = prune_fragment_entries(&ps_src, needed);
+                    let idx = intern(trimmed);
+                    ps_trimmed.insert(ps_src, idx);
+                    idx
+                };
+                (vs_idx, ps_idx)
+            } else {
+                let idx = intern(source.source().to_owned());
+                (idx, idx)
+            };
+            port_stages.push((vs_idx, ps_idx, plans));
+        }
+        drop(ps_needed_entries);
+        drop(ps_trimmed);
+        drop(stage_index);
+        self.modules_built += stage_sources.len();
+        let wgpu_device = device.wgpu_device();
+        let module_tasks: Vec<_> = stage_sources
+            .into_iter()
+            .enumerate()
+            .map(|(idx, src)| {
+                let device = wgpu_device.clone();
+                frame::workers::spawn_load(async move {
+                    let label = format!("iw4_exact_stage/{idx}/{}", src.len());
+                    Arc::new(create_exact_shader_module(&device, &label, &src))
+                })
+            })
+            .collect();
+        let modules: Vec<Arc<ShaderModule>> =
+            module_tasks.into_iter().map(future::block_on).collect();
 
-        for (module, (source, plans)) in self.queued.drain() {
-            let device = device.wgpu_device().clone();
+        for (vs_idx, ps_idx, plans) in port_stages {
+            let device = wgpu_device.clone();
+            let vs = Arc::clone(&modules[vs_idx]);
+            let ps = Arc::clone(&modules[ps_idx]);
             self.jobs.push(frame::workers::spawn_load(async move {
-                build_port(&device, module, source, plans)
+                let pipelines = plans
+                    .into_iter()
+                    .map(|(slot, plan)| (slot, build_pipeline(&device, &vs, &ps, &plan)))
+                    .collect();
+                PortBuild { pipelines }
             }));
         }
     }
 
     fn install_build(&mut self, build: PortBuild) {
-        self.modules_built += 1;
         for (slot, pipeline) in build.pipelines {
             self.slots[slot.0 as usize] = SlotState::Ready(pipeline);
         }
@@ -276,7 +358,7 @@ impl ExactPipelineRegistry {
             return;
         }
         if self.queued.is_empty() && self.jobs.is_empty() {
-            self.queued = HashMap::new();
+            self.queued = HashMap::default();
             self.jobs = Vec::new();
         }
         diag::info!(
@@ -298,33 +380,75 @@ impl ExactPipelineRegistry {
     }
 }
 
-fn build_port(
-    device: &wgpu::Device,
-    module: ModuleKey,
-    source: ExactModuleSource,
-    plans: Vec<(ExactPipelineSlot, ExactPipelinePlan)>,
-) -> PortBuild {
-    let digest: String = module
-        .wgsl_hash
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let label = format!("iw4_exact_colour/{digest}/{}", module.wgsl_len);
+fn split_pass_wgsl(wgsl: &str) -> Option<(String, String)> {
+    let vs_start = wgsl.find("\n@vertex\n")?;
+    let after_vs = &wgsl[vs_start..];
+    let ps_rel = [
+        "\nfn sm3_portal_discard(",
+        "\nfn sm3_pixel_main(",
+        "\nfn dx_pixel_main(",
+        "\nstruct Sm3ColourDepth ",
+        "\nstruct DxColourDepth ",
+        "\n@fragment\n",
+    ]
+    .into_iter()
+    .filter_map(|marker| after_vs.find(marker))
+    .min()?;
+    let header = &wgsl[..vs_start];
+    let vs_part = &after_vs[..ps_rel];
+    let ps_part = &after_vs[ps_rel..];
+    if ps_part.contains("VertexOut") || ps_part.contains("clip_distances") {
+        return None;
+    }
+    let mut vs_src = String::with_capacity(header.len() + vs_part.len());
+    vs_src.push_str(header);
+    vs_src.push_str(vs_part);
 
-    let shader = {
-        let wgsl = source.source();
-        create_exact_shader_module(device, &label, wgsl)
+    let mut ps_header = header.replace("enable clip_distances;\n", "");
+    for marker in ["\nstruct Sm3VertexOut {", "\nstruct DxVertexOut {"] {
+        if let Some(start) = ps_header.find(marker)
+            && let Some(end) = ps_header[start..].find("\n}")
+        {
+            ps_header.replace_range(start..start + end + 2, "");
+        }
+    }
+    let mut ps_src = String::with_capacity(ps_header.len() + ps_part.len());
+    ps_src.push_str(&ps_header);
+    ps_src.push_str(ps_part);
+    Some((vs_src, ps_src))
+}
+
+fn prune_fragment_entries(ps_src: &str, needed: &[String]) -> String {
+    if needed.is_empty() {
+        return ps_src.to_owned();
+    }
+    let Some(first_frag) = ps_src.find("\n@fragment\n") else {
+        return ps_src.to_owned();
     };
-    let pipelines = {
-        plans
-            .into_iter()
-            .map(|(slot, plan)| (slot, build_pipeline(device, &shader, &plan)))
-            .collect()
-    };
-    // Drop `shader` immediately: `wgpu::RenderPipeline` does not need the
-    // CPU-side `ShaderModule` / Naga IR kept alive after pipeline creation.
-    drop(shader);
-    PortBuild { pipelines }
+    let prefix = &ps_src[..first_frag];
+    let tail = &ps_src[first_frag..];
+    let mut out = String::with_capacity(prefix.len() + 256 * needed.len());
+    out.push_str(prefix);
+    let mut kept = 0usize;
+    for block in tail.split("\n@fragment\n").skip(1) {
+        let Some(after_fn) = block.strip_prefix("fn ") else {
+            return ps_src.to_owned();
+        };
+        let Some(name_end) = after_fn.find('(') else {
+            return ps_src.to_owned();
+        };
+        let name = &after_fn[..name_end];
+        if needed.iter().any(|entry| entry == name) {
+            out.push_str("\n@fragment\n");
+            out.push_str(block);
+            kept += 1;
+        }
+    }
+    if kept == needed.len() {
+        out
+    } else {
+        ps_src.to_owned()
+    }
 }
 
 /// Use the validated wgpu shader path for every backend. The cooker owns
@@ -339,7 +463,8 @@ fn create_exact_shader_module(device: &wgpu::Device, label: &str, wgsl: &str) ->
 
 fn build_pipeline(
     device: &wgpu::Device,
-    shader: &ShaderModule,
+    vertex_shader: &ShaderModule,
+    fragment_shader: &ShaderModule,
     plan: &ExactPipelinePlan,
 ) -> wgpu::RenderPipeline {
     let buffers: Vec<Option<wgpu::VertexBufferLayout>> = plan
@@ -355,13 +480,13 @@ fn build_pipeline(
         label: Some(&plan.label),
         layout: Some(&plan.layout),
         vertex: VertexState {
-            module: shader,
+            module: vertex_shader,
             entry_point: Some(PASS_VERTEX_ENTRY),
             buffers: &buffers,
             compilation_options: compilation_options.clone(),
         },
         fragment: Some(FragmentState {
-            module: shader,
+            module: fragment_shader,
             entry_point: Some(&plan.fragment_entry),
             targets: &plan.targets,
             compilation_options,

@@ -578,7 +578,7 @@ impl DecodedTextures {
         image: &LoadedAsset,
         ipaks: &[crate::zone::ipak::IPak],
     ) -> Result<TextureData, String> {
-        let mut texture = decode_map_image(load, image, ipaks)?;
+        let mut texture = decode_map_image_with_tail(load, image, ipaks, true)?;
         if self.metadata_only {
             texture.data = None;
         }
@@ -963,14 +963,35 @@ fn decode_map_image(
     asset: &LoadedAsset,
     ipaks: &[crate::zone::ipak::IPak],
 ) -> Result<TextureData, String> {
+    decode_map_image_with_tail(load, asset, ipaks, false)
+}
+
+fn decode_map_image_with_tail(
+    load: &ZoneLoad,
+    asset: &LoadedAsset,
+    ipaks: &[crate::zone::ipak::IPak],
+    tail_stream: bool,
+) -> Result<TextureData, String> {
     use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
     if asset.header[IMAGE_STREAMED_PART_COUNT] != 0 {
-        let (_, bytes) = read_streamed_image(load, asset, ipaks)?;
-        return if asset.header[4] == 5 {
-            asset_material::decode_iwi_cubemap_native(&bytes, false)
-        } else {
-            asset_material::decode_iwi_texture_native(&bytes, 2, false)
-        };
+        if asset.header[4] == 5 {
+            let (_, bytes) = read_streamed_image(load, asset, ipaks)?;
+            return asset_material::decode_iwi_cubemap_native(&bytes, false);
+        }
+        let hash = header_u32(&asset.header, IMAGE_HASH).ok_or("short image")?;
+        let part = header_u32(&asset.header, IMAGE_STREAMED_PART_HASH).ok_or("short image")?;
+        let name = header_str(load, &asset.header, IMAGE_NAME).ok_or("image without a name")?;
+        let cache_key = format!(
+            "t6-00000003-{hash:08x}-{part:08x}-{:016x}",
+            asset_material::fnv1a64(name.as_bytes())
+        );
+        return asset_material::load_or_decode_iwi_texture_native(
+            &cache_key,
+            2,
+            false,
+            tail_stream,
+            || read_streamed_image(load, asset, ipaks).map(|(_, bytes)| bytes),
+        );
     }
     let source = asset
         .image_data
@@ -2176,7 +2197,29 @@ fn load_world_inner(
     use crate::model::packed_vertex::T6VertexPacker;
     use crate::world::world_t6::{Reader, build_clip_collision, build_world_draw, entity_string};
 
-    let (load, walked) = ext_t6_fastfile::load_zone(schema()?, &image.bytes, |_, _| true);
+    let schema_ref = schema()?;
+    let pool = assets::session_load::load_pool();
+    let ((load, walked), (shared_a, shared_b)) = pool.install(|| {
+        rayon::join(
+            || ext_t6_fastfile::load_zone(schema_ref, &image.bytes, |_, _| true),
+            || {
+                rayon::join(
+                    || {
+                        open_zone_strict(
+                            &path.with_file_name("code_post_gfx_mp.ff"),
+                            "T6 shared image zone code_post_gfx_mp.ff",
+                        )
+                    },
+                    || {
+                        open_zone_strict(
+                            &path.with_file_name("common_mp.ff"),
+                            "T6 shared image zone common_mp.ff",
+                        )
+                    },
+                )
+            },
+        )
+    });
     walked.map_err(|e| format!("T6 map walk: {e:?}"))?;
     let mut report = vec![format!("T6 map: {} assets", load.assets.len())];
     let world_asset = load
@@ -2187,15 +2230,7 @@ fn load_world_inner(
     let view = ext_t6_fastfile::world::WorldView::new(&load, world_asset)
         .map_err(|e| format!("T6 GfxWorld: {e:?}"))?;
     let ipaks = open_ipaks(path, &mut report);
-    let shared_loads = ["code_post_gfx_mp.ff", "common_mp.ff"]
-        .into_iter()
-        .map(|name| {
-            open_zone_strict(
-                &path.with_file_name(name),
-                &format!("T6 shared image zone {name}"),
-            )
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let shared_loads = vec![shared_a?, shared_b?];
     let image_loads: Vec<_> = std::iter::once(&load).chain(&shared_loads).collect();
     let mut decoded = DecodedTextures::default();
     let mut techsets = BTreeMap::new();
@@ -2345,7 +2380,6 @@ fn load_world_inner(
     let capture = |packer: &mut T6VertexPacker, model: T6Model| {
         capture_model_skel_t6_with_packer(model, |s| model_material(model, s), packer)
     };
-    let pool = assets::session_load::load_pool();
     let meshes = pool.install(|| {
         smodels
             .par_iter()

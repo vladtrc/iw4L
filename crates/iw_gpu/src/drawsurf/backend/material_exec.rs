@@ -4,9 +4,10 @@ use crate::contracts::{
     MaterialExecFrame, RetainedDrawItem, RetainedDrawKind, host_viewmodel_render_fx_flags,
 };
 use crate::drawsurf::backend::overlay::{
-    OverlayCodeNeed, apply_shadowable_light, overlay_code_mesh_tess_code_constants,
-    overlay_particle_cloud_tess_code_constants, overlay_shadowable_light_attenuation,
-    overlay_smodel_tess_code_constants, overlay_viewmodel_depth_hack, overlay_world_matrix,
+    IdentityViewMatrices, OverlayCodeNeed, apply_shadowable_light,
+    overlay_code_mesh_tess_code_constants, overlay_particle_cloud_tess_code_constants,
+    overlay_shadowable_light_attenuation, overlay_smodel_tess_code_constants,
+    overlay_viewmodel_depth_hack, overlay_world_matrix_cached,
 };
 use asset_material::runtime::{
     LayeredCodeSources, MaterialDrawKey, MaterialExecution, MaterialPassRows, MaterialRefusal,
@@ -27,6 +28,7 @@ pub struct MaterialExecView<'a> {
     pub code_sources: &'a RuntimeCodeSources,
 
     pub view_origin: Vec3,
+    pub identity_matrices: IdentityViewMatrices,
 }
 
 impl<'a> MaterialExecView<'a> {
@@ -43,6 +45,11 @@ impl<'a> MaterialExecView<'a> {
             view_from_world: frame.view_from_world,
             code_sources: &frame.code_sources,
             view_origin: frame.view_origin,
+            identity_matrices: IdentityViewMatrices::compute(
+                frame.view_origin,
+                frame.clip_from_world,
+                frame.view_from_world,
+            ),
         }
     }
 
@@ -61,6 +68,11 @@ impl<'a> MaterialExecView<'a> {
             view_from_world: Some(camera.view_from_world),
             code_sources: &camera.code_sources,
             view_origin: camera.view_origin,
+            identity_matrices: IdentityViewMatrices::compute(
+                camera.view_origin,
+                Some(camera.clip_from_world),
+                Some(camera.view_from_world),
+            ),
             ..self
         }
     }
@@ -81,6 +93,11 @@ impl<'a> MaterialExecView<'a> {
             view_from_world: Some(view_from_world),
             code_sources,
             view_origin: frame.view_origin,
+            identity_matrices: IdentityViewMatrices::compute(
+                frame.view_origin,
+                Some(clip_from_world),
+                Some(view_from_world),
+            ),
         }
     }
 }
@@ -102,14 +119,28 @@ fn per_surface_reflection_sh(
     Some((probe, sh))
 }
 
+pub fn lighting_binding_lists() -> &'static (Vec<u16>, Vec<u16>) {
+    static LISTS: std::sync::OnceLock<(Vec<u16>, Vec<u16>)> = std::sync::OnceLock::new();
+    LISTS.get_or_init(|| {
+        let mut refl = Vec::new();
+        let mut grid = Vec::new();
+        for b in asset_material::runtime::material_lighting_bindings() {
+            refl.extend_from_slice(b.reflection_sh);
+            grid.extend_from_slice(b.grid_sh);
+        }
+        (refl, grid)
+    })
+}
+
 fn overlay_reflection_sh(
     frame: &MaterialExecFrame,
     draw: &RetainedDrawItem,
     scratch: &mut RuntimeCodeSources,
 ) {
     if let Some((_, sh)) = per_surface_reflection_sh(frame, draw) {
-        for bindings in asset_material::runtime::material_lighting_bindings() {
-            for (index, row) in bindings.reflection_sh.iter().copied().zip(sh) {
+        let refl = &lighting_binding_lists().0;
+        for chunk in refl.chunks_exact(3) {
+            for (&index, row) in chunk.iter().zip(sh) {
                 scratch.set_constant_rows(index, &[row.map(f32::to_bits)]);
             }
         }
@@ -144,8 +175,9 @@ fn overlay_smodel_lighting_sh(
         _ => return,
     };
     let sh = sh.unwrap_or([[1.0, 1.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0], [0.0; 4]]);
-    for bindings in asset_material::runtime::material_lighting_bindings() {
-        for (index, row) in bindings.grid_sh.iter().copied().zip(sh) {
+    let grid = &lighting_binding_lists().1;
+    for chunk in grid.chunks_exact(3) {
+        for (&index, row) in chunk.iter().zip(sh) {
             scratch.set_constant_rows(index, &[row.map(f32::to_bits)]);
         }
     }
@@ -192,12 +224,13 @@ fn overlay_draw_execution(
         RetainedDrawKind::World {
             world_from_local, ..
         } => {
-            overlay_world_matrix(
+            overlay_world_matrix_cached(
                 scratch,
                 runtime.view_origin,
                 world_from_local,
                 runtime.clip_from_world,
                 runtime.view_from_world,
+                &runtime.identity_matrices,
                 need,
             );
         }
@@ -211,12 +244,13 @@ fn overlay_draw_execution(
             packed_lighting,
             ..
         } => {
-            overlay_world_matrix(
+            overlay_world_matrix_cached(
                 scratch,
                 runtime.view_origin,
                 draw_code_world_from_local(&draw.kind),
                 runtime.clip_from_world,
                 runtime.view_from_world,
+                &runtime.identity_matrices,
                 need,
             );
             overlay_smodel_tess_code_constants(
@@ -390,5 +424,75 @@ impl MaterialDrawExecutor {
         self.execution
             .as_ref()
             .expect("execution() after a refused draw")
+    }
+
+    pub fn overlay_for_cached_flat<'a>(
+        &'a mut self,
+        view: MaterialExecView<'a>,
+        draw: &RetainedDrawItem,
+        need: OverlayCodeNeed,
+        needs_reflection_sh: bool,
+        needs_grid_sh: bool,
+        needs_light: bool,
+    ) -> Result<LayeredCodeSources<'a>, MaterialRefusal> {
+        validate_draw_light(view, draw)?;
+        self.scratch.begin_overlay();
+        if needs_reflection_sh {
+            overlay_reflection_sh(view.frame, draw, &mut self.scratch);
+        }
+        if needs_grid_sh {
+            overlay_smodel_lighting_sh(view.frame, draw, &mut self.scratch);
+        }
+        if needs_light {
+            apply_shadowable_light(
+                &mut self.scratch,
+                draw.key,
+                view.frame,
+                view.catalog,
+                view.view_origin,
+            )?;
+        }
+        match draw.kind {
+            RetainedDrawKind::World {
+                world_from_local, ..
+            } => {
+                overlay_world_matrix_cached(
+                    &mut self.scratch,
+                    view.view_origin,
+                    world_from_local,
+                    view.clip_from_world,
+                    view.view_from_world,
+                    &view.identity_matrices,
+                    need,
+                );
+            }
+            RetainedDrawKind::Smodel {
+                lighting_handle,
+                packed_lighting,
+                ..
+            } => {
+                overlay_world_matrix_cached(
+                    &mut self.scratch,
+                    view.view_origin,
+                    draw_code_world_from_local(&draw.kind),
+                    view.clip_from_world,
+                    view.view_from_world,
+                    &view.identity_matrices,
+                    need,
+                );
+                overlay_smodel_tess_code_constants(
+                    &mut self.scratch,
+                    lighting_handle,
+                    view.frame.inv_image_height,
+                    packed_lighting,
+                    need,
+                );
+            }
+            _ => unreachable!("cached flat only admits World and Smodel"),
+        }
+        Ok(LayeredCodeSources {
+            base: view.code_sources,
+            overlay: &self.scratch,
+        })
     }
 }

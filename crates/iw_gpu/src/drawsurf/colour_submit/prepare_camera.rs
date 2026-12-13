@@ -376,8 +376,8 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let mut refused_draws = 0u32;
 
     let mut rebuilt_static_prefix = false;
+    let published_rev = uploaded.published_revision();
     if !portal_active {
-        let published_rev = uploaded.published_revision();
         let need_static_rebuild = static_plan_rebuilt
             || scratch
                 .resident_epoch
@@ -401,6 +401,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
                     &mut executor,
                     row_idx,
                     planned,
+                    published_rev,
                     &mut row_buf,
                     &mut viewmodel_prepared,
                     &mut scratch.resident_opaque,
@@ -435,6 +436,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
                     &mut executor,
                     row_idx,
                     &colour_plan.resident_rows[row_idx],
+                    published_rev,
                     &mut row_buf,
                     &mut viewmodel_prepared,
                     &mut scratch.resident_opaque,
@@ -477,7 +479,101 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     } else {
         !scratch.resident_flat_rows.is_empty()
     };
-    let mut run_dynamic_row = |planned: &ColourRowPlan| {
+    if portal_active {
+        for planned in &colour_plan.resident_rows {
+            row_buf.clear();
+            let outcome = prepare_single_row(
+                &mut row_ctx,
+                &mut exact_prepare,
+                &mut executor,
+                planned,
+                &mut row_buf,
+                &mut viewmodel_prepared,
+            );
+            dynamic_prepared.extend(row_buf.drain(..).map(|draw| (planned.primary, draw)));
+            ready_draws = ready_draws.saturating_add(outcome.ready);
+            refused_draws = refused_draws.saturating_add(outcome.refused);
+        }
+    } else {
+        let frustum = exec_frame
+            .clip_from_world
+            .map(super::gpu_cull::extract_frustum_planes);
+        for entry in &mut scratch.resident_flat_rows {
+            if let (Some((lo, hi)), Some(planes)) = (entry.bounds, &frustum)
+                && !super::shadow_prepare::conservative_aabb_visible(lo, hi, planes, &[])
+            {
+                continue;
+            }
+            let planned = &colour_plan.resident_rows[entry.row_idx];
+            if let Some(cached) = entry.cached.as_ref()
+                && cached.published_rev == published_rev
+                && let Some(view) = row_ctx.exec_view
+                && let Some(row) = colour_row_at(
+                    row_ctx.colour,
+                    row_ctx.light,
+                    row_ctx.emissive,
+                    planned.product,
+                    planned.draw_index as usize,
+                )
+            {
+                let row_view = PreparedColourRow {
+                    item: row.item,
+                    world_surf: planned.world_surface_override,
+                };
+                let expanded;
+                let item = match row_view.expanded_item() {
+                    Some(owned) => {
+                        expanded = owned;
+                        &expanded
+                    }
+                    None => row.item,
+                };
+                if let Ok(sources) = executor.overlay_for_cached_flat(
+                    view,
+                    item,
+                    cached.need,
+                    cached.needs_reflection_sh,
+                    cached.needs_grid_sh,
+                    cached.needs_light,
+                ) && let Some(base) = exact_prepare.scene.push_dynamic_flat_ops(
+                    &cached.seed,
+                    &cached.ops,
+                    &sources,
+                    cached.mat_slot_base,
+                    cached.has_texture_slots,
+                ) {
+                    let mut draw = cached.template.clone();
+                    draw.constant_base = Some(base);
+                    dynamic_prepared.push((planned.primary, draw));
+                    ready_draws = ready_draws.saturating_add(1);
+                    continue;
+                }
+            }
+            row_buf.clear();
+            let outcome = prepare_single_row(
+                &mut row_ctx,
+                &mut exact_prepare,
+                &mut executor,
+                planned,
+                &mut row_buf,
+                &mut viewmodel_prepared,
+            );
+            if outcome.refused == 0 && !outcome.all_structured && !outcome.was_viewmodel {
+                entry.cached = build_cached_flat_row(
+                    &row_ctx,
+                    &mut exact_prepare,
+                    &executor,
+                    planned,
+                    &row_buf,
+                    published_rev,
+                );
+            }
+            dynamic_prepared.extend(row_buf.drain(..).map(|draw| (planned.primary, draw)));
+            ready_draws = ready_draws.saturating_add(outcome.ready);
+            refused_draws = refused_draws.saturating_add(outcome.refused);
+        }
+    }
+    for planned in &colour_plan.dynamic_rows {
         row_buf.clear();
         let outcome = prepare_single_row(
             &mut row_ctx,
@@ -490,26 +586,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         dynamic_prepared.extend(row_buf.drain(..).map(|draw| (planned.primary, draw)));
         ready_draws = ready_draws.saturating_add(outcome.ready);
         refused_draws = refused_draws.saturating_add(outcome.refused);
-    };
-    if portal_active {
-        for planned in &colour_plan.resident_rows {
-            run_dynamic_row(planned);
-        }
-    } else {
-        let frustum = exec_frame
-            .clip_from_world
-            .map(super::gpu_cull::extract_frustum_planes);
-        for &(row_idx, bounds) in &scratch.resident_flat_rows {
-            if let (Some((lo, hi)), Some(planes)) = (bounds, &frustum)
-                && !super::shadow_prepare::conservative_aabb_visible(lo, hi, planes, &[])
-            {
-                continue;
-            }
-            run_dynamic_row(&colour_plan.resident_rows[row_idx]);
-        }
-    }
-    for planned in &colour_plan.dynamic_rows {
-        run_dynamic_row(planned);
     }
     if has_resident_dynamic {
         dynamic_prepared.sort_by_key(|(primary, _)| *primary);
@@ -667,11 +743,12 @@ fn admit_resident_row(
     executor: &mut MaterialDrawExecutor,
     row_idx: usize,
     planned: &ColourRowPlan,
+    published_rev: u64,
     row_buf: &mut Vec<PreparedExactDraw>,
     viewmodel_prepared: &mut Vec<PreparedExactDraw>,
     resident_opaque: &mut Vec<PreparedExactDraw>,
     resident_blended: &mut Vec<(u8, PreparedExactDraw)>,
-    resident_flat_rows: &mut Vec<(usize, Option<([f32; 3], [f32; 3])>)>,
+    resident_flat_rows: &mut Vec<ResidentFlatRow>,
     resident_pending_rows: &mut Vec<usize>,
     resident_ready: &mut u32,
     resident_refused: &mut u32,
@@ -702,8 +779,139 @@ fn admit_resident_row(
             [draw] if !outcome.was_viewmodel => draw.cull_bounds,
             _ => None,
         };
-        resident_flat_rows.push((row_idx, bounds));
+        let cached = if !outcome.was_viewmodel {
+            build_cached_flat_row(
+                row_ctx,
+                exact_prepare,
+                executor,
+                planned,
+                row_buf,
+                published_rev,
+            )
+        } else {
+            None
+        };
+        resident_flat_rows.push(ResidentFlatRow {
+            row_idx,
+            bounds,
+            cached,
+        });
     }
+}
+
+fn build_cached_flat_row(
+    ctx: &RowPrepCtx<'_>,
+    exact_prepare: &mut ExactPrepare<'_>,
+    executor: &MaterialDrawExecutor,
+    planned: &ColourRowPlan,
+    row_buf: &[PreparedExactDraw],
+    published_rev: u64,
+) -> Option<CachedFlatRow> {
+    let [draw] = row_buf else {
+        return None;
+    };
+    let row = colour_row_at(
+        ctx.colour,
+        ctx.light,
+        ctx.emissive,
+        planned.product,
+        planned.draw_index as usize,
+    )?;
+    if !matches!(
+        row.item.kind,
+        RetainedDrawKind::World { .. } | RetainedDrawKind::Smodel { .. }
+    ) {
+        return None;
+    }
+    let execution = executor.execution();
+    let pass_rows = execution.pass_rows();
+    if pass_rows.passes().len() != 1 {
+        return None;
+    }
+    let exec_pass = execution.pass(0)?;
+    let port_gpu = exact_prepare.pipeline_res.get(draw.port)?;
+    let port = &port_gpu.port;
+    // Spot-shadow flat draws may patch texture_slots per frame; leave on generic path.
+    let has_spot_sampler = port.abi.samplers.iter().any(|s| {
+        s.dimension == d3d9_sm3::SamplerTextureDimension::D2
+            && s.source
+                == (asset_material::runtime::SamplerSource::CodeTexture {
+                    index: super::CODE_TEXTURE_SHADOWMAP_SPOT,
+                })
+    });
+    if has_spot_sampler {
+        return None;
+    }
+    // Validate ABI coverage once against the admitted pass.
+    let _ = port.validated_constant_seed(exec_pass).ok()?;
+    let seed = std::sync::Arc::clone(exec_pass.local_banks?);
+    let vertex_len = seed.vertex.len();
+    let pixel_len = seed.pixel.len();
+    let code = pass_rows.passes()[0].code.as_ref()?;
+    let (refl_list, grid_list) = super::super::backend::material_exec::lighting_binding_lists();
+    let mut ops = Vec::new();
+    let mut needs_reflection_sh = false;
+    let mut needs_grid_sh = false;
+    for &arg in code.iter() {
+        if let asset_material::runtime::PackedCodeArg::Constant {
+            stage,
+            destination,
+            index,
+            first_row,
+            row_count,
+        } = arg
+        {
+            let bank_len = match stage {
+                asset_material::runtime::RuntimeShaderStage::Vertex => vertex_len,
+                asset_material::runtime::RuntimeShaderStage::Pixel => pixel_len,
+            };
+            let end = usize::from(destination) + usize::from(row_count);
+            if end > bank_len {
+                return None;
+            }
+            let bank_off = match stage {
+                asset_material::runtime::RuntimeShaderStage::Vertex => 0,
+                asset_material::runtime::RuntimeShaderStage::Pixel => vertex_len,
+            };
+            ops.push(FlatPatchOp {
+                byte_offset: (bank_off + usize::from(destination)) * 16,
+                source_index: index,
+                first_row,
+                row_count,
+            });
+            if refl_list.contains(&index) {
+                needs_reflection_sh = true;
+            }
+            if grid_list.contains(&index) {
+                needs_grid_sh = true;
+            }
+        }
+    }
+    let mat_slot_base = exact_prepare
+        .scene
+        .intern_material_slots(&draw.texture_slots);
+    let has_texture_slots = !draw.texture_slots.is_empty();
+    let needs_light = dpvs_iw4::GfxDrawSurf {
+        packed: row.item.key,
+    }
+    .scene_light_index()
+        != 0;
+    let mut template = draw.clone();
+    template.constant_base = None;
+    Some(CachedFlatRow {
+        template,
+        seed,
+        ops: ops.into_boxed_slice(),
+        need: super::super::backend::overlay::OverlayCodeNeed::from_mask(
+            pass_rows.code_constant_mask,
+        ),
+        needs_reflection_sh,
+        needs_grid_sh,
+        needs_light,
+        mat_slot_base,
+        has_texture_slots,
+        published_rev,
+    })
 }
 
 struct RowOutcome {
@@ -1388,6 +1596,33 @@ impl ResidentCameraEpoch {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct FlatPatchOp {
+    pub(super) byte_offset: usize,
+    pub(super) source_index: u16,
+    pub(super) first_row: u8,
+    pub(super) row_count: u8,
+}
+
+struct CachedFlatRow {
+    template: PreparedExactDraw,
+    seed: std::sync::Arc<asset_material::runtime::PackedLocalBanks>,
+    ops: Box<[FlatPatchOp]>,
+    need: super::super::backend::overlay::OverlayCodeNeed,
+    needs_reflection_sh: bool,
+    needs_grid_sh: bool,
+    needs_light: bool,
+    mat_slot_base: u32,
+    has_texture_slots: bool,
+    published_rev: u64,
+}
+
+struct ResidentFlatRow {
+    row_idx: usize,
+    bounds: Option<([f32; 3], [f32; 3])>,
+    cached: Option<CachedFlatRow>,
+}
+
 #[derive(Default)]
 pub(crate) struct ColourSubmitScratch {
     executor: MaterialDrawExecutor,
@@ -1409,7 +1644,7 @@ pub(crate) struct ColourSubmitScratch {
     resident_published_rev: u64,
     resident_opaque: Vec<PreparedExactDraw>,
     resident_blended: Vec<(u8, PreparedExactDraw)>,
-    resident_flat_rows: Vec<(usize, Option<([f32; 3], [f32; 3])>)>,
+    resident_flat_rows: Vec<ResidentFlatRow>,
     resident_pending_rows: Vec<usize>,
     resident_ready: u32,
     resident_refused: u32,

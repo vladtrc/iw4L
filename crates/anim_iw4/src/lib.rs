@@ -53,8 +53,8 @@ pub use player_anim::{
     anim_script_hit_location, anim_weapon_position_from_pm_flags, random,
 };
 pub use quat::{
-    QUAT_IDENTITY, Quat, VEC3_ZERO, Vec3, apply_additive, normalize, quat_add_weighted, quat_mul,
-    vec3_add_scaled,
+    QUAT_IDENTITY, Quat, VEC3_ZERO, Vec3, apply_additive, lerp_quat, lerp_vec3, normalize,
+    quat_add_weighted, quat_mul, vec3_add_scaled,
 };
 pub use sample::{FrameKind, sample_quat, sample_vec3, span, time_to_frame};
 pub use skel::{DuplicatePart, Skel};

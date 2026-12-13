@@ -206,24 +206,38 @@ impl ExactPipelineKickCache {
     ) {
         let scheduled = &mut self.scheduled;
         let current = &mut self.current;
+        let lights = &extracted.frame.exec_frame.primary_lights;
+        let has_spot_primary = lights.is_empty()
+            || lights
+                .iter()
+                .any(|l| l.light_type == lighting_iw4::GFX_LIGHT_TYPE_SPOT);
+        let has_omni_primary = lights.is_empty()
+            || lights
+                .iter()
+                .any(|l| l.light_type == lighting_iw4::GFX_LIGHT_TYPE_OMNI);
+        let mut techs = Vec::with_capacity(16);
+        // Only standard lit rows are reachable (iw4L never emits surf_type 3 or 4,
+        // and spot primary lights always request shadow maps in colour_lit_technique).
+        techs.extend([9u8, 10, 0x0b, 0x0c, 0x0d, 0x0e]);
+        if has_spot_primary {
+            techs.extend([0x11, 0x12]);
+        }
+        if has_omni_primary {
+            techs.extend([0x13, 0x14]);
+        }
+        // The local-light product can become populated after the
+        // map overlay has gone away. Its actual additive techniques
+        // are distinct from the lit base-row variants.
+        techs.extend([
+            super::super::SUN_SHADOW_CASTER_TECH,
+            asset_iw4::TECHNIQUE_UNLIT as u8,
+            5,
+            lighting_iw4::TECHNIQUE_LIGHT_SPOT,
+            lighting_iw4::TECHNIQUE_LIGHT_OMNI,
+            lighting_iw4::TECHNIQUE_LIGHT_SPOT_SHADOW,
+        ]);
         for (main_format, samples) in view_sig.iter().copied() {
-            let techs = lighting_iw4::LIT_TECH_NO_SHADOW_DIR_SLOTS
-                .into_iter()
-                .chain(lighting_iw4::LIT_TECH_NO_SHADOW_LOCAL_SLOTS)
-                .chain(lighting_iw4::LIT_TECH_SHADOW_DIR_SLOTS)
-                .chain(lighting_iw4::LIT_TECH_SHADOW_SPOT_SLOTS)
-                // The local-light product can become populated after the
-                // map overlay has gone away. Its actual additive techniques
-                // are distinct from the lit base-row variants.
-                .chain([
-                    super::super::SUN_SHADOW_CASTER_TECH,
-                    asset_iw4::TECHNIQUE_UNLIT as u8,
-                    5,
-                    lighting_iw4::TECHNIQUE_LIGHT_SPOT,
-                    lighting_iw4::TECHNIQUE_LIGHT_OMNI,
-                    lighting_iw4::TECHNIQUE_LIGHT_SPOT_SHADOW,
-                ]);
-            for tech in techs {
+            for &tech in &techs {
                 let shadow = tech == super::super::SUN_SHADOW_CASTER_TECH;
                 for (material, prepared_pass) in
                     prepared_table.passes_for_tech(super::super::TechType(tech))

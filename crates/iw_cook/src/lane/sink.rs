@@ -31,12 +31,12 @@ fn iw4_string_table(s: &ZoneStream<'_>, header: Ptr) -> Option<asset_game::Captu
     let arr = match s.ptr_at(header, s.layout(12, 16)).ok() {
         Some(ZonePtr::Offset(p)) => s.resolve_alias(p),
         _ => {
-            return Some(asset_game::CapturedStringTable {
+            return Some(asset_game::CapturedStringTable::new(
                 name,
                 columns,
                 rows,
-                cells: Vec::new(),
-            });
+                Vec::new(),
+            ));
         }
     };
     let mut cells = Vec::with_capacity(cells_n);
@@ -49,12 +49,9 @@ fn iw4_string_table(s: &ZoneStream<'_>, header: Ptr) -> Option<asset_game::Captu
         };
         cells.push(value);
     }
-    Some(asset_game::CapturedStringTable {
-        name,
-        columns,
-        rows,
-        cells,
-    })
+    Some(asset_game::CapturedStringTable::new(
+        name, columns, rows, cells,
+    ))
 }
 use asset_anim::XAnimBuild;
 use asset_game::{FxCatalog, ImpactFxCatalog, WeaponCatalog};

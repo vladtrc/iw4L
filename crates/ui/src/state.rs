@@ -92,6 +92,10 @@ impl Default for UiState {
 impl UiState {
     pub fn exit_match_scope(&mut self, frame: &mut FrameState) {
         frame.class_select_handoff = frame::ClassSelectHandoff::default();
+        // Release the match's WeaponRegistry pinned by ClassLoadoutCatalog::resolver
+        // so returning to the main menu does not retain match weapon assets.
+        let prev_catalog = std::mem::take(self.class_catalog.get_mut());
+        frame.retiring.hand_over(prev_catalog);
         self.equipped_class = EquippedClass::default();
         self.pending_class_equip = PendingClassEquip::default();
         self.class_select_phase = ClassSelectPhase::default();

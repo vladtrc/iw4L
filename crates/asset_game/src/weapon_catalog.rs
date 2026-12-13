@@ -920,13 +920,18 @@ impl WeaponBuild {
             if row.alternate_weapon.is_none() {
                 continue;
             }
-            let Some(clip) = row.sz_xanim_edges[weap_anim::ALT_RAISE]
+            let Some(parts) = row.sz_xanim_edges[weap_anim::ALT_RAISE]
                 .bound_index()
-                .and_then(|index| xanims.clip_at(index))
+                .and_then(|index| xanims.parts_at(index))
             else {
                 continue;
             };
-            if let Some(time) = complete(row.facts.alternate_raise_time_ms, clip.duration()) {
+            let duration = if parts.framerate > 0.0 {
+                parts.numframes as f32 / parts.framerate
+            } else {
+                0.0
+            };
+            if let Some(time) = complete(row.facts.alternate_raise_time_ms, duration) {
                 row.facts.alternate_raise_time_ms = time;
                 timed += 1;
             }
@@ -967,10 +972,10 @@ impl WeaponBuild {
                         .filter_map(|edge| edge.bound_index())
                         .collect();
                     for index in indices {
-                        let Some(clip) = xanims.clip_at(index) else {
+                        let Some(parts) = xanims.parts_at(index) else {
                             continue;
                         };
-                        for notify in &clip.notifies {
+                        for notify in &parts.notifies {
                             let sound =
                                 crate::parse_prefixed_notetrack(&notify.name, T5_NOTE_SOUND_PREFIX);
                             let rumble = crate::parse_prefixed_notetrack(

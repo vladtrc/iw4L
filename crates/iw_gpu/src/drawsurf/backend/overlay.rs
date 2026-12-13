@@ -135,6 +135,89 @@ impl OverlayCodeNeed {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct IdentityViewMatrices {
+    pub world0: [[u32; 4]; 4],
+    pub wvp: Option<[[u32; 4]; 4]>,
+    pub wv: Option<[[u32; 4]; 4]>,
+    pub inv_wv: Option<[[u32; 4]; 4]>,
+    pub inv_t_wv: Option<[[u32; 4]; 4]>,
+}
+
+impl IdentityViewMatrices {
+    pub fn compute(
+        view_origin: Vec3,
+        clip_from_world: Option<Mat4>,
+        view_from_world: Option<Mat4>,
+    ) -> Self {
+        let world0 = code_transpose_matrix_row4(Mat4::from_translation(-view_origin));
+        let wvp = clip_from_world.map(code_transpose_matrix_row4);
+        let (wv, inv_wv, inv_t_wv) = match view_from_world {
+            Some(view) => {
+                let inv = view.inverse();
+                (
+                    Some(code_transpose_matrix_row4(view)),
+                    Some(code_transpose_matrix_row4(inv.transpose())),
+                    Some(code_transpose_matrix_row4(inv)),
+                )
+            }
+            None => (None, None, None),
+        };
+        Self {
+            world0,
+            wvp,
+            wv,
+            inv_wv,
+            inv_t_wv,
+        }
+    }
+}
+
+pub fn overlay_world_matrix_cached(
+    sources: &mut RuntimeCodeSources,
+    view_origin: Vec3,
+    world_from_local: Mat4,
+    clip_from_world: Option<Mat4>,
+    view_from_world: Option<Mat4>,
+    identity: &IdentityViewMatrices,
+    need: OverlayCodeNeed,
+) {
+    if world_from_local == Mat4::IDENTITY {
+        if need.world0 {
+            sources.set_constant_rows(CODE_TRANSPOSE_WORLD0, &identity.world0);
+        }
+        if need.world_view_proj
+            && let Some(rows) = &identity.wvp
+        {
+            sources.set_constant_rows(CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0, rows);
+        }
+        if need.world_view
+            && let Some(rows) = &identity.wv
+        {
+            sources.set_constant_rows(CODE_TRANSPOSE_WORLD_VIEW0, rows);
+        }
+        if need.inverse_world_view
+            && let Some(rows) = &identity.inv_wv
+        {
+            sources.set_constant_rows(CODE_INVERSE_WORLD_VIEW0, rows);
+        }
+        if need.inverse_transpose_world_view
+            && let Some(rows) = &identity.inv_t_wv
+        {
+            sources.set_constant_rows(CODE_INVERSE_TRANSPOSE_WORLD_VIEW0, rows);
+        }
+        return;
+    }
+    overlay_world_matrix(
+        sources,
+        view_origin,
+        world_from_local,
+        clip_from_world,
+        view_from_world,
+        need,
+    );
+}
+
 pub fn overlay_world_matrix(
     sources: &mut RuntimeCodeSources,
     view_origin: Vec3,

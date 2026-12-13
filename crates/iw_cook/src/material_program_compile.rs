@@ -314,10 +314,9 @@ impl MaterialProgramCompile {
 fn plan_jobs(catalog: &RuntimeMaterialCatalog) -> Vec<CompileJob> {
     let mut jobs = Vec::new();
     let mut techs = Vec::new();
-    techs.extend(lighting_iw4::LIT_TECH_NO_SHADOW_DIR_SLOTS);
-    techs.extend(lighting_iw4::LIT_TECH_NO_SHADOW_LOCAL_SLOTS);
-    techs.extend(lighting_iw4::LIT_TECH_SHADOW_DIR_SLOTS);
-    techs.extend(lighting_iw4::LIT_TECH_SHADOW_SPOT_SLOTS);
+    // Only standard lit rows are reachable (iw4L never emits surf_type 3 or 4,
+    // and spot primary lights always request shadow maps in colour_lit_technique).
+    techs.extend([9u8, 10, 0x0b, 0x0c, 0x0d, 0x0e, 0x11, 0x12, 0x13, 0x14]);
     techs.extend([
         lighting_iw4::TECHNIQUE_LIGHT_SPOT,
         lighting_iw4::TECHNIQUE_LIGHT_OMNI,

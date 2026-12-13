@@ -219,6 +219,7 @@ struct ShadowDraw {
     count: u32,
     ring_epoch: u32,
     single_owner: bool,
+    bounds: Option<([f32; 3], [f32; 3])>,
 }
 
 #[derive(Clone, Copy)]
@@ -414,6 +415,7 @@ impl ShadowPassContext<'_, '_> {
                 count: flush.draw_count,
                 ring_epoch: flush.ring_epoch,
                 single_owner: flush.owner_draws.len() == 1,
+                bounds: None,
             },
             out,
         );
@@ -441,7 +443,14 @@ impl ShadowPassContext<'_, '_> {
                 .is_ok_and(|material| material.namespace == asset_core::FamilyId::new("t6"))
             {
                 // T6's native depth passes bind view constants per cascade.
-                draws.push(*draw);
+                let mut deferred = *draw;
+                if deferred.single_owner {
+                    deferred.bounds = flat_shadow_bounds(
+                        &item.kind,
+                        &self.prepare.extracted.world.static_geometry,
+                    );
+                }
+                draws.push(deferred);
                 return Ok(());
             }
             execution.map_err(|_| "ExecRefused")?;
@@ -1459,6 +1468,14 @@ impl<'a> ShadowPrepareInput<'a> {
                     })
             })
             .collect();
+        let flat_cascade_planes = extracted.frame.sun_shadow.as_ref().map(|frame| {
+            std::array::from_fn::<_, 2, _>(|pi| {
+                (
+                    super::gpu_cull::extract_frustum_planes(frame.partitions[pi].clip_from_world),
+                    frame.partitions[pi].clip_planes,
+                )
+            })
+        });
         for partition in 0..crate::drawsurf::SUN_SHADOW_PARTITION_COUNT {
             let pi = partition as usize;
             let draws = if pi == 0 {
@@ -1507,6 +1524,16 @@ impl<'a> ShadowPrepareInput<'a> {
             if !visible_flat.is_empty() {
                 ctx.product = static_product;
                 for draw in &visible_flat {
+                    if let (Some((lo, hi)), Some(cascades)) = (draw.bounds, &flat_cascade_planes)
+                        && !conservative_aabb_visible(
+                            lo,
+                            hi,
+                            &cascades[pi].0,
+                            cascades[pi].1.as_slice(),
+                        )
+                    {
+                        continue;
+                    }
                     ctx.prepare_draw(draw, &mut dynamic_draws);
                 }
             }
@@ -1568,6 +1595,46 @@ impl<'a> ShadowPrepareInput<'a> {
             partitions,
             miss,
         }
+    }
+}
+
+fn flat_shadow_bounds(
+    kind: &RetainedDrawKind,
+    static_geometry: &super::publication::ExtractedStaticGeometry,
+) -> Option<([f32; 3], [f32; 3])> {
+    match *kind {
+        RetainedDrawKind::World {
+            surf,
+            run,
+            world_from_local,
+            ..
+        } if run <= 1 && world_from_local == Mat4::IDENTITY => static_geometry
+            .world_authored_bounds
+            .get(usize::from(surf))
+            .copied()
+            .filter(|bounds| {
+                !bounds.is_cleared()
+                    && bounds.half().iter().all(|v| v.is_finite() && *v >= 0.0)
+                    && bounds.mid().iter().all(|v| v.is_finite())
+            })
+            .map(|bounds| (bounds.mins(), bounds.maxs()))
+            .or_else(|| {
+                static_geometry
+                    .world_draw_rows
+                    .get(usize::from(surf))
+                    .and_then(asset_world::StaticDrawRow::bounds)
+            }),
+        RetainedDrawKind::Smodel {
+            surface,
+            world_from_local,
+            ..
+        } => static_geometry
+            .smodel_draw_rows
+            .get(surface as usize)
+            .and_then(asset_world::StaticDrawRow::bounds)
+            .map(|(lo, hi)| super::transform_aabb(lo, hi, world_from_local)),
+        RetainedDrawKind::XModel { cull_bounds, .. } => cull_bounds,
+        _ => None,
     }
 }
 

@@ -148,6 +148,10 @@ impl XAnimCatalog {
         self.order.get(index).map(|k| k.name.as_str())
     }
 
+    pub fn parts_at(&self, index: usize) -> Option<&RawXAnimParts> {
+        self.entries.get(index).map(|entry| entry.parts.as_ref())
+    }
+
     pub fn clip_at(&self, index: usize) -> Option<Arc<AnimClip>> {
         let captured = self.entries.get(index)?;
         {

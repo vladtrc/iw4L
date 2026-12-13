@@ -847,6 +847,46 @@ impl SceneGpuBuffers {
         Ok(base)
     }
 
+    pub(super) fn push_dynamic_flat_ops(
+        &mut self,
+        seed: &asset_material::runtime::PackedLocalBanks,
+        ops: &[super::prepare_camera::FlatPatchOp],
+        sources: &impl asset_material::runtime::CodeSourceLookup,
+        mat_slot_base: u32,
+        has_texture_slots: bool,
+    ) -> Option<u32> {
+        let base = self
+            .static_const_reserved_rows
+            .checked_add((self.dynamic_flat_bytes.len() / 16) as u32)
+            .expect("flat constant base fits u32");
+        let start = self.dynamic_flat_bytes.len();
+        self.dynamic_flat_bytes
+            .extend_from_slice(bytemuck::cast_slice(seed.vertex.as_slice()));
+        self.dynamic_flat_bytes
+            .extend_from_slice(bytemuck::cast_slice(seed.pixel.as_slice()));
+        let span = &mut self.dynamic_flat_bytes[start..];
+        for op in ops {
+            let Some(rows) = sources.constant_rows(op.source_index) else {
+                self.dynamic_flat_bytes.truncate(start);
+                return None;
+            };
+            let first = usize::from(op.first_row);
+            let end = first + usize::from(op.row_count);
+            let Some(slice) = rows.get(first..end) else {
+                self.dynamic_flat_bytes.truncate(start);
+                return None;
+            };
+            let bytes: &[u8] = bytemuck::cast_slice(slice);
+            span[op.byte_offset..op.byte_offset + bytes.len()].copy_from_slice(bytes);
+        }
+        if has_texture_slots {
+            let row = [mat_slot_base, 0, 0, 0];
+            self.dynamic_flat_bytes
+                .extend_from_slice(bytemuck::bytes_of(&row));
+        }
+        Some(base)
+    }
+
     pub(super) fn set_lights(
         &mut self,
         frame: &MaterialExecFrame,

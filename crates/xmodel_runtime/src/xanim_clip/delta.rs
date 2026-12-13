@@ -138,11 +138,23 @@ fn sample_delta_rotation(rotation: &Rotation, frac: f32, frames: u16) -> [f32; 4
         return match rotation {
             Rotation::Default => anim_iw4::QUAT_IDENTITY,
             Rotation::HalfConstant(value) | Rotation::FullConstant(value) => *value,
-            Rotation::HalfKeyed(keys) | Rotation::FullKeyed(keys) => keys
+            Rotation::HalfKeyed(keys) => keys
                 .values
                 .last()
                 .copied()
-                .unwrap_or(anim_iw4::QUAT_IDENTITY),
+                .map_or(anim_iw4::QUAT_IDENTITY, anim_iw4::half_quat),
+            Rotation::FullKeyed(keys) => keys
+                .values
+                .last()
+                .copied()
+                .map_or(anim_iw4::QUAT_IDENTITY, anim_iw4::full_quat),
+            Rotation::DeltaKeyed(keys) => keys
+                .values
+                .last()
+                .copied()
+                .map_or(anim_iw4::QUAT_IDENTITY, |v| {
+                    v.map(|c| f32::from(c) / 32767.0)
+                }),
         };
     }
     rotation

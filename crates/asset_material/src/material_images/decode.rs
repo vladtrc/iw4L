@@ -69,6 +69,9 @@ impl DecodedMips {
     pub(super) fn payload(&self) -> &[u8] {
         &self.packed
     }
+    pub(super) fn payload_mut(&mut self) -> &mut [u8] {
+        &mut self.packed
+    }
     pub(super) fn level_sizes(&self) -> &[u32] {
         &self.level_sizes
     }

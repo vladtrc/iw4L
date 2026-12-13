@@ -21,8 +21,8 @@ use asset_material::runtime::{
     ExecutablePassView, MaterialGenerationId, MaterialPassRows, MaterialRefusal, PortId,
     RuntimeCodeSources, SamplerSource, SamplerTextureDimension, rebind_stable_material,
 };
+use frame::collections::HashMap;
 use glam::prelude::*;
-use std::collections::HashMap;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
 

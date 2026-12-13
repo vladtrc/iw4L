@@ -5,7 +5,7 @@ mod products;
 use asset_transport::{IwdIndex, game_main_for_zone};
 use decode::{
     DecodedMips, PixelFormat, compressed_mip_bytes, decode_blocks, decode_gfx_image,
-    decode_iwi_cubemap, decode_iwi_mips, decode_iwi_mips_with, take_rgba,
+    decode_iwi_cubemap, decode_iwi_mips, take_rgba,
 };
 use materialization::{
     PreparedPayload, WrapRecipe, cubemap_metadata, image_bytes, mip_metadata_with,
@@ -783,12 +783,14 @@ pub fn decode_map_preview(
     Ok(None)
 }
 
-pub fn decode_iwi_texture_native(
-    bytes: &[u8],
+pub fn load_or_decode_iwi_texture_native(
+    cache_key: &str,
     sampler_state: u8,
     use_srgb_reads: bool,
+    tail_stream: bool,
+    read_bytes: impl FnOnce() -> Result<Vec<u8>, String>,
 ) -> Result<TextureData, String> {
-    let mut mips = decode_iwi_mips_with(bytes, true)?;
+    let mut mips = products::load_or_decode_native_mips(cache_key, tail_stream, read_bytes)?;
     let wrap = WrapRecipe {
         sampler_state,
         is_normal: false,
@@ -800,12 +802,7 @@ pub fn decode_iwi_texture_native(
     Ok(wrap_mips(&mips, data, wrap))
 }
 
-pub fn with_opaque_alpha(image: &TextureData) -> TextureData {
-    let mut image = image.clone();
-    let format = image.texture_descriptor.format;
-    let Some(data) = image.data.as_mut() else {
-        return image;
-    };
+fn fill_opaque_alpha(format: TextureFormat, data: &mut [u8]) {
     match format {
         TextureFormat::Bc2RgbaUnorm | TextureFormat::Bc2RgbaUnormSrgb => {
             for block in data.as_chunks_mut::<16>().0 {
@@ -827,6 +824,38 @@ pub fn with_opaque_alpha(image: &TextureData) -> TextureData {
             }
         }
         _ => {}
+    }
+}
+
+pub fn with_opaque_alpha(image: &TextureData) -> TextureData {
+    let format = image.texture_descriptor.format;
+    let has_alpha = matches!(
+        format,
+        TextureFormat::Bc2RgbaUnorm
+            | TextureFormat::Bc2RgbaUnormSrgb
+            | TextureFormat::Bc3RgbaUnorm
+            | TextureFormat::Bc3RgbaUnormSrgb
+            | TextureFormat::Rgba8Unorm
+            | TextureFormat::Rgba8UnormSrgb
+            | TextureFormat::Bgra8Unorm
+            | TextureFormat::Bgra8UnormSrgb
+    );
+    if !has_alpha {
+        return image.clone();
+    }
+    if let Some(source_key) = image.high_mip_cache_key.as_deref()
+        && let Some(mut opaque_mips) = products::load_or_derive_opaque_mips(source_key, |bytes| {
+            fill_opaque_alpha(format, bytes)
+        })
+    {
+        let mut out = mip_metadata_with(&opaque_mips, format, image.sampler.clone());
+        out.data = Some(opaque_mips.take_payload());
+        return out;
+    }
+    let mut image = image.clone();
+    image.high_mip_cache_key = None;
+    if let Some(data) = image.data.as_mut() {
+        fill_opaque_alpha(format, data);
     }
     image
 }

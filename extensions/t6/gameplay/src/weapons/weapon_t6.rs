@@ -103,10 +103,7 @@ pub fn capture_t6_string_table(
             .map_or_else(String::new, |b| String::from_utf8_lossy(b).into_owned());
         cells.push(string);
     }
-    Some(asset_game::CapturedStringTable {
-        name,
-        columns,
-        rows,
-        cells,
-    })
+    Some(asset_game::CapturedStringTable::new(
+        name, columns, rows, cells,
+    ))
 }

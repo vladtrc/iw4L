@@ -6,8 +6,8 @@ use std::num::NonZeroU64;
 use super::{NativeRenderShared, NativeScenePass};
 use crate::contracts::device::NativeGpuHandles;
 use crate::contracts::hud_frame::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
+use frame::collections::HashMap;
 use hud_iw4::{cmd_buf_set_2d_projection, set_2d_clip_coeffs};
-use std::collections::HashMap;
 use wgpu::*;
 
 use super::backend::{
@@ -282,7 +282,7 @@ impl IwTessPipeline {
                     },
                 ],
             }),
-            pipelines: HashMap::new(),
+            pipelines: HashMap::default(),
             params,
         }
     }

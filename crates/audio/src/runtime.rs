@@ -248,6 +248,7 @@ impl AudioRuntime {
     }
 
     pub(crate) fn set_room_mix(&self, target: crate::room_mix::RoomTarget) {
+        crate::room_dsp::RoomProcessor::prepare_room(target.room);
         self.shared.room.publish(target);
     }
 

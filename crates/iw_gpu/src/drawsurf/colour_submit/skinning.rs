@@ -1,5 +1,5 @@
 use crate::contracts::{NativeDevice, NativeQueue};
-use std::collections::{HashMap, HashSet};
+use frame::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::sync::{Arc, Weak};
 
@@ -274,7 +274,7 @@ impl SkinGpu {
             let cold = self
                 .shapes
                 .iter()
-                .filter(|(id, _)| !needed.contains(id))
+                .filter(|(id, _)| !needed.contains(*id))
                 .min_by_key(|(_, shape)| shape.last_used)
                 .map(|(id, _)| *id);
             let Some(cold) = cold else {
@@ -286,7 +286,7 @@ impl SkinGpu {
         }
         let additional = unique
             .iter()
-            .filter(|(id, _)| !self.shapes.contains_key(id))
+            .filter(|(id, _)| !self.shapes.contains_key(*id))
             .map(|(_, shape)| shape.vertices().len() as u64 * 64)
             .sum::<u64>();
         if self

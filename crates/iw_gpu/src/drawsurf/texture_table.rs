@@ -11,7 +11,7 @@ use super::gpu_resources::{
 };
 use asset_material::runtime::{MaterialGenerationId, SamplerTextureDimension};
 use d3d9_sm3::{TEXTURE_TABLE_BINDING_2D, TEXTURE_TABLE_BINDING_3D, TEXTURE_TABLE_BINDING_CUBE};
-use std::collections::HashMap;
+use frame::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use wgpu::{

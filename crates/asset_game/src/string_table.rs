@@ -1,12 +1,40 @@
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CapturedStringTable {
     pub name: String,
     pub columns: usize,
     pub rows: usize,
     pub cells: Vec<String>,
+    #[serde(skip)]
+    col0_index: OnceLock<HashMap<String, i32>>,
+}
+
+impl Clone for CapturedStringTable {
+    fn clone(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            columns: self.columns,
+            rows: self.rows,
+            cells: self.cells.clone(),
+            col0_index: OnceLock::new(),
+        }
+    }
 }
 
 impl CapturedStringTable {
+    #[must_use]
+    pub fn new(name: String, columns: usize, rows: usize, cells: Vec<String>) -> Self {
+        Self {
+            name,
+            columns,
+            rows,
+            cells,
+            col0_index: OnceLock::new(),
+        }
+    }
+
     #[must_use]
     pub fn cell(&self, row: i32, col: i32) -> &str {
         if row < 0 || col < 0 {
@@ -38,6 +66,25 @@ impl CapturedStringTable {
 
     #[must_use]
     pub fn lookup_row_in_col(&self, col: i32, key: &str) -> Option<i32> {
+        if col == 0 && self.rows >= 16 && self.columns > 0 {
+            let index = self.col0_index.get_or_init(|| {
+                let mut map = HashMap::with_capacity(self.rows);
+                for row in 0..self.rows {
+                    let cell = self.cell(row as i32, 0).to_ascii_lowercase();
+                    map.entry(cell).or_insert(row as i32);
+                }
+                map
+            });
+            if key.len() <= 96 && key.is_ascii() {
+                let mut buf = [0u8; 96];
+                for (dst, &b) in buf.iter_mut().zip(key.as_bytes()) {
+                    *dst = b.to_ascii_lowercase();
+                }
+                let lowered = std::str::from_utf8(&buf[..key.len()]).ok()?;
+                return index.get(lowered).copied();
+            }
+            return index.get(&key.to_ascii_lowercase()).copied();
+        }
         for row in 0..self.rows {
             if self.cell(row as i32, col).eq_ignore_ascii_case(key) {
                 return Some(row as i32);
@@ -82,10 +129,5 @@ pub fn capture_string_table<P: Copy>(
             .map(|i| pointer(offset(array, i * cell_stride), 0).map_or_else(String::new, &string))
             .collect()
     });
-    Some(CapturedStringTable {
-        name,
-        columns,
-        rows,
-        cells,
-    })
+    Some(CapturedStringTable::new(name, columns, rows, cells))
 }

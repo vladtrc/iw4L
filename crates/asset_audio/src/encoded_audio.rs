@@ -1,6 +1,25 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use asset_transport::{cooked_bundle::MappedCache, iwpack};
+
+fn intern_owned_audio(content_id: [u8; 32], bytes: Vec<u8>) -> Arc<[u8]> {
+    static INTERN: OnceLock<Mutex<HashMap<([u8; 32], usize), Weak<[u8]>>>> = OnceLock::new();
+    let table = INTERN.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (content_id, bytes.len());
+    let mut map = table.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = map.get(&key).and_then(Weak::upgrade)
+        && existing.as_ref() == bytes.as_slice()
+    {
+        return existing;
+    }
+    if map.len() >= 2048 {
+        map.retain(|_, weak| weak.strong_count() > 0);
+    }
+    let arc: Arc<[u8]> = bytes.into();
+    map.insert(key, Arc::downgrade(&arc));
+    arc
+}
 
 #[derive(Clone, Debug)]
 enum AudioBytes {
@@ -47,11 +66,18 @@ impl From<Vec<u8>> for EncodedAudio {
         } else {
             None
         };
-        let bytes = mapped.map_or_else(|| AudioBytes::Owned(bytes.into()), AudioBytes::Mapped);
-        Self {
-            bytes,
-            content_id: *hash.as_bytes(),
-        }
+        let content_id = *hash.as_bytes();
+        let bytes = mapped.map_or_else(
+            || {
+                if bytes.is_empty() {
+                    AudioBytes::Owned(bytes.into())
+                } else {
+                    AudioBytes::Owned(intern_owned_audio(content_id, bytes))
+                }
+            },
+            AudioBytes::Mapped,
+        );
+        Self { bytes, content_id }
     }
 }
 

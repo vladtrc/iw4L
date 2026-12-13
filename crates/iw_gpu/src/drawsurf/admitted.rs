@@ -55,7 +55,7 @@ impl AdmittedExactPort {
         Ok(PassConstantBuffers { vertex, pixel })
     }
 
-    fn validated_constant_seed<'a>(
+    pub(super) fn validated_constant_seed<'a>(
         &self,
         pass: ExecutablePassView<'a>,
     ) -> Result<&'a asset_material::runtime::PackedLocalBanks, ConstantPackRefusal> {

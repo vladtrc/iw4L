@@ -1,7 +1,7 @@
 use super::{BuildCache, CamoMaterialSwaps, CamoMaterials};
 use crate::presentation_anim::anim::fpv_rig::{
-    FpvMaterialAdmission, FpvPlanKey, PreparedFpvComposition, PreparedFpvPlan, PreparedFpvRig,
-    compose_clip_tracks,
+    FpvMaterialAdmission, FpvPlanKey, FpvSurfaceVerdict, PreparedFpvComposition, PreparedFpvPlan,
+    PreparedFpvRig, compose_clip_tracks,
 };
 use crate::scene::TextureHandle;
 use asset_anim::XAnimCatalog;
@@ -22,6 +22,7 @@ pub(super) struct FpvLazyRigBuilder {
     tracks: BuildCache<(usize, usize), Option<Arc<[u16]>>>,
     plans: BuildCache<FpvPlanKey, Arc<PreparedFpvPlan>>,
     rigs: BuildCache<LazyRigKey, Arc<PreparedFpvRig>>,
+    camouflages: BuildCache<(u32, usize), CamoMaterialSwaps>,
 }
 
 impl FpvLazyRigBuilder {
@@ -32,7 +33,103 @@ impl FpvLazyRigBuilder {
             tracks: BuildCache::new(),
             plans: BuildCache::new(),
             rigs: BuildCache::new(),
+            camouflages: BuildCache::new(),
         }
+    }
+
+    pub(super) fn camo_swaps(&self, id: u32, gun: FpvMeshIndex) -> CamoMaterialSwaps {
+        self.camouflages.get_or_build((id, gun.order()), || {
+            let fpv = &self.owner.meshes;
+            let admission = &self.admission;
+            let Some(base) = fpv.get_at(gun.order()) else {
+                return Arc::default();
+            };
+            let authored = |entry: &asset_model::FpvMeshEntry, surface: usize| {
+                entry
+                    .material_edges
+                    .get(surface)
+                    .and_then(|edge| edge.bound_index())
+            };
+            self.owner
+                .weapons
+                .appearances_of(id)
+                .into_iter()
+                .map(|appearance| {
+                    let result = (|| {
+                        if let asset_game::AppearanceModelStatus::DeclaredUnavailable {
+                            source,
+                            reason,
+                        } = appearance.view_status()
+                        {
+                            return Err(format!("{source}: {reason:?}"));
+                        }
+                        let mut swaps = HashMap::new();
+                        if let Some(camo) = appearance.material_camouflage() {
+                            for (from, to) in &camo.materials {
+                                let source =
+                                    self.owner.materials.material_for_key(from).ok_or_else(
+                                        || format!("source material missing: {from:?}"),
+                                    )?;
+                                let target =
+                                    self.owner.materials.material_for_key(to).ok_or_else(|| {
+                                        format!("target material missing: {to:?}")
+                                    })?;
+                                let row = admission
+                                    .by_authored
+                                    .get(&usize::from(target.asset_id.0))
+                                    .ok_or_else(|| format!("target material refused: {to:?}"))?;
+                                let material =
+                                    admission.materials.get(*row as usize).ok_or_else(|| {
+                                        format!("target material unavailable: {to:?}")
+                                    })?;
+                                swaps.insert(usize::from(source.asset_id.0), material.clone());
+                            }
+                        } else {
+                            let (order, camo) = appearance
+                                .view_model(fpv)
+                                .ok_or_else(|| "appearance owner mismatch".to_owned())?;
+                            if order == gun.order() {
+                                return Ok(swaps);
+                            }
+                            if camo.skel.surfaces_for_lod(0) != base.skel.surfaces_for_lod(0)
+                                || camo.skel.bone_names != base.skel.bone_names
+                                || camo.skel.surface_vertex_ranges
+                                    != base.skel.surface_vertex_ranges
+                                || camo.skel.surface_index_ranges != base.skel.surface_index_ranges
+                                || camo.skel.positions != base.skel.positions
+                                || !camo.skel.has_same_vertex_attributes(&base.skel)
+                                || camo.skel.indices != base.skel.indices
+                            {
+                                return Err("appearance topology mismatch".to_owned());
+                            }
+                            for surface in base.skel.surfaces_for_lod(0) {
+                                let from = authored(base, surface).ok_or_else(|| {
+                                    format!("base material unresolved: surface {surface}")
+                                })?;
+                                let to = authored(camo, surface).ok_or_else(|| {
+                                    format!("appearance material unresolved: surface {surface}")
+                                })?;
+                                if from == to {
+                                    continue;
+                                }
+                                let Some(FpvSurfaceVerdict::Admitted(row)) =
+                                    admission.verdict(order, surface)
+                                else {
+                                    return Err(format!("appearance surface refused: {surface}"));
+                                };
+                                let material =
+                                    admission.materials.get(*row as usize).ok_or_else(|| {
+                                        format!("appearance material unavailable: {surface}")
+                                    })?;
+                                swaps.entry(from).or_insert_with(|| material.clone());
+                            }
+                        }
+                        Ok(swaps)
+                    })();
+                    (appearance.slot(), result)
+                })
+                .collect()
+        })
     }
 
     fn clip_tracks(
@@ -174,6 +271,7 @@ impl FpvRigSet {
 }
 
 pub struct FpvWeaponView {
+    pub weapon_id: u32,
     pub gun_name: String,
     pub gun_index: FpvMeshIndex,
     pub hands: FpvHands,
@@ -184,7 +282,7 @@ pub struct FpvWeaponView {
     pub left: Option<WeaponAnimations>,
     pub idle_name: Option<String>,
     pub rigs: FpvRigSet,
-    pub camos: CamoMaterialSwaps,
+    pub(super) camos: OnceLock<CamoMaterialSwaps>,
 }
 
 impl FpvWeaponView {
@@ -192,7 +290,15 @@ impl FpvWeaponView {
         if slot == 0 {
             return Ok(None);
         }
-        self.camos
+        let camos = self.camos.get_or_init(|| {
+            self.rigs
+                .builder
+                .as_ref()
+                .map_or_else(Arc::default, |builder| {
+                    builder.camo_swaps(self.weapon_id, self.gun_index)
+                })
+        });
+        camos
             .iter()
             .find(|(own, _)| *own == slot)
             .ok_or("appearance slot unavailable")?

@@ -141,6 +141,32 @@ pub struct HudGpuAccess<'w> {
     gpu: Option<(&'w NativeDevice, &'w NativeQueue)>,
 }
 
+pub(crate) fn prepare_hud_upload(
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+    sampling: HudSampling,
+) -> (u32, u32, u32, Vec<u8>) {
+    let enhance = crate::upscale2d::hud_2d_upscale_enabled()
+        && sampling == HudSampling::Color
+        && (width > 1 || height > 1);
+    if enhance {
+        let mut src = rgba;
+        crate::upscale2d::rgb_bleed_transparent(width, height, &mut src);
+        let scale = crate::upscale2d::load_time_upscale_factor(width, height);
+        let (w, h, mut pixels) = if scale > 1 {
+            crate::upscale2d::upscale_diag_ewa_catmull(width, height, &src, scale)
+        } else {
+            (width, height, src)
+        };
+        crate::upscale2d::rgb_bleed_transparent(w, h, &mut pixels);
+        let (levels, chain) = crate::upscale2d::build_rgba_mip_chain(w, h, &pixels, true);
+        (w, h, levels, chain)
+    } else {
+        (width, height, 1, rgba)
+    }
+}
+
 impl<'w> HudGpuAccess<'w> {
     pub fn from_scene(scene: &'w render_frontend::scene::RenderSceneState) -> Self {
         Self {
@@ -156,33 +182,16 @@ impl<'w> HudGpuAccess<'w> {
         self.gpu.map(|(_, queue)| queue)
     }
 
-    pub(crate) fn upload(
+    pub(crate) fn upload_prepared(
         &self,
-        width: u32,
-        height: u32,
-        rgba: Vec<u8>,
+        up_w: u32,
+        up_h: u32,
+        mip_levels: u32,
+        upload_bytes: Vec<u8>,
         sampling: HudSampling,
         sampler: Option<u8>,
     ) -> Option<TextureHandle> {
         let (device, queue) = self.gpu?;
-        let enhance = crate::upscale2d::hud_2d_upscale_enabled()
-            && sampling == HudSampling::Color
-            && (width > 1 || height > 1);
-        let (up_w, up_h, mip_levels, upload_bytes) = if enhance {
-            let mut src = rgba;
-            crate::upscale2d::rgb_bleed_transparent(width, height, &mut src);
-            let scale = crate::upscale2d::load_time_upscale_factor(width, height);
-            let (w, h, mut pixels) = if scale > 1 {
-                crate::upscale2d::upscale_diag_ewa_catmull(width, height, &src, scale)
-            } else {
-                (width, height, src)
-            };
-            crate::upscale2d::rgb_bleed_transparent(w, h, &mut pixels);
-            let (levels, chain) = crate::upscale2d::build_rgba_mip_chain(w, h, &pixels, true);
-            (w, h, levels, chain)
-        } else {
-            (width, height, 1, rgba)
-        };
         let mut data = asset_material::TextureData::new_uninit(
             Extent3d {
                 width: up_w,
@@ -208,6 +217,20 @@ impl<'w> HudGpuAccess<'w> {
                 retain_cpu: false,
             },
         ))
+    }
+
+    pub(crate) fn upload(
+        &self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+        sampling: HudSampling,
+        sampler: Option<u8>,
+    ) -> Option<TextureHandle> {
+        let _ = self.gpu?;
+        let (up_w, up_h, mip_levels, upload_bytes) =
+            prepare_hud_upload(width, height, rgba, sampling);
+        self.upload_prepared(up_w, up_h, mip_levels, upload_bytes, sampling, sampler)
     }
 }
 
@@ -610,22 +633,55 @@ impl HudImages {
         if self.zone_uploaded || !self.zone_installed {
             return;
         }
-        let keys: Vec<String> = self.zone_rgba.keys().cloned().collect();
         let blood = self.blood_material_binding().ok();
         let blood_assets = BloodOverlayAssets::for_profile(
             self.zone_identity
                 .map_or(Default::default(), |(_, profile)| profile),
         );
-        for key in keys {
-            let sampling = hud_sampling_for(&key);
-            let sampler = if key == blood_assets.color {
+        let mut pending = Vec::new();
+        for (name, (w, h, rgba)) in &self.zone_rgba {
+            let sampling = hud_sampling_for(name);
+            let sampler = if name == blood_assets.color {
                 blood.map(|binding| binding.color_sampler)
-            } else if key == blood_assets.mask {
+            } else if name == blood_assets.mask {
                 blood.map(|binding| binding.mask_sampler)
             } else {
                 None
             };
-            let _ = self.get_sampled_native(HUD_CHROME_NAMESPACE, &key, sampling, sampler, gpu);
+            let key = iwd_key(HUD_CHROME_NAMESPACE, name, sampling, sampler);
+            if self.zone_states.get(&key.1) == Some(&None) {
+                continue;
+            }
+            if let Some(cached) = self.native_images.get(&key)
+                && cached.as_ref().is_none_or(|image| {
+                    gpu.device()
+                        .is_some_and(|dev| image.belongs_to(dev.wgpu_device()))
+                })
+            {
+                continue;
+            }
+            pending.push((key, *w, *h, Arc::clone(rgba), sampling, sampler));
+        }
+        if !pending.is_empty() && gpu.device().is_some() {
+            let mut results: Vec<
+                Option<(IwdKey, HudSampling, Option<u8>, u32, u32, u32, Vec<u8>)>,
+            > = (0..pending.len()).map(|_| None).collect();
+            frame::workers::load_pool().in_place_scope(|scope| {
+                for (slot, (key, w, h, rgba, sampling, sampler)) in
+                    results.iter_mut().zip(pending.into_iter())
+                {
+                    scope.spawn(move |_| {
+                        let (up_w, up_h, levels, bytes) =
+                            prepare_hud_upload(w, h, rgba.as_ref().clone(), sampling);
+                        *slot = Some((key, sampling, sampler, up_w, up_h, levels, bytes));
+                    });
+                }
+            });
+            for item in results.into_iter().flatten() {
+                let (key, sampling, sampler, up_w, up_h, levels, bytes) = item;
+                let uploaded = gpu.upload_prepared(up_w, up_h, levels, bytes, sampling, sampler);
+                self.native_images.insert(key, uploaded);
+            }
         }
         self.zone_uploaded = true;
     }

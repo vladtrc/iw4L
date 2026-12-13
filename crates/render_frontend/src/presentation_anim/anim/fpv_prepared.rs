@@ -85,7 +85,6 @@ struct FpvPreparationJob {
 
     alternate_queue: Vec<(u32, u32, Option<String>)>,
     compositions: BuildCache<usize, Result<Arc<PreparedFpvComposition>, String>>,
-    camouflages: BuildCache<u32, CamoMaterialSwaps>,
     facts: Vec<Option<WeaponFpvFacts>>,
     model_swaps: HashMap<u32, u32>,
     hud_iris: Vec<bool>,
@@ -269,7 +268,6 @@ impl FpvPreparationJob {
                 pairs
             },
             compositions: BuildCache::new(),
-            camouflages: BuildCache::new(),
             facts: Vec::with_capacity(weapon_n as usize + 1),
             hud_iris: Vec::with_capacity(weapon_n as usize + 1),
             melee: Vec::with_capacity(weapon_n as usize + 1),
@@ -478,103 +476,6 @@ impl FpvPreparationJob {
         target.with_weapon_model(&donor).map(Arc::new)
     }
 
-    fn camo_swaps(&self, fpv: &FpvMeshCatalog, id: u32, gun: FpvMeshIndex) -> CamoMaterialSwaps {
-        let admission = &self
-            .lazy_builder
-            .as_ref()
-            .expect("lazy builder active in Weapons")
-            .admission;
-        let Some(base) = fpv.get_at(gun.order()) else {
-            return Arc::default();
-        };
-        let authored = |entry: &asset_model::FpvMeshEntry, surface: usize| {
-            entry
-                .material_edges
-                .get(surface)
-                .and_then(|edge| edge.bound_index())
-        };
-        self.owner
-            .weapons
-            .appearances_of(id)
-            .into_iter()
-            .map(|appearance| {
-                let result = (|| {
-                    if let asset_game::AppearanceModelStatus::DeclaredUnavailable {
-                        source,
-                        reason,
-                    } = appearance.view_status()
-                    {
-                        return Err(format!("{source}: {reason:?}"));
-                    }
-                    let mut swaps = HashMap::new();
-                    if let Some(camo) = appearance.material_camouflage() {
-                        for (from, to) in &camo.materials {
-                            let source = self
-                                .owner
-                                .materials
-                                .material_for_key(from)
-                                .ok_or_else(|| format!("source material missing: {from:?}"))?;
-                            let target = self
-                                .owner
-                                .materials
-                                .material_for_key(to)
-                                .ok_or_else(|| format!("target material missing: {to:?}"))?;
-                            let row = admission
-                                .by_authored
-                                .get(&usize::from(target.asset_id.0))
-                                .ok_or_else(|| format!("target material refused: {to:?}"))?;
-                            let material = admission
-                                .materials
-                                .get(*row as usize)
-                                .ok_or_else(|| format!("target material unavailable: {to:?}"))?;
-                            swaps.insert(usize::from(source.asset_id.0), material.clone());
-                        }
-                    } else {
-                        let (order, camo) = appearance
-                            .view_model(fpv)
-                            .ok_or_else(|| "appearance owner mismatch".to_owned())?;
-                        if order == gun.order() {
-                            return Ok(swaps);
-                        }
-                        if camo.skel.surfaces_for_lod(0) != base.skel.surfaces_for_lod(0)
-                            || camo.skel.bone_names != base.skel.bone_names
-                            || camo.skel.surface_vertex_ranges != base.skel.surface_vertex_ranges
-                            || camo.skel.surface_index_ranges != base.skel.surface_index_ranges
-                            || camo.skel.positions != base.skel.positions
-                            || !camo.skel.has_same_vertex_attributes(&base.skel)
-                            || camo.skel.indices != base.skel.indices
-                        {
-                            return Err("appearance topology mismatch".to_owned());
-                        }
-                        for surface in base.skel.surfaces_for_lod(0) {
-                            let from = authored(base, surface).ok_or_else(|| {
-                                format!("base material unresolved: surface {surface}")
-                            })?;
-                            let to = authored(camo, surface).ok_or_else(|| {
-                                format!("appearance material unresolved: surface {surface}")
-                            })?;
-                            if from == to {
-                                continue;
-                            }
-                            let Some(FpvSurfaceVerdict::Admitted(row)) =
-                                admission.verdict(order, surface)
-                            else {
-                                return Err(format!("appearance surface refused: {surface}"));
-                            };
-                            let material =
-                                admission.materials.get(*row as usize).ok_or_else(|| {
-                                    format!("appearance material unavailable: {surface}")
-                                })?;
-                            swaps.entry(from).or_insert_with(|| material.clone());
-                        }
-                    }
-                    Ok(swaps)
-                })();
-                (appearance.slot(), result)
-            })
-            .collect()
-    }
-
     fn prepare_weapons_parallel(
         &mut self,
         fpv: &FpvMeshCatalog,
@@ -729,8 +630,8 @@ impl FpvPreparationJob {
         let idle_name = registry
             .sz_xanim_edges_of(id)
             .and_then(|row| row[asset_iw4::size::weap_anim::IDLE].bound_index())
-            .and_then(|order| xanims.clip_at(order))
-            .map(|clip| clip.name.clone());
+            .and_then(|order| xanims.parts_at(order))
+            .map(|parts| parts.name.clone());
         let Some(namespace) =
             registry.component_namespace_of(id, asset_game::WeaponComponent::ViewModel)
         else {
@@ -740,9 +641,6 @@ impl FpvPreparationJob {
             .get_at(gun_index.order())
             .map(|entry| entry.skel.name.clone())
             .unwrap_or_else(String::new);
-        let camos = self
-            .camouflages
-            .get_or_build(id, || self.camo_swaps(fpv, id, gun_index));
         let right_orders: Vec<Option<usize>> = right.clip_orders().to_vec();
         let left_orders: Vec<Option<usize>> = left
             .as_ref()
@@ -935,6 +833,7 @@ impl FpvPreparationJob {
                 jammed: Default::default(),
             };
             FpvWeaponSlot::Ready(Arc::new(FpvWeaponView {
+                weapon_id: id,
                 gun_name: gun_name.clone(),
                 gun_index,
                 hands: hands.clone(),
@@ -945,7 +844,7 @@ impl FpvPreparationJob {
                 left: left.clone(),
                 idle_name: idle_name.clone(),
                 rigs,
-                camos: camos.clone(),
+                camos: OnceLock::new(),
             }))
         });
         Some(WeaponBuild {
@@ -987,7 +886,6 @@ impl FpvPreparationJob {
             self.layouts,
             self.alternate_queue,
             self.compositions,
-            self.camouflages,
             self.model_swaps,
             self.refused,
         ));

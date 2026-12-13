@@ -86,7 +86,9 @@ fn start_shell_common_prepare(state: &mut EngineState) {
     {
         return;
     }
-    if state.shell_common_task.is_some() || state.shell_ui_images.is_some() {
+    if state.shell_common_task.is_some()
+        || (state.shell_ui_images.is_some() && state.ui.class_catalog.get().resolver.0.is_some())
+    {
         return;
     }
     let Some(identity) = state.frame.launch_identity.as_ref() else {

@@ -1929,12 +1929,7 @@ impl AssetLinkSink for MenuSink {
             _ => {
                 self.catalog.string_tables.insert(
                     name.clone(),
-                    CapturedStringTable {
-                        name,
-                        columns,
-                        rows,
-                        cells: Vec::new(),
-                    },
+                    CapturedStringTable::new(name, columns, rows, Vec::new()),
                 );
                 return Ok(());
             }
@@ -1952,12 +1947,7 @@ impl AssetLinkSink for MenuSink {
         }
         self.catalog.string_tables.insert(
             name.clone(),
-            CapturedStringTable {
-                name,
-                columns,
-                rows,
-                cells,
-            },
+            CapturedStringTable::new(name, columns, rows, cells),
         );
         Ok(())
     }
