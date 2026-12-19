@@ -6,6 +6,7 @@ license.workspace = true
 description = "Retail IW4 HUD quantities: compass, hip crosshair gap/alpha/gate, hit feedback."
 
 [dependencies]
+serde = { version = "1", default-features = false, features = ["derive"] }
 math_iw4.workspace = true
 libm = { version = "0.2.16", default-features = false }
 

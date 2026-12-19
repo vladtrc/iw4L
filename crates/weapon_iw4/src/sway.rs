@@ -65,13 +65,6 @@ pub fn sway_from_drive(
     }
 }
 
-pub fn sway_shellshock_landing_scale(remaining_ms: i32, duration_ms: i32, scale: f32) -> f32 {
-    if remaining_ms <= 0 || duration_ms <= 0 || !scale.is_finite() {
-        return 1.0;
-    }
-    let weight = (remaining_ms as f32 / duration_ms as f32).clamp(0.0, 1.0);
-    1.0 + (scale.clamp(0.0, 4.0) - 1.0) * weight
-}
 pub fn sway_contribution(s: SwaySpringState) -> SwayContribution {
     SwayContribution {
         origin: [0.0, -s.horiz, s.vert],

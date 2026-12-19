@@ -1,18 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GlassPaneBasis {
     pub origin: [f32; 3],
     pub axis_s: [f32; 3],
     pub axis_t: [f32; 3],
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MapContentDefinition {
     pub glass: GlassContent,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum GlassContent {
     Absent,
     #[default]
@@ -21,7 +21,7 @@ pub enum GlassContent {
     Prepared(GlassDefinition),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GlassDefinition {
     panes: Vec<GlassPaneBasis>,
     names: BTreeMap<String, Vec<u32>>,

@@ -1,18 +1,25 @@
-use crate::{
-    AssetType, MAX_XFILE_COUNT, Ptr, XFILE_BLOCK_VIRTUAL, XFILE_HEADER_LEN, parse_zone_header,
-};
+use crate::{AssetType, MAX_XFILE_COUNT, Ptr, XFILE_BLOCK_VIRTUAL};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Iw4WireFormat {
+/// Pointer width with the format-specific number of XFile blocks.
+pub enum WireFormat<const BLOCK_COUNT: usize> {
     X86,
     X64,
 }
 
-impl Iw4WireFormat {
+pub type Iw4WireFormat = WireFormat<MAX_XFILE_COUNT>;
+
+impl<const BLOCK_COUNT: usize> WireFormat<BLOCK_COUNT> {
     pub const fn pointer_bytes(self) -> usize {
         match self {
             Self::X86 => 4,
             Self::X64 => 8,
+        }
+    }
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::X86 => "x86",
+            Self::X64 => "x64",
         }
     }
 }
@@ -26,10 +33,10 @@ pub enum WirePointer {
 }
 
 impl WirePointer {
-    pub fn decode(raw: u64, format: Iw4WireFormat) -> Option<Self> {
+    pub fn decode<const N: usize>(raw: u64, format: WireFormat<N>) -> Option<Self> {
         let following = match format {
-            Iw4WireFormat::X86 => u64::from(u32::MAX),
-            Iw4WireFormat::X64 => u64::MAX,
+            WireFormat::X86 => u64::from(u32::MAX),
+            WireFormat::X64 => u64::MAX,
         };
         if raw == 0 {
             Some(Self::Null)
@@ -40,7 +47,7 @@ impl WirePointer {
         } else {
             let packed = u32::try_from(raw.checked_sub(1)?).ok()?;
             let block = (packed >> 28) as u8;
-            ((block as usize) < MAX_XFILE_COUNT).then_some(Self::Offset(Ptr {
+            ((block as usize) < N).then_some(Self::Offset(Ptr {
                 block,
                 offset: packed & 0x0fff_ffff,
             }))
@@ -59,9 +66,28 @@ pub enum WireTableError {
     TrailingEmptyData { at: usize },
 }
 
+impl core::fmt::Display for WireTableError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Truncated { at, needed } => {
+                write!(f, "truncated at {at}: needed {needed} bytes")
+            }
+            Self::InvalidCountPointer { at } => write!(f, "count/pointer disagree at {at}"),
+            Self::InvalidPointer { at, raw } => write!(f, "undecodable pointer {raw:#x} at {at}"),
+            Self::BlockBounds { at } => write!(f, "table overruns its block at {at}"),
+            Self::UnknownAssetType { at, raw } => {
+                write!(f, "unknown asset pool id {raw:#x} at {at}")
+            }
+            Self::UnterminatedString { at } => write!(f, "unterminated string at {at}"),
+            Self::TrailingEmptyData { at } => write!(f, "empty table with payload left at {at}"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
-pub struct WireAssetTable<'a> {
-    format: Iw4WireFormat,
+pub struct SharedWireAssetTable<'a, T, const N: usize> {
+    format: WireFormat<N>,
+    decode_type: fn(u32) -> Option<T>,
     pub string_count: usize,
     pub asset_count: usize,
     pub bodies_offset: usize,
@@ -70,8 +96,10 @@ pub struct WireAssetTable<'a> {
     string_data: &'a [u8],
 }
 
-impl WireAssetTable<'_> {
-    pub fn format(&self) -> Iw4WireFormat {
+pub type WireAssetTable<'a> = SharedWireAssetTable<'a, AssetType, MAX_XFILE_COUNT>;
+
+impl<T, const N: usize> SharedWireAssetTable<'_, T, N> {
+    pub fn format(&self) -> WireFormat<N> {
         self.format
     }
 
@@ -100,11 +128,11 @@ impl WireAssetTable<'_> {
             })
     }
 
-    pub fn kinds(&self) -> impl Iterator<Item = AssetType> + '_ {
+    pub fn kinds(&self) -> impl Iterator<Item = T> + '_ {
         self.entries
             .chunks_exact(2 * self.format.pointer_bytes())
             .map(|entry| {
-                AssetType::from_u32(u32::from_le_bytes(entry[..4].try_into().unwrap())).unwrap()
+                (self.decode_type)(u32::from_le_bytes(entry[..4].try_into().unwrap())).unwrap()
             })
     }
 }
@@ -118,7 +146,11 @@ fn count(data: &[u8], at: usize) -> Result<usize, WireTableError> {
     Ok(u32::from_le_bytes(bytes(data, at, 4)?.try_into().unwrap()) as usize)
 }
 
-fn pointer(data: &[u8], at: usize, format: Iw4WireFormat) -> Result<WirePointer, WireTableError> {
+fn pointer<const N: usize>(
+    data: &[u8],
+    at: usize,
+    format: WireFormat<N>,
+) -> Result<WirePointer, WireTableError> {
     let mut raw = [0; 8];
     raw[..format.pointer_bytes()].copy_from_slice(bytes(data, at, format.pointer_bytes())?);
     let raw = u64::from_le_bytes(raw);
@@ -129,12 +161,27 @@ pub fn read_wire_asset_table(
     data: &[u8],
     format: Iw4WireFormat,
 ) -> Result<WireAssetTable<'_>, WireTableError> {
-    let header = parse_zone_header(data).map_err(|_| WireTableError::Truncated {
-        at: 0,
-        needed: XFILE_HEADER_LEN,
-    })?;
+    read_wire_asset_table_with(
+        data,
+        format,
+        AssetType::from_u32,
+        AssetType::SndDriverGlobals as u32,
+        false,
+    )
+}
+
+/// Read and validate tables for formats sharing the IW packed-pointer layout.
+pub fn read_wire_asset_table_with<T, const N: usize>(
+    data: &[u8],
+    format: WireFormat<N>,
+    decode_type: fn(u32) -> Option<T>,
+    unchecked_asset_type: u32,
+    allow_empty_following: bool,
+) -> Result<SharedWireAssetTable<'_, T, N>, WireTableError> {
+    let head = 8 + 4 * N;
+    bytes(data, 0, head)?;
     let width = format.pointer_bytes();
-    let head = XFILE_HEADER_LEN;
+    let block_size = |block: usize| count(data, 8 + 4 * block);
     let string_count = count(data, head)?;
     let asset_count = count(data, head + 2 * width)?;
     for (at, count) in [
@@ -143,10 +190,11 @@ pub fn read_wire_asset_table(
     ] {
         match (count, pointer(data, at, format)?) {
             (0, WirePointer::Null) | (1.., WirePointer::Following) => {}
+            (0, WirePointer::Following) if allow_empty_following => {}
             _ => return Err(WireTableError::InvalidCountPointer { at }),
         }
     }
-    let virtual_size = header.block_size[XFILE_BLOCK_VIRTUAL] as usize;
+    let virtual_size = block_size(XFILE_BLOCK_VIRTUAL)?;
     let mut cursor = head + 4 * width;
     let strings_size = string_count
         .checked_mul(width)
@@ -204,15 +252,15 @@ pub fn read_wire_asset_table(
     for i in 0..asset_count {
         let at = cursor + i * 2 * width;
         let raw = count(data, at)? as u32;
-        if AssetType::from_u32(raw).is_none() {
+        if decode_type(raw).is_none() {
             return Err(WireTableError::UnknownAssetType { at, raw });
         }
 
-        if raw == AssetType::SndDriverGlobals as u32 {
+        if raw == unchecked_asset_type {
             continue;
         }
         if let WirePointer::Offset(p) = pointer(data, at + width, format)?
-            && p.offset >= header.block_size[p.block as usize]
+            && p.offset as usize >= block_size(p.block as usize)?
         {
             return Err(WireTableError::BlockBounds { at: at + width });
         }
@@ -222,8 +270,9 @@ pub fn read_wire_asset_table(
     if asset_count == 0 && cursor != data.len() {
         return Err(WireTableError::TrailingEmptyData { at: cursor });
     }
-    Ok(WireAssetTable {
+    Ok(SharedWireAssetTable {
         format,
+        decode_type,
         string_count,
         asset_count,
         bodies_offset: cursor,

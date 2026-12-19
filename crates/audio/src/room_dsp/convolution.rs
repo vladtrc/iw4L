@@ -34,10 +34,6 @@ impl Kernel {
             }),
         }
     }
-
-    pub fn parts(&self) -> usize {
-        self.parts
-    }
 }
 
 pub(super) struct Stage<const H: usize, const N: usize> {

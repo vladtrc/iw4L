@@ -1,13 +1,14 @@
 use asset_game::*;
 
 pub const POLICY: WeaponFamilyPolicy = WeaponFamilyPolicy {
-    unlock: super::weapon_unlock::DECODER,
+    unlock: stats_weapon_unlock,
     camouflage: super::weapon_camouflage::POLICY,
     runtime: super::weapon_runtime::POLICY,
     tables: super::weapon_tables::POLICY,
     preparation: Some(super::weapon_catalog::preparation::prepare),
+    capture_decode: Some(super::weapon_catalog::captured::decode_cooked),
     attachment_hide_tags: None,
-    configuration: super::weapon_catalog::configuration::compile,
+    configuration: reference_weapon_configuration,
     attachments: None,
     semantics: compile_semantics,
     authored_name: joined_weapon_name,

@@ -2,16 +2,9 @@ use hud_iw4::{HUDELEM_SOUND_SLOTS, HudElem, TextPulseFx, TextPulseSound};
 
 use crate::draw2d::TextRunFx;
 
+#[derive(Default)]
 pub struct HudElemSoundLatch {
     last_played_time: [i32; HUDELEM_SOUND_SLOTS],
-}
-
-impl Default for HudElemSoundLatch {
-    fn default() -> Self {
-        Self {
-            last_played_time: [0; HUDELEM_SOUND_SLOTS],
-        }
-    }
 }
 
 impl HudElemSoundLatch {

@@ -278,35 +278,41 @@ impl<'a> BindInputs<'a> {
     }
 
     pub fn pressed(&self, button: BindButton) -> bool {
-        match button {
-            BindButton::Key(key) => self.keys.pressed(key),
-            BindButton::Mouse(btn) => self.mouse.pressed(btn),
-            BindButton::WheelUp | BindButton::WheelDown => false,
-            BindButton::Pad(btn) => self
-                .pad
-                .is_some_and(|pad| pad.pressed(btn.gamepad_button())),
-        }
+        self.button_state(button, Buttons::pressed, Buttons::pressed, Gamepad::pressed)
     }
 
     pub fn just_pressed(&self, button: BindButton) -> bool {
-        match button {
-            BindButton::Key(key) => self.keys.just_pressed(key),
-            BindButton::Mouse(btn) => self.mouse.just_pressed(btn),
-            BindButton::WheelUp | BindButton::WheelDown => false,
-            BindButton::Pad(btn) => self
-                .pad
-                .is_some_and(|pad| pad.just_pressed(btn.gamepad_button())),
-        }
+        self.button_state(
+            button,
+            Buttons::just_pressed,
+            Buttons::just_pressed,
+            Gamepad::just_pressed,
+        )
     }
 
     pub fn just_released(&self, button: BindButton) -> bool {
+        self.button_state(
+            button,
+            Buttons::just_released,
+            Buttons::just_released,
+            Gamepad::just_released,
+        )
+    }
+
+    fn button_state(
+        &self,
+        button: BindButton,
+        key_state: impl FnOnce(&Buttons<KeyCode>, KeyCode) -> bool,
+        mouse_state: impl FnOnce(&Buttons<MouseButton>, MouseButton) -> bool,
+        pad_state: impl FnOnce(&Gamepad, GamepadButton) -> bool,
+    ) -> bool {
         match button {
-            BindButton::Key(key) => self.keys.just_released(key),
-            BindButton::Mouse(btn) => self.mouse.just_released(btn),
+            BindButton::Key(key) => key_state(self.keys, key),
+            BindButton::Mouse(btn) => mouse_state(self.mouse, btn),
             BindButton::WheelUp | BindButton::WheelDown => false,
             BindButton::Pad(btn) => self
                 .pad
-                .is_some_and(|pad| pad.just_released(btn.gamepad_button())),
+                .is_some_and(|pad| pad_state(pad, btn.gamepad_button())),
         }
     }
 }
@@ -341,26 +347,19 @@ impl KeyBinds {
             let Some(command) = crate::ConsoleCommand::parse(line) else {
                 continue;
             };
-            match command.name.as_str() {
-                "bind" => match self.cmd_bind(&command.args) {
-                    Ok(Some(msg)) if echo_success => output.push(msg),
-                    Ok(Some(_)) => {}
-                    Ok(None) => {}
-                    Err(msg) => output.push(msg),
-                },
-                "unbind" => match self.cmd_unbind(&command.args) {
-                    Ok(Some(msg)) if echo_success => output.push(msg),
-                    Ok(Some(_)) => {}
-                    Ok(None) => {}
-                    Err(msg) => output.push(msg),
-                },
+            let result = match command.name.as_str() {
+                "bind" => self.cmd_bind(&command.args),
+                "unbind" => self.cmd_unbind(&command.args),
                 "unbindall" => {
                     self.map.clear();
-                    if echo_success {
-                        output.push("unbindall".into());
-                    }
+                    Ok(Some("unbindall".into()))
                 }
-                other => output.push(format!("unknown bind-script command `{other}`")),
+                other => Err(format!("unknown bind-script command `{other}`")),
+            };
+            match result {
+                Ok(Some(msg)) if echo_success => output.push(msg),
+                Ok(_) => {}
+                Err(msg) => output.push(msg),
             }
         }
         output
@@ -372,12 +371,6 @@ impl KeyBinds {
 
     pub fn clear_button(&mut self, button: BindButton) -> bool {
         self.map.remove(&button).is_some()
-    }
-
-    pub fn clear_command(&mut self, id: u32) -> bool {
-        let before = self.map.len();
-        self.map.retain(|_, bound| *bound != id);
-        self.map.len() != before
     }
 
     pub fn clear_all(&mut self) {
@@ -433,8 +426,7 @@ impl KeyBinds {
         match args {
             [] => Ok(None),
             [key] => {
-                let buttons =
-                    parse_button_name(key).ok_or_else(|| format!("unknown key `{key}`"))?;
+                let buttons = parse_bind_key(key)?;
                 let names: Vec<&str> = buttons
                     .iter()
                     .filter_map(|button| self.binding_name(*button))
@@ -449,8 +441,7 @@ impl KeyBinds {
                 let action = action.join(" ");
                 let id = command_id_lookup(&action)
                     .ok_or_else(|| format!("unknown command `{action}`"))?;
-                let buttons =
-                    parse_button_name(key).ok_or_else(|| format!("unknown key `{key}`"))?;
+                let buttons = parse_bind_key(key)?;
                 for button in buttons {
                     self.set(button, id);
                 }
@@ -463,8 +454,7 @@ impl KeyBinds {
     fn cmd_unbind(&mut self, args: &[String]) -> Result<Option<String>, String> {
         match args {
             [key] => {
-                let buttons =
-                    parse_button_name(key).ok_or_else(|| format!("unknown key `{key}`"))?;
+                let buttons = parse_bind_key(key)?;
                 let mut any = false;
                 for button in buttons {
                     any |= self.clear_button(button);
@@ -478,6 +468,10 @@ impl KeyBinds {
             _ => Err("usage: unbind <key>".into()),
         }
     }
+}
+
+fn parse_bind_key(key: &str) -> Result<Vec<BindButton>, String> {
+    parse_button_name(key).ok_or_else(|| format!("unknown key `{key}`"))
 }
 
 pub(crate) fn pulse_wheel_binding(

@@ -38,3 +38,28 @@ Each run keeps `manifest.json` and `trace.pftrace`. The manifest describes the
 binary, workload, GPU, window, task pools and caches. Pin the run UUID when
 reporting a measurement. `perf-compare` builds each commit and compares
 alternating gameplay windows from the approved lifecycle scenario.
+
+## Visual golden gate
+
+Before changing or removing a rendering path, run the play-profile binary on
+all three reference maps and record the old path's screenshots once:
+
+```bash
+cargo build --profile play -p launcher --locked
+cargo xtask visual-golden record --dir iw4l-artifacts/visual-golden
+cargo xtask visual-golden verify --dir iw4l-artifacts/visual-golden
+```
+
+Verification captures a settled world frame on authority tick 60 with the
+animated UI hidden, a fixed material-animation time of one second, and full
+mip residency for the reference capture, on
+`mp_boneyard`, `mp_overgrown`, and `mp_nightshift` in sequence. It
+requires mean local RGB SSIM ≥ 0.99, RGB PSNR ≥ 38 dB, and explicit zero
+`PipelineNotReady` and shader-decode errors both at capture and across all
+visible-world frames in the run. PNG and binary hashes,
+engine logs, and candidate screenshots are retained. The record command
+refuses to overwrite an existing baseline; verification never changes it.
+Use `--bin` to select a candidate executable. Run on the same GPU, display
+resolution, game content and settings for comparable results.
+
+For packed-map and GPU-path comparisons, see [COOKED-PACKS.md](COOKED-PACKS.md).

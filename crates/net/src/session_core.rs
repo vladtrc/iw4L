@@ -182,19 +182,6 @@ pub struct HostWorldReady {
     pub classes: u64,
 }
 
-pub fn map_loaded_matches_host(
-    live_epoch: u32,
-    host: Option<HostWorldReady>,
-    loaded: HostWorldReady,
-) -> bool {
-    let Some(host) = host else {
-        return false;
-    };
-    epoch_applies(loaded.epoch, live_epoch)
-        && epoch_applies(host.epoch, live_epoch)
-        && host == loaded
-}
-
 pub fn match_boundary_applies(torn_epoch: u32, live_epoch: u32) -> bool {
     if torn_epoch == 0 {
         return live_epoch == 0;

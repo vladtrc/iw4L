@@ -3,7 +3,7 @@ use super::dof::GlowDvars;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FilmVisionView {
     pub current: Option<asset_world::FilmVision>,
-    pub native_vision: Option<asset_world::T6Vision>,
+    pub native_vision: Option<asset_world::NativeVision>,
     pub script_forced: bool,
     /// Hue in radians, gamma, exposure in stops, saturation.
     pub grading: [f32; 4],
@@ -164,14 +164,6 @@ pub fn unpack_film_vision(vars: hud_iw4::VisionSetVars) -> asset_world::FilmVisi
 }
 
 #[must_use]
-pub fn presented_film_vision(
-    view_ready: bool,
-    map_vision: Option<asset_world::FilmVision>,
-) -> Option<asset_world::FilmVision> {
-    if view_ready { map_vision } else { None }
-}
-
-#[must_use]
 pub fn presented_film_vision_with_glow_tweaks(
     view_ready: bool,
     map_vision: Option<asset_world::FilmVision>,
@@ -224,7 +216,7 @@ pub(crate) struct AppliedVision {
 )]
 enum ScriptVision {
     Film(asset_world::FilmVision),
-    Native(asset_world::T6Vision),
+    Native(asset_world::NativeVision),
 }
 
 impl ScriptVision {
@@ -235,7 +227,7 @@ impl ScriptVision {
         }
     }
 
-    fn native(self) -> Option<asset_world::T6Vision> {
+    fn native(self) -> Option<asset_world::NativeVision> {
         match self {
             Self::Native(grade) => Some(grade),
             Self::Film(_) => None,
@@ -245,21 +237,21 @@ impl ScriptVision {
 
 #[derive(Default)]
 struct NativeVisionLerp {
-    from: Option<asset_world::T6Vision>,
-    to: Option<asset_world::T6Vision>,
+    from: Option<asset_world::NativeVision>,
+    to: Option<asset_world::NativeVision>,
     start_ms: i32,
     duration_ms: i32,
 }
 
 impl NativeVisionLerp {
-    fn select(&mut self, target: Option<asset_world::T6Vision>, now_ms: i32, duration_ms: i32) {
+    fn select(&mut self, target: Option<asset_world::NativeVision>, now_ms: i32, duration_ms: i32) {
         self.from = self.current(now_ms);
         self.to = target;
         self.start_ms = now_ms;
         self.duration_ms = duration_ms.max(0);
     }
 
-    fn current(&self, now_ms: i32) -> Option<asset_world::T6Vision> {
+    fn current(&self, now_ms: i32) -> Option<asset_world::NativeVision> {
         let fraction = if self.duration_ms == 0 {
             1.0
         } else {
@@ -274,13 +266,13 @@ impl NativeVisionLerp {
 }
 
 fn mix_optional_native_vision(
-    from: Option<asset_world::T6Vision>,
-    to: Option<asset_world::T6Vision>,
+    from: Option<asset_world::NativeVision>,
+    to: Option<asset_world::NativeVision>,
     fraction: f32,
-) -> Option<asset_world::T6Vision> {
+) -> Option<asset_world::NativeVision> {
     let (from, to) = (
-        from.unwrap_or_else(asset_world::T6Vision::default),
-        to.unwrap_or_else(asset_world::T6Vision::default),
+        from.unwrap_or_else(asset_world::NativeVision::default),
+        to.unwrap_or_else(asset_world::NativeVision::default),
     );
     let mix = |a: f32, b: f32| a * (1.0 - fraction) + b * fraction;
     let film = match (from.film, to.film) {
@@ -326,18 +318,20 @@ fn mix_optional_native_vision(
     }
     .filter(|bloom| bloom.strength > 0.0);
     let tone_strength = mix(from.tone_strength, to.tone_strength);
-    (film.is_some() || bloom.is_some() || tone_strength > 0.0).then_some(asset_world::T6Vision {
-        film,
-        bloom,
-        tone_strength,
-    })
+    (film.is_some() || bloom.is_some() || tone_strength > 0.0).then_some(
+        asset_world::NativeVision {
+            film,
+            bloom,
+            tone_strength,
+        },
+    )
 }
 
 pub fn run_film_vision_view(
     frame: &frame::FrameState,
     net: &net::NetState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     update_film_vision_view(frame, net, frontend, scene_state);
     apply_screen_blur_request(&frame.screen_blur_request, &mut frontend.film_vision_view);
@@ -450,7 +444,7 @@ impl FilmVisionPlayback<'_> {
                 self.applied.native.select(
                     match preset {
                         Some(ScriptVision::Native(grade)) => Some(grade),
-                        _ => scene.t6_vision,
+                        _ => scene.native_vision,
                     },
                     self.clock.time(),
                     duration_ms,
@@ -658,7 +652,7 @@ fn update_film_vision_view(
     frame: &frame::FrameState,
     net: &net::NetState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let Some(scene) = frontend.world_scene.as_ref() else {
         return;
@@ -688,7 +682,7 @@ fn loaded_script_vision(
         return None;
     }
     let key = format!("vision/{}.vision", vision.name.to_ascii_lowercase());
-    if let Some(grade) = scene.t6_visions.get(&key) {
+    if let Some(grade) = scene.native_visions.get(&key) {
         return match grade {
             Ok(grade) => Some(ScriptVision::Native(*grade)),
             Err(error) => {

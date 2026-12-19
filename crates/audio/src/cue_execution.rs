@@ -301,26 +301,8 @@ impl CueWork {
                 .map(|cue| cue.policy.loaded_binding_origin),
             outcome,
             secondary: self.secondary.clone(),
-            detail: crate::diagnostics::enabled().then(|| {
-                let wait = self.request.execution.class.start_wait();
-                let requested = self.request.execution.deadline.checked_sub(wait);
-                let elapsed_ms = if self.source.is_some() {
-                    0.0
-                } else {
-                    requested.map_or(0.0, |at| at.elapsed().as_secs_f64() * 1000.0)
-                };
-                let id = self.request.state.playback.get().map(|state| state.id);
-                format!(
-                    "instance={id:?} request_to_decision_ms={elapsed_ms:.3} source={:?} clip={:?} looping_policy={:?}",
-                    self.source,
-                    self.resolved.as_ref().and_then(|cue| cue.clip.as_ref()),
-                    self.resolved.as_ref().map(|cue| cue.policy.looping)
-                )
-            }),
+            detail: None,
         };
-        if crate::diagnostics::enabled() {
-            crate::diagnostics::emit(decision.line());
-        }
         self.request.state.complete(decision);
     }
 
@@ -350,9 +332,8 @@ impl CueWork {
             return CueStep::Waiting;
         }
         if self.resolved.is_none() {
-            let resolve_at = Instant::now();
+            let _resolve_at = Instant::now();
             let resolved = resolver.resolve(&self.request);
-            let _ = crate::diagnostics::slow_stage("cue_resolve", resolve_at);
             match resolved {
                 Ok(cue) => {
                     if self.ancestry.contains(&cue.alias_index) {
@@ -413,9 +394,8 @@ impl CueWork {
         };
         let pcm = match service.ready(clip) {
             None => {
-                let request_at = Instant::now();
+                let _request_at = Instant::now();
                 service.request(clip.clone());
-                let _ = crate::diagnostics::slow_stage("cue_media_request", request_at);
                 return CueStep::Waiting;
             }
             Some(Err(error)) => return self.fail(error.into()),

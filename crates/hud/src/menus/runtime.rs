@@ -32,14 +32,14 @@ impl Runner<'_, '_> {
             .and_then(|m| m.focus)
             .and_then(|i| def.items.get(i))
             .map(item_rect);
-        let host = MenuHost {
-            world: self.world,
-            dvars: self.dvars,
-            menu: def,
-            locals: self.locals,
-            open: &self.menus.stack,
+        let host = MenuHost::new(
+            self.world,
+            def,
+            self.dvars,
+            self.locals,
+            &self.menus.stack,
             focus_rect,
-        };
+        );
         match self.exprs.evaluate(dump, &host) {
             Ok(value) => Some(value),
             Err(err) => {
@@ -571,14 +571,14 @@ impl Runner<'_, '_> {
             .find(|m| m.name.eq_ignore_ascii_case(menu))
             .map(|m| m.items.iter().map(|s| s.hidden).collect())
             .unwrap_or(Vec::new());
-        let host = MenuHost {
-            world: self.world,
-            dvars: self.dvars,
-            menu: def,
-            locals: self.locals,
-            open: &self.menus.stack,
-            focus_rect: None,
-        };
+        let host = MenuHost::new(
+            self.world,
+            def,
+            self.dvars,
+            self.locals,
+            &self.menus.stack,
+            None,
+        );
         let mut out = Vec::new();
         for (index, item) in def.items.iter().enumerate() {
             if hidden.get(index).copied().unwrap_or(false) {

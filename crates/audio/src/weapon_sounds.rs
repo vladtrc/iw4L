@@ -3,7 +3,6 @@ use std::sync::Arc;
 use asset_game::WeaponSoundSlot;
 use assets::PreparedWeapons;
 use entity_iw4::EntityEventKind;
-use frame::EventJournal;
 
 use crate::backend::AudioScope;
 use crate::sources::{SourceCue, SourceCueRequest};
@@ -12,7 +11,7 @@ use crate::{AudioRuntime, SoundBank, WeaponSound};
 pub(crate) fn write_event(
     weapons: Option<&PreparedWeapons>,
     bank: Option<&SoundBank>,
-    sounds: &mut EventJournal<WeaponSound>,
+    sounds: &mut Vec<WeaponSound>,
     sound: &net::EntityEventSound,
     identity: &net::CEntity,
     player_view: bool,
@@ -72,7 +71,7 @@ pub(crate) fn write_event(
             return;
         }
     };
-    sounds.write(WeaponSound {
+    sounds.push(WeaponSound {
         event: Some(crate::AudioEvent::from_entity(
             sound.entity,
             &sound.event,
@@ -106,7 +105,7 @@ fn slot<'a>(
 pub(crate) fn write_slots(
     weapons: Option<&PreparedWeapons>,
     bank: Option<&SoundBank>,
-    sounds: &mut EventJournal<WeaponSound>,
+    sounds: &mut Vec<WeaponSound>,
     weapon: u32,
     slots: [WeaponSoundSlot; 2],
     origin_inches: Option<[f32; 3]>,
@@ -115,7 +114,7 @@ pub(crate) fn write_slots(
     let Some((namespace, alias)) = slot(weapons, bank, weapon, slots) else {
         return;
     };
-    sounds.write(WeaponSound {
+    sounds.push(WeaponSound {
         event: None,
         namespace,
         alias: alias.to_owned(),

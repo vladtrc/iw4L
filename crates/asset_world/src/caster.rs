@@ -1,6 +1,6 @@
 use dpvs_iw4::{VisBits, words_for_bits};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SurfaceCastsSunShadow {
     words: Vec<u32>,
     len: usize,

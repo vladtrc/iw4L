@@ -8,7 +8,7 @@ const EMP_STATIC_VIS: &str = "op 16 op 138 op 1";
 
 pub(crate) fn update(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
@@ -73,7 +73,7 @@ pub(crate) fn update(
             layer: 0,
         }],
     };
-    let (quads, _) = tessellate(&list);
+    let quads = tessellate(&list);
     if !quads.is_empty() {
         hud.pass.emp_static = TessJob::Quads(quads);
     }

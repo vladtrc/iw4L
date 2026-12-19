@@ -2,7 +2,7 @@ use super::*;
 mod binding;
 use asset_core::{AssetKey, AssetKind, FamilyId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(usize)]
 pub enum WeaponComponent {
     ViewModel,
@@ -18,13 +18,20 @@ pub enum WeaponComponent {
     Tracer,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ComponentPreparationPolicy {
-    Native,
-    Unsupported(&'static str),
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ComponentGap {
+    MissingCatalogRow,
+    UndeclaredReference,
+    CapabilityNotRequested,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ComponentPreparationPolicy {
+    Native,
+    Unsupported(ComponentGap),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PreparedComponentTarget {
     Pending,
     Fpv(AssetEdge<FpvMeshSpace>),
@@ -36,10 +43,10 @@ pub enum PreparedComponentTarget {
     Tracer(AssetEdge<TracerSpace>),
     SoundPublication,
     UiImages,
-    Unsupported(&'static str),
+    Unsupported(ComponentGap),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PreparedComponentReference {
     component: WeaponComponent,
     source_namespace: FamilyId,
@@ -74,7 +81,7 @@ impl PreparedComponentReference {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WeaponPreparationRecipe {
     host_namespace: FamilyId,
     attachment_mount_on_root: bool,

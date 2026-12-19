@@ -31,14 +31,12 @@ GPU modules live in `render_gpu/src/drawsurf/colour_submit/`:
 * `geometry.rs` and `residency.rs` track capacity, live length, allocation generation and uploaded revision. Shrinking retains buffers; changed packed segments upload alone.
 * `binding.rs` and `constants.rs` cache textures and constants. Recording checks prepared work and table epochs against the extracted frame.
 * `prepare_camera.rs` and `shadow_prepare.rs` prepare concurrently after shared shadow-view installation. Shadow frames remove dynamic tails and retain static patch targets. Multiple camera views refuse with `MultipleCameraViews`.
-* `record.rs`, `encode.rs`, `shadow_encode.rs` and `indirect.rs` record draws. `IW4L_MULTI_DRAW` plus device support merges adjacent compatible commands while preserving order.
+* `record.rs`, `encode.rs`, `shadow_encode.rs` and `indirect.rs` record draws. The mandatory indirect path merges adjacent compatible commands while preserving order.
 
 `extract.rs` replaces `InstalledRenderWorld` when geometry, ports or SMC maps
-change and publishes `PublishedRenderFrame` each frame. `d3d9_decl`, `d3d9_sm3`
-and `d3d9_state` describe D3D9 semantics; GPU adapters convert them to wgpu.
-`session` installs matches; `assets` supplies bytes. Runtime switches use env
-variables (`IW4L_SINGLE_CELL`, `IW4L_SUN_SHADOW_*`); observation uses
-[`PERF.md`](PERF.md).
+change and publishes `PublishedRenderFrame` each frame. `d3d9_sm3` (including its `decl` and `state` modules) describes D3D9 semantics; GPU adapters convert them to wgpu.
+`session` installs matches; `assets` supplies bytes. Sun-shadow runtime switches
+use `IW4L_SUN_SHADOW_*`; observation uses [`PERF.md`](PERF.md).
 
 Film vision presets come from map/common fastfiles. Console `visionSetNaked`
 and `visionReset` transition `FilmVisionView` between presets.

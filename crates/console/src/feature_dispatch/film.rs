@@ -19,8 +19,9 @@ use std::time::{Duration, Instant};
 
 use frame::FrameState;
 use frame::clock::TimeUpdateStrategy;
-use render::{NativeCaptureRequests, RenderState, RgbaFrame};
-use render_anim::RenderAnimState;
+use render_frontend::composition::RenderState;
+use render_frontend::presentation_anim::RenderAnimState;
+use render_gpu::{NativeCaptureRequests, RgbaFrame};
 use replay::ReplayState;
 
 use crate::ConsoleDomain;
@@ -70,12 +71,27 @@ impl FilmRender {
     pub(crate) fn prepare(artifacts: &Path, name: &str, fps: u32) -> Result<Self, String> {
         let video_args = video_encoder()?;
         let stem = replay::demo_stem(name);
-        let dir = artifacts.join("renders");
-        std::fs::create_dir_all(&dir)
-            .map_err(|error| format!("create {}: {error}", dir.display()))?;
+        let output = match std::env::var_os("IW4L_RENDER_OUT") {
+            Some(path) if !path.is_empty() => {
+                let path = PathBuf::from(path);
+                if let Some(parent) = path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| format!("create {}: {error}", parent.display()))?;
+                }
+                path
+            }
+            _ => {
+                let dir = artifacts.join("renders");
+                std::fs::create_dir_all(&dir)
+                    .map_err(|error| format!("create {}: {error}", dir.display()))?;
+                dir.join(format!("{stem}.mp4"))
+            }
+        };
         Ok(Self {
             name: stem.to_owned(),
-            output: dir.join(format!("{stem}.mp4")),
+            output,
             fps,
             video_args,
             phase: Phase::Loading,
@@ -266,7 +282,7 @@ pub(crate) fn drive_film_render(
 
 /// Read this frame back and hand the mix owed up to its end to the encoder.
 fn capture_frame(
-    pending_film: Option<&mut render_anim::PendingFilmOutputFrame>,
+    pending_film: Option<&mut render_frontend::presentation_anim::PendingFilmOutputFrame>,
     requests: &NativeCaptureRequests,
     film: &mut FilmRender,
     audio: Option<&audio::AudioRuntime>,
@@ -278,7 +294,7 @@ fn capture_frame(
     let to_encoder = film.to_encoder.clone();
     let tag = std::env::var_os("IW4L_FILM_CAPTURE").is_some().then(|| {
         if let Some(pending) = pending_film {
-            pending.0 = Some(render_anim::FilmOutputFrame {
+            pending.0 = Some(render_frontend::presentation_anim::FilmOutputFrame {
                 number: frame,
                 fps: film.fps,
             });

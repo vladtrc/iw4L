@@ -293,9 +293,6 @@ impl CueSubmission {
             secondary: None,
             detail: None,
         };
-        if crate::diagnostics::enabled() {
-            crate::diagnostics::emit(decision.line());
-        }
         self.state.complete(decision);
     }
 }

@@ -18,7 +18,7 @@ pub struct PlayerBodyBranches {
     pub torso: crate::XAnimNodeId,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ClientAnimSample {
     pub origin: [f32; 3],
     pub time_ms: i32,

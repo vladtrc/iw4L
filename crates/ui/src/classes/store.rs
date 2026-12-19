@@ -412,7 +412,11 @@ pub(crate) fn save_class_store(ui: &mut UiState) {
         ui.last_saved_class_store_rev = store_rev;
         return;
     }
-    let saved = ui.class_store_file.written.as_deref().and_then(decode_slots);
+    let saved = ui
+        .class_store_file
+        .written
+        .as_deref()
+        .and_then(decode_slots);
     for (index, slot) in store.slots.iter().enumerate() {
         if let Err(reason) = catalog.validate_class(slot) {
             let unchanged = saved

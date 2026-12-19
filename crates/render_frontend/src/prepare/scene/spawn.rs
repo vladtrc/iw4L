@@ -1,7 +1,7 @@
-use render_scene::TextureHandle;
-use render_scene::WorldPresentAck;
+use crate::scene::TextureHandle;
+use crate::scene::WorldPresentAck;
 
-use gpu_core::wgpu::TextureFormat;
+use render_gpu::resources::wgpu::TextureFormat;
 
 use crate::prepare::scene::world::WorldScene;
 use frame::LaunchReport;
@@ -28,46 +28,6 @@ fn hist_u8(values: impl IntoIterator<Item = u8>) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     format!("n={n} zero={zero} {{{body}}}")
-}
-
-fn top_census_cause(causes: &std::collections::BTreeMap<String, u32>) -> Option<String> {
-    ranked_census_cause(causes, 0)
-}
-
-fn ranked_census_cause(
-    causes: &std::collections::BTreeMap<String, u32>,
-    index: usize,
-) -> Option<String> {
-    let mut ranked: Vec<(&String, &u32)> = causes.iter().collect();
-    ranked.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-    ranked
-        .get(index)
-        .map(|(cause, count)| format!("{cause}:{count}"))
-}
-
-fn census_key_is_ifc(key: &str) -> bool {
-    key.contains("UnknownOpcode(0x29)")
-        || key.contains("UnbalancedControlFlow")
-        || key.contains("Ifc")
-}
-
-fn census_ifc_n(causes: &std::collections::BTreeMap<String, u32>) -> u32 {
-    causes
-        .iter()
-        .filter(|(key, _)| census_key_is_ifc(key))
-        .map(|(_, count)| *count)
-        .sum()
-}
-
-fn top_unknown_opcode(causes: &std::collections::BTreeMap<String, u32>) -> Option<String> {
-    let mut ranked: Vec<(&String, &u32)> = causes
-        .iter()
-        .filter(|(key, _)| key.starts_with("UnknownOpcode"))
-        .collect();
-    ranked.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-    ranked
-        .first()
-        .map(|(cause, count)| format!("{cause}:{count}"))
 }
 
 const SPAWN_FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(40);
@@ -115,11 +75,9 @@ pub struct WorldSpawnJob {
     pub phase: WorldSpawnPhase,
     pub last_work_ms: f32,
 
-    pub images: super::world_images::WorldImageUpload,
+    pub images: render_gpu::resources::world_images::WorldImageUpload,
 
-    compile: crate::assemble::drawsurf::MaterialProgramCompile,
-
-    admit: crate::assemble::drawsurf::MaterialProgramAdmit,
+    images_armed: bool,
 
     pub gpu_wait: super::world_gpu::WorldGpuWait,
 
@@ -151,10 +109,10 @@ impl WorldSpawnJob {
 pub fn spawn_world(
     frame: &frame::FrameState,
     assets: crate::RenderFrontendAssets<'_>,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let Some(scene) = frontend.world_scene.as_mut() else {
         return;
@@ -183,6 +141,20 @@ pub fn spawn_world(
         .map(|process| process.progress.clone());
     let paced = progress.is_some();
     if job.phase == WorldSpawnPhase::Gpu {
+        if job.images.service_on_demand(device, queue, common_images) {
+            let exact_handles = job.images.exact_handles().to_vec();
+            frontend.runtime_image_handles = Some(
+                crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
+                    scene.runtime_material_catalog.generation_id(),
+                    exact_handles,
+                    scene.exact_material_names.clone(),
+                    job.images.probe_handles().to_vec(),
+                    job.images.lightmap_handles().to_vec(),
+                    scene.model_lighting_image.clone(),
+                )
+                .with_tail_only(job.images.exact_tail_only().to_vec()),
+            );
+        }
         if !paced {
             finish_world_spawn(scene, job, &mut scene_state.world_present_facts);
             return;
@@ -215,22 +187,26 @@ pub fn spawn_world(
         return;
     }
     if scene.spawned {
+        if job.images.service_on_demand(device, queue, common_images) {
+            let exact_handles = job.images.exact_handles().to_vec();
+            frontend.runtime_image_handles = Some(
+                crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
+                    scene.runtime_material_catalog.generation_id(),
+                    exact_handles,
+                    scene.exact_material_names.clone(),
+                    job.images.probe_handles().to_vec(),
+                    job.images.lightmap_handles().to_vec(),
+                    scene.model_lighting_image.clone(),
+                )
+                .with_tail_only(job.images.exact_tail_only().to_vec()),
+            );
+        }
         record_first_world_frame(progress.as_ref(), present_ack, report);
         return;
     }
     if scene.batches.is_empty() {
-        let gfx_miss = report.as_ref().is_some_and(|r| {
-            r.world_report
-                .iter()
-                .any(|line| line.contains("no GfxWorld reached"))
-        });
-        if paced && job.phase != WorldSpawnPhase::Done && gfx_miss {
-            diag::warn!(
-                World,
-                "world spawn: empty batches — spawn_world returns without Camera3d (no GfxWorld or world_draw produced none)"
-            );
-            job.phase = WorldSpawnPhase::Done;
-        }
+        // Match preflight rejects empty worlds; a staging caller must not
+        // attempt GPU installation with no drawable geometry either.
         return;
     }
     if job.phase == WorldSpawnPhase::Done {
@@ -261,33 +237,21 @@ pub fn spawn_world(
         return;
     }
 
-    if job.phase == WorldSpawnPhase::Programs && !job.compile.armed {
-        job.images.arm(scene, progress.as_ref());
+    if job.phase == WorldSpawnPhase::Programs && !job.images_armed {
+        job.images.arm(
+            super::world_image_plan::take_world_image_plan(scene),
+            progress.as_ref(),
+        );
+        job.images_armed = true;
     }
     let images_finished = if job.images.unfinished() {
         let gap_ms = job.slice_gap_ms(frame_started);
-        let max_this_frame = if paced {
-            super::world_images::IMAGES_PER_OVERLAY_FRAME
-        } else {
-            u32::MAX
-        };
-        let byte_budget = (super::world_images::IMAGE_BYTES_PER_OVERLAY_FRAME as f32
-            * (gap_ms.max(16.7) / 16.7))
-            .round() as u64;
-        let byte_budget = byte_budget.min(super::world_images::MAX_IMAGE_BYTES_PER_SLICE);
         let bytes_before = job.images.handed_bytes;
-        let finished = job.images.until(
-            device,
-            queue,
-            common_images,
-            deadline,
-            max_this_frame,
-            byte_budget,
-        );
+        let finished = job.images.until(device, queue, common_images, deadline);
         job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
         diag::info!(
             World,
-            "world spawn slice: phase=images done={}/{} skipped={} reused_handles={}/{}B common_reused={}/{}B {:.1}ms gap={gap_ms:.1}ms handed_bytes={} total_handed={} byte_budget={} largest_step={:.1}ms/{}B (budget 40ms; bytes submitted to the native GPU queue; reused handles retain the same texture)",
+            "world spawn slice: phase=images done={}/{} skipped={} reused_handles={}/{}B common_reused={}/{}B {:.1}ms gap={gap_ms:.1}ms handed_bytes={} total_handed={} largest_step={:.1}ms/{}B (background worker; bytes submitted to the native GPU queue; reused handles retain the same texture)",
             job.images.done,
             job.images.total,
             job.images.skipped,
@@ -298,7 +262,6 @@ pub fn spawn_world(
             job.last_work_ms,
             job.images.handed_bytes - bytes_before,
             job.images.handed_bytes,
-            byte_budget,
             job.images.largest_step_ns as f64 / 1.0e6,
             job.images.largest_step_bytes,
         );
@@ -308,75 +271,29 @@ pub fn spawn_world(
     };
 
     if job.phase == WorldSpawnPhase::Programs {
-        if !job.compile.armed {
-            job.compile
-                .arm(&scene.runtime_material_catalog, progress.as_ref());
-            job.admit = crate::assemble::drawsurf::MaterialProgramAdmit::default();
-        }
-        let compile_finished = job.compile.until(&scene.runtime_material_catalog, deadline);
-        job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
-        let gap_ms = job.slice_gap_ms(std::time::Instant::now());
-        if compile_finished || job.last_work_ms >= 20.0 || job.compile.done().is_multiple_of(32) {
-            let (wgsl_hit, wgsl_miss, wgsl_io_ms) = crate::assemble::drawsurf::wgsl_cache_stats();
-            diag::info!(
-                World,
-                "world spawn slice: phase=programs {} {}/{} {:.1}ms gap={gap_ms:.1}ms wgsl_cache=hit:{wgsl_hit} miss:{wgsl_miss} io:{wgsl_io_ms:.0}ms (budget 40ms)",
-                job.compile.last_label(),
-                job.compile.done(),
-                job.compile.total(),
-                job.last_work_ms
-            );
-        }
-        if !compile_finished {
-            return;
-        }
-        // Both halves publish themselves as they end; anything still open at
-        // the phase boundary ends here rather than being dropped unsaid.
-        let (compiled, merged) = job.compile.take_stages();
-        if let Some(stage) = compiled {
-            stage.done();
-        }
-        if let Some(stage) = merged {
-            stage.done();
-        }
         job.phase = WorldSpawnPhase::Admit;
-        if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
-            return;
-        }
     }
 
     if job.phase == WorldSpawnPhase::Admit {
-        let job = &mut *job;
-        if !job.admit.armed() {
-            job.admit.arm(&mut job.compile, progress.as_ref());
-            scene.exact_world_refuse = top_census_cause(&job.compile.world_causes);
-            scene.exact_world_cause2 = ranked_census_cause(&job.compile.world_causes, 1);
-            scene.exact_packed_refuse = top_census_cause(&job.compile.packed_causes);
-            scene.exact_pos_tex_refuse = top_census_cause(&job.compile.pos_tex_causes);
-            scene.exact_ifc_n = Some(i64::from(
-                census_ifc_n(&job.compile.world_causes)
-                    .saturating_add(census_ifc_n(&job.compile.packed_causes)),
-            ));
-            scene.exact_opcode = top_unknown_opcode(&job.compile.world_causes)
-                .or_else(|| top_unknown_opcode(&job.compile.packed_causes));
-            job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
-            diag::info!(
-                World,
-                "world spawn slice: phase=admit from_ports ports={} {:.1}ms (budget 40ms)",
-                job.admit.port_count(),
-                job.last_work_ms
-            );
-            if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
-                return;
-            }
-        }
-        let programs = job.admit.take_generation();
+        let compiled = scene
+            .early_programs
+            .take()
+            .expect("drawable world has cooker material work");
+        diag::info!(
+            World,
+            "world spawn: cooker programs received jobs={} ports={}",
+            compiled.jobs,
+            compiled.programs.ports().len()
+        );
         let generation = crate::assemble::drawsurf::admit_material_generation(
             scene.runtime_material_catalog.clone(),
-            programs,
+            scene.gpu_materials.clone(),
+            compiled.programs,
+            compiled.prepared,
             profile.map_or(Default::default(), |profile| profile.0),
+            compiled.shader_decode_errors,
         );
-        let tess_value = render_scene::TessMaterials::new(
+        let tess_value = crate::scene::TessMaterials::new(
             std::sync::Arc::clone(&generation.catalog),
             std::sync::Arc::clone(&generation.prepared),
         )
@@ -640,9 +557,6 @@ pub fn spawn_world(
             );
         }
         frontend.draw_method_dfog = crate::assemble::drawsurf::DrawMethodDfog(false);
-        if let Some(stage) = job.admit.take_stage() {
-            stage.done();
-        }
         job.phase = WorldSpawnPhase::Images;
         job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
         diag::info!(
@@ -666,12 +580,7 @@ pub fn spawn_world(
     }
 
     if job.phase == WorldSpawnPhase::Plan {
-        super::world_plan::install(
-            scene,
-            &job.images,
-            fx,
-            &mut frontend.runtime_image_handles,
-        );
+        super::world_plan::install(scene, &job.images, fx, &mut frontend.runtime_image_handles);
         tess.get_mut().material_images = std::sync::Arc::new(job.images.exact_handles().to_vec());
         match scene.fx_glass.as_ref() {
             Some(glass) => fx.host_fx_system.0.glass.reset(fx::FxGlassInitTables {
@@ -691,9 +600,9 @@ pub fn spawn_world(
 pub fn spawn_world_finish(
     frame: &mut frame::FrameState,
     assets: crate::RenderFrontendAssets<'_>,
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     if frontend.world_spawn_job.phase != WorldSpawnPhase::WorldTess {
         return;
@@ -716,6 +625,9 @@ pub fn spawn_world_finish(
         probe_handles,
         lightmap_handles,
     );
+    if let Some(handles) = frontend.runtime_image_handles.as_mut() {
+        handles.make_mut().tail_only = frontend.world_spawn_job.images.exact_tail_only().to_vec();
+    }
     if let Some(scene) = frontend.world_scene.as_ref() {
         fx.prepared_model_geometry = Some(super::world_plan::prepare_fx_model_geometry(
             scene,
@@ -792,7 +704,7 @@ fn log_load_ledger(job: &WorldSpawnJob, gpu: Option<&WorldGpuReady>, gpu_wait_ms
     let pipelines_added = gpu.and_then(|gpu| job.gpu_wait.pipelines_added(gpu.pipeline_n));
     diag::info!(
         World,
-        "load ledger: images handed={} handed_bytes={} reused_slot={} reused_slot_bytes={} reused_common={} reused_common_bytes={} copied={} copied_bytes={} | pipelines cached={} compiled_this_load={} | gpu_wait_ms={gpu_wait_ms:.1}",
+        "load ledger: images handed={} handed_bytes={} reused_slot={} reused_slot_bytes={} reused_common={} reused_common_bytes={} | pipelines cached={} compiled_this_load={} | gpu_wait_ms={gpu_wait_ms:.1}",
         images
             .done
             .saturating_sub(images.skipped)
@@ -802,8 +714,6 @@ fn log_load_ledger(job: &WorldSpawnJob, gpu: Option<&WorldGpuReady>, gpu_wait_ms
         images.reused_handle_bytes,
         images.reused_common_handles,
         images.reused_common_bytes,
-        images.copied,
-        images.copied_bytes,
         gpu.map_or_else(|| "?".to_owned(), |gpu| gpu.pipeline_n.to_string()),
         pipelines_added.map_or_else(|| "?".to_owned(), |n| n.to_string()),
     );
@@ -812,12 +722,12 @@ fn log_load_ledger(job: &WorldSpawnJob, gpu: Option<&WorldGpuReady>, gpu_wait_ms
 fn finish_world_spawn(
     scene: &mut WorldScene,
     job: &mut WorldSpawnJob,
-    present_facts: &mut render_scene::WorldPresentFacts,
+    present_facts: &mut crate::scene::WorldPresentFacts,
 ) {
     job.phase = WorldSpawnPhase::Done;
     scene.spawned = true;
     scene.readiness.state = frame::ReadinessState::Ready;
-    *present_facts = render_scene::WorldPresentFacts { spawned: true };
+    *present_facts = crate::scene::WorldPresentFacts { spawned: true };
     perf::instant!("world_ready", "iw4l.render", |ctx| {
         let spawned: i64 = 1;
         ctx.arg("spawned", spawned);
@@ -827,7 +737,7 @@ fn finish_world_spawn(
 pub fn check_skin_support(
     assets: crate::RenderFrontendAssets<'_>,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let Some(support) = scene_state.skin_support.as_ref() else {
         return;
@@ -954,7 +864,7 @@ pub fn check_skin_support(
 
 pub fn transfer_world(
     frontend: &mut crate::RenderFrontendState,
-    device: &render_scene::NativeDeviceValue,
+    device: &crate::scene::NativeDevice,
 ) -> bool {
     super::world_gpu::extract_images_ready(frontend, device);
     frontend

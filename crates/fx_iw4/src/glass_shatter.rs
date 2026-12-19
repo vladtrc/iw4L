@@ -1,5 +1,3 @@
-use crate::random::{FxRandomChannel, sample_at};
-
 pub const FX_GLASS_SHATTER_BRANCH_SCALE: f32 = -3.0;
 
 pub const FX_GLASS_SHATTER_TWO_PI: f32 = 6.283_185_482_025_146_5;
@@ -88,12 +86,6 @@ const FX_GLASS_MASS_AREA_MAX: f32 = 2048.0;
 
 const FX_GLASS_MASS_RSQRT_SCALE: f32 = 11.313_709_259_033_203;
 
-pub fn glass_shatter_rand(cursor: &mut u32) -> f32 {
-    let value = sample_at(0, FxRandomChannel::GlassShatter, u64::from(*cursor));
-    *cursor = cursor.wrapping_add(1);
-    value
-}
-
 pub fn glass_interior_branch_count(rand01: f32) -> u32 {
     let rounded = libm::roundf(rand01 * FX_GLASS_SHATTER_BRANCH_SCALE) as i32;
     3u32.wrapping_sub(rounded as u32).clamp(3, 6)
@@ -121,20 +113,6 @@ pub fn glass_loop_area_x2(verts: &[[i16; 2]]) -> f32 {
         acc += a[0] as f32 * b[1] as f32 - b[0] as f32 * a[1] as f32;
     }
     acc.abs() * crate::glass::FX_GLASS_VERT_SCALE * crate::glass::FX_GLASS_VERT_SCALE
-}
-
-pub fn glass_centroid(verts: &[[i16; 2]]) -> [f32; 2] {
-    if verts.is_empty() {
-        return [0.0, 0.0];
-    }
-    let n = verts.len() as f32;
-    let mut x = 0.0;
-    let mut y = 0.0;
-    for v in verts {
-        x += v[0] as f32;
-        y += v[1] as f32;
-    }
-    [x / n, y / n]
 }
 
 pub fn glass_shard_size_cap(original_area: f32, supported: bool) -> f32 {

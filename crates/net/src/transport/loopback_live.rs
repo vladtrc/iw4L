@@ -11,14 +11,6 @@ pub struct ListenLoopback {
     transport: LoopbackTransport,
     encoder: SnapshotEncoder,
     decoder: SnapshotDecoder,
-
-    pub sent: u64,
-
-    pub received: u64,
-
-    pub last_backlog: usize,
-
-    pub peak_backlog: usize,
 }
 
 impl ListenLoopback {
@@ -55,7 +47,6 @@ impl ListenLoopback {
 
         frame.reliable = reliable;
         self.transport.send(&frame)?;
-        self.sent = self.sent.saturating_add(1);
         Ok(())
     }
 
@@ -65,13 +56,10 @@ impl ListenLoopback {
         };
         let mut snapshot = self.decoder.decode(&frame.snapshot_delta)?;
         snapshot.meta = frame.snapshot_meta.clone();
-        self.received = self.received.saturating_add(1);
         Ok(Some(ReceivedTick { snapshot, frame }))
     }
 
     pub fn recv_all(&mut self, out: &mut Vec<ReceivedTick>) -> Result<(), TransportError> {
-        self.last_backlog = self.transport.pending();
-        self.peak_backlog = self.peak_backlog.max(self.last_backlog);
         loop {
             match self.recv_tick() {
                 Ok(Some(tick)) => out.push(tick),

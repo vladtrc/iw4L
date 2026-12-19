@@ -56,16 +56,6 @@ pub const fn model_lighting_cache_free_bits_words(xmodel_entry_limit: u32) -> us
 }
 
 #[inline]
-pub const fn model_lighting_pixel_free_bits_size_bytes(xmodel_entry_limit: u32) -> u32 {
-    xmodel_entry_limit >> 3
-}
-
-#[inline]
-pub const fn model_lighting_pixel_free_bits_word_count(xmodel_entry_limit: u32) -> u32 {
-    xmodel_entry_limit >> 5
-}
-
-#[inline]
 pub const fn dyn_pixel_free_bits_index(mod_frame_count: u32, age: u32) -> usize {
     ((mod_frame_count.wrapping_sub(age)) & 3) as usize
 }
@@ -80,30 +70,6 @@ pub fn toggle_dyn_model_lighting_frame(
     for word in pixel_free_bits[*mod_frame_count as usize].iter_mut() {
         *word = !0;
     }
-}
-
-pub fn model_lighting_cache_free_slot_count(
-    prev_prev: &[u32],
-    prev: &[u32],
-    curr: &[u32],
-    xmodel_entry_limit: u32,
-) -> u32 {
-    let words = model_lighting_cache_free_bits_words(xmodel_entry_limit);
-    let mut n = 0u32;
-    for wi in 0..words {
-        if wi >= prev_prev.len() || wi >= prev.len() || wi >= curr.len() {
-            break;
-        }
-        let free = prev_prev[wi] & prev[wi] & curr[wi];
-        let base = (wi as u32) * 32;
-        let remain = xmodel_entry_limit.saturating_sub(base).min(32);
-        for bit in 0..remain {
-            if free & model_lighting_cache_bit_mask(base + bit) != 0 {
-                n += 1;
-            }
-        }
-    }
-    n
 }
 
 #[inline]

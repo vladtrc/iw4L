@@ -12,6 +12,22 @@ impl WeaponCatalog {
 }
 
 impl WeaponBuild {
+    pub fn preview_family_hud_icons(&self) -> Vec<(crate::FamilyId, String, String)> {
+        let families = crate::WeaponFamilies::build(&self.family_tables, &self.registry);
+        families
+            .families()
+            .iter()
+            .filter_map(|family| {
+                let id = family.base?;
+                let image = self.registry.hud_icon_image_of(id)?;
+                if family.image.is_empty() {
+                    return None;
+                }
+                Some((family.key.namespace, family.image.clone(), image.to_owned()))
+            })
+            .collect()
+    }
+
     pub fn publish_for_editor(self) -> EditorWeaponCatalog {
         Arc::new(self.publish()).editor_catalog()
     }

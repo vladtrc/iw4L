@@ -32,7 +32,7 @@ pub struct AttachmentOption {
     pub toggle: Result<ResolvedConfiguration, ConfigurationRefusal>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct NamespaceTables {
     attachments: BTreeMap<String, AttachmentChoice>,
     forbidden: std::collections::HashSet<(String, String)>,
@@ -40,7 +40,7 @@ struct NamespaceTables {
     cosmetics: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct WeaponFamilies {
     families: Vec<WeaponFamily>,
     by_key: HashMap<FamilyKey, usize>,
@@ -398,13 +398,6 @@ impl WeaponFamilies {
 
     pub fn excluded(&self) -> &[(String, String)] {
         &self.excluded
-    }
-
-    pub fn cosmetic_choices(&self, namespace: FamilyId) -> &[String] {
-        self.tables
-            .get(&namespace)
-            .map(|t| t.cosmetics.as_slice())
-            .unwrap_or(&[])
     }
 
     pub fn describe(&self, id: u32) -> Option<&WeaponSelection> {

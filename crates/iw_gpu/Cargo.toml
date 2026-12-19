@@ -1,0 +1,36 @@
+[package]
+name = "iw_gpu"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "wgpu resources, pipelines, upload, render graph, and submit."
+
+[features]
+default = []
+film-capture = []
+
+[dependencies]
+serde.workspace = true
+ab_glyph = "0.2.32"
+asset_core.workspace = true
+frame.workspace = true
+glam.workspace = true
+async-task.workspace = true
+async-channel = "2.5"
+futures-lite.workspace = true
+asset_iw4.workspace = true
+asset_transport.workspace = true
+asset_world.workspace = true
+bytemuck = { version = "1", features = ["derive"] }
+d3d9_sm3.workspace = true
+diag.workspace = true
+dpvs_iw4.workspace = true
+fx_iw4.workspace = true
+hud_iw4.workspace = true
+lighting_iw4.workspace = true
+perf.workspace = true
+asset_material.workspace = true
+wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "metal", "dx12", "wgsl"] }
+
+[lints]
+workspace = true

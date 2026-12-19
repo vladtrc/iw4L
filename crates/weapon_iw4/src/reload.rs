@@ -8,7 +8,7 @@ pub enum EmptyReloadPolicy {
     Authored,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DualMagTimes {
     pub reload_ms: i32,
     pub reload_empty_ms: i32,

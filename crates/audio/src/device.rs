@@ -10,24 +10,13 @@ use crate::render_core::{QUANTUM, RenderShared, SAMPLE_RATE};
 
 pub(crate) fn supervise(shared: Arc<RenderShared>, shutdown: Arc<AtomicBool>) {
     assets::session_load::use_process_cpus();
-    crate::diagnostics::thread("audio-device");
     let failed = Arc::new(AtomicU8::new(0));
     let mut backoff = Duration::from_millis(20);
-    let mut interrupted_at: Option<std::time::Instant> = None;
     while !shutdown.load(Ordering::Acquire) {
         failed.store(0, Ordering::Release);
         let (error_tx, error_rx) = sync_channel(1);
         match open(shared.clone(), failed.clone(), error_tx) {
             Ok(stream) => {
-                if let Some(at) = interrupted_at.take()
-                    && crate::diagnostics::enabled()
-                {
-                    crate::diagnostics::emit(format!(
-                        "audio diag: output_recovered down_ms={:.3} frame={}",
-                        at.elapsed().as_secs_f64() * 1000.0,
-                        shared.frame.load(Ordering::Acquire)
-                    ));
-                }
                 let opened = std::time::Instant::now();
                 let mut last_callback = opened;
                 let mut callbacks = shared.device_callbacks.load(Ordering::Acquire);
@@ -41,14 +30,7 @@ pub(crate) fn supervise(shared: Arc<RenderShared>, shutdown: Arc<AtomicBool>) {
                         failed.store(4, Ordering::Release);
                     }
                 }
-                interrupted_at = Some(std::time::Instant::now());
                 shared.device_active.store(false, Ordering::Release);
-                if crate::diagnostics::enabled() {
-                    crate::diagnostics::emit(format!(
-                        "audio diag: output_lost frame={}",
-                        shared.frame.load(Ordering::Acquire)
-                    ));
-                }
                 drop(stream);
                 let failure = failed.swap(0, Ordering::AcqRel);
                 if failure != 0 {

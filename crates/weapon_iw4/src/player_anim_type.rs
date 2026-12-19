@@ -18,5 +18,3 @@ pub const PLAYER_ANIM_TYPE_NAMES: &[&str] = &[
     "laptop",
     "throwingknife",
 ];
-
-pub const PLAYER_ANIM_TYPE_COUNT: usize = PLAYER_ANIM_TYPE_NAMES.len();

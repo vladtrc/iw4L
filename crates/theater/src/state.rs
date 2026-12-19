@@ -17,7 +17,7 @@ impl TheaterState {
     pub fn enter_absent_scope(
         &mut self,
         frame: &mut frame::FrameState,
-        scene: &mut render_scene::RenderSceneState,
+        scene: &mut render_frontend::scene::RenderSceneState,
         replay: &mut replay::ReplayState,
     ) {
         crate::editor::release_editor(self, frame, scene, replay);

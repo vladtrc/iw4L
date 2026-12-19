@@ -1,11 +1,11 @@
-use super::{AssetLinkSink, always_array, asset_ptr_at, follow_name, runtime_array};
+use super::{AssetLinkSink, always_array, asset_ptr_at, runtime_array};
 use crate::asset_type::AssetType;
 use crate::size as sz;
 use crate::zone::{
     GfxLightGridGeometry, GfxWorldGeometry, Ptr, Result, XFILE_BLOCK_VIRTUAL, ZoneStream,
 };
 
-type LoadDrawOutput = Result<(
+type DrawOutput = (
     Option<Ptr>,
     Option<Ptr>,
     usize,
@@ -16,9 +16,9 @@ type LoadDrawOutput = Result<(
     usize,
     Option<Ptr>,
     usize,
-)>;
+);
 
-type LoadDpvsStaticOutput = Result<(
+type DpvsStaticOutput = (
     Option<Ptr>,
     Option<Ptr>,
     Option<Ptr>,
@@ -31,158 +31,102 @@ type LoadDpvsStaticOutput = Result<(
     u32,
     u32,
     u32,
-)>;
+);
+
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct GfxWorldFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        header(s, p, 4, sz::GFX_WORLD);
+        plane_count: usize = s.i32_at(p, 8)?.max(0) as usize;
+        node_count: usize = s.i32_at(p, 12)?.max(0) as usize;
+        surface_count: usize = s.i32_at(p, 16)?.max(0) as usize;
+        sky_surf_count: usize = s.i32_at(p, sz::GFX_WORLD_SKY_SURF_COUNT_OFF)?.max(0) as usize;
+        sun_primary_light_index: usize = s.u32_at(p, sz::GFX_WORLD_SUN_PRIMARY_LIGHT_INDEX_OFF)? as usize;
+        primary_light_count: usize = s.u32_at(p, sz::GFX_WORLD_PRIMARY_LIGHT_COUNT_OFF)? as usize;
+        cull_group_count: usize = s.i32_at(p, sz::GFX_WORLD_CULL_GROUP_COUNT_OFF)?.max(0) as usize;
+        corona_count: usize = s.u32_at(p, sz::GFX_WORLD_CORONA_COUNT_OFF)? as usize;
+        shadow_map_volume_count: usize = s.u32_at(p, sz::GFX_WORLD_SHADOW_MAP_VOLUME_COUNT_OFF)? as usize;
+        shadow_map_volume_plane_count: usize = s.u32_at(p, sz::GFX_WORLD_SHADOW_MAP_VOLUME_PLANE_COUNT_OFF)? as usize;
+        exposure_volume_count: usize = s.u32_at(p, sz::GFX_WORLD_EXPOSURE_VOLUME_COUNT_OFF)? as usize;
+        exposure_volume_plane_count: usize = s.u32_at(p, sz::GFX_WORLD_EXPOSURE_VOLUME_PLANE_COUNT_OFF)? as usize;
+        model_count: usize = s.i32_at(p, sz::GFX_WORLD_MODEL_COUNT_OFF)?.max(0) as usize;
+        material_memory_count: usize = s.i32_at(p, sz::GFX_WORLD_MATERIAL_MEMORY_COUNT_OFF)?.max(0) as usize;
+        bounds: [u32; 6] = world_bounds(s, p)?;
+        lod_chain_count: usize = s.u32_at(p, sz::GFX_WORLD_LOD_CHAIN_COUNT_OFF)? as usize;
+        lod_info_count: usize = s.u32_at(p, sz::GFX_WORLD_LOD_INFO_COUNT_OFF)? as usize;
+        lod_surface_count: usize = s.u32_at(p, sz::GFX_WORLD_LOD_SURFACE_COUNT_OFF)? as usize;
+        num_occluders: usize = s.u32_at(p, sz::GFX_WORLD_NUM_OCCLUDERS_OFF)? as usize;
+        num_outdoor_bounds: usize = s.u32_at(p, sz::GFX_WORLD_NUM_OUTDOOR_BOUNDS_OFF)? as usize;
+        hero_light_count: usize = s.u32_at(p, sz::GFX_WORLD_HERO_LIGHT_COUNT_OFF)? as usize;
+        hero_light_tree_count: usize = s.u32_at(p, sz::GFX_WORLD_HERO_LIGHT_TREE_COUNT_OFF)? as usize;
+        sun_parse_exposure_bits: Option<u32> = s.f32_at(p, sz::GFX_WORLD_SUN_PARSE_EXPOSURE_OFF).ok().map(f32::to_bits);
+        sun_parse_tree_scatter_intensity_bits: Option<u32> = s.f32_at(p, sz::GFX_WORLD_SUN_PARSE_TREE_SCATTER_INTENSITY_OFF).ok().map(f32::to_bits);
+        sun_parse_tree_scatter_amount_bits: Option<u32> = s.f32_at(p, sz::GFX_WORLD_SUN_PARSE_TREE_SCATTER_AMOUNT_OFF).ok().map(f32::to_bits);
+        dpvs_dyn: Ptr = p.at(sz::GFX_WORLD_DPVS_DYN_OFF);
+        dyn_model_count: usize = s.u32_at(dpvs_dyn, 8)? as usize;
+        dyn_brush_count: usize = s.u32_at(dpvs_dyn, 12)? as usize;
+        non_sun: usize = primary_light_count.saturating_sub(sun_primary_light_index.saturating_add(1));
+        #[block(XFILE_BLOCK_VIRTUAL)]
+        {
+            #[string(0)] _name: Option<Ptr>;
+            #[string(4)] _base_name: Option<Ptr>;
+            #[custom(load_stream_info(s, p.at(sz::GFX_WORLD_STREAM_INFO_OFF))?)] _stream_info: ();
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_SKY_START_SURFS_OFF), 4, 4 * sky_surf_count)?)] sky_start_surfs: Option<Ptr>;
+            #[custom({
+                asset_ptr_at(s, links, AssetType::Image, p.at(sz::GFX_WORLD_SKY_IMAGE_OFF))?;
+                Some(p.at(sz::GFX_WORLD_SKY_IMAGE_OFF))
+            })] first_sky_image: Option<Ptr>;
+            #[string(sz::GFX_WORLD_SKY_BOX_MODEL_OFF)] _sky_box_model_name: Option<Ptr>;
+            #[custom(offset_ptr(s, p, sz::GFX_WORLD_SKY_BOX_MODEL_OFF)?)] sky_box_model: Option<Ptr>;
+            #[custom(load_sun_light(s, links, p)?)] sun_light: Option<Ptr>;
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_CORONAS_OFF), 4, sz::GFX_LIGHT_CORONA * corona_count)?)] _coronas: Option<Ptr>;
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_SHADOW_MAP_VOLUMES_OFF), 4, sz::GFX_SHADOW_MAP_VOLUME * shadow_map_volume_count)?)] _shadow_map_volumes: Option<Ptr>;
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_SHADOW_MAP_VOLUME_PLANES_OFF), 4, sz::GFX_VOLUME_PLANE * shadow_map_volume_plane_count)?)] _shadow_map_volume_planes: Option<Ptr>;
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_EXPOSURE_VOLUMES_OFF), 4, sz::GFX_EXPOSURE_VOLUME * exposure_volume_count)?)] _exposure_volumes: Option<Ptr>;
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_EXPOSURE_VOLUME_PLANES_OFF), 4, sz::GFX_VOLUME_PLANE * exposure_volume_plane_count)?)] _exposure_volume_planes: Option<Ptr>;
+            #[custom(load_dpvs_planes(s, p.at(sz::GFX_WORLD_DPVS_PLANES_OFF), plane_count, node_count)?)] cell_count: usize;
+            #[custom(offset_ptr(s, p.at(sz::GFX_WORLD_DPVS_PLANES_OFF), 4)?)] planes: Option<Ptr>;
+            #[custom(offset_ptr(s, p.at(sz::GFX_WORLD_DPVS_PLANES_OFF), 8)?)] nodes: Option<Ptr>;
+            #[custom(load_cells(s, p.at(sz::GFX_WORLD_CELLS_OFF), cell_count)?)] cells: Option<Ptr>;
+            #[custom(load_draw(s, links, p.at(sz::GFX_WORLD_DRAW_OFF))?)] draw: DrawOutput;
+            #[custom(load_light_grid(s, p.at(sz::GFX_WORLD_LIGHT_GRID_OFF))?)] light_grid: GfxLightGridGeometry;
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_MODELS_OFF), 4, sz::GFX_BRUSH_MODEL * model_count)?)] _models: Option<Ptr>;
+            #[custom(load_material_memories(s, links, p, material_memory_count)?)] _material_memories: Option<Ptr>;
+            #[custom(load_sun_flare(s, links, p)?)] _sun_flare: ();
+            #[custom(asset_ptr_at(s, links, AssetType::Image, p.at(sz::GFX_WORLD_OUTDOOR_IMAGE_OFF))?)] _outdoor_image: ();
+            #[custom(runtime_array(s, p.at(sz::GFX_WORLD_CELL_CASTER_BITS_OFF), 4, 4 * cell_count * cell_count.div_ceil(32))?)] _cell_caster_bits: Option<Ptr>;
+            #[custom(runtime_array(s, p.at(sz::GFX_WORLD_SCENE_DYN_MODEL_OFF), 4, sz::GFX_SCENE_DYN_MODEL * dyn_model_count)?)] _scene_dyn_models: Option<Ptr>;
+            #[custom(runtime_array(s, p.at(sz::GFX_WORLD_SCENE_DYN_BRUSH_OFF), 4, sz::GFX_SCENE_DYN_BRUSH * dyn_brush_count)?)] _scene_dyn_brushes: Option<Ptr>;
+            #[custom(runtime_array(s, p.at(sz::GFX_WORLD_PRIMARY_LIGHT_ENTITY_SHADOW_VIS_OFF), 4, 4 * (non_sun << 13))?)] _primary_light_entity_shadow_vis: Option<Ptr>;
+            #[custom(runtime_array(s, p.at(sz::GFX_WORLD_PRIMARY_LIGHT_DYN_ENT_SHADOW_VIS_OFF), 4, 4 * dyn_model_count * non_sun)?)] _primary_light_dyn_model_shadow_vis: Option<Ptr>;
+            #[custom(runtime_array(s, p.at(sz::GFX_WORLD_PRIMARY_LIGHT_DYN_ENT_SHADOW_VIS_OFF + 4), 4, 4 * dyn_brush_count * non_sun)?)] _primary_light_dyn_brush_shadow_vis: Option<Ptr>;
+            #[custom(runtime_array(s, p.at(sz::GFX_WORLD_NON_SUN_PRIMARY_LIGHT_FOR_MODEL_DYN_ENT_OFF), 1, dyn_model_count)?)] _non_sun_primary_light_for_model_dyn_ent: Option<Ptr>;
+            #[custom(load_shadow_geometries(s, p, primary_light_count)?)] _shadow_geometries: Option<Ptr>;
+            #[custom(load_light_regions(s, p, primary_light_count)?)] _light_regions: Option<Ptr>;
+            #[custom(load_dpvs_static(s, links, p.at(sz::GFX_WORLD_DPVS_OFF), surface_count, cull_group_count)?)] dpvs_static: DpvsStaticOutput;
+            #[custom(load_dpvs_dynamic(s, dpvs_dyn, cell_count)?)] _dpvs_dynamic: ();
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_LOD_CHAINS_OFF), 4, sz::GFX_WORLD_LOD_CHAIN * lod_chain_count)?)] _lod_chains: Option<Ptr>;
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_LOD_INFOS_OFF), 4, sz::GFX_WORLD_LOD_INFO * lod_info_count)?)] _lod_infos: Option<Ptr>;
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_LOD_SURFACES_OFF), 4, 4 * lod_surface_count)?)] _lod_surfaces: Option<Ptr>;
+            #[custom(load_water_buffers(s, p)?)] _water_buffers: ();
+            #[custom(asset_ptr_at(s, links, AssetType::Material, p.at(sz::GFX_WORLD_WATER_MATERIAL_OFF))?)] _water_material: ();
+            #[custom(asset_ptr_at(s, links, AssetType::Material, p.at(sz::GFX_WORLD_CORONA_MATERIAL_OFF))?)] _corona_material: ();
+            #[custom(asset_ptr_at(s, links, AssetType::Material, p.at(sz::GFX_WORLD_ROPE_MATERIAL_OFF))?)] _rope_material: ();
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_OCCLUDERS_OFF), 4, sz::OCCLUDER * num_occluders)?)] _occluders: Option<Ptr>;
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_OUTDOOR_BOUNDS_OFF), 4, sz::GFX_OUTDOOR_BOUNDS * num_outdoor_bounds)?)] _outdoor_bounds: Option<Ptr>;
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_HERO_LIGHTS_OFF), 4, sz::GFX_HERO_LIGHT * hero_light_count)?)] _hero_lights: Option<Ptr>;
+            #[custom(always_array(s, p.at(sz::GFX_WORLD_HERO_LIGHT_TREE_OFF), 4, sz::GFX_HERO_LIGHT_TREE * hero_light_tree_count)?)] _hero_light_tree: Option<Ptr>;
+        }
+    }
+}
 
 pub(super) fn load_gfxworld(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let p = s.alloc_load(4, sz::GFX_WORLD)?;
-
-    let plane_count = s.i32_at(p, 8)?.max(0) as usize;
-    let node_count = s.i32_at(p, 12)?.max(0) as usize;
-    let surface_count = s.i32_at(p, 16)?.max(0) as usize;
-    let sky_surf_count = s.i32_at(p, sz::GFX_WORLD_SKY_SURF_COUNT_OFF)?.max(0) as usize;
-    let sun_primary_light_index = s.u32_at(p, sz::GFX_WORLD_SUN_PRIMARY_LIGHT_INDEX_OFF)? as usize;
-    let primary_light_count = s.u32_at(p, sz::GFX_WORLD_PRIMARY_LIGHT_COUNT_OFF)? as usize;
-    let cull_group_count = s.i32_at(p, sz::GFX_WORLD_CULL_GROUP_COUNT_OFF)?.max(0) as usize;
-    let corona_count = s.u32_at(p, sz::GFX_WORLD_CORONA_COUNT_OFF)? as usize;
-    let shadow_map_volume_count = s.u32_at(p, sz::GFX_WORLD_SHADOW_MAP_VOLUME_COUNT_OFF)? as usize;
-    let shadow_map_volume_plane_count =
-        s.u32_at(p, sz::GFX_WORLD_SHADOW_MAP_VOLUME_PLANE_COUNT_OFF)? as usize;
-    let exposure_volume_count = s.u32_at(p, sz::GFX_WORLD_EXPOSURE_VOLUME_COUNT_OFF)? as usize;
-    let exposure_volume_plane_count =
-        s.u32_at(p, sz::GFX_WORLD_EXPOSURE_VOLUME_PLANE_COUNT_OFF)? as usize;
-    let model_count = s.i32_at(p, sz::GFX_WORLD_MODEL_COUNT_OFF)?.max(0) as usize;
-    let material_memory_count =
-        s.i32_at(p, sz::GFX_WORLD_MATERIAL_MEMORY_COUNT_OFF)?.max(0) as usize;
-    let mut bounds = [0u32; 6];
-    for i in 0..3 {
-        let min = s.f32_at(p, sz::GFX_WORLD_MINS_OFF + i * 4)?;
-        let max = s.f32_at(p, sz::GFX_WORLD_MINS_OFF + 12 + i * 4)?;
-        bounds[i] = ((min + max) * 0.5).to_bits();
-        bounds[i + 3] = ((max - min) * 0.5).to_bits();
-    }
-    let lod_chain_count = s.u32_at(p, sz::GFX_WORLD_LOD_CHAIN_COUNT_OFF)? as usize;
-    let lod_info_count = s.u32_at(p, sz::GFX_WORLD_LOD_INFO_COUNT_OFF)? as usize;
-    let lod_surface_count = s.u32_at(p, sz::GFX_WORLD_LOD_SURFACE_COUNT_OFF)? as usize;
-    let num_occluders = s.u32_at(p, sz::GFX_WORLD_NUM_OCCLUDERS_OFF)? as usize;
-    let num_outdoor_bounds = s.u32_at(p, sz::GFX_WORLD_NUM_OUTDOOR_BOUNDS_OFF)? as usize;
-    let hero_light_count = s.u32_at(p, sz::GFX_WORLD_HERO_LIGHT_COUNT_OFF)? as usize;
-    let hero_light_tree_count = s.u32_at(p, sz::GFX_WORLD_HERO_LIGHT_TREE_COUNT_OFF)? as usize;
-    let sun_parse_exposure_bits = s
-        .f32_at(p, sz::GFX_WORLD_SUN_PARSE_EXPOSURE_OFF)
-        .ok()
-        .map(f32::to_bits);
-    let sun_parse_tree_scatter_intensity_bits = s
-        .f32_at(p, sz::GFX_WORLD_SUN_PARSE_TREE_SCATTER_INTENSITY_OFF)
-        .ok()
-        .map(f32::to_bits);
-    let sun_parse_tree_scatter_amount_bits = s
-        .f32_at(p, sz::GFX_WORLD_SUN_PARSE_TREE_SCATTER_AMOUNT_OFF)
-        .ok()
-        .map(f32::to_bits);
-
-    let dpvs_dyn = p.at(sz::GFX_WORLD_DPVS_DYN_OFF);
-    let dyn_model_count = s.u32_at(dpvs_dyn, 8)? as usize;
-    let dyn_brush_count = s.u32_at(dpvs_dyn, 12)? as usize;
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    follow_name(s, p, 4)?;
-
-    load_stream_info(s, p.at(sz::GFX_WORLD_STREAM_INFO_OFF))?;
-
-    let sky_start_surfs = always_array(
-        s,
-        p.at(sz::GFX_WORLD_SKY_START_SURFS_OFF),
-        4,
-        4 * sky_surf_count,
-    )?;
-
-    let first_sky_image = Some(p.at(sz::GFX_WORLD_SKY_IMAGE_OFF));
-    asset_ptr_at(
-        s,
-        links,
-        AssetType::Image,
-        p.at(sz::GFX_WORLD_SKY_IMAGE_OFF),
-    )?;
-    follow_name(s, p, sz::GFX_WORLD_SKY_BOX_MODEL_OFF)?;
-
-    let sky_box_model = match s.ptr_at(p, sz::GFX_WORLD_SKY_BOX_MODEL_OFF)? {
-        crate::ZonePtr::Offset(ptr) => Some(ptr),
-        _ => None,
-    };
-
-    if s.begin_body(p.at(sz::GFX_WORLD_SUN_LIGHT_OFF))? {
-        let light = s.alloc_load(16, sz::GFX_LIGHT)?;
-        s.fixup_slot(p.at(sz::GFX_WORLD_SUN_LIGHT_OFF), light)?;
-        asset_ptr_at(
-            s,
-            links,
-            AssetType::LightDef,
-            light.at(sz::GFX_LIGHT_DEF_OFF),
-        )?;
-    }
-
-    let sun_light = match s.ptr_at(p, sz::GFX_WORLD_SUN_LIGHT_OFF)? {
-        crate::ZonePtr::Offset(ptr) => Some(ptr),
-        _ => None,
-    };
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_CORONAS_OFF),
-        4,
-        sz::GFX_LIGHT_CORONA * corona_count,
-    )?;
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_SHADOW_MAP_VOLUMES_OFF),
-        4,
-        sz::GFX_SHADOW_MAP_VOLUME * shadow_map_volume_count,
-    )?;
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_SHADOW_MAP_VOLUME_PLANES_OFF),
-        4,
-        sz::GFX_VOLUME_PLANE * shadow_map_volume_plane_count,
-    )?;
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_EXPOSURE_VOLUMES_OFF),
-        4,
-        sz::GFX_EXPOSURE_VOLUME * exposure_volume_count,
-    )?;
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_EXPOSURE_VOLUME_PLANES_OFF),
-        4,
-        sz::GFX_VOLUME_PLANE * exposure_volume_plane_count,
-    )?;
-
-    let dpvs_planes = p.at(sz::GFX_WORLD_DPVS_PLANES_OFF);
-    let cell_count = load_dpvs_planes(s, dpvs_planes, plane_count, node_count)?;
-
-    let planes = match s.ptr_at(dpvs_planes, 4)? {
-        crate::zone::ZonePtr::Offset(q) => Some(q),
-        _ => None,
-    };
-    let nodes = match s.ptr_at(dpvs_planes, 8)? {
-        crate::zone::ZonePtr::Offset(q) => Some(q),
-        _ => None,
-    };
-
-    let cells = if let Some(cells) = always_array(
-        s,
-        p.at(sz::GFX_WORLD_CELLS_OFF),
-        4,
-        sz::GFX_CELL * cell_count,
-    )? {
-        for i in 0..cell_count {
-            load_cell(s, cells.at(i * sz::GFX_CELL))?;
-        }
-        Some(cells)
-    } else {
-        None
-    };
-
+    let fields = GfxWorldFields::read(s, links)?;
+    let p = fields.parent;
     let (
         vertices,
         indices,
@@ -194,23 +138,136 @@ pub(super) fn load_gfxworld(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSin
         reflection_probe_count,
         vertex_layer,
         vertex_layer_size,
-    ) = load_draw(s, links, p.at(sz::GFX_WORLD_DRAW_OFF))?;
-    let light_grid = load_light_grid(s, p.at(sz::GFX_WORLD_LIGHT_GRID_OFF))?;
+    ) = fields.draw;
+    let (
+        surfaces,
+        sorted_surf_index,
+        smodel_insts,
+        smodel_draw_insts,
+        smodel_count,
+        static_surface_count,
+        lit_surfs_begin,
+        lit_surfs_end,
+        decal_surfs_begin,
+        decal_surfs_end,
+        emissive_surfs_begin,
+        emissive_surfs_end,
+    ) = fields.dpvs_static;
+    s.record_gfx_world(GfxWorldGeometry {
+        bounds: Some(fields.bounds),
+        terrain_scorch_images: Some(p.at(sz::GFX_WORLD_DRAW_OFF + 0x20)),
+        vertices,
+        vertex_count,
+        vertex_layer,
+        vertex_layer_size,
+        indices,
+        index_count,
+        surfaces,
+        surface_count: fields.surface_count,
+        lightmap_count,
+        lightmaps,
+        first_sky_image: fields.first_sky_image,
+        sky_surf_count: fields.sky_surf_count,
+        sky_start_surfs: fields.sky_start_surfs,
+        sky_box_model: fields.sky_box_model,
+        sun_light: fields.sun_light,
+        reflection_probes,
+        reflection_probe_count,
+        sun_primary_light_index: fields.sun_primary_light_index,
+        sun_parse_exposure_bits: fields.sun_parse_exposure_bits,
+        sky_dynamic_intensity_bits: Some([
+            s.u32_at(p, 0x130)?,
+            s.u32_at(p, 0x134)?,
+            s.u32_at(p, 0x138)?,
+            s.u32_at(p, 0x13c)?,
+        ]),
+        sun_parse_tree_scatter_intensity_bits: fields.sun_parse_tree_scatter_intensity_bits,
+        sun_parse_tree_scatter_amount_bits: fields.sun_parse_tree_scatter_amount_bits,
+        exposure_volume_count: fields.exposure_volume_count,
+        light_grid: fields.light_grid,
+        cell_count: fields.cell_count,
+        plane_count: fields.plane_count,
+        node_count: fields.node_count,
+        smodel_count,
+        static_surface_count,
+        lit_surfs_begin,
+        lit_surfs_end,
+        decal_surfs_begin,
+        decal_surfs_end,
+        emissive_surfs_begin,
+        emissive_surfs_end,
+        planes: fields.planes,
+        nodes: fields.nodes,
+        cells: fields.cells,
+        sorted_surf_index,
+        smodel_insts,
+        smodel_draw_insts,
+        dpvs_static: Some(p.at(sz::GFX_WORLD_DPVS_OFF)),
+    });
+    Ok(())
+}
 
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_MODELS_OFF),
-        4,
-        sz::GFX_BRUSH_MODEL * model_count,
-    )?;
+fn world_bounds(s: &ZoneStream<'_>, p: Ptr) -> Result<[u32; 6]> {
+    let mut bounds = [0; 6];
+    for i in 0..3 {
+        let min = s.f32_at(p, sz::GFX_WORLD_MINS_OFF + i * 4)?;
+        let max = s.f32_at(p, sz::GFX_WORLD_MINS_OFF + 12 + i * 4)?;
+        bounds[i] = ((min + max) * 0.5).to_bits();
+        bounds[i + 3] = ((max - min) * 0.5).to_bits();
+    }
+    Ok(bounds)
+}
 
-    if let Some(memories) = always_array(
+fn offset_ptr(s: &ZoneStream<'_>, p: Ptr, offset: usize) -> Result<Option<Ptr>> {
+    Ok(match s.ptr_at(p, offset)? {
+        crate::ZonePtr::Offset(ptr) => Some(ptr),
+        _ => None,
+    })
+}
+
+fn load_sun_light(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+) -> Result<Option<Ptr>> {
+    let slot = p.at(sz::GFX_WORLD_SUN_LIGHT_OFF);
+    if s.begin_body(slot)? {
+        let light = s.alloc_load(16, sz::GFX_LIGHT)?;
+        s.fixup_slot(slot, light)?;
+        asset_ptr_at(
+            s,
+            links,
+            AssetType::LightDef,
+            light.at(sz::GFX_LIGHT_DEF_OFF),
+        )?;
+    }
+    offset_ptr(s, p, sz::GFX_WORLD_SUN_LIGHT_OFF)
+}
+
+fn load_cells(s: &mut ZoneStream<'_>, slot: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let cells = always_array(s, slot, 4, sz::GFX_CELL * count)?;
+    if let Some(cells) = cells {
+        for i in 0..count {
+            load_cell(s, cells.at(i * sz::GFX_CELL))?;
+        }
+    }
+    Ok(cells)
+}
+
+fn load_material_memories(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+    count: usize,
+) -> Result<Option<Ptr>> {
+    let memories = always_array(
         s,
         p.at(sz::GFX_WORLD_MATERIAL_MEMORY_OFF),
         4,
-        sz::MATERIAL_MEMORY * material_memory_count,
-    )? {
-        for i in 0..material_memory_count {
+        sz::MATERIAL_MEMORY * count,
+    )?;
+    if let Some(memories) = memories {
+        for i in 0..count {
             asset_ptr_at(
                 s,
                 links,
@@ -219,7 +276,10 @@ pub(super) fn load_gfxworld(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSin
             )?;
         }
     }
+    Ok(memories)
+}
 
+fn load_sun_flare(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<()> {
     let sun = p.at(sz::GFX_WORLD_SUN_OFF);
     asset_ptr_at(
         s,
@@ -232,233 +292,51 @@ pub(super) fn load_gfxworld(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSin
         links,
         AssetType::Material,
         sun.at(sz::SUNFLARE_FLARE_MATERIAL_OFF),
-    )?;
+    )
+}
 
-    asset_ptr_at(
-        s,
-        links,
-        AssetType::Image,
-        p.at(sz::GFX_WORLD_OUTDOOR_IMAGE_OFF),
-    )?;
-
-    let cell_bits = cell_count * cell_count.div_ceil(32);
-    runtime_array(
-        s,
-        p.at(sz::GFX_WORLD_CELL_CASTER_BITS_OFF),
-        4,
-        4 * cell_bits,
-    )?;
-    runtime_array(
-        s,
-        p.at(sz::GFX_WORLD_SCENE_DYN_MODEL_OFF),
-        4,
-        sz::GFX_SCENE_DYN_MODEL * dyn_model_count,
-    )?;
-    runtime_array(
-        s,
-        p.at(sz::GFX_WORLD_SCENE_DYN_BRUSH_OFF),
-        4,
-        sz::GFX_SCENE_DYN_BRUSH * dyn_brush_count,
-    )?;
-
-    let non_sun = primary_light_count.saturating_sub(sun_primary_light_index.saturating_add(1));
-    runtime_array(
-        s,
-        p.at(sz::GFX_WORLD_PRIMARY_LIGHT_ENTITY_SHADOW_VIS_OFF),
-        4,
-        4 * (non_sun << 13),
-    )?;
-    runtime_array(
-        s,
-        p.at(sz::GFX_WORLD_PRIMARY_LIGHT_DYN_ENT_SHADOW_VIS_OFF),
-        4,
-        4 * dyn_model_count * non_sun,
-    )?;
-    runtime_array(
-        s,
-        p.at(sz::GFX_WORLD_PRIMARY_LIGHT_DYN_ENT_SHADOW_VIS_OFF + 4),
-        4,
-        4 * dyn_brush_count * non_sun,
-    )?;
-    runtime_array(
-        s,
-        p.at(sz::GFX_WORLD_NON_SUN_PRIMARY_LIGHT_FOR_MODEL_DYN_ENT_OFF),
-        1,
-        dyn_model_count,
-    )?;
-
-    if let Some(shadows) = always_array(
+fn load_shadow_geometries(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let shadows = always_array(
         s,
         p.at(sz::GFX_WORLD_SHADOW_GEOM_OFF),
         4,
-        sz::GFX_SHADOW_GEOMETRY * primary_light_count,
-    )? {
-        for i in 0..primary_light_count {
+        sz::GFX_SHADOW_GEOMETRY * count,
+    )?;
+    if let Some(shadows) = shadows {
+        for i in 0..count {
             let shadow = shadows.at(i * sz::GFX_SHADOW_GEOMETRY);
-            let surface_n = s.u16_at(shadow, 0)? as usize;
-            let smodel_n = s.u16_at(shadow, 2)? as usize;
-            always_array(s, shadow.at(4), 2, 2 * surface_n)?;
-            always_array(s, shadow.at(8), 2, 2 * smodel_n)?;
+            let surface_count = s.u16_at(shadow, 0)? as usize;
+            let smodel_count = s.u16_at(shadow, 2)? as usize;
+            always_array(s, shadow.at(4), 2, 2 * surface_count)?;
+            always_array(s, shadow.at(8), 2, 2 * smodel_count)?;
         }
     }
+    Ok(shadows)
+}
 
-    if let Some(regions) = always_array(
+fn load_light_regions(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let regions = always_array(
         s,
         p.at(sz::GFX_WORLD_LIGHT_REGION_OFF),
         4,
-        sz::GFX_LIGHT_REGION * primary_light_count,
-    )? {
-        for i in 0..primary_light_count {
+        sz::GFX_LIGHT_REGION * count,
+    )?;
+    if let Some(regions) = regions {
+        for i in 0..count {
             load_light_region(s, regions.at(i * sz::GFX_LIGHT_REGION))?;
         }
     }
+    Ok(regions)
+}
 
-    let (
-        surfaces,
-        sorted_surf_index,
-        smodel_insts,
-        smodel_draw_insts,
-        smodel_count,
-        static_surface_count,
-        lit_surfs_begin,
-        lit_surfs_end,
-        decal_surfs_begin,
-        decal_surfs_end,
-        emissive_surfs_begin,
-        emissive_surfs_end,
-    ) = load_dpvs_static(
-        s,
-        links,
-        p.at(sz::GFX_WORLD_DPVS_OFF),
-        surface_count,
-        cull_group_count,
-    )?;
-    load_dpvs_dynamic(s, dpvs_dyn, cell_count)?;
-
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_LOD_CHAINS_OFF),
-        4,
-        sz::GFX_WORLD_LOD_CHAIN * lod_chain_count,
-    )?;
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_LOD_INFOS_OFF),
-        4,
-        sz::GFX_WORLD_LOD_INFO * lod_info_count,
-    )?;
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_LOD_SURFACES_OFF),
-        4,
-        4 * lod_surface_count,
-    )?;
-
+fn load_water_buffers(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
     let water = p.at(sz::GFX_WORLD_WATER_BUFFERS_OFF);
     for i in 0..2 {
-        let buf = water.at(i * sz::GFX_WATER_BUFFER);
-        let buffer_size = s.u32_at(buf, 0)? as usize;
-        always_array(s, buf.at(4), 4, buffer_size)?;
+        let buffer = water.at(i * sz::GFX_WATER_BUFFER);
+        let size = s.u32_at(buffer, 0)? as usize;
+        always_array(s, buffer.at(4), 4, size)?;
     }
-
-    asset_ptr_at(
-        s,
-        links,
-        AssetType::Material,
-        p.at(sz::GFX_WORLD_WATER_MATERIAL_OFF),
-    )?;
-    asset_ptr_at(
-        s,
-        links,
-        AssetType::Material,
-        p.at(sz::GFX_WORLD_CORONA_MATERIAL_OFF),
-    )?;
-    asset_ptr_at(
-        s,
-        links,
-        AssetType::Material,
-        p.at(sz::GFX_WORLD_ROPE_MATERIAL_OFF),
-    )?;
-
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_OCCLUDERS_OFF),
-        4,
-        sz::OCCLUDER * num_occluders,
-    )?;
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_OUTDOOR_BOUNDS_OFF),
-        4,
-        sz::GFX_OUTDOOR_BOUNDS * num_outdoor_bounds,
-    )?;
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_HERO_LIGHTS_OFF),
-        4,
-        sz::GFX_HERO_LIGHT * hero_light_count,
-    )?;
-    always_array(
-        s,
-        p.at(sz::GFX_WORLD_HERO_LIGHT_TREE_OFF),
-        4,
-        sz::GFX_HERO_LIGHT_TREE * hero_light_tree_count,
-    )?;
-
-    s.record_gfx_world(GfxWorldGeometry {
-        bounds: Some(bounds),
-        terrain_scorch_images: Some(p.at(sz::GFX_WORLD_DRAW_OFF + 0x20)),
-        vertices,
-        vertex_count,
-        vertex_layer,
-        vertex_layer_size,
-        indices,
-        index_count,
-        surfaces,
-        surface_count,
-        lightmap_count,
-        lightmaps,
-        first_sky_image,
-        sky_surf_count,
-        sky_start_surfs,
-        sky_box_model,
-        sun_light,
-        reflection_probes,
-        reflection_probe_count,
-        sun_primary_light_index,
-        sun_parse_exposure_bits,
-
-        sky_dynamic_intensity_bits: Some([
-            s.u32_at(p, 0x130)?,
-            s.u32_at(p, 0x134)?,
-            s.u32_at(p, 0x138)?,
-            s.u32_at(p, 0x13c)?,
-        ]),
-        sun_parse_tree_scatter_intensity_bits,
-        sun_parse_tree_scatter_amount_bits,
-        exposure_volume_count,
-        light_grid,
-        cell_count,
-        plane_count,
-        node_count,
-        smodel_count,
-        static_surface_count,
-        lit_surfs_begin,
-        lit_surfs_end,
-        decal_surfs_begin,
-        decal_surfs_end,
-        emissive_surfs_begin,
-        emissive_surfs_end,
-        planes,
-        nodes,
-        cells,
-        sorted_surf_index,
-        smodel_insts,
-        smodel_draw_insts,
-        dpvs_static: Some(p.at(sz::GFX_WORLD_DPVS_OFF)),
-    });
-
-    s.pop()
+    Ok(())
 }
 
 fn load_stream_info(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
@@ -536,7 +414,7 @@ fn load_portal(s: &mut ZoneStream<'_>, portal: Ptr) -> Result<()> {
     Ok(())
 }
 
-fn load_draw(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> LoadDrawOutput {
+fn load_draw(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<DrawOutput> {
     let probe_count = s.u32_at(p, 0)? as usize;
     let lightmap_count = s.i32_at(p, 0x0c)?.max(0) as usize;
     let vertex_count = s.u32_at(p, 0x9c)? as usize;
@@ -688,7 +566,7 @@ fn load_dpvs_static(
     p: Ptr,
     surface_count: usize,
     cull_group_count: usize,
-) -> LoadDpvsStaticOutput {
+) -> Result<DpvsStaticOutput> {
     let smodel_count = s.u32_at(p, 0)? as usize;
     let static_surface_count = s.u32_at(p, 8)? as usize;
     let lit_surfs_begin = s.u32_at(p, 0x0c)?;

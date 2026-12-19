@@ -16,31 +16,14 @@ impl Default for FogDvars {
 #[derive(Clone, Copy, Debug)]
 pub struct MapFrameFog {
     pub fog: ExpFog,
-    pub sliders: ExpFog,
-    pub slider_sun: SunFog,
-    pub readonly_sun: SunFog,
-    pub art_tweak: bool,
-    pub script_disabled: bool,
     previous: ExpFog,
     start_ms: i32,
     duration_ms: i32,
 }
 impl MapFrameFog {
     pub fn new(fog: ExpFog) -> Self {
-        let sun = fog.sun.unwrap_or(SunFog {
-            color_rgb: [1.0, 0.0, 0.0],
-            sun_dir: [1.0, 0.0, 0.0],
-            begin_angle_deg: 0.0,
-            end_angle_deg: 180.0,
-            scale: 1.0,
-        });
         Self {
             fog,
-            sliders: fog,
-            slider_sun: sun,
-            readonly_sun: sun,
-            art_tweak: false,
-            script_disabled: false,
             previous: fog,
             start_ms: 0,
             duration_ms: 0,
@@ -57,30 +40,7 @@ impl MapFrameFog {
         } else {
             (fog.transition_time * 1000.0).round() as i32
         };
-        if let Some(sun) = fog.sun {
-            self.readonly_sun = sun;
-        }
         self.fog = fog;
-    }
-
-    pub fn apply_sliders(&mut self, time_ms: i32) {
-        let mut fog = self.sliders;
-        fog.transition_time = 0.0;
-        if fog.sun.is_some() {
-            fog.sun = Some(self.slider_sun);
-        }
-        if self.script_disabled {
-            fog = ExpFog {
-                start_dist: 100_000_000_000.0,
-                halfway_dist: 100_000_000_001.0,
-                color_rgb: [0.0; 3],
-                max_opacity: 0.0,
-                transition_time: 0.0,
-                sun: None,
-                volumetric: None,
-            };
-        }
-        self.set(fog, time_ms);
     }
 
     pub fn sample(&self, time_ms: i32) -> ExpFog {

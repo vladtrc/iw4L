@@ -19,7 +19,7 @@ impl<S: IndexSpace> AssetEdgeFromPtrs<S> for AssetEdge<S> {
 /// What the walk found for one asset reference, once the zone it found it in is
 /// closed. `unresolved_presence` is the only thing the pointers were ever asked
 /// for after the walk, so this is what travels instead of them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AuthoredRef {
     pub slot: bool,
     pub alias: bool,

@@ -44,6 +44,8 @@ pub fn observe_focused(
         id: bot,
         lifecycle: meta.lifecycle,
         origin: ps.origin,
+        velocity: ps.velocity,
+        on_ground: ps.ground_entity_num != playerstate_iw4::ENTITYNUM_NONE,
         viewangles: ps.viewangles,
         delta_angles: ps.delta_angles,
         view_height: ps.view_height_current,
@@ -52,8 +54,14 @@ pub fn observe_focused(
         weapon: ps.weapon as u16,
         weapon_class: world.weapon_class(ps.weapon as u16),
         weapon_action: WeaponAction::from_weaponstate(ps.weaponstate_primary),
+        ads_fraction: ps.f_weapon_pos_frac,
+        weapon_time_ms: ps.weapon_time,
         ammo_clip: meta.weapon_carry.ammo_clip,
         ammo_stock: meta.weapon_carry.ammo_stock,
+        damage_event: ps.damage_event,
+        damage_yaw: ps.damage_yaw,
+        damage_pitch: ps.damage_pitch,
+        damage_count: ps.damage_count,
         team,
     };
     let inventory = own_inventory(ps, meta, world);

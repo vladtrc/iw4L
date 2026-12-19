@@ -50,19 +50,6 @@ pub fn track(current: f32, target: f32, scale: f32, frame: f32) -> f32 {
     target + step
 }
 
-pub fn track_angle(current: f32, target: f32, scale: f32, frame: f32) -> f32 {
-    let mut wrapped_current = current;
-    while RETAIL_TRACK_ANGLE_LOWER < wrapped_current - target {
-        wrapped_current -= RETAIL_TURN_DEGREES;
-    }
-    while wrapped_current - target < RETAIL_TRACK_ANGLE_UPPER {
-        wrapped_current += RETAIL_TURN_DEGREES;
-    }
-
-    let tracked = track(wrapped_current, target, scale, frame);
-    angle_subtract(tracked, 0.0)
-}
-
 const RETAIL_TRACK_SNAP_EPSILON: f32 = 0.001;
 
 const RETAIL_DEGREES_TO_RADIANS: f32 = 0.01745329238474369_f32;
@@ -194,9 +181,6 @@ pub fn yaw_vectors_2d(yaw_degrees: f32) -> ([f32; 2], [f32; 2]) {
 const RETAIL_RIGHT_AXIS_SIGN: f32 = -1.0;
 
 const RETAIL_DEGREES_TO_TURNS: f32 = 1.0 / 360.0;
-
-const RETAIL_TRACK_ANGLE_LOWER: f32 = 180.0;
-const RETAIL_TRACK_ANGLE_UPPER: f32 = -180.0;
 
 const RETAIL_HALF_TURN: f32 = 0.5;
 

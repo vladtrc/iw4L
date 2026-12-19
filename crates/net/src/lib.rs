@@ -6,8 +6,6 @@ mod account_identity;
 pub use account_identity::{AccountChallenge, AccountIdentityError, AccountKey, AccountProof};
 pub mod authority;
 pub mod client;
-mod observe;
-pub mod plugin;
 pub mod policy;
 pub mod schedule;
 pub mod session_core;
@@ -28,17 +26,16 @@ pub mod transport;
 pub use authority::inbox::{
     AUTHORITY_HZ, AUTHORITY_MS, ActionEnqueueError, AuthorityClock, ClientActionInbox,
     ClientCommandInbox, GatheredCommands, MAX_PENDING_ACTIONS_PER_CLIENT, MAX_REDUNDANT_CMDS,
-    ServerTime, run_fixed_authority_stream,
+    ServerTime,
 };
 pub use authority::runtime::{
-    AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples, DumpDeathLog,
-    ListenFanoutCensus, NetDiagnostics, PendingAcks, PendingAuthorityInput, PendingStepResult,
-    ServerTick, ServerTickData, authority_bookkeeping, authority_should_tick,
+    AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples, NetDiagnostics,
+    PendingAcks, PendingAuthorityInput, PendingStepResult, ServerTick, ServerTickData,
+    authority_bookkeeping, authority_should_tick,
 };
-pub use client::frame_census::{HUD_STAGE_N, UpdatePhaseCensus};
-pub use client::frame_clock::{FrameClock, GameActive, GameJoinCensus};
+pub use client::frame_clock::{FrameClock, GameActive};
 pub use client::input::{
-    ClientActionInput, KEY_FRAME_MSEC_MAX, LookState, build_usercmd, frame_time_msec, idle_usercmd,
+    ClientActionInput, KEY_FRAME_MSEC_MAX, LookState, build_usercmd, frame_time_msec,
     key_frame_msec, look_angles_from_degrees,
 };
 pub use client::predict::{
@@ -47,28 +44,25 @@ pub use client::predict::{
 };
 pub use client::predicted_error::PredictedError;
 pub use client::presentation::centity_runtime::{
-    CEntityDobjHandle, CEntityFxHandle, CEntityRuntime, CurrentLerpState, EFLAGS_DEAD,
-    EFLAGS_TELEPORT, PlayerDrawGate, RemoteBodySubmitKind, RemotePoseSample,
-    corpse_slot_to_entity_state, player_state_to_entity_state, remote_body_submit_kind,
-    remote_body_submits, remote_pose_sample,
+    CEntityRuntime, CurrentLerpState, EFLAGS_DEAD, EFLAGS_TELEPORT, PlayerDrawGate,
+    RemoteBodySubmitKind, RemotePoseSample, corpse_slot_to_entity_state,
+    player_state_to_entity_state, remote_body_submit_kind, remote_body_submits, remote_pose_sample,
 };
 pub use client::presentation::entities::{
-    CEntity, CEntityBirthCensus, CEntityEntry, CEntityId, CEntityRetired, CEntitySlots,
-    CLIENT_ENTITY_SLOT_COUNT, PredictedProjectileEntry, sync_client_entities,
+    CEntity, CEntityEntry, CEntityId, CEntityRetired, CEntitySlots, CLIENT_ENTITY_SLOT_COUNT,
+    PredictedProjectileEntry, sync_client_entities,
 };
 pub use client::presentation::entity_event_dispatch::{
     AppliedEntityEventWalk, DispatchedEntityEvent, EntityBulletHit, EntityEjectBrass,
     EntityEventCursor, EntityEventDomain, EntityEventSound, EntityExplosion, EntityGrenadeContact,
     EntityMeleeBlood, EntityMovementSound, EntityObituary, EntityPhysicsSphere, EntityPlayFx,
-    EntityResetAds, EntityRumble, EntityWeaponFire, UnsupportedEntityEvents, WeaponFirePing,
-    WeaponFirePingBus,
+    EntityRumble, EntityWeaponFire, UnsupportedEntityEvents, WeaponFirePing, WeaponFirePingBus,
 };
 pub use client::presentation::entity_event_registry::{
     EV_DISPATCH_REGISTRY, EntityEventDispatch, EntityEventRow, ev_dispatch_row,
 };
 pub use client::presentation::presented::{
-    FpvEventCues, FpvHandRecord, FpvRawHandSample, LocalPresentClient, LocalPresentation,
-    PresentLocalCensus, PresentedSnapshot, ViewweaponAim,
+    FpvEventCues, LocalPresentClient, LocalPresentation, PresentedSnapshot, ViewweaponAim,
 };
 pub use client::presentation::projectiles::{ClientPredictedProjectile, ProjectileMotion};
 pub use client::proxy::{
@@ -84,20 +78,17 @@ pub use client::runtime::{
     ReliableControlEvent, RemoteProxyState, WeaponSelect, advance_cg_frame_clock,
     advance_cls_realtime, arm_listen_prediction, cycle_weapon_select, follow_held_weapon_select,
     listen_prediction_needs_content, predict_local_move, publish_presented, receive_ticks,
-    reconcile_prediction,
-    sample_client_input, send_pending_commands,
+    reconcile_prediction, sample_client_input, send_pending_commands,
 };
-pub use plugin::NetPlugin;
 pub use policy::seat::{
-    ActiveKillcams, KillcamSession, SeatSample, apply_seat_to_snapshot, killcam_seconds_to_ms,
-    sample_killcam_seat, snapshot_and_sample_for_viewer, snapshot_for_viewer,
+    ActiveKillcams, KillcamSession, SeatSample, apply_seat_to_snapshot, sample_killcam_seat,
+    snapshot_and_sample_for_viewer, snapshot_for_viewer,
 };
 pub use session_core::{
     ClientMatchCore, FailStage, HostMatchApply, HostMatchCore, HostMatchEffect, HostMatchEvent,
     HostWorldReady, MatchPhase, PeerAdmission, PeerPhase, ProgressPhase, ProgressWatch,
     SessionApply, SessionCore, SessionEvent, SessionFail, SessionView, class_select_allowed,
-    confirm_keyed_world_ready, map_loaded_matches_host, match_boundary_applies,
-    match_key_boundary_applies,
+    confirm_keyed_world_ready, match_boundary_applies, match_key_boundary_applies,
 };
 pub use signon::{
     ClientAdmission, DeferBootstrapApplied, DeferHostWorldReady, MatchEpoch, SignonFailReason,
@@ -109,27 +100,25 @@ pub use svc_gamenotify::{
     client_name_string,
 };
 pub use svc_playercard::{
-    PendingPlayerCard, SVC_CARD_SLOT, SVC_OPEN_MENU, SvcCardSlot, SvcCardSlotCmd, SvcHudSplash,
-    SvcOpenMenu, SvcOpenMenuCmd,
+    PendingPlayerCard, SvcCardSlot, SvcCardSlotCmd, SvcHudSplash, SvcOpenMenu, SvcOpenMenuCmd,
 };
 pub use svc_scores::{
-    PendingScoreboard, SCORES_REQUEST_MS, SVC_SCORES, Scoreboard, format_scoreboard_cmd,
+    PendingScoreboard, SCORES_REQUEST_MS, Scoreboard, format_scoreboard_cmd,
     format_scoreboard_from_snapshot, parse_scoreboard_cmd,
 };
 pub use svc_sound::{PendingSvcSounds, SVC_PLAY_LOCAL, SVC_STOP_LOCAL, SvcLocalSound, SvcSound};
 pub use transport::acked_baseline::AckedBaselineTable;
 pub use transport::archive::{
-    ARCHIVE_BYTE_BUDGET, ARCHIVE_CACHED_SNAPSHOT_CLIENTS, ARCHIVE_LOOKUP_WINDOW_TICKS,
-    ARCHIVE_MAX_TICKS, ARCHIVE_MB_DVAR, ARCHIVE_TICK_MS, ArchiveBudget, ArchiveLookup,
-    ArchiveMetrics, ArchivedFrame, FrameArchive, archive_attainable_ticks,
+    ARCHIVE_BYTE_BUDGET, ARCHIVE_MAX_TICKS, ARCHIVE_MB_DVAR, ARCHIVE_TICK_MS, ArchiveBudget,
+    ArchiveLookup, ArchivedFrame, FrameArchive,
 };
 pub use transport::bootstrap::BootstrapAck;
 pub use transport::delta::{
     ProjectileEntityDelta, SnapshotDecoder, SnapshotDelta, SnapshotEncoder,
 };
 pub use transport::frame::{
-    Frame, FrameSectionBytes, LoopbackTransport, Transport, TransportError,
-    authoritative_snapshot_hash, frame_from_acked_tick, frame_from_tick,
+    Frame, FrameSectionBytes, LoopbackTransport, Transport, TransportError, frame_from_acked_tick,
+    frame_from_tick,
 };
 pub use transport::loopback_live::{ListenLoopback, ReceivedTick};
 pub use transport::master::{
@@ -140,7 +129,7 @@ pub use transport::master::{
 };
 pub use transport::meta_wire::{
     SnapshotMetaSectionBytes, WORLD_SYNC_PERIOD_TICKS, WorldObjectSyncDecoder,
-    WorldObjectSyncEncoder, decode_world_object_sync_wire, encode_world_object_sync,
+    WorldObjectSyncEncoder,
 };
 pub use transport::netfields::{
     Deviation, PS_FIELD_COUNT, PS_NETFIELDS, PsNetField, Replication, Validation,
@@ -149,8 +138,7 @@ pub use transport::netfields::{
 pub use transport::protocol::{
     ClientPacket, ConnectionId, ConnectionTable, ContentFingerprint, HandshakeHello,
     HandshakeReject, IdentityError, MatchDescriptor, PacketHeader, ProtocolLimits, ServerPacket,
-    SnapshotPayload, UDP_IMPLEMENTED, decode_client_packet, decode_server_packet,
-    evaluate_handshake,
+    SnapshotPayload, decode_client_packet, decode_server_packet,
 };
 pub use transport::reliable::{
     MAX_PENDING_RELIABLE, ReliableEventHub, ReliableEventQueue, ReliablePayload, ReliableRow,
@@ -164,4 +152,17 @@ pub use svc_script_audio::SvcScriptAudio;
 
 pub const PROTOCOL_VERSION: u32 = 155;
 
-pub use transport::meta_wire::encode_actions;
+use frame::clock::prelude::*;
+use frame::{FrameState, RuntimeRole};
+
+impl NetState {
+    pub fn init_role(
+        role: RuntimeRole,
+        frame: &mut FrameState,
+        master_launch_intent: MasterLaunchIntent,
+    ) -> Self {
+        frame.role = role;
+        frame.time_fixed = Time::<Fixed>::from_hz(crate::authority::inbox::AUTHORITY_HZ);
+        Self::new(role, master_launch_intent)
+    }
+}

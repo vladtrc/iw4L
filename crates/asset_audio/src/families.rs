@@ -60,6 +60,8 @@ pub struct AudioFamily {
     pub decoder: &'static dyn crate::AudioDecoder,
     pub capture: fn(&Path, FamilyId) -> Box<dyn NativeSoundCapture>,
     pub walk: fn(&Path) -> Result<SoundCatalog, String>,
+    /// The common content walk is the only producer of these sound catalogs.
+    pub common_walk_only: bool,
     pub common_zones: &'static [&'static str],
     pub accept_partial_walk: bool,
     pub finalize_catalog: fn(&mut SoundCatalog),
@@ -83,6 +85,7 @@ pub const REFERENCE_AUDIO_FAMILY: AudioFamily = AudioFamily {
     decoder: &crate::PcmAudioDecoder,
     capture: iw4_capture,
     walk: crate::load_sound_catalog,
+    common_walk_only: false,
     common_zones: &[
         "code_post_gfx_mp",
         "localized_code_post_gfx_mp",

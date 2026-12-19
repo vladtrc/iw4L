@@ -6,13 +6,13 @@ pub fn publish_view_subject(frame: &mut frame::FrameState, net: &net::NetState) 
         None => ViewSubject::None,
         Some(p) if !p.is_live_frame() => {
             let focus = u32::try_from(p.kill_cam_client_num).ok();
-            ViewSubject(frame::ViewSubjectValue::Seat {
+            frame::ViewSubject::Seat {
                 viewer: net.local_present_client.0.0,
                 focus,
-            })
+            }
         }
-        Some(_) => ViewSubject(frame::ViewSubjectValue::Own {
+        Some(_) => frame::ViewSubject::Own {
             client: net.local_present_client.0.0,
-        }),
+        },
     };
 }

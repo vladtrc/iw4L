@@ -68,7 +68,6 @@ pub fn decide_readiness(
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SessionReadinessPolicy {
-    pub advancement_allowed: bool,
     pub presentation_allowed: bool,
     pub admission_allowed: bool,
     pub input_allowed: bool,

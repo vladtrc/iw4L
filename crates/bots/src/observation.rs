@@ -188,6 +188,8 @@ pub struct SelfState {
     pub id: ClientId,
     pub lifecycle: ClientLifecycle,
     pub origin: [f32; 3],
+    pub velocity: [f32; 3],
+    pub on_ground: bool,
     pub viewangles: [f32; 3],
     pub delta_angles: [f32; 3],
     pub view_height: f32,
@@ -196,8 +198,19 @@ pub struct SelfState {
     pub weapon: u16,
     pub weapon_class: WeaponClass,
     pub weapon_action: WeaponAction,
+    /// ADS blend progress (`0.0` = hipfire, `1.0` = fully aimed down sights).
+    pub ads_fraction: f32,
+    /// Remaining weapon cycle/cooldown timer in milliseconds.
+    pub weapon_time_ms: i32,
     pub ammo_clip: i32,
     pub ammo_stock: i32,
+    /// Monotonically incremented when the player takes damage.
+    pub damage_event: u32,
+    /// Quantized incoming damage yaw (`0..=255`, `255` = undirected).
+    pub damage_yaw: u32,
+    /// Quantized incoming damage pitch (`0..=255`, `255` = undirected).
+    pub damage_pitch: u32,
+    pub damage_count: i32,
     pub team: i32,
 }
 

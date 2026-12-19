@@ -4,42 +4,11 @@ use std::sync::Arc;
 use playerstate_iw4::PlayerState;
 use sim::{ClientId, ClientLifecycle, EntityEventRecord, EventRecord, SimEvent, Snapshot};
 
-use crate::client::proxy::PresentationSampleProvenance;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FpvEventCues {
     pub shot_accepted: bool,
     pub attack_released: bool,
     pub spawned: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FpvHandRecord {
-    pub weap_anim: i32,
-    pub weapon_time: i32,
-    pub weapon_delay: i32,
-    pub weapon_restrict_kick_time: i32,
-    pub weaponstate: i32,
-    pub weap_hand_flags: i32,
-    pub weapon_shot_count: i32,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct FpvRawHandSample {
-    pub hands: [FpvHandRecord; 2],
-    pub f_weapon_pos_frac: f32,
-    pub ads_delay_time: i32,
-    pub last_weapon_hand: i32,
-    pub weapon: u32,
-    pub off_hand_index: i32,
-    pub weap_flags: u32,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PresentLocalCensus {
-    pub choice: Option<&'static str>,
-    pub snapshot_delta_time: Option<i32>,
-    pub predicted_delta_time: Option<i32>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -54,7 +23,6 @@ pub struct PresentedSnapshot {
 
     pose: HashMap<ClientId, PlayerState>,
     view_offset: [f32; 3],
-    remote_provenance: HashMap<ClientId, PresentationSampleProvenance>,
 }
 
 impl PresentedSnapshot {
@@ -84,18 +52,6 @@ impl PresentedSnapshot {
         self.trajectory_next = None;
         self.pose.clear();
         self.view_offset = [0.0; 3];
-        self.remote_provenance.clear();
-    }
-
-    pub fn publish_decoded(&mut self, snapshot: Snapshot) {
-        self.trajectory_time_ms = None;
-        self.trajectory_next = None;
-        self.pose.clear();
-        self.inner = Some(Arc::new(snapshot));
-        self.previous_inner = None;
-        self.frame_interpolation = 0.0;
-        self.entity_pose_time_ms = None;
-        self.remote_provenance.clear();
     }
 
     pub fn presentation_local_player_state(
@@ -114,25 +70,6 @@ impl PresentedSnapshot {
             .unwrap_or(PlayerState::ZERO)
     }
 
-    pub fn presentation_local_choice(
-        snapshot_local: Option<&PlayerState>,
-        predicted: Option<&PlayerState>,
-        previous_presented: Option<&PlayerState>,
-    ) -> &'static str {
-        if snapshot_local.is_some_and(|ps| !ps.is_live_frame()) {
-            return "archived";
-        }
-        if predicted.is_some() {
-            "predicted"
-        } else if previous_presented.is_some() {
-            "previous"
-        } else if snapshot_local.is_some() {
-            "snapshot"
-        } else {
-            "zero"
-        }
-    }
-
     pub fn presentation_local_player_state_unarmed(
         snapshot_local: Option<&PlayerState>,
     ) -> PlayerState {
@@ -144,34 +81,22 @@ impl PresentedSnapshot {
         snapshot_local.copied().unwrap_or(PlayerState::ZERO)
     }
 
-    pub fn presentation_local_choice_unarmed(snapshot_local: Option<&PlayerState>) -> &'static str {
-        if snapshot_local.is_some_and(|ps| !ps.is_live_frame()) {
-            "archived"
-        } else if snapshot_local.is_some() {
-            "snapshot"
-        } else {
-            "zero"
-        }
-    }
-
     pub fn publish_proxied(
         &mut self,
         snapshot: Arc<Snapshot>,
         local: ClientId,
         predicted_ps: PlayerState,
-        mut remote_poses: HashMap<ClientId, PlayerState>,
-        remote_provenance: HashMap<ClientId, PresentationSampleProvenance>,
+        remote_poses: impl IntoIterator<Item = (ClientId, PlayerState)>,
     ) {
         self.trajectory_time_ms = None;
         self.trajectory_next = None;
         self.pose.clear();
         self.pose.insert(local, predicted_ps);
-        self.pose.extend(remote_poses.drain());
+        self.pose.extend(remote_poses);
         self.inner = Some(snapshot);
         self.previous_inner = None;
         self.frame_interpolation = 0.0;
         self.entity_pose_time_ms = None;
-        self.remote_provenance = remote_provenance;
     }
 
     pub fn interpolation_pair(&self) -> Option<(&Snapshot, &Snapshot, f32)> {
@@ -263,10 +188,6 @@ impl PresentedSnapshot {
             .find(|p| p.entnum == i32::from(number))
     }
 
-    pub fn remote_sample_provenance(&self, id: ClientId) -> Option<PresentationSampleProvenance> {
-        self.remote_provenance.get(&id).copied()
-    }
-
     pub fn view_offset(&self) -> [f32; 3] {
         self.view_offset
     }
@@ -293,38 +214,6 @@ impl PresentedSnapshot {
             .iter()
             .find(|(c, _)| *c == id)
             .map(|(_, ps)| ps)
-    }
-
-    pub fn raw_hand_sample(&self, id: ClientId) -> Option<FpvRawHandSample> {
-        let ps = self.player(id)?;
-        Some(FpvRawHandSample {
-            hands: [
-                FpvHandRecord {
-                    weap_anim: ps.weap_anim,
-                    weapon_time: ps.weapon_time,
-                    weapon_delay: ps.weapon_delay,
-                    weapon_restrict_kick_time: ps.weapon_restrict_kick_time,
-                    weaponstate: ps.weaponstate_primary,
-                    weap_hand_flags: ps.weap_hand_flags,
-                    weapon_shot_count: ps.weapon_shot_count,
-                },
-                FpvHandRecord {
-                    weap_anim: ps.weap_anim_secondary,
-                    weapon_time: ps.weapon_time_secondary,
-                    weapon_delay: ps.weapon_delay_secondary,
-                    weapon_restrict_kick_time: ps.weapon_restrict_kick_time_secondary,
-                    weaponstate: ps.weaponstate_secondary,
-                    weap_hand_flags: ps.weap_hand_flags_secondary,
-                    weapon_shot_count: ps.weapon_shot_count_secondary,
-                },
-            ],
-            f_weapon_pos_frac: ps.f_weapon_pos_frac,
-            ads_delay_time: ps.ads_delay_time,
-            last_weapon_hand: ps.last_weapon_hand,
-            weapon: ps.weapon,
-            off_hand_index: ps.off_hand_index,
-            weap_flags: ps.weap_flags,
-        })
     }
 
     pub fn shellshock(&self, id: ClientId) -> Option<&hud_iw4::ShockParams> {
@@ -516,11 +405,5 @@ impl LocalPresentation<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct LocalPresentClient(pub ClientId);
-
-impl Default for LocalPresentClient {
-    fn default() -> Self {
-        Self(ClientId(0))
-    }
-}

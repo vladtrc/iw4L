@@ -12,7 +12,7 @@ pub const FACTION_ICON_COL: i32 = 5;
 
 pub const FACTION_VOICE_PREFIX_COL: i32 = 7;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PrematchStep {
     Waiting { elapsed_ms: u32 },
 

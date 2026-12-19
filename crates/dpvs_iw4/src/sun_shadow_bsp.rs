@@ -42,11 +42,3 @@ pub fn add_bsp_draw_surfs_range_sun_shadow_fast(
     }
     n
 }
-
-#[inline]
-pub fn surface_material_at(surface_materials: &[GfxDrawSurf], surf: usize) -> GfxDrawSurf {
-    surface_materials
-        .get(surf)
-        .copied()
-        .unwrap_or(GfxDrawSurf::from_packed(0))
-}

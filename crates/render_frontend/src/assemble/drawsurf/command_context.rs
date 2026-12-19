@@ -1,6 +1,6 @@
 use glam::Mat4;
 use glam::prelude::*;
-pub use render_frame::code_math::{
+pub use render_gpu::contracts::code_math::{
     camera_relative_view_projection, code_transpose_matrix_row4, code_transpose_matrix_rows,
     float4_bits,
 };
@@ -9,8 +9,6 @@ use super::material_runtime::{RuntimeCodeSources, RuntimeImageId};
 use hud_iw4::{GfxCmdBufSource2d, begin_view, gfx_scene_def_float_time};
 
 pub use crate::prepare::scene::view_parms::{host_clip_from_view, pack_live_view_parms};
-
-pub const FIRST_CODE_MATRIX: u16 = 0x4c;
 
 pub const CODE_LIGHT_POSITION: u16 = lighting_iw4::CONST_SRC_CODE_LIGHT_POSITION;
 
@@ -99,8 +97,6 @@ pub const CODE_DEPTH_FROM_CLIP: u16 = 0x49;
 
 pub const CODE_ZNEAR: u16 = 0x21;
 
-pub const R_ZNEAR_DEPTHHACK: f32 = hud_iw4::R_ZNEAR_DEPTHHACK_DEFAULT;
-
 pub const CODE_TEXTURE_MODEL_LIGHTING: u32 = lighting_iw4::TEXTURE_SRC_CODE_MODEL_LIGHTING as u32;
 
 pub const CODE_TEXTURE_MODEL_LIGHTING_SAMPLER: u8 = 0xe2;
@@ -139,7 +135,7 @@ pub struct MapOutdoor {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MapSunEffects {
-    pub def: Option<render_frame::SunEffectsDef>,
+    pub def: Option<render_gpu::contracts::SunEffectsDef>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -451,7 +447,7 @@ pub fn produce_game_time(sources: &mut RuntimeCodeSources, game_time: f32) {
 pub fn update_command_context_code_sources(
     frontend: &mut crate::RenderFrontendState,
     net: &net::NetState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let prepared = &scene_state.prepared_scene_view;
     if !prepared.ready {
@@ -492,11 +488,11 @@ pub fn update_command_context_code_sources(
             .iter()
             .filter_map(|d| {
                 d.posed_bounds
-                    .map(|b| (render_scene::scene_info_entnum(d.info), b))
+                    .map(|b| (crate::scene::scene_info_entnum(d.info), b))
             })
             .chain(gfx.scene.scene_models.iter().filter_map(|d| {
                 d.posed_bounds
-                    .map(|b| (render_scene::scene_info_entnum(d.info), b))
+                    .map(|b| (crate::scene::scene_info_entnum(d.info), b))
             }));
         portal.set_entity_bounds(bounds);
     }
@@ -505,12 +501,19 @@ pub fn update_command_context_code_sources(
     mat_frame.world_cameras.clear();
     mat_frame.sun_shadow = None;
     let float_time_ms = cg_clock.time();
-    mat_frame.float_time = float_time_ms as f32 / 1000.0;
+    // The visual gate compares the same material-animation phase regardless
+    // of host loading speed or rendered-frame cadence. Normal play is unchanged.
+    static GOLDEN_TIME: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    mat_frame.float_time = if *GOLDEN_TIME
+        .get_or_init(|| std::env::var_os("IW4L_VISUAL_GOLDEN").is_some_and(|v| v == "1"))
+    {
+        1.0
+    } else {
+        float_time_ms as f32 / 1000.0
+    };
     let float_time = mat_frame.float_time;
     let host_fog = fog.map(|fog| fog.sample(float_time_ms));
-    let mut world_fogs = scene
-        .map(|s| s.world_fogs.clone())
-        .unwrap_or(Vec::new());
+    let mut world_fogs = scene.map(|s| s.world_fogs.clone()).unwrap_or(Vec::new());
     if world_fogs.is_empty() {
         world_fogs.push(host_fog);
     } else {
@@ -720,7 +723,7 @@ pub fn update_command_context_code_sources(
                         .as_vec4()
                         .to_array()
                 });
-                render_frame::WorldCamera {
+                render_gpu::contracts::WorldCamera {
                     sun_shadow: portal.worlds.get(world).copied() == Some(portal.camera_world)
                         && mat_frame.sun_shadow.is_some(),
                     exit_plane_clip,

@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use frame::AppScreen;
 
 use crate::blood::{BloodGpuJob, update_blood_overlay};
@@ -23,39 +21,38 @@ use crate::weaponbar::update_weaponbar;
 
 pub fn update_surfaces_and_primary(
     frame: &mut frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
 ) {
     let live = frame.in_match();
-    hud_surfaces_open(hud);
+    if !live {
+        net.svc_card_slots.clear();
+        net.svc_open_menus.clear();
+        net.svc_objectives.clear();
+    }
+    hud.pass = HudTessPass::default();
     crate::surface::update_hud_surface(frame.window.as_ref(), &mut hud.surface);
     if live {
         update_reticle(frame, scene, net, hud, assets);
     }
-    hud_stage_close::<0>(hud, &mut net.update_phase_census);
     if live {
         update_iris(scene, net, hud, assets);
     }
-    hud_stage_close::<1>(hud, &mut net.update_phase_census);
     if live {
         update_blood_overlay(frame, scene, net, hud);
     }
-    hud_stage_close::<2>(hud, &mut net.update_phase_census);
     if live {
         update_flash_whiteout(frame, scene, net, hud);
     }
-    hud_stage_close::<3>(hud, &mut net.update_phase_census);
     if live {
         update_compass(frame, scene, net, hud, assets);
     }
-    hud_stage_close::<4>(hud, &mut net.update_phase_census);
     if live {
         update_playercard(frame, scene, net, hud, assets);
         update_weaponbar(frame, scene, net, hud, assets);
     }
-    hud_stage_close::<5>(hud, &mut net.update_phase_census);
     if live {
         crate::campaign_controls::update(frame, scene, net, hud, assets);
         crate::campaign_objectives::run_update(frame, scene, net, hud, assets);
@@ -64,7 +61,7 @@ pub fn update_surfaces_and_primary(
 
 pub fn update_secondary(
     frame: &mut frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
@@ -74,6 +71,8 @@ pub fn update_secondary(
         update_scorebar(frame, scene, net, hud, assets);
         update_splash(frame, scene, net, hud, assets);
         update_killfeed(frame, scene, net, hud, assets);
+    } else {
+        net.svc_game_notifies.clear();
     }
     update_scoreboard(frame, scene, net, hud, assets);
     update_killcam_skip(frame, scene, net, hud, assets);
@@ -96,7 +95,7 @@ pub fn update_secondary(
 
 pub fn update_connection_notice(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
@@ -104,56 +103,41 @@ pub fn update_connection_notice(
     if frame.in_match() {
         crate::connection_notice::update(scene, net, hud, assets);
     }
-    hud_stage_close::<7>(hud, &mut net.update_phase_census);
 }
 
 pub fn update_overhead_and_flush(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
 ) {
+    let _body = perf::span!("hud_overhead_and_flush_body", "iw4l.frame");
     if frame.in_match() {
         crate::overhead_names::update_overhead_names(frame, scene, net, hud, assets);
     }
     flush_hud_frame(frame, scene, hud);
-    hud_stage_close::<8>(hud, &mut net.update_phase_census);
-    hud_surfaces_close(hud, &mut net.update_phase_census);
     hide_tess_when_hud_hidden(frame, hud);
 }
 
-pub fn update_ui_open(
-    frame: &frame::FrameState,
-    hud: &mut HudState,
-    assets: HudAssets<'_>,
-) {
-    hud_stamp_open(hud);
+pub fn update_ui_open(frame: &frame::FrameState, hud: &mut HudState, assets: HudAssets<'_>) {
     sync_games_root(frame, hud, assets);
     sync_map_zone_tree(frame, hud);
 }
 
 pub fn update_ui_setup(
     frame: &frame::FrameState,
-    scene: &mut render_scene::RenderSceneState,
-    net: &mut net::NetState,
+    scene: &mut render_frontend::scene::RenderSceneState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
 ) {
     sync_zone_atlases(frame, hud, assets);
     warm_hud_images(scene, hud, assets);
     sync_frontend_camera(frame, scene);
-    hud_stamp_setup(hud, &mut net.update_phase_census);
 }
 
-pub fn update_ui_visibility(
-    frame: &frame::FrameState,
-    net: &mut net::NetState,
-    hud: &mut HudState,
-) {
-    hud_stamp_deferred(hud, &mut net.update_phase_census);
+pub fn update_ui_visibility(frame: &frame::FrameState, hud: &mut HudState) {
     sync_hud_visibility(frame, hud);
-    hud_stamp_visibility(hud, &mut net.update_phase_census);
 }
 
 fn hud_root_should_show(screen: AppScreen, ui_draw: bool) -> bool {
@@ -172,10 +156,9 @@ fn hide_tess_when_hud_hidden(frame: &frame::FrameState, hud: &mut HudState) {
 
 pub(crate) fn flush_hud_frame(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     hud: &mut HudState,
 ) {
-    let _body = gpu_list::TessBody::open();
     let mut writer = gpu_list::HudTessWriter {
         surface: &hud.surface,
         hud_images: &mut hud.images,
@@ -305,7 +288,7 @@ fn sync_zone_atlases(frame: &frame::FrameState, hud: &mut HudState, assets: HudA
 }
 
 fn warm_hud_images(
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
 ) {
@@ -320,16 +303,16 @@ fn warm_hud_images(
 
 fn sync_frontend_camera(
     frame: &frame::FrameState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut render_frontend::scene::RenderSceneState,
 ) {
     if frame.screen == AppScreen::MainMenu && frame.lifecycle.scope == frame::MatchScope::Absent {
         if scene.cameras.frontend.is_none() {
-            scene.cameras.frontend = Some(render_scene::OverlayCameraSlot::scene_3d(
-                render_scene::camera_state::CameraState {
+            scene.cameras.frontend = Some(render_frontend::scene::OverlayCameraSlot::scene_3d(
+                render_frontend::scene::camera_state::CameraState {
                     order: -1,
                     ..Default::default()
                 },
-                render_scene::NativeMsaa::Off,
+                render_frontend::scene::NativeMsaa::Off,
                 true,
                 true,
             ));
@@ -342,66 +325,4 @@ fn sync_frontend_camera(
 fn sync_hud_visibility(frame: &frame::FrameState, hud: &mut HudState) {
     let show = frame.hud_draw.0 && hud_root_should_show(frame.screen, frame.ui_draw.0);
     hud.root_visible.0 = Some(i32::from(show));
-}
-
-#[derive(Default)]
-pub(crate) struct HudPresentStamp(Option<Instant>);
-
-fn hud_stamp_open(hud: &mut HudState) {
-    hud.present_stamp.0 = Some(Instant::now());
-}
-
-fn hud_stamp_setup(hud: &mut HudState, census: &mut net::UpdatePhaseCensus) {
-    let now = Instant::now();
-    census.hud_root_setup_ms = hud
-        .present_stamp
-        .0
-        .map(|t| (now - t).as_secs_f32() * 1000.0);
-    hud.present_stamp.0 = Some(now);
-}
-
-fn hud_stamp_deferred(hud: &mut HudState, census: &mut net::UpdatePhaseCensus) {
-    let now = Instant::now();
-    census.present_apply_deferred_ms = hud
-        .present_stamp
-        .0
-        .map(|t| (now - t).as_secs_f32() * 1000.0);
-    hud.present_stamp.0 = Some(now);
-}
-
-fn hud_stamp_visibility(hud: &HudState, census: &mut net::UpdatePhaseCensus) {
-    let now = Instant::now();
-    census.hud_visibility_ms = hud
-        .present_stamp
-        .0
-        .map(|t| (now - t).as_secs_f32() * 1000.0);
-}
-
-fn hud_surfaces_open(hud: &mut HudState) {
-    let now = Instant::now();
-    hud.present_stamp.0 = Some(now);
-    hud.stage_stamp.0 = Some(now);
-    hud.pass = HudTessPass::default();
-}
-
-#[derive(Default)]
-pub(crate) struct HudStageStamp(Option<Instant>);
-
-fn hud_stage_close<const N: usize>(hud: &mut HudState, census: &mut net::UpdatePhaseCensus) {
-    let now = Instant::now();
-    if let Some(t) = hud.stage_stamp.0 {
-        census.hud_stage_ms[N] = Some((now - t).as_secs_f32() * 1000.0);
-    }
-    hud.stage_stamp.0 = Some(now);
-}
-
-fn hud_surfaces_close(hud: &HudState, census: &mut net::UpdatePhaseCensus) {
-    let now = Instant::now();
-    census.hud_surfaces_ms = hud
-        .present_stamp
-        .0
-        .map(|t| (now - t).as_secs_f32() * 1000.0);
-    let (body_ms, jobs) = gpu_list::take_tess_body_cost();
-    census.hud_tess_body_ms = Some(body_ms);
-    census.hud_tess_jobs = Some(jobs);
 }

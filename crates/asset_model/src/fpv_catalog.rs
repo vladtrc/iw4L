@@ -1,44 +1,27 @@
-use std::collections::HashMap;
+use std::ops::Deref;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
+use asset_core::{FamilyId, FpvMeshIndex, ZoneOwner};
+use asset_material::{MaterialCatalog, MaterialDefinitions};
 use fastfile_iw4::{ScriptStrings, ZoneStream};
 
-use crate::asset_graph::{
-    AssetEdge, AssetEdgeCensus, capture_xmodel_material_slots, stamp_xmodel_material_edges,
-};
 use crate::model_skel::{FpvSkel, capture_fpv_skel};
+use crate::skel_catalog::{SkelCatalog, SkelEntry, SkelKey, require_ns};
 use crate::{ModelKind, model_kind};
-use asset_core::FamilyId;
-use asset_core::FpvMeshIndex;
-use asset_material::{MaterialCatalog, MaterialDefinitions};
 
 pub const VIEWHANDS_NAME: &str = "viewmodel_base_viewhands";
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct FpvMeshKey {
-    pub namespace: FamilyId,
-    pub name: String,
-}
+pub use crate::skel_catalog::TagViewBind;
 
-impl FpvMeshKey {
-    pub fn new(namespace: FamilyId, name: &str) -> Self {
-        Self {
-            namespace,
-            name: ascii_lower(name),
-        }
-    }
-
-    pub fn display(&self) -> String {
-        format!("{}:xmodel/{}", self.namespace.as_str(), self.name)
-    }
-}
+pub type FpvMeshKey = SkelKey;
+pub type FpvMeshEntry = SkelEntry<Arc<FpvSkel>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FpvHands {
     FromScript { namespace: FamilyId, name: String },
     FromKit { namespace: FamilyId, name: String },
-
     FromWeaponDef { namespace: FamilyId, name: String },
-
     GameDefault { namespace: FamilyId, name: String },
     Unresolved,
 }
@@ -114,132 +97,57 @@ impl FpvHands {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct TagViewBind {
-    pub quat: [f32; 4],
-    pub trans: [f32; 3],
-}
-
-#[derive(Clone, Debug)]
-pub struct FpvMeshEntry {
-    pub namespace: FamilyId,
-    pub skel: std::sync::Arc<FpvSkel>,
-
-    pub material_keys: Vec<Option<asset_core::MaterialKey>>,
-
-    pub material_edges: Vec<AssetEdge<crate::MaterialSpace>>,
-}
-
-impl FpvMeshEntry {
-    fn from_skel(
-        namespace: FamilyId,
-        skel: std::sync::Arc<FpvSkel>,
-        materials: Option<&MaterialCatalog>,
-    ) -> Self {
-        let (material_keys, material_edges) =
-            capture_xmodel_material_slots(&skel.surface_materials, materials.map(|c| &**c));
-        Self {
-            namespace,
-            skel,
-            material_keys,
-            material_edges,
-        }
-    }
-
-    pub fn key(&self) -> FpvMeshKey {
-        FpvMeshKey::new(self.namespace, &self.skel.name)
-    }
-
-    pub(crate) fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
-        stamp_xmodel_material_edges(
-            &mut self.material_keys,
-            &mut self.material_edges,
-            &self.skel.surface_materials,
-            materials,
-        );
-    }
-
-    pub fn material_present_name(&self, surface: usize) -> Option<&str> {
-        self.material_edges
-            .get(surface)?
-            .is_bound()
-            .then(|| Some(self.material_keys.get(surface)?.as_ref()?.name.as_str()))
-            .flatten()
-    }
-
-    pub fn tag_view(&self) -> Option<TagViewBind> {
-        let i = self.skel.tag_view?;
-        let b = self.skel.bones.get(i)?;
-        Some(TagViewBind {
-            quat: b.quat,
-            trans: b.trans,
-        })
-    }
-
-    pub fn tag_weapon(&self) -> Option<TagViewBind> {
-        let i = self.skel.tag_weapon?;
-        let b = self.skel.bones.get(i)?;
-        Some(TagViewBind {
-            quat: b.quat,
-            trans: b.trans,
-        })
-    }
-
-    pub fn bone_count(&self) -> usize {
-        self.skel.bones.len()
-    }
-}
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct FpvMeshCatalog {
-    identity: u64,
-    entries: Vec<FpvMeshEntry>,
-    indices: HashMap<FpvMeshKey, usize>,
-    order: Vec<FpvMeshKey>,
-
-    zones: Vec<crate::ZoneOwner>,
-
+    inner: SkelCatalog<SkelKey>,
     pub map_namespace: Option<FamilyId>,
 }
 
-#[derive(Clone, Debug, Default)]
+impl Deref for FpvMeshCatalog {
+    type Target = SkelCatalog<SkelKey>;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct FpvMeshBuild {
     catalog: FpvMeshCatalog,
-    capture_zone: crate::ZoneOwner,
+    capture_zone: ZoneOwner,
+    #[serde(skip)]
     strings: ScriptStrings,
     capture_ns: Option<FamilyId>,
 }
 
-impl std::ops::Deref for FpvMeshBuild {
+impl Deref for FpvMeshBuild {
     type Target = FpvMeshCatalog;
-
     fn deref(&self) -> &Self::Target {
         &self.catalog
     }
 }
 
 impl FpvMeshBuild {
-    pub fn publish(self) -> FpvMeshCatalog {
-        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let mut catalog = self.catalog;
-        catalog.identity = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        catalog
+    pub fn publish(mut self) -> FpvMeshCatalog {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        self.catalog
+            .inner
+            .bump_identity(&NEXT_ID, "fpv product revision exhausted");
+        self.catalog
     }
-
     pub fn set_strings(&mut self, strings: ScriptStrings) {
         self.strings = strings;
     }
-
     pub fn set_capture_ns(&mut self, ns: FamilyId) {
         self.capture_ns = Some(ns);
     }
-
-    pub fn set_capture_zone(&mut self, zone: crate::ZoneOwner) {
+    pub fn set_capture_zone(&mut self, zone: ZoneOwner) {
         self.capture_zone = zone;
     }
-
     pub fn set_map_namespace(&mut self, ns: Option<FamilyId>) {
         self.catalog.map_namespace = ns;
+    }
+    pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
+        self.catalog.inner.resolve_materials(materials);
     }
 
     pub fn capture(&mut self, stream: &ZoneStream<'_>, materials: &MaterialCatalog) {
@@ -255,225 +163,73 @@ impl FpvMeshBuild {
         if model_kind(name) != Some(ModelKind::Fpv) {
             return;
         }
-        let Some(skel) = capture_fpv_skel(stream, &self.strings, geometry, Some(materials)) else {
-            return;
-        };
-        self.insert_captured(skel, Some(materials));
+        if let Some(skel) = capture_fpv_skel(stream, &self.strings, geometry, Some(materials)) {
+            self.insert_captured(skel, Some(materials));
+        }
     }
 
     pub fn capture_shared(
         &mut self,
         ns: Option<FamilyId>,
-        skel: &std::sync::Arc<FpvSkel>,
+        skel: &Arc<FpvSkel>,
         materials: &MaterialCatalog,
     ) {
-        if crate::classify_model(
-            ns.or(self.capture_ns)
-                .expect("asset capture requires an explicit family"),
-            &skel.name,
-        ) == Some(ModelKind::Fpv)
-        {
-            self.insert_in(
-                ns.or(self.capture_ns)
-                    .expect("asset capture requires an explicit family"),
-                skel.clone(),
-                Some(materials),
-            );
+        let ns = require_ns(ns.or(self.capture_ns));
+        if crate::classify_model(ns, &skel.name) == Some(ModelKind::Fpv) {
+            self.insert_in(ns, skel.clone(), Some(materials));
         }
     }
 
     pub fn insert_captured(&mut self, skel: FpvSkel, materials: Option<&MaterialCatalog>) {
-        self.insert_in(
-            self.capture_ns
-                .expect("asset capture requires an explicit family"),
-            skel,
-            materials,
-        );
+        self.insert_in(require_ns(self.capture_ns), skel, materials);
     }
 
     pub fn insert_in(
         &mut self,
         ns: FamilyId,
-        skel: impl Into<std::sync::Arc<FpvSkel>>,
+        skel: impl Into<Arc<FpvSkel>>,
         materials: Option<&MaterialCatalog>,
     ) {
         let entry = FpvMeshEntry::from_skel(ns, skel.into(), materials);
-        self.retain(entry.key(), entry);
-    }
-
-    fn retain(&mut self, key: FpvMeshKey, entry: FpvMeshEntry) {
-        if let Some(&pos) = self.catalog.indices.get(&key) {
-            self.catalog.zones[pos] = self.capture_zone;
-            self.catalog.entries[pos] = entry;
-        } else {
-            self.catalog
-                .indices
-                .insert(key.clone(), self.catalog.entries.len());
-            self.catalog.order.push(key.clone());
-            self.catalog.zones.push(self.capture_zone);
-            self.catalog.entries.push(entry);
-        }
+        self.catalog
+            .inner
+            .insert_entry(entry.key(), entry, self.capture_zone, true);
     }
 
     pub fn absorb(&mut self, mut other: Self) -> usize {
-        let saved = self.capture_zone;
-        let mut added = 0;
-        let order = std::mem::take(&mut other.catalog.order);
-        let entries = std::mem::take(&mut other.catalog.entries);
-        for (i, (key, entry)) in order.into_iter().zip(entries).enumerate() {
-            self.capture_zone = other
-                .catalog
-                .zones
-                .get(i)
-                .copied()
-                .unwrap_or(other.capture_zone);
-            let vacant = !self.catalog.indices.contains_key(&key);
-            self.retain(key, entry);
-            if vacant {
-                added += 1;
-            }
-        }
-        self.capture_zone = saved;
-        added
-    }
-
-    pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
-        for entry in &mut self.catalog.entries {
-            entry.resolve_materials(materials);
-        }
+        self.catalog
+            .inner
+            .merge_from(&mut other.catalog.inner, other.capture_zone, true)
     }
 }
 
 impl FpvMeshCatalog {
-    pub fn identity(&self) -> u64 {
-        self.identity
-    }
-
-    pub fn index_by_name(&self, ns: FamilyId, name: &str) -> Option<usize> {
-        let key = FpvMeshKey::new(ns, name);
-        self.indices.get(&key).copied()
-    }
-
-    pub fn zone_of(&self, index: usize) -> crate::ZoneOwner {
-        self.zones
-            .get(index)
-            .copied()
-            .unwrap_or(asset_core::ZoneOwner::UNKNOWN)
-    }
-
-    pub fn get_at(&self, index: usize) -> Option<&FpvMeshEntry> {
-        self.entries.get(index)
-    }
-
-    pub fn name_at(&self, index: usize) -> Option<&str> {
-        self.order.get(index).map(|k| k.name.as_str())
-    }
-
-    pub fn material_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for entry in &self.entries {
-            for edge in &entry.material_edges {
-                census.push(*edge);
-            }
-        }
-        census
-    }
-
-    pub fn material_unresolved_hints(&self) -> Vec<&str> {
-        let mut names = Vec::new();
-        for entry in &self.entries {
-            for (edge, key) in entry.material_edges.iter().zip(entry.material_keys.iter()) {
-                if edge.is_unresolved()
-                    && let Some(name) = key.as_ref().map(|key| key.name.as_str())
-                    && !name.is_empty()
-                    && !names.contains(&name)
-                {
-                    names.push(name);
-                }
-            }
-        }
-        names.sort_unstable();
-        names
-    }
-
-    pub fn material_bound_zones(&self) -> String {
-        crate::bound_zone_names(
-            self.entries
-                .iter()
-                .flat_map(|entry| entry.material_edges.iter()),
-        )
-    }
-
-    pub fn get(&self, ns: FamilyId, name: &str) -> Option<&FpvMeshEntry> {
-        self.index_by_name(ns, name)
-            .and_then(|index| self.get_at(index))
-    }
-
-    pub fn bound_material_indices(&self) -> impl Iterator<Item = usize> + '_ {
-        self.entries.iter().flat_map(|entry| {
-            entry
-                .material_edges
-                .iter()
-                .filter_map(|edge| edge.bound_index())
-        })
-    }
-
     pub fn hands(&self) -> Option<&FpvMeshEntry> {
         self.hands_in(FamilyId::IW4)
     }
-
     pub fn hands_in(&self, ns: FamilyId) -> Option<&FpvMeshEntry> {
         self.get_hands(&FpvHands::game_default(ns))
     }
-
     pub fn get_hands(&self, hands: &FpvHands) -> Option<&FpvMeshEntry> {
         let (ns, name) = hands.key()?;
         self.get(ns, name)
     }
-
-    pub fn names_in(&self, ns: FamilyId) -> impl Iterator<Item = &str> {
-        self.order
-            .iter()
-            .filter(move |k| k.namespace == ns)
-            .map(|k| k.name.as_str())
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub fn contains(&self, ns: FamilyId, name: &str) -> bool {
-        self.indices.contains_key(&FpvMeshKey::new(ns, name))
-    }
-
-    pub fn namespace_count(&self, ns: FamilyId) -> usize {
-        self.order.iter().filter(|k| k.namespace == ns).count()
-    }
-
-    pub fn collide_name_count(&self) -> usize {
-        let mut seen: HashMap<&str, std::collections::BTreeSet<FamilyId>> = HashMap::new();
-        for key in &self.order {
-            seen.entry(key.name.as_str())
-                .or_default()
-                .insert(key.namespace);
-        }
-        seen.values().filter(|families| families.len() >= 2).count()
-    }
-
     pub fn tag_view_count(&self) -> usize {
-        self.entries
+        self.inner
             .iter()
-            .filter(|e| e.skel.tag_view.is_some())
+            .filter(|(_, e)| e.skel.tag_view.is_some())
             .count()
     }
-}
-
-fn ascii_lower(name: &str) -> String {
-    name.to_ascii_lowercase()
+    pub fn family_mesh(&self, index: FpvMeshIndex, family: FamilyId) -> Option<FpvMeshHandle> {
+        crate::model_family(family)?;
+        (self.identity() != 0 && self.get_at(index.order())?.namespace == family).then_some(
+            FpvMeshHandle {
+                index,
+                owner: self.identity(),
+                family,
+            },
+        )
+    }
 }
 
 const SCOPE_ATTACH_TAGS: &[&str] = &[
@@ -494,7 +250,7 @@ pub struct FpvMount {
     pub tag: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AmmunitionVisualMode {
     Absent,
     Embedded { bone: u16 },
@@ -532,14 +288,14 @@ impl FpvMountPlan {
                 && (pose.num_root_bones..count).all(|bone| entry.skel.parent_of(bone).is_some())
                 && entry.skel.vert_skin.iter().all(|skin| {
                     (0..4)
-                        .filter(|index| {
-                            if *index == 0 {
+                        .filter(|&i| {
+                            if i == 0 {
                                 !skin.primary_is_zero()
                             } else {
-                                skin.has_extra_weight(*index)
+                                skin.has_extra_weight(i)
                             }
                         })
-                        .all(|index| usize::from(skin.bones[index]) < count)
+                        .all(|i| usize::from(skin.bones[i]) < count)
                 })
         });
         if !valid {
@@ -559,11 +315,11 @@ impl FpvMountPlan {
                     skin.bones
                         .iter()
                         .enumerate()
-                        .filter(|(index, _)| {
-                            if *index == 0 {
+                        .filter(|&(i, _)| {
+                            if i == 0 {
                                 !skin.primary_is_zero()
                             } else {
-                                skin.has_extra_weight(*index)
+                                skin.has_extra_weight(i)
                             }
                         })
                         .any(|(_, bound)| {
@@ -607,6 +363,15 @@ pub struct FpvMountError {
     pub detail: &'static str,
 }
 
+impl FpvMountError {
+    fn new(model: impl Into<String>, detail: &'static str) -> Self {
+        Self {
+            model: model.into(),
+            detail,
+        }
+    }
+}
+
 impl core::fmt::Display for FpvMountError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "FPV model `{}`: {}", self.model, self.detail)
@@ -622,13 +387,11 @@ fn scope_attach_tag_name<'a>(gun_bones: &'a [String], scope_bones: &[String]) ->
         return Some(hit.as_str());
     }
     for tag in SCOPE_ATTACH_TAGS {
-        if !scope_bones
+        if scope_bones
             .iter()
             .any(|name| name.eq_ignore_ascii_case(tag))
+            && let Some(hit) = gun_bones.iter().find(|name| name.eq_ignore_ascii_case(tag))
         {
-            continue;
-        }
-        if let Some(hit) = gun_bones.iter().find(|name| name.eq_ignore_ascii_case(tag)) {
             return Some(hit.as_str());
         }
     }
@@ -641,6 +404,20 @@ fn scope_attach_tag_name<'a>(gun_bones: &'a [String], scope_bones: &[String]) ->
     })
 }
 
+fn require_posed<'a>(
+    catalog: &'a FpvMeshCatalog,
+    model: FpvMeshIndex,
+    kind: &'static str,
+) -> Result<&'a FpvSkel, FpvMountError> {
+    let entry = catalog
+        .get_at(model.order())
+        .ok_or_else(|| FpvMountError::new(format!("#{}", model.order()), kind))?;
+    if entry.skel.pose.is_none() {
+        return Err(FpvMountError::new(&entry.skel.name, "has no pose source"));
+    }
+    Ok(&entry.skel)
+}
+
 pub fn plan_fpv_mounts(
     catalog: &FpvMeshCatalog,
     gun: FpvMeshIndex,
@@ -648,30 +425,10 @@ pub fn plan_fpv_mounts(
     rocket: Option<FpvMeshIndex>,
     on_gun_root: bool,
 ) -> Result<FpvMountPlan, FpvMountError> {
-    let gun_entry = catalog.get_at(gun.order()).ok_or_else(|| FpvMountError {
-        model: format!("#{}", gun.order()),
-        detail: "gun missing from FPV catalog",
-    })?;
-    let gun_skel = &gun_entry.skel;
-    if gun_skel.pose.is_none() {
-        return Err(FpvMountError {
-            model: gun_skel.name.clone(),
-            detail: "gun has no pose source",
-        });
-    }
+    let gun_skel = require_posed(catalog, gun, "gun missing from FPV catalog")?;
     let mut selected: Vec<FpvMount> = Vec::with_capacity(attachments.len());
     for &model in attachments {
-        let entry = catalog.get_at(model.order()).ok_or_else(|| FpvMountError {
-            model: format!("#{}", model.order()),
-            detail: "attachment missing from FPV catalog",
-        })?;
-        let skel = &entry.skel;
-        if skel.pose.is_none() {
-            return Err(FpvMountError {
-                model: skel.name.clone(),
-                detail: "attachment has no pose source",
-            });
-        }
+        let skel = require_posed(catalog, model, "attachment missing from FPV catalog")?;
         let on_attachment = skel.bone_names.first().and_then(|root| {
             selected.iter().enumerate().rev().find_map(|(slot, mount)| {
                 let bones = &catalog.get_at(mount.model.order())?.skel.bone_names;
@@ -685,7 +442,7 @@ pub fn plan_fpv_mounts(
             gun_skel
                 .bone_names
                 .iter()
-                .any(|name| name.eq_ignore_ascii_case(root))
+                .any(|n| n.eq_ignore_ascii_case(root))
         });
         let gun_root = || {
             let tag = skel.mount_tag.as_deref().and_then(|tag| {
@@ -708,9 +465,11 @@ pub fn plan_fpv_mounts(
         } else {
             on_attachment.or_else(on_gun)
         };
-        let (parent_model, tag) = joint.ok_or_else(|| FpvMountError {
-            model: skel.name.clone(),
-            detail: "no compatible mount on gun or earlier attachment",
+        let (parent_model, tag) = joint.ok_or_else(|| {
+            FpvMountError::new(
+                &skel.name,
+                "no compatible mount on gun or earlier attachment",
+            )
         })?;
         selected.push(FpvMount {
             model,
@@ -720,23 +479,13 @@ pub fn plan_fpv_mounts(
     }
     let rocket = rocket
         .map(|model| {
-            let entry = catalog.get_at(model.order()).ok_or_else(|| FpvMountError {
-                model: format!("#{}", model.order()),
-                detail: "rocket missing from FPV catalog",
-            })?;
-            if entry.skel.pose.is_none() {
-                return Err(FpvMountError {
-                    model: entry.skel.name.clone(),
-                    detail: "rocket has no pose source",
-                });
-            }
+            let skel = require_posed(catalog, model, "rocket missing from FPV catalog")?;
             let tag = gun_skel
                 .bone_names
                 .iter()
                 .find(|name| name.eq_ignore_ascii_case("tag_clip"))
-                .ok_or_else(|| FpvMountError {
-                    model: entry.skel.name.clone(),
-                    detail: "gun has no tag_clip rocket mount",
+                .ok_or_else(|| {
+                    FpvMountError::new(&skel.name, "gun has no tag_clip rocket mount")
                 })?;
             Ok(FpvMount {
                 model,
@@ -761,12 +510,12 @@ pub fn plan_fpv_mounts(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FpvMeshHandle {
-    index: crate::FpvMeshIndex,
+    index: FpvMeshIndex,
     owner: u64,
     family: FamilyId,
 }
 impl FpvMeshHandle {
-    pub fn index(self) -> crate::FpvMeshIndex {
+    pub fn index(self) -> FpvMeshIndex {
         self.index
     }
     pub fn owner(self) -> u64 {
@@ -774,21 +523,5 @@ impl FpvMeshHandle {
     }
     pub fn family(self) -> FamilyId {
         self.family
-    }
-}
-impl FpvMeshCatalog {
-    pub fn family_mesh(
-        &self,
-        index: crate::FpvMeshIndex,
-        family: FamilyId,
-    ) -> Option<FpvMeshHandle> {
-        crate::model_family(family)?;
-        (self.identity() != 0 && self.get_at(index.order())?.namespace == family).then_some(
-            FpvMeshHandle {
-                index,
-                owner: self.identity(),
-                family,
-            },
-        )
     }
 }

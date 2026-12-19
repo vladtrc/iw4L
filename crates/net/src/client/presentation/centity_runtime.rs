@@ -19,18 +19,6 @@ pub struct CurrentLerpState {
     pub apos: Trajectory,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CEntityFxHandle {
-    #[default]
-    None,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CEntityDobjHandle {
-    #[default]
-    None,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CEntityRuntime {
     pub next_state: EntityState,
@@ -46,8 +34,6 @@ pub struct CEntityRuntime {
     pub pose_time_ms: i32,
 
     pub previous_pose: Option<(CurrentLerpState, i32)>,
-    pub fx_handle: CEntityFxHandle,
-    pub dobj_handle: CEntityDobjHandle,
 }
 
 impl CEntityRuntime {
@@ -251,8 +237,6 @@ pub fn shutdown_entity(rt: &mut CEntityRuntime) {
     rt.pose_e_type = 0;
     rt.previous_pose = None;
     rt.current_valid &= !CURRENT_VALID_IN_NEXT;
-    rt.fx_handle = CEntityFxHandle::None;
-    rt.dobj_handle = CEntityDobjHandle::None;
 }
 
 pub fn reset_entity(rt: &mut CEntityRuntime, next: EntityState, at_time_ms: i32, new_entity: bool) {

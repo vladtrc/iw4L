@@ -3,12 +3,16 @@
 
 extern crate alloc;
 
+pub mod trace;
+
 mod area_entities;
 mod box_query;
 mod capsule_query;
 mod cmodel;
 mod layouts;
 mod mesh;
+mod shared_rows;
+pub use shared_rows::SharedRows;
 mod temp_box;
 mod world_trace;
 mod xmodel_trace;
@@ -16,8 +20,8 @@ mod xmodel_trace;
 pub use box_query::{BoxSweepError, sweep_box_capsule};
 pub use capsule_query::Hit as ConvexSweepHit;
 
+use crate::trace::{BrushRef, Trace, TraceShape, trace_shape};
 use alloc::vec::Vec;
-use trace_iw4::{BrushRef, Trace, TraceShape, trace_shape};
 
 pub use area_entities::{
     AREA_SECTOR_COUNT, AreaBounds, AreaEntityLink, AreaEntityWorld, AreaEntityWorldError,
@@ -33,12 +37,12 @@ pub use layouts::{
 };
 pub use mesh::{
     ClipAabbNode, ClipBorder, ClipMeshRef, ClipMeshTables, ClipPartition, VERTS_PER_SEGMENT,
-    aabb_forest_roots, flatten_tri_material_index, flatten_tri_surface_flags, trace_through_mesh,
+    aabb_forest_roots, flatten_tri_material_index, flatten_tri_surface_flags,
     trace_through_mesh_into,
 };
 pub use temp_box::transformed_temp_capsule_trace;
 pub use world_trace::{
-    ClipWorldWinner, combine_brush_mesh, finish_mesh_forest_fallback, trace_brush_and_mesh,
+    ClipWorldWinner, finish_mesh_forest_fallback, trace_brush_and_mesh,
     trace_brush_and_mesh_with_winner, trace_leaf_brushes_into, trace_leaf_mesh_into,
 };
 pub use xmodel_trace::{
@@ -124,13 +128,13 @@ impl TraceExtents {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClipNode {
     pub plane: [f32; 4],
     pub children: [i32; 2],
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ClipLeaf {
     pub first_brush: u32,
     pub num_brushes: u16,
@@ -222,19 +226,6 @@ pub fn trace_linear_with_glass<B: BrushView>(
     )
 }
 
-pub fn collect_leaf_hits<B: BrushView>(map: &ClipMapRef<'_, B>, ext: &TraceExtents) -> LeafHits {
-    let mut hits = LeafHits::default();
-    if map.nodes.is_empty() || map.leaves.is_empty() {
-        return hits;
-    }
-    let always_one = || 1.0_f32;
-    walk_clip_tree(map, ext, &always_one, &mut |leaf| {
-        hits.visit_leaf(leaf, map.leafbrushes);
-    });
-    hits.finish();
-    hits
-}
-
 pub fn position_leaf_hits<B: BrushView>(
     map: &ClipMapRef<'_, B>,
     ext: &TraceExtents,
@@ -279,53 +270,6 @@ pub fn position_leaf_hits<B: BrushView>(
     }
     hits.finish();
     Some(hits)
-}
-
-pub fn trace_selected_brushes_with_glass<B: BrushView>(
-    map: &ClipMapRef<'_, B>,
-    brush_ids: &[u16],
-    ext: &TraceExtents,
-    glass_is_solid: &dyn Fn(u16) -> bool,
-) -> Trace {
-    let mut selected: Vec<BrushRef<'_>> = Vec::with_capacity(brush_ids.len());
-    for &id in brush_ids {
-        if let Some(b) = map.brushes.get(id as usize) {
-            if !brush_glass_allowed(b, glass_is_solid) {
-                continue;
-            }
-            selected.push(brush_ref(b));
-        }
-    }
-    trace_shape(
-        selected.iter().copied(),
-        ext.start,
-        ext.end,
-        ext.mins,
-        ext.maxs,
-        ext.mask,
-        ext.shape,
-    )
-}
-
-pub fn trace_through_tree_with_glass<B: BrushView>(
-    map: &ClipMapRef<'_, B>,
-    ext: &TraceExtents,
-    glass_is_solid: &dyn Fn(u16) -> bool,
-) -> Trace {
-    if map.nodes.is_empty() || map.leaves.is_empty() {
-        return trace_linear_with_glass(map, ext, glass_is_solid);
-    }
-    let mut best = Trace {
-        fraction: 1.0,
-        endpos: ext.end,
-        ..Trace::default()
-    };
-    let frac = core::cell::Cell::new(1.0_f32);
-    walk_clip_tree(map, ext, &|| frac.get(), &mut |leaf| {
-        trace_leaf_brushes_into(map, leaf, ext, glass_is_solid, &mut best);
-        frac.set(best.fraction);
-    });
-    best
 }
 
 pub fn walk_clip_tree<B: BrushView>(

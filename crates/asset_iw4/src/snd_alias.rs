@@ -1,9 +1,5 @@
 use crate::size::{SND_ALIAS, SND_CURVE};
 
-pub const SND_ALIAS_ALIAS_NAME: usize = 0x00;
-
-pub const SND_ALIAS_SUBTITLE: usize = 0x04;
-
 pub const SND_ALIAS_SECONDARY: usize = 0x08;
 
 pub const SND_ALIAS_CHAIN: usize = 0x0c;
@@ -26,27 +22,15 @@ pub const SND_ALIAS_DIST_MIN: usize = 0x2c;
 
 pub const SND_ALIAS_DIST_MAX: usize = 0x30;
 
-pub const SND_ALIAS_VELOCITY_MIN: usize = 0x34;
-
 pub const SND_ALIAS_FLAGS: usize = 0x38;
 
 pub const SND_ALIAS_SLAVE_PERCENTAGE: usize = 0x3c;
 
 pub const SND_ALIAS_PROBABILITY: usize = 0x40;
 
-pub const SND_ALIAS_LFE_PERCENTAGE: usize = 0x44;
-
-pub const SND_ALIAS_CENTER_PERCENTAGE: usize = 0x48;
-
 pub const SND_ALIAS_START_DELAY: usize = 0x4c;
 
 pub const SND_ALIAS_VOLUME_FALLOFF_CURVE: usize = 0x50;
-
-pub const SND_ALIAS_ENVELOP_MIN: usize = 0x54;
-
-pub const SND_ALIAS_ENVELOP_MAX: usize = 0x58;
-
-pub const SND_ALIAS_ENVELOP_PERCENTAGE: usize = 0x5c;
 
 pub const SND_ALIAS_SPEAKER_MAP: usize = 0x60;
 
@@ -63,12 +47,9 @@ pub const SND_ALIAS_FLAG_FULL_REVERB: u32 = 0x8;
 pub const SND_ALIAS_FLAG_RANDOM_START: u32 = 0x20;
 
 pub const SND_ALIAS_FLAG_TYPE_SHIFT: u32 = 7;
-pub const SND_ALIAS_FLAG_TYPE_MASK: u32 = 0x180;
 
 pub const SND_ALIAS_FLAG_CHANNEL_SHIFT: u32 = 9;
 pub const SND_ALIAS_FLAG_CHANNEL_MASK: u32 = 0x3f;
-
-pub const SND_CURVE_FILENAME: usize = 0x00;
 
 pub const SND_CURVE_KNOT_COUNT: usize = 0x04;
 
@@ -118,10 +99,6 @@ impl SndAliasFlags {
         (self.raw >> SND_ALIAS_FLAG_CHANNEL_SHIFT) & SND_ALIAS_FLAG_CHANNEL_MASK
     }
 
-    pub const fn sample_kind(self) -> SndAliasSampleKind {
-        SndAliasSampleKind::from_field(self.raw >> SND_ALIAS_FLAG_TYPE_SHIFT)
-    }
-
     pub const fn looping(self) -> bool {
         self.raw & SND_ALIAS_FLAG_LOOPING != 0
     }
@@ -132,14 +109,6 @@ impl SndAliasFlags {
 
     pub const fn slave(self) -> bool {
         self.raw & SND_ALIAS_FLAG_SLAVE != 0
-    }
-
-    pub const fn full_reverb(self) -> bool {
-        self.raw & SND_ALIAS_FLAG_FULL_REVERB != 0
-    }
-
-    pub const fn random_start(self) -> bool {
-        self.raw & SND_ALIAS_FLAG_RANDOM_START != 0
     }
 }
 

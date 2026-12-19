@@ -1,8 +1,8 @@
 use std::path::{Component, Path, PathBuf};
 
 use frame::FrameState;
-use render::RenderState;
-use render::diag::capture::{CaptureQueue, CaptureRequest};
+use render_frontend::composition::RenderState;
+use render_frontend::composition::diag::capture::{CaptureQueue, CaptureRequest};
 
 use crate::{ConsoleCommand, ConsoleDomain};
 
@@ -61,7 +61,7 @@ pub(crate) fn route_capture_commands(
 
             "exit" | "quit" => {
                 let (queued, writing) = CaptureQueue::owed_at_exit(capture);
-                render::diag::capture::exit_is_user_quit();
+                render_frontend::composition::diag::capture::exit_is_user_quit();
                 diag::lifecycle_boundary("quit_requested", "");
                 if queued + writing > 0 {
                     console.echo_line(format!(

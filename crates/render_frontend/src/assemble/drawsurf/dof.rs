@@ -113,9 +113,9 @@ pub fn update_dof(
     frame_state: &frame::FrameState,
     assets: crate::RenderFrontendAssets<'_>,
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
+    anim: &crate::presentation_anim::RenderAnimState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let view = &scene_state.prepared_scene_view;
     let znear = &scene_state.r_znear;

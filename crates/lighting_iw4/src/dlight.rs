@@ -14,11 +14,6 @@ pub struct SceneDlight {
 }
 
 #[must_use]
-pub fn dlight_visible(slot: &SceneDlight) -> bool {
-    !slot.used
-}
-
-#[must_use]
 pub fn dlight_partition_prefers(lhs: &GfxLightPack, rhs: &GfxLightPack, view: [f32; 3]) -> bool {
     if lhs.light_type != rhs.light_type {
         return lhs.light_type == GFX_LIGHT_TYPE_SPOT;
@@ -49,49 +44,6 @@ pub fn dlight_hits_aabb(origin: [f32; 3], radius: f32, mid: [f32; 3], half: [f32
         sum += axis * axis;
     }
     sum <= radius * radius
-}
-
-pub fn dlight_select_visible(
-    slots: &[SceneDlight],
-    view: [f32; 3],
-    limit: u32,
-    dest: &mut [usize],
-) -> usize {
-    let mut ids = [0usize; R_DLIGHT_SCENE_CAP as usize];
-    let mut n = 0usize;
-    for (i, slot) in slots.iter().enumerate() {
-        if n == ids.len() {
-            break;
-        }
-        if dlight_visible(slot) {
-            ids[n] = i;
-            n += 1;
-        }
-    }
-    let cap = core::cmp::min(limit, R_DLIGHT_LIMIT_MAX) as usize;
-    if n > cap {
-        ids[..n].sort_by(|&a, &b| {
-            let la = &slots[a].light;
-            let lb = &slots[b].light;
-            match (
-                dlight_partition_prefers(la, lb, view),
-                dlight_partition_prefers(lb, la, view),
-            ) {
-                (true, false) => core::cmp::Ordering::Less,
-                (false, true) => core::cmp::Ordering::Greater,
-                _ => a.cmp(&b),
-            }
-        });
-        n = cap;
-    }
-    let out = core::cmp::min(n, dest.len());
-    dest[..out].copy_from_slice(&ids[..out]);
-    out
-}
-
-#[must_use]
-pub fn dlight_copies_to_backend(light: &GfxLightPack) -> bool {
-    light.light_type != GFX_LIGHT_TYPE_SPOT
 }
 
 #[must_use]

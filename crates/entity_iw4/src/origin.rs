@@ -27,7 +27,7 @@ pub fn parent_link_pose(es: &mut EntityState, origin: [f32; 3], angles: [f32; 3]
     es.apos_tr_type = TR_INTERPOLATE;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DObjAnimMat {
     pub quat: [f32; 4],
 

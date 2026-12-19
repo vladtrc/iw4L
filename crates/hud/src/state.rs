@@ -15,7 +15,6 @@ use crate::killfeed::KillfeedWindow;
 use crate::menus::{FrontendMenus, MenuState, ScriptMenus};
 use crate::overhead_names::{OverheadNameStates, OverheadPosedModelFrame, TargetBoxSettings};
 use crate::playercard::{FrontendLocalVars, PlayerCardCache, UiLocalVars};
-use crate::plugin::{HudPresentStamp, HudStageStamp};
 use crate::reticle::{ReticleAdsLatch, ReticleSprites};
 use crate::splash::{PendingSplash, SplashSlots};
 use crate::surface::Hud2dSurface;
@@ -48,8 +47,6 @@ pub struct HudState {
     pub(crate) rasters: HudRasterCache,
     pub(crate) expr_cache: MenuExprCache,
     pub(crate) root_visible: HudRootVisible,
-    pub(crate) present_stamp: HudPresentStamp,
-    pub(crate) stage_stamp: HudStageStamp,
     pub(crate) reticle_ads_latch: ReticleAdsLatch,
     pub(crate) reticle_sprites: ReticleSprites,
     pub(crate) iris_sprites: IrisSprites,
@@ -74,11 +71,7 @@ pub struct HudState {
     pub(crate) blood_life_cursor: JournalCursor,
     pub(crate) flash_life_cursor: JournalCursor,
     pub(crate) damage_dir_life_cursor: JournalCursor,
-    pub(crate) objectives_cursor: JournalCursor,
-    pub(crate) killfeed_notify_cursor: JournalCursor,
-    pub(crate) playercard_slot_cursor: JournalCursor,
     pub(crate) playercard_splash_cursor: JournalCursor,
-    pub(crate) playercard_open_menu_cursor: JournalCursor,
     pub(crate) splash_cursor: JournalCursor,
     pub(crate) menus_transition_cursor: frame::TransitionCursor,
 }

@@ -47,11 +47,11 @@ pub(crate) fn route_ui_commands(
                 }
             }
             "togglemenu" => {
-                frame.ui_menu_request.write(frame::UiMenuRequest::Toggle);
+                frame.ui_menu_request.push(frame::UiMenuRequest::Toggle);
             }
             "openmenu" | "closemenu" => match cmd.args.as_slice() {
                 [name] => {
-                    frame.ui_menu_request.write(if cmd.name == "openmenu" {
+                    frame.ui_menu_request.push(if cmd.name == "openmenu" {
                         frame::UiMenuRequest::Open(name.clone())
                     } else {
                         frame::UiMenuRequest::Close(name.clone())
@@ -62,7 +62,7 @@ pub(crate) fn route_ui_commands(
             "menutext" => {
                 frame
                     .ui_menu_request
-                    .write(frame::UiMenuRequest::Text(cmd.args.join(" ")));
+                    .push(frame::UiMenuRequest::Text(cmd.args.join(" ")));
             }
             "menukey" => {
                 let key = match cmd.args.first().map(|a| a.to_ascii_lowercase()).as_deref() {
@@ -80,7 +80,7 @@ pub(crate) fn route_ui_commands(
                 };
                 match key {
                     Some(key) => {
-                        frame.ui_menu_request.write(frame::UiMenuRequest::Key(key));
+                        frame.ui_menu_request.push(frame::UiMenuRequest::Key(key));
                     }
                     None => console.echo_line(
                         "usage: menukey escape|enter|up|down|left|right|home|end|backspace|delete",
@@ -102,7 +102,7 @@ pub(crate) fn route_ui_commands(
                     Err(error) => console.echo_line(format!("menu dump: {error}")),
                 },
                 Ok(MenuVerb::Open(name)) => {
-                    frame.ui_menu_request.write(frame::UiMenuRequest::Open(name));
+                    frame.ui_menu_request.push(frame::UiMenuRequest::Open(name));
                 }
                 Ok(MenuVerb::Nav(dir)) => {
                     let key = match dir.as_str() {
@@ -110,17 +110,17 @@ pub(crate) fn route_ui_commands(
                         "down" => frame::UiMenuKey::Down,
                         _ => continue,
                     };
-                    frame.ui_menu_request.write(frame::UiMenuRequest::Key(key));
+                    frame.ui_menu_request.push(frame::UiMenuRequest::Key(key));
                 }
                 Ok(MenuVerb::Accept) => {
                     frame
                         .ui_menu_request
-                        .write(frame::UiMenuRequest::Key(frame::UiMenuKey::Enter));
+                        .push(frame::UiMenuRequest::Key(frame::UiMenuKey::Enter));
                 }
                 Ok(MenuVerb::Back) => {
                     frame
                         .ui_menu_request
-                        .write(frame::UiMenuRequest::Key(frame::UiMenuKey::Escape));
+                        .push(frame::UiMenuRequest::Key(frame::UiMenuKey::Escape));
                 }
             },
             _ => {}

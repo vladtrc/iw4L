@@ -1,4 +1,4 @@
-use trace_iw4::Trace;
+use clipmap_iw4::trace::Trace;
 
 use crate::penetration::Vec3;
 use crate::recovery::{self, Backend, Config, ContactBuffer, Coverage};

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
 use crate::discover::ensure_artifacts_dir;
+use crate::temporary_product::TemporaryProduct;
 
 fn cache_budget_bytes() -> u64 {
     static BUDGET: OnceLock<u64> = OnceLock::new();
@@ -18,17 +19,64 @@ fn cache_budget_bytes() -> u64 {
     })
 }
 
-pub fn cache_get(kind: &str, key: &str) -> Option<Vec<u8>> {
-    let path = cache_path(kind, key).ok()?;
-    fs::read(path).ok()
+pub fn cache_open(kind: &str, key: &str) -> Option<fs::File> {
+    if crate::iwpack::owns_product_kind(kind) {
+        return None;
+    }
+    let file = open_loose(kind, key)?;
+    crate::iwpack::record_product_file_read(kind, key, &file);
+    Some(file)
 }
 
-pub fn cache_open(kind: &str, key: &str) -> Option<fs::File> {
-    fs::File::open(cache_path(kind, key).ok()?).ok()
+fn pinned_paths() -> &'static Mutex<HashSet<PathBuf>> {
+    static PINNED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    PINNED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn pin_path(path: PathBuf) {
+    pinned_paths()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(path);
+}
+
+pub(crate) fn open_loose(kind: &str, key: &str) -> Option<fs::File> {
+    let path = cache_path(kind, key).ok()?;
+    // Pin before opening so an in-progress cache sweep cannot unlink a file
+    // that this process is about to rely on for deferred mip promotion.
+    pin_path(path.clone());
+    fs::File::open(path).ok()
 }
 
 pub fn cache_put(kind: &str, key: &str, bytes: &[u8]) -> Result<(), String> {
     cache_put_with(kind, key, |file| file.write_all(bytes))
+}
+
+thread_local! {
+    static WRITING: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn writing_product(kind: &str, key: &str) -> bool {
+    WRITING.with(|rows| rows.borrow().iter().any(|(k, id)| k == kind && id == key))
+}
+
+struct ProductWrite;
+impl ProductWrite {
+    fn begin(kind: &str, key: &str) -> Result<Self, String> {
+        if writing_product(kind, key) {
+            return Err(format!("recursive cooked product {kind}/{key}"));
+        }
+        WRITING.with(|rows| rows.borrow_mut().push((kind.to_owned(), key.to_owned())));
+        Ok(Self)
+    }
+}
+
+impl Drop for ProductWrite {
+    fn drop(&mut self) {
+        WRITING.with(|rows| {
+            rows.borrow_mut().pop();
+        });
+    }
 }
 
 pub fn cache_put_with(
@@ -36,7 +84,11 @@ pub fn cache_put_with(
     key: &str,
     write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
 ) -> Result<(), String> {
+    if crate::iwpack::owns_product_kind(kind) {
+        return Err(format!("selected iwpack is immutable: {kind}/{key}"));
+    }
     let path = cache_path(kind, key)?;
+    let _writing = ProductWrite::begin(kind, key)?;
     let Some(parent) = path.parent() else {
         return Err(format!("cache path has no directory: {}", path.display()));
     };
@@ -44,34 +96,28 @@ pub fn cache_put_with(
         .map_err(|error| format!("cache mkdir {}: {error}", parent.display()))?;
 
     let tmp = unique_temp(parent, key)?;
-    let write = (|| -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        write(&mut file)
-    })();
-    if let Err(error) = write {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("cache write {}: {error}", tmp.display()));
-    }
+    let (mut temporary, mut file) = TemporaryProduct::create(tmp.clone())
+        .map_err(|error| format!("cache create {}: {error}", tmp.display()))?;
+    write(&mut file)
+        .map_err(|error| format!("cache write {}: {error}", temporary.path().display()))?;
 
-    match fs::rename(&tmp, &path) {
-        Ok(()) => {}
-
-        Err(_) if path.exists() => {
-            let _ = fs::remove_file(&tmp);
-        }
+    let published = match temporary.replace(&path) {
+        Ok(()) => file,
+        Err(_) if path.exists() => fs::File::open(&path)
+            .map_err(|error| format!("cache open {}: {error}", path.display()))?,
         Err(error) => {
-            let _ = fs::remove_file(&tmp);
             return Err(format!(
                 "cache rename {} -> {}: {error}",
-                tmp.display(),
+                temporary.path().display(),
                 path.display()
             ));
         }
+    };
+    pin_path(path);
+    crate::iwpack::record_product_publication(kind, key, &published);
+    if !crate::iwpack::recording() {
+        request_sweep();
     }
-    request_sweep();
     Ok(())
 }
 
@@ -116,7 +162,7 @@ impl Drop for CacheFlight {
     }
 }
 
-fn cache_path(kind: &str, key: &str) -> Result<PathBuf, String> {
+pub(crate) fn cache_path(kind: &str, key: &str) -> Result<PathBuf, String> {
     if !kind_ok(kind) || !key_ok(key) {
         return Err("cache kind/key must be ascii [0-9a-z._-]".into());
     }
@@ -128,12 +174,14 @@ fn cache_path(kind: &str, key: &str) -> Result<PathBuf, String> {
         .join(key))
 }
 
-fn kind_ok(kind: &str) -> bool {
+pub(crate) fn kind_ok(kind: &str) -> bool {
     !kind.is_empty() && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
 }
 
-fn key_ok(key: &str) -> bool {
+pub(crate) fn key_ok(key: &str) -> bool {
     !key.is_empty()
+        && key != "."
+        && key != ".."
         && key.len() < 200
         && key
             .bytes()
@@ -191,7 +239,13 @@ fn sweep(cache: &Path, budget: u64) {
         if total - freed <= budget {
             break;
         }
-        if fs::remove_file(&path).is_ok() {
+        let removed = {
+            let pinned = pinned_paths()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            !pinned.contains(&path) && fs::remove_file(&path).is_ok()
+        };
+        if removed {
             freed += len;
             dropped += 1;
         }
@@ -203,6 +257,22 @@ fn sweep(cache: &Path, budget: u64) {
         budget >> 20,
         freed >> 20
     );
+}
+
+const KEY_SALT: &[u8; 8] = b"IWLCOOK1";
+
+/// Compute a 128-bit hex content-addressed key from domain + ordered byte slices.
+pub fn cooked_key(domain: &str, parts: &[&[u8]]) -> String {
+    let mut h1 = fnv1a64(domain.as_bytes());
+    let mut h2 = fnv1a64(KEY_SALT);
+    for part in parts {
+        let len = (part.len() as u64).to_le_bytes();
+        h1 = fnv1a64_more(h1, &len);
+        h1 = fnv1a64_more(h1, part);
+        h2 = fnv1a64_more(h2, part);
+        h2 = fnv1a64_more(h2, &len);
+    }
+    format!("{h1:016x}{h2:016x}")
 }
 
 pub fn fnv1a64(bytes: &[u8]) -> u64 {

@@ -2,10 +2,6 @@ use playerstate_iw4::PlayerState;
 
 pub use playerstate_iw4::add_predictable_event;
 
-pub fn add_event(ps: &mut PlayerState, event: i32) {
-    add_predictable_event(ps, event, 0);
-}
-
 const EVENT_SEQUENCE_MASK: i32 = 0x7ff;
 const EVENT_SEQUENCE_WRAP_WINDOW: i32 = 0x200;
 const EVENT_RING_LEN: i32 = 4;

@@ -1,0 +1,652 @@
+use super::args::{arg, string, vector};
+use super::entities::EntityKind;
+use crate::ProjectileId;
+use crate::SimWorld as World;
+use crate::equipment::WeaponNote;
+use crate::script::Namespace::{Function, Method};
+use crate::script::runtime::raise;
+use crate::script::{Arc, NativeRegistry, Value};
+use crate::world::ClientId;
+pub(crate) use weapon_iw4::WEAPTYPE_PROJECTILE;
+use weapon_iw4::{WEAPTYPE_GRENADE, WeaponState};
+
+const GRENADE_LINGER_MS: i64 = 30_000; // threads on the grenade keep running after it explodes
+
+pub fn is_changing_weapon(state: i32) -> bool {
+    matches!(
+        WeaponState::from_i32(state),
+        Ok(WeaponState::Raising
+            | WeaponState::RaisingAltswitch
+            | WeaponState::Dropping
+            | WeaponState::DroppingQuick
+            | WeaponState::DroppingAltswitch)
+    )
+}
+
+fn dropping(state: i32) -> bool {
+    matches!(
+        WeaponState::from_i32(state),
+        Ok(WeaponState::Dropping | WeaponState::DroppingQuick | WeaponState::DroppingAltswitch)
+    )
+}
+
+fn weapon_name(world: &mut World, weapon: u32) -> Value {
+    Value::String(crate::script_player::weapon_name(&world, weapon).into())
+}
+
+fn now_ms(world: &World) -> i32 {
+    crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick)
+}
+
+fn missile_of(world: &World, receiver: &Value) -> Result<(u64, ProjectileId, i32), String> {
+    match world.round_script.entity(receiver) {
+        Some((object, e)) => match e.kind {
+            EntityKind::Missile(id) => Ok((object, id, e.number)),
+            _ => Err("receiver is not a missile".into()),
+        },
+        None => Err("receiver is not a missile".into()),
+    }
+}
+
+pub(crate) fn adopt(
+    world: &mut World,
+    projectile: &crate::ProjectileState,
+    classname: &str,
+) -> Result<u64, String> {
+    let now = now_ms(world);
+    let model = Value::string(world.weapon_projectile_model(projectile.weapon));
+    let facts = world.equipment_facts_for(projectile.weapon);
+    if let Some(object) = world.round_script.missiles.get(&projectile.id).copied() {
+        return Ok(object);
+    }
+    let object = world
+        .round_script
+        .create_entity(EntityKind::Missile(projectile.id), classname)?;
+    let presence = if facts.is_some_and(|facts| !facts.timed_detonation && facts.stickiness != 0) {
+        match super::presence::spawn_presence(world, projectile.origin) {
+            Ok(presence) => Some(presence),
+            Err(error) => {
+                let runtime = &mut world.round_script;
+                runtime.entities.remove(&object);
+                runtime.vm.objects.remove(&object);
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
+    let runtime = &mut world.round_script;
+    let owner = match projectile.owner {
+        crate::ProjectileOwner::Player { client, .. } => {
+            runtime.players.get(&client.0).map(|slot| slot.object)
+        }
+        crate::ProjectileOwner::Entity { model, .. } => runtime.presented_by(model),
+        crate::ProjectileOwner::World => runtime.engine.world,
+    };
+    let entity = runtime.entities.get_mut(&object).unwrap();
+    entity.presence = presence;
+    entity.missile_owner = owner;
+    entity.number = projectile.entnum;
+    runtime.set_object_field(object, "birthtime", Value::Int(projectile.spawn_time_ms));
+    runtime.set_object_field(object, "model", model);
+    runtime.set_object_field(object, "origin", Value::Vector(projectile.origin_at(now)));
+    runtime.set_object_field(
+        object,
+        "angles",
+        Value::Vector(entity_iw4::evaluate_trajectory(&projectile.apos, now)),
+    );
+    runtime.missiles.insert(projectile.id, object);
+    Ok(object)
+}
+
+pub(crate) fn launch(
+    world: &mut World,
+    owner: ClientId,
+    weapon: u32,
+    start: [f32; 3],
+    end: [f32; 3],
+) -> Result<Value, String> {
+    let tick = world.step_request.as_ref().expect("step_request").tick;
+    let projectile = crate::missile::magic_bullet(world, tick, owner, weapon, start, end)?;
+    let object = adopt(world, &projectile, "rocket")?;
+    Ok(Value::Object(object))
+}
+
+pub(crate) fn launch_actor(
+    world: &mut World,
+    actor: u64,
+    weapon: u32,
+    origin: [f32; 3],
+    direction: [f32; 3],
+) -> Result<Value, String> {
+    let (owner, velocity) = {
+        let runtime = &world.round_script;
+        let entity = runtime
+            .entities
+            .get(&actor)
+            .ok_or("projectile shooter was deleted")?;
+        let state = runtime
+            .actors
+            .get(&actor)
+            .ok_or("projectile shooter is not an actor")?;
+        (
+            crate::ProjectileOwner::Entity {
+                model: entity.presence.ok_or("projectile actor has no presence")?,
+                number: entity.number,
+            },
+            state.motion.velocity,
+        )
+    };
+    let tick = world.step_request.as_ref().expect("step_request").tick;
+    let launch = crate::ProjectileLaunch {
+        tick,
+        origin,
+        angles: math_iw4::vect_to_angles(direction),
+        owner_velocity: velocity,
+        combat_seed: world.combat_rng_mut().next_u32(),
+    };
+    let projectile = crate::missile::launch_owned(world, owner, weapon, launch, 0.0)?;
+    let grenade = world
+        .equipment_facts_for(weapon)
+        .is_some_and(|facts| facts.weap_type == WEAPTYPE_GRENADE);
+    let object = match adopt(
+        world,
+        &projectile,
+        if grenade { "grenade" } else { "rocket" },
+    ) {
+        Ok(object) => object,
+        Err(error) => {
+            let _ = world.finish_projectile(projectile.entnum, None);
+            return Err(error);
+        }
+    };
+    let name = weapon_name(world, weapon);
+    {
+        let runtime = &mut world.round_script;
+        runtime.set_object_field(object, "nativename", name.clone());
+        runtime.set_object_field(object, "weaponname", name.clone());
+    }
+    raise(
+        world,
+        Value::Object(actor),
+        if grenade {
+            "grenade_fire"
+        } else {
+            "missile_fire"
+        },
+        vec![Value::Object(object), name],
+    );
+    Ok(Value::Object(object))
+}
+
+fn query_facts(world: &mut World, args: &[Value]) -> Result<weapon_iw4::WeaponCombatFacts, String> {
+    let name = string(args, 0)?;
+    let weapon = world
+        .weapon_index_by_script_name(&name)
+        .ok_or("unknown weapon")?;
+    world
+        .combat_facts_for(weapon)
+        .ok_or_else(|| "weapon combat facts are unavailable".into())
+}
+
+pub(crate) fn register(registry: &mut NativeRegistry) {
+    crate::script::host::registry::native_rows!(registry;
+        Function, "weaponisauto" => |world, _, args| {
+            let facts = query_facts(world, args)?;
+            Ok(Value::Int(i32::from(
+                facts.weap_type == 0 && facts.fire_type == 0,
+            )))
+        },
+        Function, "weaponissemiauto" => |world, _, args| {
+            let facts = query_facts(world, args)?;
+            Ok(Value::Int(i32::from(
+                facts.weap_type == 0 && matches!(facts.fire_type, 1 | 5),
+            )))
+        },
+        Function, "weaponburstcount" => |world, _, args| {
+            let facts = query_facts(world, args)?;
+            Ok(Value::Int(match facts.fire_type {
+                2..=4 => facts.fire_type,
+                _ => 0,
+            }))
+        },
+        Function, "weaponisboltaction" => |world, _, args| {
+            Ok(Value::Int(i32::from(query_facts(world, args)?.bolt_action)))
+        },
+        Function, "getweaponclipmodel" => |world, _, args| {
+            let name = string(args, 0)?;
+            let model = match world.weapon_index_by_script_name(&name) {
+                Some(weapon) => world.weapon_clip_model(weapon),
+                None => {
+                    if !name.is_empty() && !name.eq_ignore_ascii_case("none") {
+                        diag::warn!(Sim, "GetWeaponClipModel: unknown weapon {name}");
+                    }
+                    ""
+                }
+            };
+            Ok(Value::string(model))
+        },
+        Function, "getmissileowner" => |world, _, args| {
+            if args.len() != 1 {
+                return Err("GetMissileOwner requires one missile argument".into());
+            }
+            let (object, _, _) = missile_of(world, &args[0])?;
+            let runtime = &world.round_script;
+            let owner = runtime.entities[&object]
+                .missile_owner
+                .filter(|owner| runtime.players.values().any(|slot| slot.object == *owner));
+            Ok(owner.map_or(Value::Undefined, Value::Object))
+        },
+        Method, "setstablemissile" => |world, receiver, args| {
+            let object = super::natives::engine::entity_id(world, receiver)?;
+            let enabled = super::args::int(args, 0)? != 0;
+            let runtime = &mut world.round_script;
+            if !matches!(
+                runtime.entities[&object].kind,
+                EntityKind::Actor | EntityKind::Vehicle | EntityKind::Player
+            ) {
+                return Err("Type should be a sentient or a vehicle".into());
+            }
+            runtime.entities.get_mut(&object).unwrap().stable_missiles = enabled;
+            perf::instant!("gsc_missile_stability", "iw4l.sim", |ctx| {
+                ctx.arg("entity", runtime.entities[&object].number as i64);
+                ctx.arg("enabled", i64::from(enabled));
+            });
+            Ok(Value::Undefined)
+        },
+        Method, "predictgrenade" => |world, receiver, _| {
+            let (_, id, number) = missile_of(world, receiver)?;
+            let now = now_ms(world);
+            let position = world
+                .projectile_by_number(number)
+                .filter(|p| p.id == id && p.live)
+                .and_then(|p| crate::equipment::predict_projectile(&world, p, now, 3000));
+            Ok(Value::Vector(position.unwrap_or([0.0; 3])))
+        },
+        Function, "magicbullet" => |world, _, args| {
+            let name = string(args, 0)?;
+            let weapon = crate::script_player::weapon_named(&world, &name)?;
+            let (start, end) = (vector(args, 1)?, vector(args, 2)?);
+            let owner = match args.get(3) {
+                Some(value) => world
+                    .round_script
+                    .player_client_of(value)
+                    .map(ClientId)
+                    .ok_or("MagicBullet owner is not a player")?,
+                None => return Err("MagicBullet needs an owning player".into()),
+            };
+            launch(world, owner, weapon, start, end)
+        },
+        Method, "detonate" => |world, receiver, _| {
+            let (_, id, number) = missile_of(world, receiver)?;
+            let now = now_ms(world);
+            if let Some(projectile) = world
+                .projectile_mut_by_number(number)
+                .filter(|p| p.id == id && p.live)
+            {
+                projectile.detonate_at_ms = Some(now);
+                projectile.grounded = true;
+            }
+            Ok(Value::Undefined)
+        },
+        Method, "controlslinkto" => |world, receiver, args| {
+            let client = super::natives::player::player(world, receiver)?;
+            let (_, id, number) = missile_of(world, arg(args, 0)?)?;
+            let now = now_ms(world);
+            let Some(projectile) = world.projectile_by_number(number).filter(|p| p.id == id) else {
+                return Ok(Value::Undefined);
+            };
+            let angles = entity_iw4::evaluate_trajectory(&projectile.apos, now);
+            if world.client_meta(ClientId(client)).is_some() {
+                world.client_meta_mut(ClientId(client)).remote_missile = Some(crate::RemoteMissile {
+                    projectile: id,
+                    entnum: number,
+                    angles,
+                    ..Default::default()
+                });
+                crate::remote_missile::mark_remote(world, id);
+            }
+            Ok(Value::Undefined)
+        },
+        Method, "controlsunlink" => |world, receiver, _| {
+            let client = super::natives::player::player(world, receiver)?;
+            let now = now_ms(world);
+            if let Some(link) = world
+                .client_meta(ClientId(client))
+                .and_then(|m| m.remote_missile)
+            {
+                world.client_meta_mut(ClientId(client)).remote_missile = Some(crate::RemoteMissile {
+                    unlink_at_ms: Some(now),
+                    ..link
+                });
+            }
+            Ok(Value::Undefined)
+        },
+        Method, "cameralinkto" => |world, receiver, args| {
+            let client = super::natives::player::player(world, receiver)?;
+            super::natives::engine::entity_id(world, arg(args, 0)?)?;
+            world
+                .round_script
+                .players
+                .get(&client)
+                .ok_or("player has disconnected")?;
+            Ok(Value::Undefined)
+        },
+        Method, "cameraunlink" => |world, receiver, _| {
+            let client = super::natives::player::player(world, receiver)?;
+            if world.client_meta(ClientId(client)).is_some() {
+                world.client_meta_mut(ClientId(client)).remote_missile = None;
+            }
+            Ok(Value::Undefined)
+        },
+    );
+}
+
+pub(crate) fn sync_engine_events(world: &mut World) {
+    let notes = std::mem::take(&mut world.weapon_notes);
+    let runtime = &world.round_script;
+    if runtime.program.is_none() || runtime.vm.fault.is_some() || !runtime.vm.started {
+        return;
+    }
+    notify_weapon_changes(world);
+    super::model_state::player_models::sync(world);
+    for note in &notes {
+        let (owner, notify, args) = match *note {
+            WeaponNote::Pullback { owner, weapon } => {
+                let weapon = super::players::script_weapon(world, owner.0, weapon);
+                (owner, "grenade_pullback", vec![weapon_name(world, weapon)])
+            }
+            WeaponNote::DetonationRequested { owner, weapon } => {
+                let weapon = super::players::script_weapon(world, owner.0, weapon);
+                (owner, "detonate", vec![weapon_name(world, weapon)])
+            }
+            WeaponNote::Fired { owner } => (owner, "begin_firing", Vec::new()),
+            WeaponNote::ReloadStarted { owner } => (owner, "reload_start", Vec::new()),
+            WeaponNote::Detonated { .. } | WeaponNote::Stuck { .. } => continue,
+        };
+        let player = super::players::player_object(world, owner.0);
+        if player != Value::Undefined {
+            raise(world, player, notify, args);
+        }
+    }
+    adopt_fired(world);
+    super::triggers::dispatch_grenade_touches(world);
+    super::guidance::advance(world);
+    super::turrets::advance(world);
+    settle_projectiles(world, &notes);
+    settle_items(world);
+    super::vehicles::advance(world);
+    super::spectators::advance(world);
+    super::players::publish_radar(world);
+    super::physics::select_usables(world);
+}
+
+fn notify_weapon_changes(world: &mut World) {
+    let slots: Vec<(u32, u64, u32, bool)> = world
+        .round_script
+        .players
+        .iter()
+        .map(|(client, slot)| (*client, slot.object, slot.weapon, slot.switching))
+        .collect();
+    for (client, object, last, was_switching) in slots {
+        let Some(ps) = world.player(ClientId(client)).copied() else {
+            continue;
+        };
+        let switching = dropping(ps.weaponstate_primary);
+        let current = super::players::script_weapon(world, client, ps.weapon);
+        if switching && !was_switching {
+            let name = weapon_name(world, current);
+            raise(
+                world,
+                Value::Object(object),
+                "weapon_switch_started",
+                vec![name],
+            );
+        }
+        if ps.weapon != last {
+            let name = weapon_name(world, current);
+            raise(world, Value::Object(object), "weapon_change", vec![name]);
+        }
+        if let Some(slot) = world.round_script.players.get_mut(&client) {
+            slot.weapon = ps.weapon;
+            slot.switching = switching;
+        }
+    }
+}
+
+pub(crate) fn publish_projectile_launches(world: &mut World) {
+    if world.round_script.vm.started {
+        adopt_fired(world);
+    }
+}
+
+fn adopt_fired(world: &mut World) {
+    let touches = world
+        .round_script
+        .grenade_touches
+        .iter()
+        .map(|touch| touch.projectile)
+        .collect::<Vec<_>>();
+    let mut adopted = std::collections::BTreeSet::new();
+    let fresh: Vec<crate::ProjectileState> = crate::frame::collect_projectiles(world)
+        .into_iter()
+        .chain(touches)
+        .filter(|p| p.live)
+        .filter(|p| !world.round_script.missiles.contains_key(&p.id))
+        .filter(|p| adopted.insert(p.id))
+        .collect();
+    for projectile in fresh {
+        let player = super::entity_damage::attacker_value(
+            world,
+            projectile.owner.client(),
+            projectile.owner.entity(),
+        );
+        let weap_type = world
+            .equipment_facts_for(projectile.weapon)
+            .map_or(-1, |facts| facts.weap_type);
+        let (classname, notify) = match weap_type {
+            WEAPTYPE_GRENADE => ("grenade", "grenade_fire"),
+            WEAPTYPE_PROJECTILE => ("rocket", "missile_fire"),
+            _ => continue,
+        };
+        let object = match adopt(world, &projectile, classname) {
+            Ok(object) => object,
+            Err(message) => {
+                diag::warn!(Sim, "gsc: {message}; {notify} not raised");
+                continue;
+            }
+        };
+        let weapon = if let Some(client) = projectile.owner.client() {
+            let weapon = super::players::event_weapon(world, client.0, projectile.weapon);
+            super::players::note_insertion_throw(
+                world,
+                client.0,
+                weapon,
+                projectile.weapon,
+                object,
+            );
+            weapon
+        } else {
+            projectile.weapon
+        };
+        let name = weapon_name(world, weapon);
+        let model = format!("{}{}", crate::WEAPON_MODEL_PREFIX, projectile.weapon);
+        let native = weapon_name(world, projectile.weapon);
+        {
+            let runtime = &mut world.round_script;
+            runtime.set_object_field(object, "nativename", native);
+            runtime.set_object_field(object, "weaponname", name.clone());
+            runtime.set_object_field(object, "weaponmodel", Value::string(&model));
+        }
+        if player != Value::Undefined {
+            raise(world, player, notify, vec![Value::Object(object), name]);
+        }
+    }
+}
+
+fn settle_items(world: &mut World) {
+    let items: Vec<(u64, i32, Arc<str>)> = {
+        let runtime = &world.round_script;
+        runtime
+            .entities
+            .iter()
+            .filter(|(id, _)| runtime.script_is_defined(id))
+            .filter_map(|(id, e)| match e.kind {
+                EntityKind::Item(number) => Some((*id, number, e.classname.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    let pickups = world.unpublished_pickups();
+    for pickup in pickups {
+        let Some((object, _, classname)) = items
+            .iter()
+            .find(|(_, number, _)| *number == pickup.from_entnum)
+            .cloned()
+        else {
+            continue;
+        };
+        let player = super::players::player_object(world, pickup.picker as u32);
+        let receiver = Value::Object(object);
+        if classname.as_ref() == super::natives::player::SCAVENGER_ITEM_CLASS {
+            raise(world, receiver.clone(), "scavenger", vec![player]);
+        } else {
+            let swapped = if pickup.swapped_entnum == playerstate_iw4::ENTITYNUM_NONE {
+                Ok(Value::Undefined)
+            } else {
+                super::natives::player::new_item_entity(world, pickup.swapped_entnum, "weapon_item")
+            };
+            let swapped = swapped.unwrap_or_else(|message| {
+                diag::warn!(Sim, "gsc: {message}; dropped weapon has no entity");
+                Value::Undefined
+            });
+            raise(world, receiver.clone(), "trigger", vec![player, swapped]);
+        }
+    }
+    world.mark_pickups_raised();
+    // Retire only after every pickup is raised: a death between two triggers on one
+    // item ends the script thread still waiting on it.
+    let retired = world.round_script.take_retired_items();
+    for object in retired {
+        if world.round_script.script_is_defined(&object) {
+            retire(world, object);
+        }
+    }
+}
+
+fn retire(world: &mut World, object: u64) {
+    raise(world, Value::Object(object), "death", Vec::new());
+    world.round_script.request_delete(object);
+}
+
+fn settle_projectiles(world: &mut World, notes: &[WeaponNote]) {
+    let now = now_ms(world);
+    let tracked: Vec<(ProjectileId, u64)> = world
+        .round_script
+        .missiles
+        .iter()
+        .map(|(id, object)| (*id, *object))
+        .collect();
+    for (id, object) in tracked {
+        let Some(number) = world.round_script.entities.get(&object).map(|e| e.number) else {
+            world.round_script.missiles.remove(&id);
+            if let Some(number) = crate::frame::collect_projectiles(world)
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.entnum)
+            {
+                world.despawn_projectile(number);
+            }
+            continue;
+        };
+        let detonated = notes.iter().find_map(|note| match *note {
+            WeaponNote::Detonated { id: at, origin } if at == id => Some(origin),
+            _ => None,
+        });
+        let stuck = notes
+            .iter()
+            .any(|note| matches!(*note, WeaponNote::Stuck { id: at } if at == id));
+        let flying = world
+            .projectile_by_number(number)
+            .filter(|p| p.id == id && p.live);
+        let receiver = Value::Object(object);
+        match (flying, detonated) {
+            (Some(projectile), None) => {
+                let runtime = &mut world.round_script;
+                runtime.set_object_field(
+                    object,
+                    "origin",
+                    Value::Vector(projectile.origin_at(now)),
+                );
+                runtime.set_object_field(
+                    object,
+                    "angles",
+                    Value::Vector(entity_iw4::evaluate_trajectory(&projectile.apos, now)),
+                );
+                let _ = runtime;
+                let facts = world.equipment_facts_for(projectile.weapon);
+                if let Some(facts) = facts
+                    && (facts.weap_type != WEAPTYPE_GRENADE || facts.offhand_class != 0)
+                {
+                    super::ai_events::missile(
+                        world,
+                        object,
+                        &projectile,
+                        now,
+                        facts.weap_type == WEAPTYPE_GRENADE,
+                    );
+                }
+
+                if stuck {
+                    raise(world, receiver, "missile_stuck", vec![Value::Undefined]);
+                }
+            }
+            _ => {
+                let runtime = &mut world.round_script;
+                runtime.missiles.remove(&id);
+                if let Some(origin) = detonated {
+                    runtime.set_object_field(object, "origin", Value::Vector(origin));
+                }
+                let entity = runtime.entities.get_mut(&object).unwrap();
+                let lingers = entity.classname.as_ref() == "grenade" && entity.presence.is_none();
+                entity.can_damage = false;
+                if let Some(presence) = entity.presence.take() {
+                    runtime.retired_presence.push((presence, true));
+                }
+
+                if let Some(origin) = detonated {
+                    raise(
+                        world,
+                        receiver.clone(),
+                        "explode",
+                        vec![Value::Vector(origin)],
+                    );
+                }
+                if lingers {
+                    world
+                        .round_script
+                        .lingering
+                        .push((i64::from(now) + GRENADE_LINGER_MS, object));
+                } else {
+                    raise(world, receiver, "death", Vec::new());
+                    world.round_script.request_delete(object);
+                }
+            }
+        }
+    }
+    let due: Vec<u64> = {
+        let runtime = &mut world.round_script;
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut runtime.lingering)
+            .into_iter()
+            .partition(|(at, _)| *at <= i64::from(now));
+        runtime.lingering = kept;
+        due.into_iter().map(|(_, object)| object).collect()
+    };
+    for object in due {
+        if world.round_script.entities.contains_key(&object) {
+            raise(world, Value::Object(object), "death", Vec::new());
+            world.round_script.request_delete(object);
+        }
+    }
+}
+pub(crate) mod items;

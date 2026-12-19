@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 static NEXT_SCHEDULER: AtomicU64 = AtomicU64::new(1);
 const NOTIFY_CAPACITY: usize = 4096;
 
-use crate::xanim_clip::AnimClip;
+use xmodel_runtime::AnimClip;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipSchedulerError {

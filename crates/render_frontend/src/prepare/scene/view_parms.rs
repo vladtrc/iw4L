@@ -1,11 +1,11 @@
-use gpu_core::colour::Rgba;
-use render_scene::camera_state::{ClearColorConfig, Projection, Viewport};
-pub use render_scene::{
+use crate::scene::camera_state::{ClearColorConfig, Projection, Viewport};
+pub use crate::scene::{
     LockPvsView, PortalRenderControls, PreparedSceneView, RLockPvs, RSubwindowDvar,
     RZnearDepthhackDvar, RZnearDvar, SceneViewProjection, SceneViewTarget, SmEnableDvar,
     SmSunEnableDvar, host_clip_from_view, lens_world_from_parent_child, pack_live_view_parms,
     prepare_scene_view,
 };
+use render_gpu::resources::colour::Rgba;
 
 use glam::prelude::*;
 
@@ -40,7 +40,7 @@ impl SceneViewFog<'_> {
 pub fn stamp_prepared_scene_view(
     frontend: &mut crate::RenderFrontendState,
     net: &net::NetState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let fog = SceneViewFog {
         dvars: &frontend.fog_dvars,
@@ -63,7 +63,7 @@ pub fn stamp_prepared_scene_view(
     let child = &cam.lens_pose;
     let projection = &cam.projection;
     let camera = &mut cam.camera;
-    let Projection(render_scene::camera_state::ProjectionState::Perspective(persp)) = projection
+    let Projection(crate::scene::camera_state::ProjectionState::Perspective(persp)) = projection
     else {
         return;
     };
@@ -103,10 +103,7 @@ pub fn stamp_prepared_scene_view(
     } else {
         camera.viewport = Some(Viewport {
             physical_position: UVec2::new(scene_viewport.x as u32, scene_viewport.y as u32),
-            physical_size: UVec2::new(
-                scene_viewport.width as u32,
-                scene_viewport.height as u32,
-            ),
+            physical_size: UVec2::new(scene_viewport.width as u32, scene_viewport.height as u32),
             depth: 0.0..1.0,
         });
     }
@@ -132,7 +129,7 @@ pub fn stamp_prepared_scene_view(
     view.physical_world = camera_world.0;
     lock_pvs.apply_after_stamp(view);
 
-    crate::prepare::scene::smodel_geom_cache::update_lod_parms(
+    crate::prepare::scene::lod_settings::update_lod_parms(
         view.tan_half_fov_y(),
         &mut frontend.lod_ramp_dvar,
         &mut scene_state.lod_ramp_skinned_dvar,

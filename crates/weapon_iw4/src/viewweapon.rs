@@ -10,22 +10,6 @@ pub fn viewweapon_iron_ads_saves_composed_axis(
 }
 
 #[must_use]
-pub fn viewweapon_save_offset_movement(
-    aim_down_sight: bool,
-    weapon_pos_frac: f32,
-    world_delta: [f32; 3],
-) -> [f32; 3] {
-    if !aim_down_sight {
-        return [0.0; 3];
-    }
-    [
-        world_delta[0] * weapon_pos_frac,
-        world_delta[1] * weapon_pos_frac,
-        world_delta[2] * weapon_pos_frac,
-    ]
-}
-
-#[must_use]
 pub fn viewweapon_view_to_world_delta(origin: [f32; 3], view_angles: [f32; 3]) -> [f32; 3] {
     let (fwd, right, up) = angle_vectors(view_angles);
     [

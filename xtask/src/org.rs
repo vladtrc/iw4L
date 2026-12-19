@@ -114,6 +114,46 @@ pub fn check_workspace(root: &Path, args: &[String]) -> Res<()> {
                 if !resolved.starts_with(root) {
                     return Err(format!("{name} dependency leaves checkout: {path}"));
                 }
+                // Enforce the physical boundary as well as the ext_* naming
+                // convention: renaming a package must not bypass isolation.
+                if manifest.starts_with(root.join("crates"))
+                    && name != "approved_tests"
+                    && !resolved.starts_with(root.join("crates"))
+                {
+                    return Err(format!(
+                        "core dependency leaves crates/: {name} -> {}",
+                        resolved.display()
+                    ));
+                }
+                let extensions = root.join("extensions");
+                if let (Ok(owner), Ok(target)) = (
+                    manifest.strip_prefix(&extensions),
+                    resolved.strip_prefix(&extensions),
+                ) {
+                    if owner.components().next() != target.components().next() {
+                        return Err(format!(
+                            "cross-family extension dependency: {name} -> {}",
+                            resolved.display()
+                        ));
+                    }
+                }
+                let extras = root.join("extras");
+                if resolved.starts_with(&extras) {
+                    if manifest.starts_with(&extensions) {
+                        return Err(format!(
+                            "extension depends on extras/: {name} -> {}",
+                            resolved.display()
+                        ));
+                    }
+                    if manifest.starts_with(root.join("apps"))
+                        && dep["optional"].as_bool() != Some(true)
+                    {
+                        return Err(format!(
+                            "app depends unconditionally on extras/: {name} -> {} (must be optional)",
+                            resolved.display()
+                        ));
+                    }
+                }
             }
             let dependency = dep["name"].as_str().unwrap_or("");
             if dependency.starts_with("ext_") {
@@ -139,6 +179,66 @@ pub fn check_workspace(root: &Path, args: &[String]) -> Res<()> {
             }
         }
     }
+    // The three execution boundaries must remain independent of each other.
+    // Follow workspace edges by canonical package name, not dependency alias.
+    let graph: std::collections::HashMap<&str, Vec<&str>> = packages
+        .iter()
+        .map(|package| {
+            let name = package["name"].as_str().expect("validated package name");
+            let dependencies = package["dependencies"]
+                .as_array()
+                .expect("validated dependencies");
+            (
+                name,
+                dependencies
+                    .iter()
+                    .filter_map(|dep| {
+                        if dep["kind"].as_str() == Some("dev") {
+                            None
+                        } else {
+                            dep["name"].as_str()
+                        }
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    if graph.contains_key("render") {
+        return Err("the replaced render adapter crate must not return".into());
+    }
+    if graph
+        .get("render_frontend")
+        .is_some_and(|deps| deps.contains(&"wgpu"))
+    {
+        return Err(
+            "render_frontend must consume iw_gpu contracts, not depend directly on wgpu".into(),
+        );
+    }
+    for (owner, forbidden) in [
+        ("iw_gpu", &["iw_cook", "iw_sim", "render_frontend"][..]),
+        ("iw_cook", &["iw_gpu", "render_frontend", "wgpu"][..]),
+        (
+            "iw_sim",
+            &["iw_cook", "iw_gpu", "render_frontend", "wgpu"][..],
+        ),
+    ] {
+        let mut pending = vec![owner];
+        let mut visited = std::collections::HashSet::new();
+        while let Some(node) = pending.pop() {
+            if !visited.insert(node) {
+                continue;
+            }
+            if forbidden.contains(&node) {
+                return Err(format!(
+                    "invalid execution boundary: {owner} transitively depends on {node}"
+                ));
+            }
+            if let Some(dependencies) = graph.get(node) {
+                pending.extend(dependencies.iter().copied());
+            }
+        }
+    }
+    println!("execution crate boundaries: ok");
     println!("workspace paths and extension dependency boundaries: ok");
     if !args.is_empty() {
         return Ok(());

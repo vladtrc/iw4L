@@ -1,9 +1,9 @@
+use crate::presentation_fx::TracerWorld;
 use frame::pose::LocalPose;
 use fx_iw4::{
     FX_TRAIL_TANGENT_PACKED, FxBeamVert, beam_color_rgba, beam_generate_verts, beam_index_count,
     beam_vert_count, create_clip_matrix, trail_pack_normal, trail_pack_texcoord,
 };
-use render_fx::{CombatFxDump, TracerWorld};
 
 use crate::adapters::fx::system::{FxCodeMeshBind, FxPresentSkip};
 use crate::assemble::drawsurf::tess::fx::FxCodeMeshPlan;
@@ -14,18 +14,8 @@ pub(crate) fn present_tracer_beams(
     clip_from_world: Option<[f32; 16]>,
     tan_half_fov: Option<(f32, f32)>,
     plan: &mut FxCodeMeshPlan,
-    combat: &mut CombatFxDump,
-    bind: impl Fn(usize) -> (bool, FxCodeMeshBind),
+    bind: impl Fn(usize) -> FxCodeMeshBind,
 ) {
-    combat.tracer_live = world.pool.live_count() as u32;
-    combat.beam_queued = world.queued.len() as u32;
-    combat.beam_drawn = 0;
-    combat.beam_miss_material = 0;
-    combat.beam_miss_color = 0;
-    combat.beam_miss_unprepared = 0;
-    combat.beam_miss_ordinal = 0;
-    combat.beam_miss_emissive = 0;
-    combat.last_tracer_has_color = None;
     let view_pos = cam_tf.translation.to_array();
     let view_fwd = cam_tf.forward().to_array();
     let created = tan_half_fov.and_then(|(tx, ty)| {
@@ -36,11 +26,7 @@ pub(crate) fn present_tracer_beams(
             None
         }
     });
-    let created_inv = created.map(|c| {
-        glam::Mat4::from_cols_array(&c)
-            .inverse()
-            .to_cols_array()
-    });
+    let created_inv = created.map(|c| glam::Mat4::from_cols_array(&c).inverse().to_cols_array());
     let inv_clip = clip_from_world.map(|c| {
         let m = glam::Mat4::from_cols_array(&c);
         m.inverse().to_cols_array()
@@ -49,15 +35,12 @@ pub(crate) fn present_tracer_beams(
     let mut idx_buf = Vec::new();
     for beam in &world.queued {
         let Some(asset_id) = beam.material else {
-            combat.beam_miss_material = combat.beam_miss_material.saturating_add(1);
             continue;
         };
-        let (has_color, binding) = bind(asset_id);
-        combat.last_tracer_has_color = Some(i64::from(has_color));
+        let binding = bind(asset_id);
+
         match binding {
-            FxCodeMeshBind::Skip(FxPresentSkip::NoOrdinal) => {
-                combat.beam_miss_ordinal = combat.beam_miss_ordinal.saturating_add(1);
-            }
+            FxCodeMeshBind::Skip(FxPresentSkip::NoOrdinal) => {}
             FxCodeMeshBind::Ready {
                 color,
                 sort_key,
@@ -129,7 +112,6 @@ pub(crate) fn present_tracer_beams(
                     continue;
                 }
                 plan.end_material_draw(slot);
-                combat.beam_drawn = combat.beam_drawn.saturating_add(1);
             }
         }
     }

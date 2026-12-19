@@ -6,6 +6,9 @@ license.workspace = true
 description = "Retail IW4 dynamic PVS: cell BSP lookup, portal walk, draw-surf emission."
 
 [dependencies]
+bytemuck = { version = "1", default-features = false, features = ["derive"] }
+serde = { version = "1", default-features = false, features = ["derive"] }
+asset_iw4.workspace = true
 anim_iw4.workspace = true
 libm = { version = "0.2.16", default-features = false }
 

@@ -14,8 +14,6 @@ pub const ET_SCRIPTMOVER: i32 = 6;
 
 pub const ET_PLANE: i32 = 0xd;
 
-pub const ET_PRIMARY_LIGHT: i32 = 10;
-
 pub fn mover_num_in_adjust_range(mover_num: i32) -> bool {
     (mover_num as u32).wrapping_sub(1) < 0x7fd
 }

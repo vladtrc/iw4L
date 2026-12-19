@@ -93,3 +93,40 @@ impl CommonFamilyCompiler for T6CommonCompiler {
         }
     }
 }
+
+/// The shell only validates authored model/material relationships for CAC.
+/// In particular, no effects, animation payloads or projectile meshes are
+/// produced by this compiler.
+pub(super) struct T6ShellCompiler {
+    pub content: super::T6Content,
+}
+
+impl assets::ShellFamilyCompiler for T6ShellCompiler {
+    fn compile(
+        self: Box<Self>,
+        weapons: &mut asset_game::WeaponBuild,
+        materials: &mut asset_material::MaterialCatalog,
+        fpv: &mut asset_model::FpvMeshBuild,
+        world: &mut asset_model::WorldWeaponBuild,
+    ) -> Vec<String> {
+        let mut content = self.content;
+        let hands = content.hands.clone();
+        let camouflages = std::mem::take(&mut content.camouflages);
+        let mut report = Vec::new();
+        let bound = bind_t6_content(content, materials, fpv, world, &mut report);
+        report.push(bound);
+        let dressed = weapons.set_material_camouflages(crate::ID, camouflages, materials);
+        report.push(format!(
+            "T6 camouflage: {dressed} weapon configurations prepared"
+        ));
+        report.extend(weapons.prepare_family_models(
+            fpv,
+            &asset_game::WeaponModelPreparation {
+                family: crate::ID,
+                hands: hands.as_deref(),
+                notetrack_convention: asset_game::NotetrackConvention::InlinePrefix,
+            },
+        ));
+        report
+    }
+}

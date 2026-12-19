@@ -6,8 +6,6 @@ pub const IWI_VERSION_V8: u8 = 8;
 
 pub const IWI_FLAG_NO_MIPMAPS: u8 = 0x2;
 
-pub const IWI_USAGE_COLOR: u8 = 0x0;
-pub const IWI_USAGE_NORMAL: u8 = 0x4;
 pub const IWI_USAGE_SKYBOX_A: u8 = 0x1;
 pub const IWI_USAGE_SKYBOX_B: u8 = 0x9;
 
@@ -52,11 +50,6 @@ impl IwiHeader {
             depth: u16_at(14),
             file_size_for_picmip: [u32_at(16), u32_at(20), u32_at(24), u32_at(28)],
         })
-    }
-
-    #[inline]
-    pub fn no_mipmaps(self) -> bool {
-        self.flags & IWI_FLAG_NO_MIPMAPS != 0
     }
 
     #[inline]

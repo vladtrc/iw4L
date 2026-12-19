@@ -42,14 +42,3 @@ pub fn nearest_reflection_probe_in_cell_list(
     }
     best
 }
-
-pub fn lighting_info_reflection_probe_for_point(
-    origins: &[[f32; 3]],
-    cell_indices: Option<&[u8]>,
-    point: [f32; 3],
-) -> u8 {
-    match cell_indices {
-        None => nearest_reflection_probe_skip_0(origins, point),
-        Some(indices) => nearest_reflection_probe_in_cell_list(origins, indices, point),
-    }
-}

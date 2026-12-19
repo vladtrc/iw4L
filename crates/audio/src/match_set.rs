@@ -24,7 +24,7 @@ impl AudioSilent {
     }
 }
 
-const PREFETCH_PER_PASS: usize = 64;
+const BACKGROUND_PREFETCH_PER_PASS: usize = 8;
 
 const MATCH_HUD_PULSE: &[&str] = &["ui_pulse_text_type", "ui_pulse_text_delete"];
 
@@ -45,6 +45,7 @@ pub(crate) struct MatchClipPrep {
     submitted: bool,
     capacity_failure: bool,
     required: HashSet<ClipKey>,
+    background: Vec<ClipKey>,
     total: usize,
     stage: Option<asset_transport::StageHandle>,
     /// Resident sample bytes this process had already produced when the set
@@ -98,7 +99,7 @@ fn queue_match_clips(
         diag::info!(Audio, "audio: AudioReady — Silent, no clips prepared");
         return;
     }
-    if audio.sound_bank_compose.is_some() {
+    if audio.pending_sound_bank.is_some() {
         return;
     }
     let Some(clips) = audio.clip_store.as_mut() else {
@@ -129,9 +130,15 @@ fn queue_match_clips(
     }
     let identity = frame.launch_identity.as_deref();
     let mut set = MatchRequests::default();
+    let mut bg_set = MatchRequests::default();
     let mut aliases = 0usize;
-    for weapon in 1..=weapons.registry().len() as u32 {
-        aliases += request_weapon_aliases(clips, &bank.0, weapons.registry(), weapon, &mut set);
+    let prefetch_all_weapons = std::env::var_os("IW4L_PREFETCH_ALL_WEAPON_AUDIO")
+        .is_some_and(|v| v != "0" && v != "false");
+    if prefetch_all_weapons {
+        for weapon in 1..=weapons.registry().len() as u32 {
+            aliases +=
+                request_weapon_aliases(clips, &bank.0, weapons.registry(), weapon, &mut bg_set);
+        }
     }
     for alias in movement_prepare_names() {
         aliases += 1;
@@ -154,11 +161,8 @@ fn queue_match_clips(
             Some(bank),
             identity,
         );
-        let voices = crate::match_voices::team_voice_aliases(
-            &bank.0,
-            allies.as_deref(),
-            axis.as_deref(),
-        );
+        let voices =
+            crate::match_voices::team_voice_aliases(&bank.0, allies.as_deref(), axis.as_deref());
         let native = teams.map(|state| &state.teams.0);
         audio.announcer_routes = crate::match_voices::AnnouncerRoutes::build(
             &bank.0,
@@ -177,7 +181,7 @@ fn queue_match_clips(
         for alias in &voices {
             aliases += 1;
             let (ns, alias) = audio.announcer_routes.route(alias);
-            request_named(clips, &bank.0, ns, alias, &mut set);
+            request_named(clips, &bank.0, ns, alias, &mut bg_set);
         }
     }
     if let Some(alias) = script_sound.0.ambient_alias.as_deref() {
@@ -187,7 +191,7 @@ fn queue_match_clips(
     if let Some(catalog) = catalog.map(|content| &content.menus) {
         for alias in catalog.played_sound_aliases().into_iter().chain(MENU_CODE) {
             aliases += 1;
-            request_named(clips, &bank.0, FamilyId::IW4, alias, &mut set);
+            request_named(clips, &bank.0, FamilyId::IW4, alias, &mut bg_set);
         }
     }
     for alias in MATCH_HUD_PULSE
@@ -215,14 +219,15 @@ fn queue_match_clips(
             let ns = policy.cue_namespace;
             for alias in policy.breath_cues.aliases() {
                 aliases += 1;
-                request_named(clips, &bank.0, ns, alias, &mut set);
+                request_named(clips, &bank.0, ns, alias, &mut bg_set);
             }
         }
     }
     for alias in &type10.0 {
         aliases += 1;
-        request_fx_type10(clips, &bank.0, alias, &mut set);
+        request_fx_type10(clips, &bank.0, alias, &mut bg_set);
     }
+    set.missing.extend(bg_set.missing);
     if !set.missing.is_empty() {
         let names: Vec<&str> = set.missing.iter().map(String::as_str).collect();
         diag::info!(
@@ -235,11 +240,17 @@ fn queue_match_clips(
 
     audio.match_clip_prep.total = set.required.len();
     audio.match_clip_prep.required = set.required;
-    audio.match_clip_prep.capacity_failure = set.capacity_failure;
+    audio.match_clip_prep.background = bg_set
+        .required
+        .into_iter()
+        .filter(|k| !audio.match_clip_prep.required.contains(k))
+        .collect();
+    audio.match_clip_prep.capacity_failure = set.capacity_failure || bg_set.capacity_failure;
     audio.match_clip_prep.submitted = true;
     if let Some(loading) = loading.and_then(|state| state.process.as_ref()) {
         audio.match_clip_prep.sample_bytes_at_queue = prepared_sample_bytes();
-        if audio.match_clip_prep.total == 0 && set.resolved_aliases > 0 {
+        if audio.match_clip_prep.total == 0 && (set.resolved_aliases + bg_set.resolved_aliases) > 0
+        {
             loading
                 .progress
                 .record_reused_scoped(asset_transport::StageId::Audio, "clips");
@@ -252,10 +263,11 @@ fn queue_match_clips(
     }
     diag::info!(
         Audio,
-        "audio: match-set queued {} aliases ({} type-10), {} required clips ({} workers); resident reused={} clips/{}B",
+        "audio: match-set queued {} aliases ({} type-10), {} critical + {} background clips ({} workers); resident reused={} clips/{}B",
         aliases,
         type10.0.len(),
         audio.match_clip_prep.total,
+        audio.match_clip_prep.background.len(),
         clips.workers(),
         clips.reused_resident().0,
         clips.reused_resident().1,
@@ -268,27 +280,41 @@ fn queue_match_clips(
 }
 
 fn poll_match_audio_ready(audio: &mut AudioState) {
-    if audio.ready.0.state != frame::ReadinessState::Pending
-        || !audio.match_clip_prep.submitted
-        || audio.match_clip_prep.capacity_failure
-    {
+    if !audio.match_clip_prep.submitted || audio.match_clip_prep.capacity_failure {
         return;
     }
     let Some(clips) = audio.clip_store.as_mut() else {
         return;
     };
+    if audio.ready.0.state != frame::ReadinessState::Pending {
+        // Trickle background (announcer/menu/FX) clips asynchronously after match admission.
+        let mut budget = BACKGROUND_PREFETCH_PER_PASS;
+        while budget > 0 {
+            let Some(key) = audio.match_clip_prep.background.pop() else {
+                break;
+            };
+            match clips.prefetch(key) {
+                crate::clip_store::MediaRequest::Submitted
+                | crate::clip_store::MediaRequest::Resident => budget -= 1,
+                crate::clip_store::MediaRequest::Deferred
+                | crate::clip_store::MediaRequest::Refused => break,
+                crate::clip_store::MediaRequest::Existing => {}
+            }
+        }
+        return;
+    }
     let mut capacity_failure = false;
-    let mut submissions = PREFETCH_PER_PASS;
+    let mut deferred = false;
     audio.match_clip_prep.required.retain(|key| {
-        if submissions != 0 {
+        if !deferred {
             match clips.prefetch(key.clone()) {
                 crate::clip_store::MediaRequest::Submitted
-                | crate::clip_store::MediaRequest::Resident => submissions -= 1,
-                crate::clip_store::MediaRequest::Deferred => submissions = 0,
-                crate::clip_store::MediaRequest::Existing => {}
+                | crate::clip_store::MediaRequest::Resident
+                | crate::clip_store::MediaRequest::Existing => {}
+                crate::clip_store::MediaRequest::Deferred => deferred = true,
                 crate::clip_store::MediaRequest::Refused => {
                     capacity_failure = true;
-                    submissions = 0;
+                    deferred = true;
                 }
             }
         }
@@ -313,7 +339,8 @@ fn poll_match_audio_ready(audio: &mut AudioState) {
         .match_clip_prep
         .total
         .saturating_sub(audio.match_clip_prep.required.len());
-    let decoded = prepared_sample_bytes().saturating_sub(audio.match_clip_prep.sample_bytes_at_queue);
+    let decoded =
+        prepared_sample_bytes().saturating_sub(audio.match_clip_prep.sample_bytes_at_queue);
     if let Some(stage) = audio.match_clip_prep.stage.as_ref() {
         stage.set_completed(done as u64);
         stage.set_bytes(decoded);

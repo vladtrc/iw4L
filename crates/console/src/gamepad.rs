@@ -2,7 +2,6 @@ use frame::controller::{Gamepad, GamepadAxis, GamepadButton, GamepadEvent, PadId
 use frame::{FrameState, UiMenuKey, UiMenuRequest};
 use glam::prelude::*;
 
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Sticks {
     /// Forward and right.
@@ -175,7 +174,7 @@ pub(crate) fn drive_menus_with_pad(
         return;
     };
     if pad.just_pressed(GamepadButton::Start) {
-        requests.write(UiMenuRequest::Key(UiMenuKey::Escape));
+        requests.push(UiMenuRequest::Key(UiMenuKey::Escape));
         *repeat = None;
         return;
     }
@@ -184,10 +183,10 @@ pub(crate) fn drive_menus_with_pad(
         return;
     }
     if pad.just_pressed(GamepadButton::South) {
-        requests.write(UiMenuRequest::Key(UiMenuKey::Enter));
+        requests.push(UiMenuRequest::Key(UiMenuKey::Enter));
     }
     if pad.just_pressed(GamepadButton::East) {
-        requests.write(UiMenuRequest::Key(UiMenuKey::Escape));
+        requests.push(UiMenuRequest::Key(UiMenuKey::Escape));
     }
     let stick = pad.left_stick();
     let direction = if pad.pressed(GamepadButton::DPadUp) || stick.y > 0.6 {
@@ -219,6 +218,6 @@ pub(crate) fn drive_menus_with_pad(
         }
     };
     if fire && let Some(key) = direction {
-        requests.write(UiMenuRequest::Key(key));
+        requests.push(UiMenuRequest::Key(key));
     }
 }

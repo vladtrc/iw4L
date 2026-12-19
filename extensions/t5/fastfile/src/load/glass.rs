@@ -1,39 +1,105 @@
-use super::{AssetLinkSink, always_array, asset_ptr_at, follow_name};
+use super::{AssetLinkSink, always_array, asset_ptr_at};
 use crate::asset_type::AssetType;
 use crate::zone::{Ptr, Result, XFILE_BLOCK_VIRTUAL, ZoneStream};
 
-pub(super) fn load_glasses(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let p = s.alloc_load(4, 0x38)?;
-    let count = s.u32_at(p, 4)? as usize;
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    if let Some(glasses) = always_array(s, p.at(8), 4, count * 0x7c)? {
-        for i in 0..count {
-            load_glass(s, links, glasses.at(i * 0x7c))?;
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct GlassesFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        header(s, p, 4, 0x38);
+        count: usize = s.u32_at(p, 4)? as usize;
+        #[block(XFILE_BLOCK_VIRTUAL)]
+        {
+            #[string(0)] _name: Option<Ptr>;
+            #[custom(load_glass_rows(s, links, p.at(8), count)?)] _glasses: ();
         }
     }
-
-    s.pop()
 }
 
-fn load_glass(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<()> {
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct GlassFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        embedded(s, p);
+        vertex_count: usize = s.u8_at(p, 0x3d)? as usize;
+        {
+            #[custom(load_glass_def(s, links, p)?)] _def: ();
+            #[custom(always_array(s, p.at(0x40), 4, vertex_count * 8)?)] _vertices: Option<Ptr>;
+        }
+    }
+}
+
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct GlassDefFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        embedded(s, p);
+        {
+            #[string(0)] _name: Option<Ptr>;
+            #[custom(load_glass_materials(s, links, p)?)] _materials: ();
+            #[custom(load_glass_names(s, p)?)] _names: ();
+            #[custom(load_glass_effects(s, links, p)?)] _effects: ();
+        }
+    }
+}
+
+pub(super) fn load_glasses(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
+    GlassesFields::read(s, links).map(|_| ())
+}
+
+fn load_glass_rows(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    slot: Ptr,
+    count: usize,
+) -> Result<()> {
+    if let Some(glasses) = always_array(s, slot, 4, count * 0x7c)? {
+        for i in 0..count {
+            GlassFields::read(s, glasses.at(i * 0x7c), links)?;
+        }
+    }
+    Ok(())
+}
+
+fn load_glass_def(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<()> {
     if s.begin_body(p)? {
         let def = s.alloc_load(4, 0x3c)?;
         s.fixup_slot(p, def)?;
-        follow_name(s, def, 0)?;
-
-        for offset in [0x1c, 0x20, 0x24] {
-            asset_ptr_at(s, links, AssetType::Material, def.at(offset))?;
-        }
-        for offset in [0x28, 0x2c, 0x30] {
-            follow_name(s, def, offset)?;
-        }
-        for offset in [0x34, 0x38] {
-            asset_ptr_at(s, links, AssetType::Fx, def.at(offset))?;
-        }
+        GlassDefFields::read(s, def, links)?;
     }
+    Ok(())
+}
 
-    let vertices = s.u8_at(p, 0x3d)? as usize;
-    always_array(s, p.at(0x40), 4, vertices * 8)?;
+fn load_glass_materials(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+) -> Result<()> {
+    for offset in [0x1c, 0x20, 0x24] {
+        asset_ptr_at(s, links, AssetType::Material, p.at(offset))?;
+    }
+    Ok(())
+}
+
+fn load_glass_names(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
+    for offset in [0x28, 0x2c, 0x30] {
+        s.follow_string(p, offset)?;
+    }
+    Ok(())
+}
+
+fn load_glass_effects(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink, p: Ptr) -> Result<()> {
+    for offset in [0x34, 0x38] {
+        asset_ptr_at(s, links, AssetType::Fx, p.at(offset))?;
+    }
     Ok(())
 }

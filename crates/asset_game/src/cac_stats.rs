@@ -4,7 +4,9 @@ pub const STATS_REF_COL: i32 = 4;
 
 pub const STATS_GROUP_COL: i32 = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum CacAuthoredCategory {
     Assault,
     Smg,
@@ -154,56 +156,10 @@ pub fn item_group_for_weapon<'a>(
 }
 
 #[must_use]
-pub fn iw4_fallback_item_group(weapon_name: &str) -> Option<&'static str> {
-    let stem = weapon_name
-        .strip_suffix("_mp")
-        .unwrap_or(weapon_name)
-        .rsplit(':')
-        .next()
-        .unwrap_or(weapon_name);
-    let stem = stem.rsplit('/').next().unwrap_or(stem);
-    match stem {
-        "ak47" | "m16" | "m4" | "fn2000" | "masada" | "famas" | "fal" | "scar" | "tavor" => {
-            Some("weapon_assault")
-        }
-        "mp5k" | "uzi" | "p90" | "kriss" | "ump45" => Some("weapon_smg"),
-        "rpd" | "sa80" | "mg4" | "m240" | "aug" => Some("weapon_lmg"),
-        "barrett" | "wa2000" | "m21" | "cheytac" => Some("weapon_sniper"),
-        "ranger" | "model1887" | "striker" | "aa12" | "m1014" | "spas12" => Some("weapon_shotgun"),
-        "riotshield" => Some("weapon_riot"),
-        "beretta" | "usp" | "deserteagle" | "coltanaconda" | "deserteaglegold" => {
-            Some("weapon_pistol")
-        }
-        "glock" | "beretta393" | "pp2000" | "tmp" => Some("weapon_machine_pistol"),
-        "gl" | "m79" | "rpg" | "at4" | "stinger" | "javelin" => Some("weapon_projectile"),
-        _ => None,
-    }
-}
-
-#[must_use]
 pub fn is_stats_table_name(name: &str) -> bool {
     let n = name.replace('\\', "/");
     let leaf = n.rsplit('/').next().unwrap_or(&n);
     leaf.eq_ignore_ascii_case("statstable.csv")
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CacWeaponFact {
-    pub key: crate::AssetKey,
-    pub weap_class: i32,
-    pub item_group: Option<String>,
-}
-
-#[must_use]
-pub fn primary_sniper_keys(rows: &[CacWeaponFact]) -> Vec<crate::AssetKey> {
-    rows.iter()
-        .filter(|row| {
-            row.item_group.as_deref().is_some_and(|g| {
-                cac_category_from_item_group(g) == Some(CacAuthoredCategory::Sniper)
-            })
-        })
-        .map(|row| row.key.clone())
-        .collect()
 }
 
 pub const STATS_NAME_COL: i32 = 3;
@@ -236,17 +192,6 @@ impl CacStatBar {
             Self::Range => 24,
             Self::FireRate => 25,
             Self::Mobility => 26,
-        }
-    }
-
-    #[must_use]
-    pub fn label_key(self) -> &'static str {
-        match self {
-            Self::Accuracy => "@MPUI_ACCURACY",
-            Self::Damage => "@MPUI_DAMAGE",
-            Self::Range => "@MPUI_RANGE",
-            Self::FireRate => "@MPUI_FIRE_RATE",
-            Self::Mobility => "@MPUI_MOBILITY",
         }
     }
 }
@@ -350,17 +295,4 @@ pub fn perk_rows(table: &CapturedStringTable) -> Vec<CacPerkRow> {
         });
     }
     out
-}
-
-#[must_use]
-pub fn perk_row<'a>(rows: &'a [CacPerkRow], reference: &str) -> Option<&'a CacPerkRow> {
-    rows.iter()
-        .find(|row| row.reference.eq_ignore_ascii_case(reference))
-}
-
-#[must_use]
-pub fn is_perk_table_name(name: &str) -> bool {
-    let n = name.replace('\\', "/");
-    let leaf = n.rsplit('/').next().unwrap_or(&n);
-    leaf.eq_ignore_ascii_case("perktable.csv")
 }

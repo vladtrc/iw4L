@@ -18,11 +18,6 @@ pub fn znear_from_refdef(refdef_z_near: f32, r_znear: f32) -> f32 {
 
 pub const R_ZNEAR_DEPTHHACK_DEFAULT: f32 = 0.1;
 
-#[must_use]
-pub fn depth_hack_near_clip(r_znear_depthhack: f32) -> f32 {
-    -r_znear_depthhack
-}
-
 pub const R_SUBWINDOW_EDGE_EPS: f32 = 1.0e-4;
 
 pub const R_SUBWINDOW_DEFAULT: [f32; 4] = [0.0, 1.0, 0.0, 1.0];

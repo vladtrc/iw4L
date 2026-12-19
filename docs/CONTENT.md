@@ -44,8 +44,7 @@ with another gravity direction. Embedded-player attachments convert the contact
 pose into the victim's native bone basis.
 
 `launch: {feet, owner_velocity, eye_height}` fixes a shot search to a measured
-in-flight release pose. Such scenes require an input program; their `shot.cmds`
-only prepares the victim. `max_flight_ms` bounds the total flight duration;
+in-flight release pose. `max_flight_ms` bounds the total flight duration;
 `max_bounces_per_world: [a,b,c]` caps ricochets in each world.
 
 `inspect-projectile-openings` writes a separate catalog under
@@ -107,8 +106,7 @@ Map authoring uses Rust tooling and may keep editable recipes in YAML. Compile a
 YAML recipe with `cargo run -p content_tool -- recipe-build scene.yml scene.json`;
 this applies the native scene schema validator. The runtime map catalog and frozen
 recording layouts remain JSON. Use `validate scene.json` for the additional game
-collision checks. Generic actor timeline utilities use the same Cargo
-workspace; see [SCENARIOS.md](SCENARIOS.md).
+collision checks.
 
 Scene ownership, input forwarding and the headless execution design are specified
 in [SCENE-CONTRACT.md](SCENE-CONTRACT.md).

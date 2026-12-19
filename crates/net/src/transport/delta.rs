@@ -136,13 +136,6 @@ impl SnapshotDecoder {
         &self.last_projectile_delta
     }
 
-    pub fn apply_world_objects_wire(
-        &mut self,
-        wire: &[u8],
-    ) -> Result<sim::WorldObjectSnapshot, WireError> {
-        self.world_objects.apply_wire(wire)
-    }
-
     pub fn decode(&mut self, delta: &SnapshotDelta) -> Result<Snapshot, WireError> {
         let mut input = WireReader::new(&delta.bytes);
         let player_count = input.get_u16()? as usize;

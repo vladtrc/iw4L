@@ -1,6 +1,6 @@
+use crate::trace::{ENTITYNUM_WORLD, HITTYPE_ENTITY, Trace};
 use alloc::vec::Vec;
 use libm::{fabsf, sqrtf};
-use trace_iw4::{ENTITYNUM_WORLD, HITTYPE_ENTITY, Trace};
 
 use crate::TraceExtents;
 
@@ -12,7 +12,7 @@ pub const VERTS_PER_SEGMENT: usize = 1024;
 const WALKABLE_NORMAL_Z: f32 = 0.7;
 const CONTENTS_SOLID: u32 = 1;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ClipAabbNode {
     pub origin: [f32; 3],
     pub half_size: [f32; 3],
@@ -22,7 +22,7 @@ pub struct ClipAabbNode {
     pub u: i32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ClipPartition {
     pub tri_count: u8,
     pub first_tri: i32,
@@ -36,7 +36,7 @@ pub struct ClipPartition {
 /// A vertical wall over one silhouette edge of a partition, in the edge's own
 /// 2D frame: `dist_eq` is the outward xy normal and its distance, `start` and
 /// `length` run along the edge, and z rises by `z_slope` per unit of length.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ClipBorder {
     pub dist_eq: [f32; 3],
     pub z_base: f32,
@@ -50,21 +50,21 @@ pub struct ClipBorder {
 /// the map rather than copied per consumer.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClipMeshTables {
-    pub verts: Vec<[f32; 3]>,
+    pub verts: crate::SharedRows<[f32; 3]>,
 
-    pub tri_indices: Vec<u16>,
+    pub tri_indices: crate::SharedRows<u16>,
 
-    pub tri_edge_is_walkable: Vec<u8>,
+    pub tri_edge_is_walkable: crate::SharedRows<u8>,
 
-    pub tri_surface_flags: Vec<u32>,
+    pub tri_surface_flags: crate::SharedRows<u32>,
 
-    pub tri_content_flags: Vec<u32>,
+    pub tri_content_flags: crate::SharedRows<u32>,
 
     pub aabb_trees: Vec<ClipAabbNode>,
     pub partitions: Vec<ClipPartition>,
     pub borders: Vec<ClipBorder>,
 
-    pub aabb_roots: Vec<u16>,
+    pub aabb_roots: crate::SharedRows<u16>,
 }
 
 impl ClipMeshTables {
@@ -108,26 +108,6 @@ pub struct ClipMeshRef<'a> {
     pub aabb_roots: &'a [u16],
 }
 
-impl<'a> ClipMeshRef<'a> {
-    pub fn from_linear(
-        verts: &'a [[f32; 3]],
-        tri_indices: &'a [u16],
-        tri_surface_flags: &'a [u32],
-    ) -> Self {
-        Self {
-            verts,
-            tri_indices,
-            tri_edge_is_walkable: &[],
-            tri_surface_flags,
-            tri_content_flags: &[],
-            aabb_trees: &[],
-            partitions: &[],
-            borders: &[],
-            aabb_roots: &[],
-        }
-    }
-}
-
 pub fn aabb_forest_roots(trees: &[ClipAabbNode]) -> Vec<u16> {
     let n = trees.len();
     let mut is_child = alloc::vec![false; n];
@@ -161,7 +141,7 @@ struct Capsule {
 #[derive(Clone, Copy)]
 struct CapsuleSweep {
     cap: Capsule,
-    shape: trace_iw4::TraceShape,
+    shape: crate::trace::TraceShape,
     start: [f32; 3],
     delta: [f32; 3],
     cull_mins: [f32; 3],
@@ -202,16 +182,6 @@ impl Capsule {
     }
 }
 
-pub fn trace_through_mesh(mesh: &ClipMeshRef<'_>, ext: &TraceExtents) -> Trace {
-    let mut best = Trace {
-        fraction: 1.0,
-        endpos: ext.end,
-        ..Trace::default()
-    };
-    trace_through_mesh_into(mesh, ext, &mut best);
-    best
-}
-
 pub fn trace_through_mesh_into(mesh: &ClipMeshRef<'_>, ext: &TraceExtents, best: &mut Trace) {
     if mesh.tri_indices.len() < 3 || mesh.verts.is_empty() {
         return;
@@ -238,8 +208,8 @@ pub fn trace_through_mesh_into(mesh: &ClipMeshRef<'_>, ext: &TraceExtents, best:
     let delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
 
     let cull_half = match ext.shape {
-        trace_iw4::TraceShape::Capsule => [cap.radius + cap.offset_z + SURFACE_CLIP_EPSILON; 3],
-        trace_iw4::TraceShape::Box { half_size, axes } => core::array::from_fn(|i| {
+        crate::trace::TraceShape::Capsule => [cap.radius + cap.offset_z + SURFACE_CLIP_EPSILON; 3],
+        crate::trace::TraceShape::Box { half_size, axes } => core::array::from_fn(|i| {
             (0..3).map(|j| half_size[j] * axes[j][i].abs()).sum::<f32>() + SURFACE_CLIP_EPSILON
         }),
     };
@@ -256,7 +226,7 @@ pub fn trace_through_mesh_into(mesh: &ClipMeshRef<'_>, ext: &TraceExtents, best:
         mask: ext.mask,
     };
     let position_test = delta == [0.0; 3];
-    let trace_borders = matches!(ext.shape, trace_iw4::TraceShape::Capsule)
+    let trace_borders = matches!(ext.shape, crate::trace::TraceShape::Capsule)
         && (delta[0] != 0.0 || delta[1] != 0.0)
         && cap.offset_z != 0.0;
     let tri = |ti: usize, vert_base: usize, best: &mut Trace| {
@@ -436,7 +406,7 @@ fn test_tri(
             .get(bit >> 3)
             .is_some_and(|b| b & (1 << (bit & 7)) != 0)
     });
-    if let trace_iw4::TraceShape::Box { half_size, axes } = shape {
+    if let crate::trace::TraceShape::Box { half_size, axes } = shape {
         box_through_triangle(
             start,
             delta,
@@ -683,7 +653,7 @@ fn position_test_tri(
         }
         cflags
     };
-    if let trace_iw4::TraceShape::Box { half_size, axes } = sweep.shape {
+    if let crate::trace::TraceShape::Box { half_size, axes } = sweep.shape {
         box_through_triangle(
             center,
             [0.; 3],

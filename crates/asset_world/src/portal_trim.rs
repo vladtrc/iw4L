@@ -3,7 +3,6 @@ use crate::{
     AtlasDoorway, CameraRangeKind, CameraSurfRange, CameraSurfRanges, ClipBrush, ClipCollision,
     SurfaceCastsSunShadow, SurfaceDrawFields, WorldBatch, WorldDraw, WorldVertexPayload,
 };
-use asset_core::TriangleMesh;
 
 use dpvs_iw4::{Bounds, DpvsPlanes};
 use glam::{Quat, Vec2, Vec3};
@@ -31,7 +30,7 @@ pub struct PortalTrimBox {
 
 /// Supplemental BSP faces retain native cell visibility without modifying the
 /// authored AABB tree's sorted spans.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GeneratedSurfaceCells {
     pub surface: usize,
     pub cells: Vec<usize>,
@@ -273,19 +272,8 @@ impl PortalDoorTrim {
                 } else {
                     vec![0, 1, 2, 0, 2, 3]
                 };
-                let mesh = TriangleMesh {
-                    positions: points.iter().map(|p| p.to_array()).collect::<Vec<_>>(),
-                    normals: Some(vec![normal.to_array(); 4]),
-                    tangents: Some(vec![[tangent.x, tangent.y, tangent.z, 1.0]; 4]),
-                    colors: Some(vec![source_color; 4]),
-                    uv0: Some(uvs.iter().map(|v| v.to_array()).collect::<Vec<_>>()),
-                    uv1: Some(vec![light_uv.to_array(); 4]),
-                    indices: indices.clone(),
-                };
                 draw.surface_batch_ranges.push((draw.batches.len(), 0, 6));
                 draw.batches.push(WorldBatch {
-                    mesh,
-                    packed_indices: indices.iter().map(|i| vertex + i).collect(),
                     material,
                     lightmapped,
                     lightmap_index: source_fields.lightmap_index,

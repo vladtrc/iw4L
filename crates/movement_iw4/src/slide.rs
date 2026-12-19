@@ -64,29 +64,6 @@ fn trace_callback<C: CollisionBackend>(
     }
 }
 
-pub fn slide_move<C: CollisionBackend>(
-    ps: &mut PlayerState,
-    pml: &Pml,
-    collision: &C,
-    mins: [f32; 3],
-    maxs: [f32; 3],
-    tracemask: u32,
-    gravity: Option<f32>,
-) -> bool {
-    let motion = Motion {
-        origin: ps.origin,
-        velocity: ps.velocity,
-    };
-    let (result, obstructed) = contact_solver::slide(
-        motion,
-        settings(ps, pml, gravity),
-        &trace_callback(collision, mins, maxs, tracemask),
-    );
-    ps.origin = result.origin;
-    ps.velocity = result.velocity;
-    obstructed
-}
-
 pub fn step_slide_move<C: CollisionBackend>(
     ps: &mut PlayerState,
     pml: &Pml,

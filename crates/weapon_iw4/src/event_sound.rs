@@ -83,40 +83,6 @@ pub const EV_RELOAD_FROM_EMPTY: i32 = 0x13;
 pub const EV_RELOAD_START: i32 = 0x14;
 pub const EV_RELOAD_END: i32 = 0x15;
 
-pub const fn pair_for_event(event: i32) -> Option<WeaponDefEventSoundPair> {
-    match event {
-        0x0a => Some(ITEM_PICKUP),
-        0x0b => Some(AMMO_PICKUP),
-        0x0c => Some(EMPTY_FIRE),
-        0x12 => Some(RELOAD),
-        0x13 => Some(RELOAD_EMPTY),
-        0x14 => Some(RELOAD_START),
-        0x15 => Some(RELOAD_END),
-        0x18 => Some(RAISE),
-        0x19 => Some(FIRST_RAISE),
-        0x1a => Some(PUTAWAY),
-        0x1b => Some(ALT_SWITCH),
-        0x1d => Some(PULLBACK),
-        0x21 => Some(RECHAMBER),
-        0x2e => Some(MELEE_SWIPE),
-        _ => None,
-    }
-}
-
-pub const fn slot_for_event(event: i32, player_view: bool) -> Option<usize> {
-    if event == 0x33 {
-        return Some(MELEE_HIT);
-    }
-    if event == 0x34 {
-        return Some(MELEE_MISS);
-    }
-    match pair_for_event(event) {
-        Some(pair) if player_view => Some(pair.player),
-        Some(pair) => Some(pair.world),
-        None => None,
-    }
-}
-
 pub fn begin_reload_event(facts: &crate::tick::WeaponCombatFacts, clip: i32) -> i32 {
     if facts.segmented_reload {
         EV_RELOAD_START
@@ -131,23 +97,4 @@ pub fn reload_insert_event(facts: &crate::tick::WeaponCombatFacts, clip: i32) ->
     } else {
         EV_RELOAD
     }
-}
-
-pub fn play_note_mapped_sound_alias<'a, K: AsRef<str>, V: AsRef<str>>(
-    note: &str,
-    map: &'a [(K, V)],
-) -> Option<&'a str> {
-    if note.eq_ignore_ascii_case("end") || map.is_empty() {
-        return None;
-    }
-    map.iter()
-        .find(|(key, _)| key.as_ref().eq_ignore_ascii_case(note))
-        .map(|(_, value)| value.as_ref())
-}
-
-pub fn play_note_mapped_rumble_alias<'a, K: AsRef<str>, V: AsRef<str>>(
-    note: &str,
-    map: &'a [(K, V)],
-) -> Option<&'a str> {
-    play_note_mapped_sound_alias(note, map)
 }

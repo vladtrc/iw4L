@@ -53,6 +53,12 @@ fn random(state: &mut u32) -> f32 {
 }
 
 impl Preset {
+    pub fn impulse_len(&self) -> usize {
+        let predelay = (self.span_ms * 0.001 * RATE as f32) as usize;
+        let length = (RATE as f32 * self.decay_seconds * 1.25) as usize;
+        length + predelay
+    }
+
     pub fn impulse(&self, room: usize, channel: usize) -> Vec<f32> {
         let mut seed = 1789 + room as u32 * 257 + channel as u32 * 65537;
         let predelay = (self.span_ms * 0.001 * RATE as f32) as usize;

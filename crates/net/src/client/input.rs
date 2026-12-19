@@ -203,10 +203,3 @@ pub fn remote_control_axes(input: &ClientActionInput, mouse_x: f32, mouse_y: f32
         axis(input.m_yaw * mx + stick_right),
     ]
 }
-
-pub fn idle_usercmd(server_time: i32) -> UserCmd {
-    UserCmd {
-        server_time,
-        ..UserCmd::default()
-    }
-}

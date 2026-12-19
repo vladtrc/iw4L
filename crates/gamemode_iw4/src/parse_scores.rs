@@ -4,7 +4,7 @@ pub const PARSE_SCORES_CAP: usize = 0x12;
 
 pub(crate) const SCORE_TOKENS_PER_CLIENT: usize = 8;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct ParsedScores {
     pub num: usize,
 
@@ -19,20 +19,6 @@ pub struct ParsedScores {
     pub extra_score: [i32; PARSE_SCORES_CAP],
 
     pub status_icon_index: [i32; PARSE_SCORES_CAP],
-}
-
-impl Default for ParsedScores {
-    fn default() -> Self {
-        Self {
-            num: 0,
-            team_scores_axis: 0,
-            team_scores_allies: 0,
-            score_limit: 0,
-            scores: [Score::default(); PARSE_SCORES_CAP],
-            extra_score: [0; PARSE_SCORES_CAP],
-            status_icon_index: [0; PARSE_SCORES_CAP],
-        }
-    }
 }
 
 fn argv<'a>(tokens: &[&'a str], i: usize) -> &'a str {

@@ -15,16 +15,12 @@ asset_transport.workspace = true
 asset_world.workspace = true
 assets.workspace = true
 bots.workspace = true
-ext_t5_audio.workspace = true
+ext_t5_content.workspace = true
 ext_t5_fastfile.workspace = true
 ext_t5_gameplay.workspace = true
 ext_t5_load.workspace = true
-ext_t5_material.workspace = true
 ext_t5_script.workspace = true
-ext_t5_world.workspace = true
-ext_t5_zone.workspace = true
 game_family.workspace = true
-render_material.workspace = true
 sim.workspace = true
 
 [lints]

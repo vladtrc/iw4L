@@ -19,7 +19,7 @@ impl LoadoutRules {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FamilyKey {
     pub namespace: FamilyId,
     pub base: String,
@@ -63,7 +63,7 @@ impl core::fmt::Display for FamilyKey {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FamilySlot {
     Primary,
     Secondary,
@@ -72,7 +72,7 @@ pub enum FamilySlot {
     Other,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentChoice {
     pub name: String,
     pub point: String,
@@ -82,7 +82,7 @@ pub struct AttachmentChoice {
     pub order: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponFamily {
     pub key: FamilyKey,
     pub item_group: String,
@@ -104,7 +104,7 @@ impl WeaponFamily {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct WeaponSelection {
     pub family: Option<FamilyKey>,
     pub attachments: Vec<String>,

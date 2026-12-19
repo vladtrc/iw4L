@@ -81,7 +81,6 @@ pub(crate) fn alloc_spark_fountain(host: &mut FxSystemHost) -> Option<u16> {
     let dense = host.spark_fountain_first_free?;
     if dense >= host.spark_fountains.len() {
         host.spark_fountain_first_free = None;
-        host.spark_fountain_alloc_failures = host.spark_fountain_alloc_failures.saturating_add(1);
         return None;
     }
     let next = host.spark_fountains[dense].next_free;

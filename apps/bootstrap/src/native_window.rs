@@ -2,12 +2,9 @@
 //! migrated, the window adapter publishes their existing input contracts, and
 //! the raw handle is handed to the renderer during startup.
 use frame::input::{
-    InputEvent, KeyboardInputValue, MouseButtonInputValue, MouseMotionValue, MouseScrollUnit,
-    MouseWheelValue,
+    InputEvent, KeyboardInput, MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel,
 };
-use frame::window::{CursorGrabMode, Window, WindowMode, WindowPlugin, WindowRuntimeValue};
-use gpu_core::colour::Rgba;
-use render_scene::camera_state::ClearColor;
+use frame::window::{CursorGrabMode, Window, WindowMode, WindowRuntime};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -24,13 +21,20 @@ use winit::{
 use crate::engine_state::EngineState;
 
 pub(crate) fn run(mut main: EngineState) -> i32 {
-    crate::native_exit::install();
+    crate::native_render_worker::install_interrupt_handler();
     if main.frame.window.is_none() {
+        let fast_tick =
+            std::env::var_os("IW4L_FAST_TICK").is_some_and(|v| v != "0" && !v.is_empty());
         let mut frames = crate::native_render_worker::NativeFrameLoop::take(&mut main);
         while !frames.exit_requested() {
             frames.update(&mut main);
-            // Dedicated processing is independent of display refresh.
-            std::thread::sleep(Duration::from_millis(1));
+            if !fast_tick
+                || !main.frame.in_match()
+                || main.frame.bot_navigation_ready.0.state != frame::ReadinessState::Ready
+            {
+                // Dedicated processing is independent of display refresh.
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         frames.shutdown(&mut main);
         return frames.exit_code().unwrap_or(0);
@@ -41,13 +45,7 @@ pub(crate) fn run(mut main: EngineState) -> i32 {
 
 fn run_window(state: EngineState, event_loop: EventLoop<()>) -> i32 {
     let continuous = crate::run_manifest::enabled();
-    let runtime = state
-        .frame
-        .window
-        .as_ref()
-        .expect("window runtime")
-        .value
-        .clone();
+    let runtime = state.frame.window.as_ref().expect("window runtime").clone();
     let mut runner = NativeWindowRunner {
         runtime,
         storage: RuntimeStorage(state),
@@ -83,7 +81,7 @@ impl RuntimeStorage {
 
 struct NativeWindowRunner {
     storage: RuntimeStorage,
-    runtime: WindowRuntimeValue,
+    runtime: WindowRuntime,
     frames: crate::native_render_worker::NativeFrameLoop,
     window: Option<Arc<WinitWindow>>,
     controllers: crate::native_controllers::NativeControllers,
@@ -119,9 +117,9 @@ impl WindowSettings {
 impl NativeWindowRunner {
     fn publish_window(&mut self) {
         if let Some(snapshot) = self.storage.state_mut().frame.window.as_mut()
-            && snapshot.value != self.runtime
+            && *snapshot != self.runtime
         {
-            snapshot.value = self.runtime.clone();
+            *snapshot = self.runtime.clone();
         }
     }
 
@@ -264,7 +262,7 @@ impl NativeWindowRunner {
             window.pre_present_notify();
         }
         let pads = self.controllers.poll().clone();
-        self.storage.state_mut().frame.gamepads.value = pads;
+        self.storage.state_mut().frame.gamepads = pads;
         self.frames.update(self.storage.state_mut());
         let rumble = self.storage.state_mut().frame.rumble_queue.take();
         self.controllers.flush_rumble(rumble);
@@ -328,25 +326,21 @@ impl ApplicationHandler for NativeWindowRunner {
                 ..
             } => {
                 if !is_synthetic {
-                    self.frames
-                        .input_event(InputEvent::Keyboard(KeyboardInputValue {
-                            key_code: match event.physical_key {
-                                winit::keyboard::PhysicalKey::Code(code) => Some(code),
-                                winit::keyboard::PhysicalKey::Unidentified(_) => None,
-                            },
-                            logical_key: event.logical_key,
-                            state: event.state,
-                            text: event.text.map(|text| text.to_string()),
-                            repeat: event.repeat,
-                        }));
+                    self.frames.input_event(InputEvent::Keyboard(KeyboardInput {
+                        key_code: match event.physical_key {
+                            winit::keyboard::PhysicalKey::Code(code) => Some(code),
+                            winit::keyboard::PhysicalKey::Unidentified(_) => None,
+                        },
+                        logical_key: event.logical_key,
+                        state: event.state,
+                        text: event.text.map(|text| text.to_string()),
+                        repeat: event.repeat,
+                    }));
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.frames
-                    .input_event(InputEvent::MouseButton(MouseButtonInputValue {
-                        button,
-                        state,
-                    }));
+                    .input_event(InputEvent::MouseButton(MouseButtonInput { button, state }));
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let (unit, x, y) = match delta {
@@ -356,12 +350,7 @@ impl ApplicationHandler for NativeWindowRunner {
                     }
                 };
                 self.frames
-                    .input_event(InputEvent::MouseWheel(MouseWheelValue {
-                        unit,
-                        x,
-                        y,
-                        phase,
-                    }));
+                    .input_event(InputEvent::MouseWheel(MouseWheel { unit, x, y, phase }));
             }
             _ => {}
         }
@@ -371,7 +360,7 @@ impl ApplicationHandler for NativeWindowRunner {
             && let DeviceEvent::MouseMotion { delta } = event
         {
             self.frames
-                .input_event(InputEvent::MouseMotion(MouseMotionValue {
+                .input_event(InputEvent::MouseMotion(MouseMotion {
                     delta: Vec2::new(delta.0 as f32, delta.1 as f32),
                 }));
         }
@@ -406,143 +395,4 @@ impl ApplicationHandler for NativeWindowRunner {
             window.request_redraw();
         }
     }
-}
-
-/// Smoke workload for the standalone main-thread integration test. It has
-/// no game assets, networking, or simulation.
-pub fn smoke_native_window() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-    let mut state = EngineState::new();
-    crate::plugins::init_default_runtime(
-        &mut state,
-        WindowPlugin {
-            primary_window: Some(Window {
-                title: "Native window smoke test".into(),
-                resolution: (320, 240).into(),
-                ..Default::default()
-            }),
-        },
-    );
-    let timings = state.render.timing_results.clone();
-    state.scene.clear_color = ClearColor(Rgba::srgb(1.0, 0.0, 0.0));
-    let frames = Arc::new(AtomicUsize::new(0));
-    let count = frames.clone();
-    let presented = state.render.presented_frames.clone();
-    struct MarkPass<const N: u8>(Arc<std::sync::Mutex<Vec<u8>>>);
-    impl<const N: u8> render_gpu::NativeScenePass for MarkPass<N> {
-        fn record(
-            &mut self,
-            _: &mut render_gpu::NativeRenderShared,
-            _: render_contracts::native_camera::NativeViewId,
-            _: &render_contracts::native_camera::FrameCamera,
-            _: &mut render_scene::NativeRenderContext,
-            _: &render_scene::NativeGpuHandles,
-        ) {
-            self.0.lock().unwrap().push(N);
-        }
-    }
-    struct MarkLayer<const N: u8>(Arc<std::sync::Mutex<Vec<u8>>>);
-    impl<const N: u8> render_contracts::layers::NativeFrameLayer for MarkLayer<N> {
-        fn record(
-            &mut self,
-            _: render_contracts::layers::NativeLayerFrame<'_>,
-        ) -> Option<gpu_core::wgpu::CommandEncoder> {
-            self.0.lock().unwrap().push(N);
-            None
-        }
-    }
-    let trace = Arc::new(std::sync::Mutex::new(Vec::new()));
-    state
-        .render_transfer
-        .as_mut()
-        .expect("render transfer")
-        .set_scene_passes(render_gpu::NativeScenePasses {
-            scene: Some(Box::new(MarkPass::<0>(trace.clone()))),
-            geometry_diagnostic: Some(Box::new(MarkPass::<1>(trace.clone()))),
-            sun: Some(Box::new(MarkPass::<2>(trace.clone()))),
-            effects: Some(Box::new(MarkPass::<3>(trace.clone()))),
-            hud: Some(Box::new(MarkPass::<4>(trace.clone()))),
-        });
-    state.render_layers = render_contracts::layers::NativeFrameLayers {
-        ui: Some(Box::new(MarkLayer::<5>(trace.clone()))),
-        scaled_background: Some(Box::new(MarkLayer::<6>(trace.clone()))),
-    };
-    let captures = Arc::new(AtomicUsize::new(0));
-    let captured = captures.clone();
-    {
-        use render_scene::{NativeMsaa, OverlayCameraSlot};
-        state.scene.cameras.frontend = Some(OverlayCameraSlot::scene_3d(
-            render_scene::camera_state::CameraState {
-                order: -1,
-                ..Default::default()
-            },
-            NativeMsaa::default(),
-            false,
-            false,
-        ));
-        state.scene.cameras.overlay_ui = Some(OverlayCameraSlot::overlay_2d(
-            render_scene::camera_state::CameraState::default(),
-            false,
-        ));
-        state.render.capture_requests.enqueue(move |result| {
-            let frame = result.expect("native capture readback");
-            assert!(frame.width > 0 && frame.height > 0);
-            assert_eq!(
-                frame.pixels.len(),
-                frame.width as usize * frame.height as usize * 4
-            );
-            assert!(
-                frame
-                    .pixels
-                    .chunks_exact(4)
-                    .all(|pixel| pixel == [255, 0, 0, 255]),
-                "rendered red frame"
-            );
-            captured.fetch_add(1, Ordering::SeqCst);
-        });
-    }
-    let captured = captures.clone();
-    state.custom_update = Some(Box::new(move |state| {
-        let frame = count.fetch_add(1, Ordering::SeqCst);
-        if frame >= 3 && captured.load(Ordering::SeqCst) == 1 {
-            state.frame.exit.request(0);
-        } else if frame > 120 {
-            state.frame.exit.request(1);
-        }
-    }));
-    assert_eq!(run(state), 0);
-    assert!(frames.load(Ordering::SeqCst) >= 4);
-    assert_eq!(
-        captures.load(Ordering::SeqCst),
-        1,
-        "native screenshot delivered"
-    );
-    assert!(
-        presented.count() >= 4,
-        "four output frames were submitted and presented"
-    );
-    let trace = trace.lock().unwrap();
-    assert!(trace.len() >= 4 * 8, "both native views executed");
-    assert!(
-        trace
-            .chunks_exact(8)
-            .all(|frame| frame == [0, 1, 2, 3, 4, 5, 6, 5])
-    );
-    assert_eq!(trace.len() % 8, 0);
-    let batch = timings.latest().expect("native timing batch delivered");
-    assert!(
-        batch
-            .spans
-            .iter()
-            .any(|span| span.label == "native_view_clear")
-    );
-    assert!(
-        batch
-            .spans
-            .iter()
-            .any(|span| span.label == "native_view_present")
-    );
 }

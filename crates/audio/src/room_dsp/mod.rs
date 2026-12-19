@@ -19,36 +19,64 @@ struct RoomKernel {
 }
 
 struct RoomBank {
-    rooms: Box<[RoomKernel]>,
+    rooms: [OnceLock<RoomKernel>; PRESETS.len()],
+    max_head_parts: usize,
+    max_middle_parts: usize,
+    max_tail_parts: usize,
     head_fft: Fft<256>,
     middle_fft: Fft<2048>,
     tail_fft: Fft<8192>,
 }
 
 impl RoomBank {
-    fn prepare() -> Self {
-        let head_fft = Fft::default();
-        let middle_fft = Fft::default();
-        let tail_fft = Fft::default();
-        let rooms = PRESETS
-            .iter()
-            .enumerate()
-            .map(|(index, preset)| {
-                let impulse = std::array::from_fn(|channel| preset.impulse(index, channel));
-                RoomKernel {
-                    head: Kernel::new::<128, 256>(&impulse, 0, 1024, &head_fft),
-                    middle: Kernel::new::<1024, 2048>(&impulse, 1024, 8192, &middle_fft),
-                    tail: Kernel::new::<4096, 8192>(&impulse, 8192, impulse[0].len(), &tail_fft),
-                }
-            })
-            .collect();
-        Self {
-            rooms,
-            head_fft,
-            middle_fft,
-            tail_fft,
+    fn new() -> Self {
+        let mut max_head_parts = 1;
+        let mut max_middle_parts = 1;
+        let mut max_tail_parts = 1;
+        for preset in &PRESETS {
+            let len = preset.impulse_len();
+            max_head_parts = max_head_parts.max(len.min(1024).div_ceil(128));
+            max_middle_parts =
+                max_middle_parts.max(len.min(8192).saturating_sub(1024).div_ceil(1024));
+            max_tail_parts = max_tail_parts.max(len.saturating_sub(8192).div_ceil(4096));
         }
+        let bank = Self {
+            rooms: std::array::from_fn(|_| OnceLock::new()),
+            max_head_parts,
+            max_middle_parts,
+            max_tail_parts,
+            head_fft: Fft::default(),
+            middle_fft: Fft::default(),
+            tail_fft: Fft::default(),
+        };
+        bank.ensure_room(0);
+        bank
     }
+
+    fn ensure_room(&self, index: usize) -> &RoomKernel {
+        let index = if index < PRESETS.len() { index } else { 0 };
+        self.rooms[index].get_or_init(|| {
+            let preset = &PRESETS[index];
+            let impulse = std::array::from_fn(|channel| preset.impulse(index, channel));
+            RoomKernel {
+                head: Kernel::new::<128, 256>(&impulse, 0, 1024, &self.head_fft),
+                middle: Kernel::new::<1024, 2048>(&impulse, 1024, 8192, &self.middle_fft),
+                tail: Kernel::new::<4096, 8192>(&impulse, 8192, impulse[0].len(), &self.tail_fft),
+            }
+        })
+    }
+
+    fn ready_room(&self, index: usize) -> &RoomKernel {
+        self.rooms
+            .get(index)
+            .and_then(OnceLock::get)
+            .unwrap_or_else(|| self.rooms[0].get().expect("default room kernel prepared"))
+    }
+}
+
+fn shared_bank() -> &'static RoomBank {
+    static BANK: OnceLock<RoomBank> = OnceLock::new();
+    BANK.get_or_init(RoomBank::new)
 }
 
 struct RoomRender {
@@ -60,15 +88,9 @@ struct RoomRender {
 impl RoomRender {
     fn new(bank: &RoomBank) -> Self {
         Self {
-            head: Stage::new(bank.rooms.iter().map(|r| r.head.parts()).max().unwrap()),
-            middle: DelayedStage::new(
-                bank.rooms.iter().map(|r| r.middle.parts()).max().unwrap(),
-                1024,
-            ),
-            tail: DelayedStage::new(
-                bank.rooms.iter().map(|r| r.tail.parts()).max().unwrap(),
-                8192,
-            ),
+            head: Stage::new(bank.max_head_parts),
+            middle: DelayedStage::new(bank.max_middle_parts, 1024),
+            tail: DelayedStage::new(bank.max_tail_parts, 8192),
         }
     }
 
@@ -79,7 +101,7 @@ impl RoomRender {
     }
 
     fn process(&mut self, input: &Block, index: usize, bank: &RoomBank) -> Block {
-        let room = &bank.rooms[index];
+        let room = bank.ready_room(index);
         let mut output = self.head.process(input, &room.head, &bank.head_fft);
         let middle = self.middle.process(input, &room.middle, &bank.middle_fft);
         let tail = self.tail.process(input, &room.tail, &bank.tail_fft);
@@ -104,9 +126,9 @@ pub(crate) struct RoomProcessor {
 
 impl Default for RoomProcessor {
     fn default() -> Self {
-        // Preparation and allocation precede device startup; the callback only borrows this bank.
-        static BANK: OnceLock<RoomBank> = OnceLock::new();
-        let bank = BANK.get_or_init(RoomBank::prepare);
+        // Default preset is prepared upfront; additional presets prepare on the control thread
+        // before RoomControl publishes them, so the audio callback only borrows ready kernels.
+        let bank = shared_bank();
         Self {
             bank,
             renders: std::array::from_fn(|_| RoomRender::new(bank)),
@@ -120,6 +142,9 @@ impl Default for RoomProcessor {
 }
 
 impl RoomProcessor {
+    pub(crate) fn prepare_room(index: u8) {
+        let _ = shared_bank().ensure_room(usize::from(index));
+    }
     pub(crate) fn clear(&mut self) {
         for render in &mut self.renders {
             render.clear();

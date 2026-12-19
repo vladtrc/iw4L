@@ -1,6 +1,6 @@
 use weapon_iw4::{WeaponIdleInputs, WeaponMovementOfsInputs};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponBodyFacts {
     pub turret: Option<weapon_iw4::TurretSettings>,
     pub item_ammo: Option<weapon_iw4::WeaponItemAmmoFacts>,
@@ -296,7 +296,7 @@ fn leftover_clip_relative_rounds(count: i32, clip_size: i32, clip_relative: bool
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponKickFacts {
     pub f_ads_view_kick_center_speed: f32,
 
@@ -372,7 +372,7 @@ impl WeaponKickFacts {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponSwayFacts {
     pub sway_max_angle: f32,
     pub sway_lerp_speed: f32,

@@ -10,8 +10,6 @@ pub const PM_TYPE_INTERMISSION: i32 = 6;
 
 pub const LINK_FLAGS_FORCE_ADS_ZOOM_FOV: u32 = 4;
 
-pub const EFLAGS_TURRET_FOV: u32 = 0xc00;
-
 pub const CG_TANHALF_FOV_Y_SCALE: f32 = 0.75;
 
 pub const CG_TAN_HALF_FOV_65: f64 = 0.6370702385902405;

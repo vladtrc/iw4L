@@ -16,6 +16,7 @@ master_protocol.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 sha2.workspace = true
+png.workspace = true
 zip.workspace = true
 
 [lints]

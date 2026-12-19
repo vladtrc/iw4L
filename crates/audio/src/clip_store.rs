@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use asset_audio::SoundCatalog;
+use asset_audio::{MediaPrepareError, PCM_CONVERSION_REVISION};
 use asset_core::FamilyId;
-use assets::NamespaceSoundIwd;
+use asset_transport::NamespaceSoundIwd;
 
 use crate::media::PcmBuffer;
 use crate::media_queue::{ClipJob, MediaJobQueue, MediaPriority, QueueRefusal};
@@ -87,15 +88,15 @@ pub(crate) enum ClipError {
     RequestLimit,
 }
 
-impl From<crate::pcm::DecodeError> for ClipError {
-    fn from(error: crate::pcm::DecodeError) -> Self {
+impl From<MediaPrepareError> for ClipError {
+    fn from(error: MediaPrepareError) -> Self {
         match error {
-            crate::pcm::DecodeError::Decode => Self::Decode,
-            crate::pcm::DecodeError::Native(error) => Self::Native(error),
-            crate::pcm::DecodeError::Read => Self::Read,
-            crate::pcm::DecodeError::UnsupportedCodec(codec) => Self::UnsupportedCodec(codec),
-            crate::pcm::DecodeError::MetadataMismatch => Self::MetadataMismatch,
-            crate::pcm::DecodeError::Pcm(error) => Self::InvalidPcm(error),
+            MediaPrepareError::Decode => Self::Decode,
+            MediaPrepareError::Native(error) => Self::Native(error),
+            MediaPrepareError::Read => Self::Read,
+            MediaPrepareError::UnsupportedCodec(codec) => Self::UnsupportedCodec(codec),
+            MediaPrepareError::MetadataMismatch => Self::MetadataMismatch,
+            MediaPrepareError::InvalidPcm(error) => Self::InvalidPcm(error),
         }
     }
 }
@@ -107,9 +108,6 @@ pub(crate) enum MediaRequest {
     Deferred,
     Refused,
 }
-
-// Bump when PCM decode, layout or trim rules change.
-const PCM_CONVERSION_REVISION: u32 = 2;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct LoadedClipKey {
@@ -200,12 +198,12 @@ impl PreparedClipCache {
         if std::sync::Weak::ptr_eq(&inner.bank, &Arc::downgrade(bank)) {
             return;
         }
-        let before_bytes = inner
+        let _before_bytes = inner
             .prepared
             .values()
             .map(|entry| entry.pcm.resident_bytes())
             .sum::<usize>();
-        let before_count = inner.prepared.len();
+        let _before_count = inner.prepared.len();
         let current: HashSet<_> = (0..bank.loaded_sounds().len())
             .filter_map(|index| {
                 resident_clip_key(
@@ -222,24 +220,6 @@ impl PreparedClipCache {
             .prepared
             .retain(|key, entry| entry.common && current.contains(key));
         inner.bank = Arc::downgrade(bank);
-        if crate::diagnostics::enabled() {
-            crate::diagnostics::emit(format!(
-                "audio cache: bank={} before={before_count}/{before_bytes}B after={}/{}B idle={}B",
-                bank.revision(),
-                inner.prepared.len(),
-                inner
-                    .prepared
-                    .values()
-                    .map(|entry| entry.pcm.resident_bytes())
-                    .sum::<usize>(),
-                inner
-                    .prepared
-                    .values()
-                    .filter(|entry| !entry.pcm.shared())
-                    .map(|entry| entry.pcm.resident_bytes())
-                    .sum::<usize>()
-            ));
-        }
     }
 
     fn evict_idle(&self) -> usize {
@@ -253,17 +233,6 @@ impl PreparedClipCache {
             false
         });
         EVICTED_BYTES.fetch_add(freed as u64, Ordering::Relaxed);
-        if crate::diagnostics::enabled() {
-            crate::diagnostics::emit(format!(
-                "audio cache pressure: freed={freed}B remaining={}/{}B",
-                inner.prepared.len(),
-                inner
-                    .prepared
-                    .values()
-                    .map(|entry| entry.pcm.resident_bytes())
-                    .sum::<usize>()
-            ));
-        }
         freed
     }
 
@@ -468,6 +437,7 @@ impl MediaService {
         let requests = Arc::new(Mutex::new(MediaRequests::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let mut handles = Vec::with_capacity(workers);
+        let pack = asset_transport::iwpack::current_selection();
         let mut urgent_started = false;
         let mut general_started = false;
         for slot in 0..workers {
@@ -478,58 +448,65 @@ impl MediaService {
             let requests = Arc::clone(&requests);
             let clip_cache = clip_cache.clone();
             let stop_worker = Arc::clone(&stop);
+            let pack = pack.clone();
 
             let spawned = std::thread::Builder::new()
                 .name(format!("clip-prep-{slot}"))
                 .spawn(move || {
-                    assets::session_load::use_process_cpus();
-                    crate::diagnostics::thread(&format!("clip-prep-{slot}"));
-                    loop {
-                        if stop_worker.load(Ordering::Acquire) {
-                            return;
-                        }
-                        let Some(job) = queue_worker.pop(slot == 0) else {
-                            return;
-                        };
-                        if stop_worker.load(Ordering::Acquire) {
-                            return;
-                        }
-                        QUEUE_WAIT_NS.fetch_add(job.queued_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                        let _alloc = diag::alloc_scope(diag::AllocTag::Audio);
-                        let prepare_at = Instant::now();
-                        let (path, mut result) = prepare_clip_now(&bank, iwd.as_deref(), &job.key);
-                        note_prepared(path, prepare_at, result.as_ref());
-                        if matches!(result, Err(ClipError::InvalidPcm(crate::media::PcmError::MemoryLimit)))
-                            && !stop_worker.load(Ordering::Acquire)
-                        {
-                            let cached = clip_cache.as_ref().map_or(0, PreparedClipCache::evict_idle);
-                            let streamed = evict_idle_streamed(&requests, &outcomes);
-                            if cached != 0 || streamed != 0 {
-                                let retry_at = Instant::now();
-                                let (path, retry) = prepare_clip_now(&bank, iwd.as_deref(), &job.key);
-                                note_prepared(path, retry_at, retry.as_ref());
-                                result = retry;
+                    pack.scope(|| {
+                        assets::session_load::use_process_cpus();
+                        loop {
+                            if stop_worker.load(Ordering::Acquire) {
+                                return;
                             }
-                        }
-                        if stop_worker.load(Ordering::Acquire) {
-                            return;
-                        }
-                        if let Some(cache) = &clip_cache
-                            && let Ok(pcm) = &result
-                            && let Some((key, common)) = resident_clip_key(&bank, &job.key)
-                        {
-                            cache.remember(common_profile_id, key, common, pcm.clone());
-                        }
-                        if crate::diagnostics::enabled() {
-                            let result_detail = match &result {
-                                Ok(pcm) => format!("ready frames={} rate={}", pcm.len() / usize::from(pcm.channels()), pcm.rate()),
-                                Err(error) => format!("failed {error:?}"),
+                            let Some(job) = queue_worker.pop(slot == 0) else {
+                                return;
                             };
-                            crate::diagnostics::emit(format!("audio diag: media key={:?} queued_to_publish_ms={:.3} prepare_ms={:.3} {result_detail}", job.key, job.queued_at.elapsed().as_secs_f64()*1000.0, prepare_at.elapsed().as_secs_f64()*1000.0));
+                            if stop_worker.load(Ordering::Acquire) {
+                                return;
+                            }
+                            QUEUE_WAIT_NS.fetch_add(
+                                job.queued_at.elapsed().as_nanos() as u64,
+                                Ordering::Relaxed,
+                            );
+                            let prepare_at = Instant::now();
+                            let (path, mut result) =
+                                prepare_clip_now(&bank, iwd.as_deref(), &job.key);
+                            note_prepared(path, prepare_at, result.as_ref());
+                            if matches!(
+                                result,
+                                Err(ClipError::InvalidPcm(crate::media::PcmError::MemoryLimit))
+                            ) && !stop_worker.load(Ordering::Acquire)
+                            {
+                                let cached =
+                                    clip_cache.as_ref().map_or(0, PreparedClipCache::evict_idle);
+                                let streamed = evict_idle_streamed(&requests, &outcomes);
+                                if cached != 0 || streamed != 0 {
+                                    let retry_at = Instant::now();
+                                    let (path, retry) =
+                                        prepare_clip_now(&bank, iwd.as_deref(), &job.key);
+                                    note_prepared(path, retry_at, retry.as_ref());
+                                    result = retry;
+                                }
+                            }
+                            if stop_worker.load(Ordering::Acquire) {
+                                return;
+                            }
+                            if let Some(cache) = &clip_cache
+                                && let Ok(pcm) = &result
+                                && let Some((key, common)) = resident_clip_key(&bank, &job.key)
+                            {
+                                cache.remember(common_profile_id, key, common, pcm.clone());
+                            }
+                            outcomes
+                                .lock()
+                                .unwrap_or_else(|poison| poison.into_inner())
+                                .insert(
+                                    job.key,
+                                    (result, USE_TICK.fetch_add(1, Ordering::Relaxed)),
+                                );
                         }
-                        outcomes.lock().unwrap_or_else(|poison| poison.into_inner())
-                            .insert(job.key, (result, USE_TICK.fetch_add(1, Ordering::Relaxed)));
-                    }
+                    })
                 });
             match spawned {
                 Ok(handle) => {
@@ -613,13 +590,12 @@ impl MediaService {
             return MediaRequest::Refused;
         }
         REQUESTS.fetch_add(1, Ordering::Relaxed);
-        let lock_at = Instant::now();
+        let _lock_at = Instant::now();
         let mut requests = self
             .0
             .requests
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let _ = crate::diagnostics::slow_stage("media_request_lock", lock_at);
         if requests.queued.contains(&key) {
             if priority == MediaPriority::Urgent {
                 self.0.queue.promote(&key);
@@ -680,7 +656,7 @@ impl MediaService {
         if key.revision() != self.bank_revision() {
             return Some(Err(ClipError::ForeignOwner));
         }
-        let lock_at = Instant::now();
+        let _lock_at = Instant::now();
         let at_limit = {
             let requests = self
                 .0
@@ -689,7 +665,6 @@ impl MediaService {
                 .unwrap_or_else(|poison| poison.into_inner());
             !requests.queued.contains(key) && requests.queued.len() == MEDIA_REQUEST_LIMIT
         };
-        let lock_at = crate::diagnostics::slow_stage("media_ready_requests_lock", lock_at);
         if at_limit {
             return Some(Err(ClipError::RequestLimit));
         }
@@ -698,7 +673,6 @@ impl MediaService {
             .outcomes
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let _ = crate::diagnostics::slow_stage("media_ready_outcomes_lock", lock_at);
         let (result, used) = outcomes.get_mut(key)?;
         *used = USE_TICK.fetch_add(1, Ordering::Relaxed);
         Some(result.clone())
@@ -912,11 +886,15 @@ fn prepare_clip_now(
             let Some(path) = loaded_path(sound) else {
                 return (ClipPath::Unresolved, Err(ClipError::Decode));
             };
-            (path, prepare_loaded(sound))
+            (
+                path,
+                asset_audio::prepare_loaded(sound).map_err(ClipError::from),
+            )
         }
-        ClipLocator::Streamed { ns, dir, name, .. } => {
-            (ClipPath::Streamed, prepare_streamed(iwd, *ns, dir, name))
-        }
+        ClipLocator::Streamed { ns, dir, name, .. } => (
+            ClipPath::Streamed,
+            asset_audio::prepare_streamed(iwd, *ns, dir, name).map_err(ClipError::from),
+        ),
     }
 }
 
@@ -937,33 +915,4 @@ fn loaded_path(sound: &asset_audio::LoadedSoundPcm) -> Option<ClipPath> {
             asset_audio::LoadedAudioEncoding::Native => ClipPath::Native,
         },
     )
-}
-fn prepare_loaded(sound: &asset_audio::LoadedSoundPcm) -> Result<PcmBuffer, ClipError> {
-    crate::pcm::native_decode::prepare_loaded(sound).map_err(ClipError::from)
-}
-
-fn prepare_streamed(
-    iwd: Option<&NamespaceSoundIwd>,
-    ns: FamilyId,
-    dir: &str,
-    name: &str,
-) -> Result<PcmBuffer, ClipError> {
-    let iwd = iwd.ok_or(ClipError::Read)?;
-    let rel = format!("{dir}/{name}");
-    let bytes: Vec<u8> = match iwd.read_sound(ns, &rel) {
-        Some(Ok(bytes)) => bytes,
-        Some(Err(e)) => {
-            diag::warn!(Audio, "audio: IWD read `{rel}` failed: {e}");
-            return Err(ClipError::Read);
-        }
-        None => {
-            diag::warn!(
-                Audio,
-                "audio: streamed IWD miss `{}:{rel}` (typed gap)",
-                ns.as_str()
-            );
-            return Err(ClipError::Read);
-        }
-    };
-    crate::pcm::native_decode::prepare_streamed(ns, &bytes).map_err(ClipError::from)
 }

@@ -1,5 +1,4 @@
-pub use render_fx::fire_weapon_fx;
-pub use render_fx::present;
+pub use crate::presentation_fx::present;
 pub(crate) mod flame;
 pub mod system;
 pub mod tracer;

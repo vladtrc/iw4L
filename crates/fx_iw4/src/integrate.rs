@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[repr(C)]
 pub struct FxElemVec3Range {
     pub base: [f32; 3],
@@ -77,11 +77,6 @@ pub fn integrate_velocity_graph_sampled(
 }
 
 #[inline]
-pub fn sample_vel_graph_at_age(samples: &[FxElemVec3Range], age01: f32, seed: u64) -> [f32; 3] {
-    sample_vel_graph_at_age_sampled(samples, age01, velocity_random(seed))
-}
-
-#[inline]
 pub fn sample_vel_graph_at_age_sampled(
     samples: &[FxElemVec3Range],
     age01: f32,
@@ -122,9 +117,4 @@ pub fn sparkcloud_history_lookback_ms(size1: f32, far: bool) -> f32 {
         FX_SPARKCLOUD_HISTORY_NEAR_MS
     };
     size1 * (k as f32)
-}
-
-#[inline]
-pub const fn particle_cloud_cell_count(flags: i32) -> usize {
-    1024usize >> (((flags as u32) >> 29) & 3)
 }

@@ -623,5 +623,3 @@ fn movement_key_state(btn: &mut Kbutton, now_msec: i32, frame_msec: u32) -> f32 
     let fraction = key_state(btn, now_msec, frame_msec);
     if btn.active { 1.0 } else { fraction }
 }
-
-pub const CMD_RING_MASK: u32 = 0x7f;

@@ -6,6 +6,7 @@ license.workspace = true
 description = "Retail IW4 multiplayer rules for dm/dd/dom only: scoring, objectives, round flow."
 
 [dependencies]
+serde = { version = "1", default-features = false, features = ["derive"] }
 libm = { version = "0.2.16", default-features = false }
 math_iw4.workspace = true
 

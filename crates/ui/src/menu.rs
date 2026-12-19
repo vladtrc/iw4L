@@ -22,7 +22,7 @@ impl MenuMapList {
     }
 }
 
-pub(crate) fn run_menu_stores(
+pub fn run_menu_stores(
     frame: &mut frame::FrameState,
     session: &session::SessionState,
     ui: &mut crate::UiState,

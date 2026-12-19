@@ -1,6 +1,9 @@
-use asset_game::{LocalizeCatalog, MapTeamSettings, MenuCatalog, MenuDef};
-use hud_iw4::{ExprError, ExprHost, Operand, PartyFlag, WeaponLockView};
+use asset_game::{CapturedStringTable, LocalizeCatalog, MapTeamSettings, MenuCatalog, MenuDef};
+use hud_iw4::{ExprError, ExprHost, Operand, PartyFlag};
 
+use crate::expr_host::{
+    HudExprContext, delegate_expr_base, delegate_expr_methods, localize_template,
+};
 use crate::playercard::UiLocalVars;
 
 pub(crate) struct MenuWorld<'a> {
@@ -30,15 +33,52 @@ const GAMETYPES_TABLE: &str = "mp/gametypestable.csv";
 const CUSTOM_CLASS_SLOTS: usize = 10;
 
 pub(crate) struct MenuHost<'a> {
-    pub world: &'a MenuWorld<'a>,
-    pub menu: &'a MenuDef,
-    pub dvars: &'a frame::UiMenuDvars,
-    pub locals: &'a UiLocalVars,
-    pub open: &'a [super::state::OpenMenu],
-    pub focus_rect: Option<[f32; 4]>,
+    ctx: HudExprContext<'a>,
+    world: &'a MenuWorld<'a>,
+    dvars: &'a frame::UiMenuDvars,
+    open: &'a [super::state::OpenMenu],
+    focus_rect: Option<[f32; 4]>,
 }
 
-impl MenuHost<'_> {
+impl<'a> MenuHost<'a> {
+    pub(crate) fn new(
+        world: &'a MenuWorld<'a>,
+        menu: &'a MenuDef,
+        dvars: &'a frame::UiMenuDvars,
+        locals: &'a UiLocalVars,
+        open: &'a [super::state::OpenMenu],
+        focus_rect: Option<[f32; 4]>,
+    ) -> Self {
+        let other = if world.team == 1 { 2 } else { 1 };
+        Self {
+            ctx: HudExprContext {
+                ms: world.ms,
+                menu: Some(menu),
+                catalog: world.catalog,
+                localize: world.localize,
+                local_vars: Some(locals),
+                team: Some(world.team),
+                team_scores: world.team_scores,
+                other_team_score: Some(world.team_scores[other]),
+                player_score: Some(world.player_score),
+                time_left: Some(world.time_left_s),
+                ui_active: true,
+                scores_open: world.scores_open,
+                emp_jammed: world.emp_jammed,
+                radar_jam_intensity: Some(if world.emp_jammed || world.radar_blocked {
+                    1.0
+                } else {
+                    0.0
+                }),
+                ..Default::default()
+            },
+            world,
+            dvars,
+            open,
+            focus_rect,
+        }
+    }
+
     fn dvar(&self, name: &str) -> String {
         if let Some(value) = self.dvars.get(name) {
             return value.to_owned();
@@ -79,7 +119,7 @@ impl MenuHost<'_> {
                 .world
                 .kind
                 .map(|kind| kind.token().to_owned())
-                .unwrap_or(String::new()),
+                .unwrap_or_default(),
             "g_teamicon_allies" => self.team_key(|t| t.allies.as_ref()),
             "g_teamicon_axis" => self.team_key(|t| t.axis.as_ref()),
             "g_teamname_allies" => self.team_key(|t| t.allies_name.as_ref()),
@@ -93,7 +133,7 @@ impl MenuHost<'_> {
             .teams
             .and_then(pick)
             .map(|key| key.logical_name().to_owned())
-            .unwrap_or(String::new())
+            .unwrap_or_default()
     }
 
     fn gametype_text(&self, col: i32) -> Result<Operand, ExprError> {
@@ -122,11 +162,7 @@ impl MenuHost<'_> {
             return Err(ExprError::Host("custom class index"));
         }
         let slot = self.world.classes.and_then(|c| c.slots.get(index));
-        let field = |at: usize| {
-            path.get(at)
-                .map(hud_iw4::source_str)
-                .unwrap_or(String::new())
-        };
+        let field = |at: usize| path.get(at).map(hud_iw4::source_str).unwrap_or_default();
         let int = |at: usize| path.get(at).map_or(-1, hud_iw4::source_int);
         let field_name = field(2).to_ascii_lowercase();
         if field_name == "inuse" {
@@ -258,10 +294,17 @@ impl MenuHost<'_> {
         None
     }
 
-    fn static_name(&self, index: i32) -> Result<&str, ExprError> {
-        self.menu
-            .static_dvar_name(index)
-            .ok_or(ExprError::Host("static dvar name"))
+    fn resolve_table(&self, table: &str) -> Option<&CapturedStringTable> {
+        let shared = self.world.weapons.and_then(|weapons| {
+            if table.eq_ignore_ascii_case("mp/ranktable.csv") {
+                weapons.shared_rank_table().ok()
+            } else if table.eq_ignore_ascii_case("mp/rankicontable.csv") {
+                weapons.shared_rank_icons().ok()
+            } else {
+                None
+            }
+        });
+        shared.or_else(|| self.world.catalog.and_then(|c| c.string_table(table)))
     }
 
     fn localized(&self, key: &str) -> Option<String> {
@@ -281,48 +324,22 @@ fn dvar_number(value: &str) -> f32 {
 }
 
 impl ExprHost for MenuHost<'_> {
+    delegate_expr_base!(ctx);
+    delegate_expr_methods!(
+        ctx;
+        static_dvar_int,
+        team_field,
+        player_field,
+        other_team_field,
+        local_var_string,
+        local_var_int,
+    );
+
     fn localize_string(&self, args: &[Operand]) -> Result<String, ExprError> {
-        let Some(Operand::Str(key)) = args.first() else {
-            return Err(ExprError::Host("locstring template"));
-        };
-        let template = self
-            .localized(key)
-            .ok_or(ExprError::Host("locstring localization"))?;
-        let values: Vec<String> = args[1..]
-            .iter()
-            .map(|arg| match arg {
-                Operand::Int(v) => v.to_string(),
-                Operand::Float(v) => format!("{v}"),
-                Operand::Str(s) => self.localized(s).unwrap_or_else(|| s.clone()),
-            })
-            .collect();
-        let mut out = String::new();
-        let mut rest = template.as_str();
-        while let Some(at) = rest.find("&&") {
-            out.push_str(&rest[..at]);
-            let tail = &rest[at + 2..];
-            match tail.as_bytes().first() {
-                Some(digit @ b'1'..=b'9') => {
-                    out.push_str(values.get((digit - b'1') as usize).map_or("", |v| v));
-                    rest = &tail[1..];
-                }
-                _ => {
-                    out.push_str("&&");
-                    rest = tail;
-                }
-            }
-        }
-        out.push_str(rest);
-        Ok(out)
-    }
-    fn milliseconds(&self) -> i32 {
-        self.world.ms
-    }
-    fn static_dvar_int(&self, index: i32) -> Result<i32, ExprError> {
-        self.dvar_int(self.static_name(index)?)
+        localize_template(self.world.localize, args, false)
     }
     fn static_dvar_string(&self, index: i32) -> Result<String, ExprError> {
-        Ok(self.dvar(self.static_name(index)?))
+        Ok(self.dvar(self.ctx.static_dvar_name(index)?))
     }
     fn dvar_int(&self, name: &str) -> Result<i32, ExprError> {
         Ok(dvar_number(&self.dvar(name)) as i32)
@@ -336,56 +353,13 @@ impl ExprHost for MenuHost<'_> {
     fn dvar_string(&self, name: &str) -> Result<String, ExprError> {
         Ok(self.dvar(name))
     }
-    fn team_field(&self, field: &str) -> Result<Operand, ExprError> {
-        if field.eq_ignore_ascii_case("name") {
-            Ok(Operand::Str(
-                entity_iw4::get_team_name(self.world.team).to_owned(),
-            ))
-        } else if field.eq_ignore_ascii_case("score") {
-            Ok(Operand::Int(
-                self.world
-                    .team_scores
-                    .get(self.world.team as usize)
-                    .copied()
-                    .unwrap_or(0),
-            ))
-        } else {
-            Err(ExprError::Host("team field"))
-        }
-    }
-    fn player_field(&self, field: &str) -> Result<Operand, ExprError> {
-        if field.eq_ignore_ascii_case("score") {
-            Ok(Operand::Int(self.world.player_score))
-        } else {
-            Err(ExprError::Host("player field"))
-        }
-    }
-    fn other_team_field(&self, field: &str) -> Result<Operand, ExprError> {
-        if field.eq_ignore_ascii_case("score") {
-            let other = if self.world.team == 1 { 2 } else { 1 };
-            Ok(Operand::Int(self.world.team_scores[other]))
-        } else {
-            Err(ExprError::Host("other team field"))
-        }
-    }
     fn side_team_field(&self, allies: bool, field: &str) -> Result<Operand, ExprError> {
         if !field.eq_ignore_ascii_case("score") {
             return Err(ExprError::Host("side team field"));
         }
-        let team = if allies { 2 } else { 1 };
-        Ok(Operand::Int(self.world.team_scores[team]))
-    }
-    fn local_var_string(&self, name: &str) -> Result<Operand, ExprError> {
-        Ok(Operand::Str(self.locals.string(name)))
-    }
-    fn local_var_int(&self, name: &str) -> Result<i32, ExprError> {
-        Ok(self.locals.int(name))
-    }
-    fn time_left(&self) -> Result<i32, ExprError> {
-        Ok(self.world.time_left_s)
-    }
-    fn score_at_rank(&self, _rank: i32) -> Result<i32, ExprError> {
-        Err(ExprError::Host("score at rank"))
+        Ok(Operand::Int(
+            self.world.team_scores[if allies { 2 } else { 1 }],
+        ))
     }
     fn gametype_name(&self) -> Result<Operand, ExprError> {
         self.gametype_text(1)
@@ -394,37 +368,37 @@ impl ExprHost for MenuHost<'_> {
         self.gametype_text(2)
     }
     fn player_data(&self, path: &[Operand]) -> Result<Operand, ExprError> {
-        let root = path
+        if path
             .first()
             .map(hud_iw4::source_str)
-            .unwrap_or(String::new());
-        if root.eq_ignore_ascii_case("customClasses") {
-            self.custom_class(path)
-        } else {
-            let data = self
-                .world
-                .player_data
-                .ok_or(ExprError::Host("player data unavailable"))?;
-            let names: Vec<_> = path.iter().map(hud_iw4::source_str).collect();
-            let keys: Vec<_> = names
-                .iter()
-                .zip(path)
-                .map(|(name, operand)| match operand {
-                    Operand::Int(index) => structured_data_iw4::Key::Index(*index),
-                    _ => structured_data_iw4::Key::Name(name),
-                })
-                .collect();
-            match data
-                .read(&keys)
-                .map_err(|_| ExprError::Host("player data path"))?
-            {
-                structured_data_iw4::Value::Int(n) => Ok(Operand::Int(n)),
-                structured_data_iw4::Value::Bool(n) => Ok(Operand::Int(n.into())),
-                structured_data_iw4::Value::Float(n) => Ok(Operand::Float(n)),
-                structured_data_iw4::Value::String(s) => Ok(Operand::Str(s.into())),
-                structured_data_iw4::Value::Bytes(s) => {
-                    Ok(Operand::Str(String::from_utf8_lossy(s).into_owned()))
-                }
+            .unwrap_or_default()
+            .eq_ignore_ascii_case("customClasses")
+        {
+            return self.custom_class(path);
+        }
+        let data = self
+            .world
+            .player_data
+            .ok_or(ExprError::Host("player data unavailable"))?;
+        let names: Vec<_> = path.iter().map(hud_iw4::source_str).collect();
+        let keys: Vec<_> = names
+            .iter()
+            .zip(path)
+            .map(|(name, operand)| match operand {
+                Operand::Int(index) => asset_core::structured_data::Key::Index(*index),
+                _ => asset_core::structured_data::Key::Name(name),
+            })
+            .collect();
+        match data
+            .read(&keys)
+            .map_err(|_| ExprError::Host("player data path"))?
+        {
+            asset_core::structured_data::Value::Int(n) => Ok(Operand::Int(n)),
+            asset_core::structured_data::Value::Bool(n) => Ok(Operand::Int(n.into())),
+            asset_core::structured_data::Value::Float(n) => Ok(Operand::Float(n)),
+            asset_core::structured_data::Value::String(s) => Ok(Operand::Str(s.into())),
+            asset_core::structured_data::Value::Bytes(s) => {
+                Ok(Operand::Str(String::from_utf8_lossy(s).into_owned()))
             }
         }
     }
@@ -445,23 +419,13 @@ impl ExprHost for MenuHost<'_> {
         if let Some(value) = self.weapon_table_field(table, col0, key, result_col) {
             return Ok(Operand::Str(value));
         }
-        let shared = self.world.weapons.and_then(|weapons| {
-            if table.eq_ignore_ascii_case("mp/ranktable.csv") {
-                weapons.shared_rank_table().ok()
-            } else if table.eq_ignore_ascii_case("mp/rankicontable.csv") {
-                weapons.shared_rank_icons().ok()
-            } else {
-                None
-            }
-        });
-        let Some(t) = shared.or_else(|| self.world.catalog.and_then(|c| c.string_table(table)))
-        else {
-            return Err(ExprError::Host("string table"));
-        };
+        let t = self
+            .resolve_table(table)
+            .ok_or(ExprError::Host("string table"))?;
         Ok(Operand::Str(
             t.lookup_row_in_col(col0, key)
                 .map(|row| t.cell(row, result_col).to_owned())
-                .unwrap_or(String::new()),
+                .unwrap_or_default(),
         ))
     }
     fn table_lookup_by_row(&self, table: &str, row: i32, col: i32) -> Result<Operand, ExprError> {
@@ -472,26 +436,10 @@ impl ExprHost for MenuHost<'_> {
         {
             return Ok(Operand::Str(value.into()));
         }
-        let shared = self.world.weapons.and_then(|weapons| {
-            if table.eq_ignore_ascii_case("mp/ranktable.csv") {
-                weapons.shared_rank_table().ok()
-            } else if table.eq_ignore_ascii_case("mp/rankicontable.csv") {
-                weapons.shared_rank_icons().ok()
-            } else {
-                None
-            }
-        });
-        let Some(t) = shared.or_else(|| self.world.catalog.and_then(|c| c.string_table(table)))
-        else {
-            return Err(ExprError::Host("string table"));
-        };
+        let t = self
+            .resolve_table(table)
+            .ok_or(ExprError::Host("string table"))?;
         Ok(Operand::Str(t.cell(row, col).to_owned()))
-    }
-    fn ui_active(&self) -> Result<i32, ExprError> {
-        Ok(1)
-    }
-    fn scoreboard_visible(&self) -> Result<i32, ExprError> {
-        Ok(i32::from(self.world.scores_open))
     }
     fn menu_is_open(&self, name: &str) -> Result<i32, ExprError> {
         Ok(i32::from(
@@ -499,9 +447,6 @@ impl ExprHost for MenuHost<'_> {
                 .iter()
                 .any(|open| open.name.eq_ignore_ascii_case(name)),
         ))
-    }
-    fn weapon_lock(&self) -> Result<WeaponLockView, ExprError> {
-        Err(ExprError::Host("weapon lock"))
     }
     fn is_item_unlocked(&self, item: &str) -> Result<i32, ExprError> {
         let requirement = if let Some(family) = asset_game::FamilyKey::parse(item) {
@@ -540,16 +485,6 @@ impl ExprHost for MenuHost<'_> {
             PartyFlag::PrivatePartyHost => party.active && party.is_host,
             PartyFlag::PrivatePartyHostInLobby => party.in_lobby && party.is_host,
         }))
-    }
-    fn radar_jam_intensity(&self) -> Result<f32, ExprError> {
-        Ok(if self.world.emp_jammed || self.world.radar_blocked {
-            1.0
-        } else {
-            0.0
-        })
-    }
-    fn emp_jammed(&self) -> Result<i32, ExprError> {
-        Ok(i32::from(self.world.emp_jammed))
     }
     fn focused_item_rect(&self) -> Result<[f32; 4], ExprError> {
         self.focus_rect.ok_or(ExprError::Host("no focused item"))

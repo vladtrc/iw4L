@@ -15,6 +15,8 @@ all-games = ["t5", "t6", "iw5"]
 t5 = ["bootstrap/t5"]
 t6 = ["bootstrap/t6"]
 iw5 = ["bootstrap/iw5"]
+arena-brains = ["bootstrap/arena-brains"]
+film-capture = ["bootstrap/film-capture"]
 
 [dependencies]
 updater.workspace = true

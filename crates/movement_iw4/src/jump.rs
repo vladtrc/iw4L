@@ -1,6 +1,6 @@
 use playerstate_iw4::{ENTITYNUM_NONE, PlayerState, UserCmd, pm_flags};
 
-use crate::{Pml, StanceSurface, add_predictable_event, stance_surface_type};
+use crate::{Pml, add_predictable_event};
 
 const BUTTON_JUMP: u32 = 0x400;
 
@@ -191,11 +191,6 @@ pub fn check_gate(
     context: JumpCheckContext,
 ) -> JumpCheckResult {
     evaluate_gate(ps.pm_flags, ps.pm_type, cmd, context)
-}
-
-#[must_use]
-pub fn stance_allows(ps: &PlayerState) -> bool {
-    stance_surface_type(ps) == StanceSurface::Stand
 }
 
 fn evaluate_gate(

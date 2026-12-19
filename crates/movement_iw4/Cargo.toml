@@ -8,7 +8,7 @@ description = "Retail IW4 player movement: PM_/BG_ stance, mantle, slide, accele
 [dependencies]
 math_iw4.workspace = true
 playerstate_iw4.workspace = true
-trace_iw4.workspace = true
+clipmap_iw4.workspace = true
 libm = { version = "0.2.16", default-features = false }
 
 [lints]

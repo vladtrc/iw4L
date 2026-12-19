@@ -104,10 +104,6 @@ impl LightGridTweaks {
     }
 }
 
-pub fn light_grid_accumulate_colors(colors: &[&[u8]], weights: &[u16], out: &mut [u8]) -> bool {
-    light_grid_accumulate_colors_with_tweaks(colors, weights, out, None)
-}
-
 pub fn light_grid_accumulate_colors_with_tweaks(
     colors: &[&[u8]],
     weights: &[u16],

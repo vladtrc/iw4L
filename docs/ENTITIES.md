@@ -13,7 +13,7 @@ pub fn step(world: &mut SimWorld, tick: Tick, input: &TickInput,
 Only the authority steps the world; the client predicts its player without one.
 `msec` is the world step length; player commands carry their own timestamps.
 The frame interface and its boundaries are described in
-[`SIM-STEP.md`](SIM-STEP.md); the entry point is `crates/sim/src/carrier.rs`.
+[`SIM-STEP.md`](SIM-STEP.md); the entry point is `crates/iw_sim/src/carrier.rs`.
 
 ## What can be an entity at all — fixed by the data (`entity_iw4`)
 

@@ -74,7 +74,7 @@ impl GlassPieceState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum GlassCause {
     #[default]
@@ -173,7 +173,7 @@ pub use asset_core::GlassPaneBasis;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct ServerGlassPiece {
     pub damage: u16,
 
@@ -517,8 +517,4 @@ pub fn glass_collapse_piece(
     piece.impact_dir = GLASS_IMPACT_DIR_NONE;
     piece.impact_pos = [0; 2];
     Some(GlassStateChange { previous, current })
-}
-
-pub fn glass_should_notify_destroyed(change: GlassStateChange) -> bool {
-    (change.previous as u8) < 2 && (change.current as u8) > 1
 }

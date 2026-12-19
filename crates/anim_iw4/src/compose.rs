@@ -30,7 +30,3 @@ impl Local {
 pub fn compose_translation(bind_translation: Vec3, scale: f32, anim_delta: Vec3) -> Vec3 {
     vec3_add_scaled(bind_translation, anim_delta, scale)
 }
-
-pub fn compose_rotation(anim_rotation: Quat) -> Quat {
-    anim_rotation
-}

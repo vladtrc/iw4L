@@ -6,8 +6,10 @@ license.workspace = true
 description = "Process diagnostics: Channel/Level sinks, JSONL traces, counting allocator."
 
 [dependencies]
-serde = { workspace = true }
 serde_json = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 mimalloc = { version = "0.1", default-features = false }

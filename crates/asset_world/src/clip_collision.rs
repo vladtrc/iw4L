@@ -4,9 +4,7 @@ use std::sync::Arc;
 use asset_iw4::size as sz;
 use fastfile_iw4::{ClipMapGeometry, Ptr, ZonePtr, ZoneStream};
 
-type CollectAabbLeavesIw4Output = Result<(Vec<(u16, i32)>, Vec<(u8, i32)>), ClipCollisionError>;
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClipBrush {
     pub planes: Vec<[f32; 4]>,
     pub contents: u32,
@@ -18,7 +16,7 @@ pub struct ClipBrush {
 
 pub use clipmap_iw4::{ClipLeaf as ClipBspLeaf, ClipNode as ClipBspNode};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClipCmodel {
     pub mins: [f32; 3],
     pub maxs: [f32; 3],
@@ -27,7 +25,7 @@ pub struct ClipCmodel {
     pub num_brushes: u16,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ClipMapMaterial {
     pub name: String,
     pub source_surface_flags: u32,
@@ -37,7 +35,7 @@ pub struct ClipMapMaterial {
 
 pub const COLLISION_ADAPTER_VERSION: u32 = 3;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CollisionCoverage {
     #[default]
     Unvalidated,
@@ -69,7 +67,7 @@ pub struct ClipCollision {
     pub static_models: Vec<ClipPlacedStaticModel>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClipPlacedStaticModel {
     pub index: u32,
     pub name: String,
@@ -732,6 +730,183 @@ fn extract_mesh_tables(
     g: ClipMapGeometry,
     out: &mut ClipCollision,
 ) -> Result<(), ClipCollisionError> {
+    with_iw4_collision_reader(s, |reader| native_extract_mesh_tables(reader, g, out))
+}
+
+fn extract_cmodels(
+    s: &ZoneStream<'_>,
+    g: ClipMapGeometry,
+    out: &mut ClipCollision,
+) -> Result<(), ClipCollisionError> {
+    with_iw4_collision_reader(s, |reader| native_extract_cmodels(reader, g, out))
+}
+
+fn extract_static_models(
+    s: &ZoneStream<'_>,
+    g: ClipMapGeometry,
+    catalog: &XModelCollCatalog,
+    out: &mut ClipCollision,
+) {
+    with_iw4_collision_reader(s, |reader| {
+        native_extract_static_models(reader, g, catalog, out)
+    })
+}
+
+fn read_xmodel_coll_surfs(
+    s: &ZoneStream<'_>,
+    arr: Ptr,
+    num: usize,
+) -> Vec<clipmap_iw4::XModelCollSurf> {
+    with_iw4_collision_reader(s, |reader| native_read_xmodel_coll_surfs(reader, arr, num))
+}
+
+fn extract_bsp_tables(
+    s: &ZoneStream<'_>,
+    g: ClipMapGeometry,
+    out: &mut ClipCollision,
+) -> Result<(), ClipCollisionError> {
+    with_iw4_collision_reader(s, |reader| native_extract_bsp_tables(reader, g, out))
+}
+
+pub const LEAFBRUSH_NODE_MAX_DEPTH: usize = 64;
+
+pub fn leafbrush_node_visits(index: usize, count: i16, off0: usize, off1: usize) -> Vec<usize> {
+    let mut visits = Vec::with_capacity(3);
+    if count < 0 {
+        visits.push(index + 1);
+    }
+
+    if off0 != 0 {
+        visits.push(index + off0);
+    }
+    if off1 != 0 {
+        visits.push(index + off1);
+    }
+    visits
+}
+
+fn side_first(
+    s: &ZoneStream<'_>,
+    brush: Ptr,
+    sides_all: Option<Ptr>,
+) -> Result<Option<usize>, ClipCollisionError> {
+    let Some(sides_all) = sides_all else {
+        return Ok(None);
+    };
+    match s
+        .ptr_at(brush, s.layout(4, 8))
+        .map_err(|_| ClipCollisionError::Truncated)?
+    {
+        ZonePtr::Offset(p) if p.block == sides_all.block && p.offset >= sides_all.offset => Ok(
+            Some((p.offset - sides_all.offset) as usize / s.layout(sz::CBRUSH_SIDE, 16)),
+        ),
+        _ => Ok(None),
+    }
+}
+
+fn read_side_plane(s: &ZoneStream<'_>, side: Ptr) -> Result<Option<[f32; 4]>, ClipCollisionError> {
+    with_iw4_collision_reader(s, |reader| native_read_side_plane(reader, side))
+}
+
+fn material_flags(s: &ZoneStream<'_>, materials: Option<Ptr>, index: usize) -> u32 {
+    let Some(base) = materials else {
+        return 0;
+    };
+    s.u32_at(
+        base.at(index * s.layout(sz::CLIP_MATERIAL, 16)),
+        s.layout(4, 8),
+    )
+    .unwrap_or(0)
+}
+
+pub fn axial_plane_flags(axial_mat: [u16; 6], flag_of: impl Fn(usize) -> u32) -> [u32; 6] {
+    [
+        flag_of(axial_mat[3] as usize),
+        flag_of(axial_mat[0] as usize),
+        flag_of(axial_mat[4] as usize),
+        flag_of(axial_mat[1] as usize),
+        flag_of(axial_mat[5] as usize),
+        flag_of(axial_mat[2] as usize),
+    ]
+}
+
+/// Adapter for collision tables shared by the native zone formats.
+pub struct NativeCollisionReader<'a> {
+    pub slice: &'a dyn Fn(Ptr, usize, usize) -> Option<&'a [u8]>,
+    pub pointer: &'a dyn Fn(Ptr, usize) -> Result<ZonePtr, ClipCollisionError>,
+    pub alias: &'a dyn Fn(Ptr) -> Ptr,
+    pub string: &'a dyn Fn(Ptr) -> Option<&'a str>,
+    pub wide: bool,
+    pub family: NativeCollisionFamily,
+    pub remap_flags: fn(u32) -> u32,
+}
+
+impl NativeCollisionReader<'_> {
+    fn t5(&self) -> bool {
+        self.family == NativeCollisionFamily::T5
+    }
+    fn t6(&self) -> bool {
+        self.family == NativeCollisionFamily::T6
+    }
+    fn treyarch(&self) -> bool {
+        matches!(
+            self.family,
+            NativeCollisionFamily::T5 | NativeCollisionFamily::T6
+        )
+    }
+    fn iw5(&self) -> bool {
+        self.family == NativeCollisionFamily::Iw5
+    }
+    fn layout(&self, narrow: usize, wide: usize) -> usize {
+        if self.wide { wide } else { narrow }
+    }
+    fn bytes<const N: usize>(&self, p: Ptr, off: usize) -> Result<[u8; N], ClipCollisionError> {
+        (self.slice)(p, off, N)
+            .and_then(|b| b.try_into().ok())
+            .ok_or(ClipCollisionError::Truncated)
+    }
+    fn u8_at(&self, p: Ptr, off: usize) -> Result<u8, ClipCollisionError> {
+        Ok(self.bytes::<1>(p, off)?[0])
+    }
+    fn u16_at(&self, p: Ptr, off: usize) -> Result<u16, ClipCollisionError> {
+        Ok(u16::from_le_bytes(self.bytes(p, off)?))
+    }
+    fn i16_at(&self, p: Ptr, off: usize) -> Result<i16, ClipCollisionError> {
+        Ok(i16::from_le_bytes(self.bytes(p, off)?))
+    }
+    fn u32_at(&self, p: Ptr, off: usize) -> Result<u32, ClipCollisionError> {
+        Ok(u32::from_le_bytes(self.bytes(p, off)?))
+    }
+    fn i32_at(&self, p: Ptr, off: usize) -> Result<i32, ClipCollisionError> {
+        Ok(i32::from_le_bytes(self.bytes(p, off)?))
+    }
+    fn f32_at(&self, p: Ptr, off: usize) -> Result<f32, ClipCollisionError> {
+        Ok(f32::from_le_bytes(self.bytes(p, off)?))
+    }
+    fn ptr_at(&self, p: Ptr, off: usize) -> Result<ZonePtr, ClipCollisionError> {
+        (self.pointer)(p, off)
+    }
+    fn resolve_alias(&self, p: Ptr) -> Ptr {
+        (self.alias)(p)
+    }
+    fn cstr(&self, p: Ptr) -> Option<&str> {
+        (self.string)(p)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NativeCollisionFamily {
+    Iw4,
+    Iw5,
+    T5,
+    T6,
+}
+
+pub fn native_extract_mesh_tables(
+    s: &NativeCollisionReader<'_>,
+    g: ClipMapGeometry,
+    out: &mut ClipCollision,
+) -> Result<(), ClipCollisionError> {
     let mesh = std::sync::Arc::make_mut(&mut out.mesh);
     if (g.vert_count != 0 && g.verts.is_none())
         || (g.tri_count != 0 && g.tri_indices.is_none())
@@ -745,39 +920,46 @@ fn extract_mesh_tables(
     mesh.verts.reserve(g.vert_count);
     for i in 0..g.vert_count {
         let v = verts_ptr.at(i * 12);
-        mesh.verts.push([
-            s.f32_at(v, 0).map_err(|_| ClipCollisionError::Truncated)?,
-            s.f32_at(v, 4).map_err(|_| ClipCollisionError::Truncated)?,
-            s.f32_at(v, 8).map_err(|_| ClipCollisionError::Truncated)?,
-        ]);
+        mesh.verts
+            .push([s.f32_at(v, 0)?, s.f32_at(v, 4)?, s.f32_at(v, 8)?]);
     }
     if let Some(idx_ptr) = g.tri_indices {
         let n = g.tri_count.saturating_mul(3);
         mesh.tri_indices.reserve(n);
         for i in 0..n {
-            let id = s
-                .u16_at(idx_ptr, i * 2)
-                .map_err(|_| ClipCollisionError::Truncated)?;
+            let id = s.u16_at(idx_ptr, i * 2)?;
             mesh.tri_indices.push(id);
         }
     }
     if let Some(walk_ptr) = g.tri_edge_is_walkable {
         let n = g.tri_count.saturating_mul(3).div_ceil(32) * 4;
-        mesh.tri_edge_is_walkable.reserve(n);
-        for i in 0..n {
-            let b = s
-                .u8_at(walk_ptr, i)
-                .map_err(|_| ClipCollisionError::Truncated)?;
-            mesh.tri_edge_is_walkable.push(b);
+        if s.t6() {
+            let bits = (s.slice)(walk_ptr, 0, n).ok_or(ClipCollisionError::Truncated)?;
+            mesh.tri_edge_is_walkable.reserve(g.tri_count);
+            for i in 0..g.tri_count {
+                let mut value = 0;
+                for e in 0..3 {
+                    let bit = i * 3 + e;
+                    value |= ((bits[bit / 8] >> (bit % 8)) & 1) << e;
+                }
+                mesh.tri_edge_is_walkable.push(value);
+            }
+        } else {
+            mesh.tri_edge_is_walkable.reserve(n);
+            for i in 0..n {
+                let b = s.u8_at(walk_ptr, i)?;
+                mesh.tri_edge_is_walkable.push(b);
+            }
         }
     }
-    extract_mesh_materials(s, g, out)?;
-    extract_aabb_forest(s, g, out)?;
+    out.materials = native_extract_clip_materials(s, g)?;
+    native_extract_aabb_forest(s, g, out)?;
+    native_assign_mesh_materials(s, g, out);
     Ok(())
 }
 
-fn extract_aabb_forest(
-    s: &ZoneStream<'_>,
+fn native_extract_aabb_forest(
+    s: &NativeCollisionReader<'_>,
     g: ClipMapGeometry,
     out: &mut ClipCollision,
 ) -> Result<(), ClipCollisionError> {
@@ -785,22 +967,24 @@ fn extract_aabb_forest(
     if let Some(parts) = g.collision_partitions {
         mesh.partitions.reserve(g.partition_count);
         for i in 0..g.partition_count {
-            let p = parts.at(i * s.layout(sz::COLLISION_PARTITION, 16));
-            let tri_n = s.u8_at(p, 0).map_err(|_| ClipCollisionError::Truncated)?;
-            let seg = s.u8_at(p, 2).map_err(|_| ClipCollisionError::Truncated)?;
-            let first = s.i32_at(p, 4).map_err(|_| ClipCollisionError::Truncated)?;
-            let border_n = s.u8_at(p, 1).map_err(|_| ClipCollisionError::Truncated)?;
+            let p = parts.at(i * if s.t5() {
+                20
+            } else if s.t6() {
+                16
+            } else {
+                s.layout(sz::COLLISION_PARTITION, 16)
+            });
+            let tri_n = s.u8_at(p, 0)?;
+            let seg = if s.treyarch() { 0 } else { s.u8_at(p, 2)? };
+            let first = s.i32_at(p, 4)?;
+            let border_n = if s.treyarch() { 0 } else { s.u8_at(p, 1)? };
             let first_border = mesh.borders.len() as u32;
             if border_n != 0
-                && let ZonePtr::Offset(b) =
-                    s.ptr_at(p, 8).map_err(|_| ClipCollisionError::Truncated)?
+                && let ZonePtr::Offset(b) = s.ptr_at(p, 8)?
             {
                 let b = s.resolve_alias(b);
                 for k in 0..border_n as usize {
-                    let f = |o: usize| {
-                        s.f32_at(b, k * 28 + o)
-                            .map_err(|_| ClipCollisionError::Truncated)
-                    };
+                    let f = |o: usize| s.f32_at(b, k * 28 + o);
                     mesh.borders.push(clipmap_iw4::ClipBorder {
                         dist_eq: [f(0)?, f(4)?, f(8)?],
                         z_base: f(12)?,
@@ -824,31 +1008,15 @@ fn extract_aabb_forest(
         mesh.aabb_trees.reserve(g.aabb_tree_count);
         for i in 0..g.aabb_tree_count {
             let node = trees.at(i * sz::COLLISION_AABB_TREE);
-            let origin = [
-                s.f32_at(node, 0)
-                    .map_err(|_| ClipCollisionError::Truncated)?,
-                s.f32_at(node, 4)
-                    .map_err(|_| ClipCollisionError::Truncated)?,
-                s.f32_at(node, 8)
-                    .map_err(|_| ClipCollisionError::Truncated)?,
-            ];
-            let material_index = s
-                .u16_at(node, 12)
-                .map_err(|_| ClipCollisionError::Truncated)?;
-            let child_count = s
-                .u16_at(node, 14)
-                .map_err(|_| ClipCollisionError::Truncated)?;
+            let origin = [s.f32_at(node, 0)?, s.f32_at(node, 4)?, s.f32_at(node, 8)?];
+            let material_index = s.u16_at(node, 12)?;
+            let child_count = s.u16_at(node, 14)?;
             let half_size = [
-                s.f32_at(node, 16)
-                    .map_err(|_| ClipCollisionError::Truncated)?,
-                s.f32_at(node, 20)
-                    .map_err(|_| ClipCollisionError::Truncated)?,
-                s.f32_at(node, 24)
-                    .map_err(|_| ClipCollisionError::Truncated)?,
+                s.f32_at(node, 16)?,
+                s.f32_at(node, 20)?,
+                s.f32_at(node, 24)?,
             ];
-            let u = s
-                .i32_at(node, 28)
-                .map_err(|_| ClipCollisionError::Truncated)?;
+            let u = s.i32_at(node, 28)?;
             mesh.aabb_trees.push(clipmap_iw4::ClipAabbNode {
                 origin,
                 half_size,
@@ -858,42 +1026,50 @@ fn extract_aabb_forest(
             });
         }
     }
-    mesh.aabb_roots = clipmap_iw4::aabb_forest_roots(&mesh.aabb_trees);
+    if !s.treyarch() {
+        mesh.aabb_roots = clipmap_iw4::aabb_forest_roots(&mesh.aabb_trees).into();
+    }
     Ok(())
 }
 
-fn extract_mesh_materials(
-    s: &ZoneStream<'_>,
+fn native_assign_mesh_materials(
+    s: &NativeCollisionReader<'_>,
     g: ClipMapGeometry,
     out: &mut ClipCollision,
-) -> Result<(), ClipCollisionError> {
-    let mesh = std::sync::Arc::make_mut(&mut out.mesh);
-    out.materials = extract_clip_materials_iw4(s, g)?;
-    if g.tri_count == 0 {
-        return Ok(());
+) {
+    if g.tri_count == 0 && !s.treyarch() {
+        return;
     }
-    let mut material_sflags = vec![0u32; g.material_count];
-    let mut material_cflags = vec![0u32; g.material_count];
-    for (i, mat) in out.materials.iter().enumerate() {
-        if let Some(slot) = material_sflags.get_mut(i) {
-            *slot = mat.surface_flags;
-        }
-        if let Some(slot) = material_cflags.get_mut(i) {
-            *slot = mat.content_flags;
-        }
+    let mesh = Arc::make_mut(&mut out.mesh);
+    let leaves: Vec<_> = mesh
+        .aabb_trees
+        .iter()
+        .filter(|n| n.child_count == 0)
+        .map(|n| (n.material_index, n.u))
+        .collect();
+    let mut partitions: Vec<_> = mesh
+        .partitions
+        .iter()
+        .map(|p| (p.tri_count, p.first_tri))
+        .collect();
+    // IW4/IW5 historically retain empty slots for missing partition tables.
+    if !s.treyarch() {
+        partitions.resize(g.partition_count, (0, 0));
     }
-    let (leaves, partitions) = collect_aabb_leaves_iw4(s, g)?;
+    let material_sflags: Vec<_> = out.materials.iter().map(|m| m.surface_flags).collect();
+    let material_cflags: Vec<_> = out.materials.iter().map(|m| m.content_flags).collect();
     mesh.tri_surface_flags =
-        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_sflags, g.tri_count);
+        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_sflags, g.tri_count)
+            .into();
     mesh.tri_content_flags =
-        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_cflags, g.tri_count);
+        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_cflags, g.tri_count)
+            .into();
     out.tri_material_index =
         clipmap_iw4::flatten_tri_material_index(&leaves, &partitions, g.tri_count);
-    Ok(())
 }
 
-fn extract_clip_materials_iw4(
-    s: &ZoneStream<'_>,
+fn native_extract_clip_materials(
+    s: &NativeCollisionReader<'_>,
     g: ClipMapGeometry,
 ) -> Result<Vec<ClipMapMaterial>, ClipCollisionError> {
     let mut out = Vec::with_capacity(g.material_count);
@@ -904,64 +1080,38 @@ fn extract_clip_materials_iw4(
         return Ok(out);
     };
     for i in 0..g.material_count {
+        if s.t5() {
+            let slot = mats.at(i * 72);
+            let bytes = (s.slice)(slot, 0, 64).ok_or(ClipCollisionError::Truncated)?;
+            let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+            let flags = s.u32_at(slot, 64)?;
+            out.push(ClipMapMaterial {
+                name: String::from_utf8_lossy(&bytes[..end]).into_owned(),
+                source_surface_flags: flags,
+                surface_flags: (s.remap_flags)(flags),
+                content_flags: s.u32_at(slot, 68)?,
+            });
+            continue;
+        }
         let slot = mats.at(i * s.layout(sz::CLIP_MATERIAL, 16));
-        let name = match s
-            .ptr_at(slot, 0)
-            .map_err(|_| ClipCollisionError::Truncated)?
-        {
+        let name = match s.ptr_at(slot, 0)? {
             ZonePtr::Offset(p) => s.cstr(s.resolve_alias(p)).unwrap_or("").to_owned(),
             _ => String::new(),
         };
-        let surface_flags = s
-            .u32_at(slot, s.layout(4, 8))
-            .map_err(|_| ClipCollisionError::Truncated)?;
-        let content_flags = s
-            .u32_at(slot, s.layout(8, 12))
-            .map_err(|_| ClipCollisionError::Truncated)?;
+        let surface_flags = s.u32_at(slot, s.layout(4, 8))?;
+        let content_flags = s.u32_at(slot, s.layout(8, 12))?;
         out.push(ClipMapMaterial {
             name,
             source_surface_flags: surface_flags,
-            surface_flags,
+            surface_flags: (s.remap_flags)(surface_flags),
             content_flags,
         });
     }
     Ok(out)
 }
 
-fn collect_aabb_leaves_iw4(s: &ZoneStream<'_>, g: ClipMapGeometry) -> CollectAabbLeavesIw4Output {
-    let mut partitions = vec![(0u8, 0i32); g.partition_count];
-    if let Some(parts) = g.collision_partitions {
-        for (i, slot) in partitions.iter_mut().enumerate() {
-            let p = parts.at(i * s.layout(sz::COLLISION_PARTITION, 16));
-            let tri_n = s.u8_at(p, 0).map_err(|_| ClipCollisionError::Truncated)?;
-            let first = s.i32_at(p, 4).map_err(|_| ClipCollisionError::Truncated)?;
-            *slot = (tri_n, first);
-        }
-    }
-    let mut leaves = Vec::new();
-    if let Some(trees) = g.collision_aabb_trees {
-        for i in 0..g.aabb_tree_count {
-            let node = trees.at(i * sz::COLLISION_AABB_TREE);
-            let child_count = s
-                .u16_at(node, 14)
-                .map_err(|_| ClipCollisionError::Truncated)?;
-            if child_count != 0 {
-                continue;
-            }
-            let mat = s
-                .u16_at(node, 12)
-                .map_err(|_| ClipCollisionError::Truncated)?;
-            let part = s
-                .i32_at(node, 28)
-                .map_err(|_| ClipCollisionError::Truncated)?;
-            leaves.push((mat, part));
-        }
-    }
-    Ok((leaves, partitions))
-}
-
-fn extract_cmodels(
-    s: &ZoneStream<'_>,
+pub fn native_extract_cmodels(
+    s: &NativeCollisionReader<'_>,
     g: ClipMapGeometry,
     out: &mut ClipCollision,
 ) -> Result<(), ClipCollisionError> {
@@ -971,43 +1121,60 @@ fn extract_cmodels(
     let lb_nodes = g.leafbrush_nodes;
     out.cmodels.reserve(g.cmodel_count);
     for i in 0..g.cmodel_count {
-        let cm = cmodels_ptr.at(i * sz::CMODEL);
-        let midpoint = [
-            s.f32_at(cm, 0).map_err(|_| ClipCollisionError::Truncated)?,
-            s.f32_at(cm, 4).map_err(|_| ClipCollisionError::Truncated)?,
-            s.f32_at(cm, 8).map_err(|_| ClipCollisionError::Truncated)?,
-        ];
-        let half_size = [
-            s.f32_at(cm, 12)
-                .map_err(|_| ClipCollisionError::Truncated)?,
-            s.f32_at(cm, 16)
-                .map_err(|_| ClipCollisionError::Truncated)?,
-            s.f32_at(cm, 20)
-                .map_err(|_| ClipCollisionError::Truncated)?,
-        ];
-        let radius = s
-            .f32_at(cm, 24)
-            .map_err(|_| ClipCollisionError::Truncated)?;
+        let cm = cmodels_ptr.at(i * if s.iw5() {
+            s.layout(72, 80)
+        } else if s.t6() {
+            76
+        } else if s.t5() {
+            72
+        } else {
+            sz::CMODEL
+        });
+        let midpoint = [s.f32_at(cm, 0)?, s.f32_at(cm, 4)?, s.f32_at(cm, 8)?];
+        let half_size = [s.f32_at(cm, 12)?, s.f32_at(cm, 16)?, s.f32_at(cm, 20)?];
+        let radius = s.f32_at(cm, 24)?;
 
-        if half_size
-            .iter()
-            .any(|value| !value.is_finite() || *value < 0.0)
+        if !s.treyarch()
+            && !s.iw5()
+            && half_size
+                .iter()
+                .any(|value| !value.is_finite() || *value < 0.0)
         {
             return Err(ClipCollisionError::InvalidSemantics(
                 "collision model half-size",
             ));
         }
-        let mins = std::array::from_fn(|axis| midpoint[axis] - half_size[axis]);
-        let maxs = std::array::from_fn(|axis| midpoint[axis] + half_size[axis]);
+        let (mins, maxs) = if s.treyarch() {
+            (midpoint, half_size)
+        } else {
+            (
+                std::array::from_fn(|axis| midpoint[axis] - half_size[axis]),
+                std::array::from_fn(|axis| midpoint[axis] + half_size[axis]),
+            )
+        };
 
-        let lb_index = s
-            .i32_at(cm, 64)
-            .map_err(|_| ClipCollisionError::Truncated)?;
+        let lb_index = s.i32_at(
+            cm,
+            if s.iw5() {
+                s.layout(68, 76)
+            } else if s.t6() {
+                68
+            } else {
+                64
+            },
+        )?;
         let first_len = out.leafbrushes.len();
-        if lb_index >= 0
+        if lb_index >= if s.treyarch() { 1 } else { 0 }
             && let Some(lb_base) = lb_nodes
         {
-            append_leafbrush_node(s, lb_base, lb_index as usize, &mut out.leafbrushes)?;
+            let result =
+                native_append_leafbrush_node(s, lb_base, lb_index as usize, &mut out.leafbrushes);
+            // IW5 tolerates an unreadable embedded cmodel leafbrush tree.
+            if s.iw5() && result.is_err() {
+                out.leafbrushes.truncate(first_len);
+            } else {
+                result?;
+            }
         }
         let (first, num) = leafbrush_range(first_len, out.leafbrushes.len())?;
         out.cmodels.push(ClipCmodel {
@@ -1021,8 +1188,8 @@ fn extract_cmodels(
     Ok(())
 }
 
-fn extract_static_models(
-    s: &ZoneStream<'_>,
+pub fn native_extract_static_models(
+    s: &NativeCollisionReader<'_>,
     g: ClipMapGeometry,
     catalog: &XModelCollCatalog,
     out: &mut ClipCollision,
@@ -1033,22 +1200,28 @@ fn extract_static_models(
     out.static_models.reserve(g.static_model_count);
     for i in 0..g.static_model_count {
         let sm = arr.at(i * s.layout(sz::C_STATIC_MODEL, 80));
-        if let Some(placed) = read_placed_static_model(s, sm, i as u32, catalog) {
+        if let Some(placed) = native_read_placed_static_model(s, sm, i as u32, catalog) {
             out.static_models.push(placed);
         }
     }
 }
 
-fn read_placed_static_model(
-    s: &ZoneStream<'_>,
+fn native_read_placed_static_model(
+    s: &NativeCollisionReader<'_>,
     sm: Ptr,
     index: u32,
     catalog: &XModelCollCatalog,
 ) -> Option<ClipPlacedStaticModel> {
     let body = match s.ptr_at(sm, 0).ok()? {
-        ZonePtr::Offset(p) => p,
-        ZonePtr::Following | ZonePtr::Insert => sm,
-        ZonePtr::Null => return None,
+        ZonePtr::Offset(p) => {
+            if s.iw5() {
+                s.resolve_alias(p)
+            } else {
+                p
+            }
+        }
+        ZonePtr::Following | ZonePtr::Insert if !s.iw5() => sm,
+        _ => return None,
     };
     let captured = catalog.get(body)?;
     let origin = [
@@ -1101,8 +1274,8 @@ fn read_placed_static_model(
     })
 }
 
-fn read_xmodel_coll_surfs(
-    s: &ZoneStream<'_>,
+pub fn native_read_xmodel_coll_surfs(
+    s: &NativeCollisionReader<'_>,
     arr: Ptr,
     num: usize,
 ) -> Vec<clipmap_iw4::XModelCollSurf> {
@@ -1127,7 +1300,7 @@ fn read_xmodel_coll_surfs(
                 return None;
             }
             let tris = match s.ptr_at(row, 0).ok()? {
-                ZonePtr::Offset(p) => read_xmodel_coll_tris(s, s.resolve_alias(p), num_tris),
+                ZonePtr::Offset(p) => native_read_xmodel_coll_tris(s, s.resolve_alias(p), num_tris),
                 _ => Vec::new(),
             };
             Some(clipmap_iw4::XModelCollSurf {
@@ -1142,8 +1315,8 @@ fn read_xmodel_coll_surfs(
         .collect()
 }
 
-fn read_xmodel_coll_tris(
-    s: &ZoneStream<'_>,
+fn native_read_xmodel_coll_tris(
+    s: &NativeCollisionReader<'_>,
     arr: Ptr,
     num: usize,
 ) -> Vec<clipmap_iw4::XModelCollTri> {
@@ -1160,42 +1333,47 @@ fn read_xmodel_coll_tris(
         .collect()
 }
 
-fn extract_bsp_tables(
-    s: &ZoneStream<'_>,
+pub fn native_extract_bsp_tables(
+    s: &NativeCollisionReader<'_>,
     g: ClipMapGeometry,
     out: &mut ClipCollision,
 ) -> Result<(), ClipCollisionError> {
     let Some(nodes_ptr) = g.nodes else {
-        return Ok(());
+        return if s.t5() || (s.t6() && g.node_count > 0) {
+            Err(ClipCollisionError::MissingTables)
+        } else {
+            Ok(())
+        };
     };
     let Some(leaves_ptr) = g.leaves else {
-        return Ok(());
+        return if s.t5() || (s.t6() && g.leaf_count > 0) {
+            Err(ClipCollisionError::MissingTables)
+        } else {
+            Ok(())
+        };
     };
-    let Some(leafbrushes_ptr) = g.leafbrushes else {
+    if s.t5() && g.leafbrush_nodes.is_none() {
+        return Err(ClipCollisionError::MissingTables);
+    }
+    if !s.treyarch() && g.leafbrushes.is_none() {
         return Ok(());
-    };
+    }
 
     out.nodes.reserve(g.node_count);
     for i in 0..g.node_count {
         let node = nodes_ptr.at(i * s.layout(sz::C_NODE, 16));
-        let plane = match s
-            .ptr_at(node, 0)
-            .map_err(|_| ClipCollisionError::Truncated)?
-        {
+        let plane = match s.ptr_at(node, 0)? {
             ZonePtr::Offset(p) => [
-                s.f32_at(p, 0).map_err(|_| ClipCollisionError::Truncated)?,
-                s.f32_at(p, 4).map_err(|_| ClipCollisionError::Truncated)?,
-                s.f32_at(p, 8).map_err(|_| ClipCollisionError::Truncated)?,
-                s.f32_at(p, 12).map_err(|_| ClipCollisionError::Truncated)?,
+                s.f32_at(p, 0)?,
+                s.f32_at(p, 4)?,
+                s.f32_at(p, 8)?,
+                s.f32_at(p, 12)?,
             ],
+            _ if s.treyarch() => return Err(ClipCollisionError::MissingTables),
             _ => [0.0, 0.0, 1.0, 0.0],
         };
-        let c0 = s
-            .i16_at(node, s.layout(4, 8))
-            .map_err(|_| ClipCollisionError::Truncated)? as i32;
-        let c1 = s
-            .i16_at(node, s.layout(6, 10))
-            .map_err(|_| ClipCollisionError::Truncated)? as i32;
+        let c0 = s.i16_at(node, s.layout(4, 8))? as i32;
+        let c1 = s.i16_at(node, s.layout(6, 10))? as i32;
         out.nodes.push(ClipBspNode {
             plane,
             children: [c0, c1],
@@ -1205,23 +1383,19 @@ fn extract_bsp_tables(
     let lb_nodes = g.leafbrush_nodes;
     out.leaves.reserve(g.leaf_count);
     for i in 0..g.leaf_count {
-        let leaf = leaves_ptr.at(i * sz::C_LEAF);
-        let lb_index = s
-            .i32_at(leaf, 36)
-            .map_err(|_| ClipCollisionError::Truncated)?;
+        let leaf = leaves_ptr.at(i * if s.treyarch() { 44 } else { sz::C_LEAF });
+        let lb_index = s.i32_at(leaf, 36)?;
         let first_len = out.leafbrushes.len();
-        if lb_index >= 0
-            && let Some(lb_base) = lb_nodes
-        {
-            append_leafbrush_node(s, lb_base, lb_index as usize, &mut out.leafbrushes)?;
+        if lb_index >= if s.treyarch() { 1 } else { 0 } {
+            if let Some(lb_base) = lb_nodes {
+                native_append_leafbrush_node(s, lb_base, lb_index as usize, &mut out.leafbrushes)?;
+            } else if s.treyarch() {
+                return Err(ClipCollisionError::MissingTables);
+            }
         }
         let (first, num) = leafbrush_range(first_len, out.leafbrushes.len())?;
-        let first_coll_aabb_index = s
-            .u16_at(leaf, 0)
-            .map_err(|_| ClipCollisionError::Truncated)?;
-        let coll_aabb_count = s
-            .u16_at(leaf, 2)
-            .map_err(|_| ClipCollisionError::Truncated)?;
+        let first_coll_aabb_index = s.u16_at(leaf, 0)?;
+        let coll_aabb_count = s.u16_at(leaf, 2)?;
         out.leaves.push(ClipBspLeaf {
             first_brush: first,
             num_brushes: num,
@@ -1230,11 +1404,22 @@ fn extract_bsp_tables(
         });
     }
 
-    if out.leafbrushes.is_empty() && g.leafbrush_count > 0 {
+    if s.treyarch() {
+        let mut roots = std::collections::BTreeSet::new();
+        for leaf in &out.leaves {
+            for id in u32::from(leaf.first_coll_aabb_index)
+                ..u32::from(leaf.first_coll_aabb_index) + u32::from(leaf.coll_aabb_count)
+            {
+                roots.insert(u16::try_from(id).map_err(|_| ClipCollisionError::Truncated)?);
+            }
+        }
+        Arc::make_mut(&mut out.mesh).aabb_roots = roots.into_iter().collect();
+    } else if out.leafbrushes.is_empty()
+        && g.leafbrush_count > 0
+        && let Some(leafbrushes_ptr) = g.leafbrushes
+    {
         for i in 0..g.leafbrush_count {
-            let id = s
-                .u16_at(leafbrushes_ptr, i * 2)
-                .map_err(|_| ClipCollisionError::Truncated)?;
+            let id = s.u16_at(leafbrushes_ptr, i * 2)?;
             out.leafbrushes.push(id);
         }
     }
@@ -1242,129 +1427,81 @@ fn extract_bsp_tables(
     Ok(())
 }
 
-pub const LEAFBRUSH_NODE_MAX_DEPTH: usize = 64;
-
-fn append_leafbrush_node(
-    s: &ZoneStream<'_>,
+fn native_append_leafbrush_node(
+    s: &NativeCollisionReader<'_>,
     lb_base: Ptr,
     index: usize,
     out: &mut Vec<u16>,
 ) -> Result<(), ClipCollisionError> {
-    append_leafbrush_node_at(s, lb_base, index, 0, out)
+    native_append_leafbrush_node_at(s, lb_base, index, 0, out)
 }
 
-fn append_leafbrush_node_at(
-    s: &ZoneStream<'_>,
+fn native_append_leafbrush_node_at(
+    s: &NativeCollisionReader<'_>,
     lb_base: Ptr,
     index: usize,
     depth: usize,
     out: &mut Vec<u16>,
 ) -> Result<(), ClipCollisionError> {
     if depth > LEAFBRUSH_NODE_MAX_DEPTH {
-        return Ok(());
+        return if s.treyarch() {
+            Err(ClipCollisionError::Truncated)
+        } else {
+            Ok(())
+        };
     }
     let node = lb_base.at(index * s.layout(sz::C_LEAF_BRUSH_NODE, 24));
-    let count = s
-        .i16_at(node, 2)
-        .map_err(|_| ClipCollisionError::Truncated)?;
+    let count = s.i16_at(node, 2)?;
     if count > 0 {
-        if let ZonePtr::Offset(brushes) = s
-            .ptr_at(node, 8)
-            .map_err(|_| ClipCollisionError::Truncated)?
-        {
+        if let ZonePtr::Offset(brushes) = s.ptr_at(node, 8)? {
             for j in 0..count as usize {
-                out.push(
-                    s.u16_at(brushes, j * 2)
-                        .map_err(|_| ClipCollisionError::Truncated)?,
-                );
+                out.push(s.u16_at(brushes, j * 2)?);
             }
+        } else if s.treyarch() {
+            return Err(ClipCollisionError::MissingTables);
         }
         return Ok(());
     }
 
-    let off0 = s
-        .u16_at(node, 16)
-        .map_err(|_| ClipCollisionError::Truncated)? as usize;
-    let off1 = s
-        .u16_at(node, 18)
-        .map_err(|_| ClipCollisionError::Truncated)? as usize;
-    for next in leafbrush_node_visits(index, count, off0, off1) {
-        append_leafbrush_node_at(s, lb_base, next, depth + 1, out)?;
+    let off0 = s.u16_at(node, 16)? as usize;
+    let off1 = s.u16_at(node, 18)? as usize;
+    let mut visits = leafbrush_node_visits(index, count, off0, off1);
+    // T5 used a LIFO worklist; retain its sibling traversal order.
+    if s.t5() {
+        visits.reverse();
+    }
+    for next in visits {
+        native_append_leafbrush_node_at(s, lb_base, next, depth + 1, out)?;
     }
     Ok(())
 }
 
-pub fn leafbrush_node_visits(index: usize, count: i16, off0: usize, off1: usize) -> Vec<usize> {
-    let mut visits = Vec::with_capacity(3);
-    if count < 0 {
-        visits.push(index + 1);
-    }
-
-    if off0 != 0 {
-        visits.push(index + off0);
-    }
-    if off1 != 0 {
-        visits.push(index + off1);
-    }
-    visits
-}
-
-fn side_first(
-    s: &ZoneStream<'_>,
-    brush: Ptr,
-    sides_all: Option<Ptr>,
-) -> Result<Option<usize>, ClipCollisionError> {
-    let Some(sides_all) = sides_all else {
-        return Ok(None);
-    };
-    match s
-        .ptr_at(brush, s.layout(4, 8))
-        .map_err(|_| ClipCollisionError::Truncated)?
-    {
-        ZonePtr::Offset(p) if p.block == sides_all.block && p.offset >= sides_all.offset => Ok(
-            Some((p.offset - sides_all.offset) as usize / s.layout(sz::CBRUSH_SIDE, 16)),
-        ),
-        _ => Ok(None),
-    }
-}
-
-fn read_side_plane(s: &ZoneStream<'_>, side: Ptr) -> Result<Option<[f32; 4]>, ClipCollisionError> {
-    match s
-        .ptr_at(side, 0)
-        .map_err(|_| ClipCollisionError::Truncated)?
-    {
+pub fn native_read_side_plane(
+    s: &NativeCollisionReader<'_>,
+    side: Ptr,
+) -> Result<Option<[f32; 4]>, ClipCollisionError> {
+    match s.ptr_at(side, 0)? {
         ZonePtr::Offset(plane) => Ok(Some([
-            s.f32_at(plane, 0)
-                .map_err(|_| ClipCollisionError::Truncated)?,
-            s.f32_at(plane, 4)
-                .map_err(|_| ClipCollisionError::Truncated)?,
-            s.f32_at(plane, 8)
-                .map_err(|_| ClipCollisionError::Truncated)?,
-            s.f32_at(plane, 12)
-                .map_err(|_| ClipCollisionError::Truncated)?,
+            s.f32_at(plane, 0)?,
+            s.f32_at(plane, 4)?,
+            s.f32_at(plane, 8)?,
+            s.f32_at(plane, 12)?,
         ])),
         _ => Ok(None),
     }
 }
 
-fn material_flags(s: &ZoneStream<'_>, materials: Option<Ptr>, index: usize) -> u32 {
-    let Some(base) = materials else {
-        return 0;
-    };
-    s.u32_at(
-        base.at(index * s.layout(sz::CLIP_MATERIAL, 16)),
-        s.layout(4, 8),
-    )
-    .unwrap_or(0)
-}
-
-pub fn axial_plane_flags(axial_mat: [u16; 6], flag_of: impl Fn(usize) -> u32) -> [u32; 6] {
-    [
-        flag_of(axial_mat[3] as usize),
-        flag_of(axial_mat[0] as usize),
-        flag_of(axial_mat[4] as usize),
-        flag_of(axial_mat[1] as usize),
-        flag_of(axial_mat[5] as usize),
-        flag_of(axial_mat[2] as usize),
-    ]
+fn with_iw4_collision_reader<T>(
+    s: &ZoneStream<'_>,
+    f: impl FnOnce(&NativeCollisionReader<'_>) -> T,
+) -> T {
+    f(&NativeCollisionReader {
+        slice: &|p, off, len| s.slice_at(p, off, len).ok(),
+        pointer: &|p, off| s.ptr_at(p, off).map_err(|_| ClipCollisionError::Truncated),
+        alias: &|p| s.resolve_alias(p),
+        string: &|p| s.cstr(p).ok(),
+        wide: s.layout(4, 8) == 8,
+        family: NativeCollisionFamily::Iw4,
+        remap_flags: |flags| flags,
+    })
 }

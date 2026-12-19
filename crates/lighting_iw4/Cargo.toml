@@ -6,6 +6,7 @@ license.workspace = true
 description = "Retail IW4 CPU light-grid sample and static-model lighting facts: Entry layout, RLE stride, smodel lighting offsets."
 
 [dependencies]
+serde = { version = "1", default-features = false, features = ["derive"] }
 math_iw4.workspace = true
 hud_iw4.workspace = true
 fx_iw4.workspace = true

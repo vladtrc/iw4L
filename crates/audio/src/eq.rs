@@ -1,6 +1,6 @@
+use crate::AudioState;
 use frame::FrameState;
 use net::NetState;
-use crate::AudioState;
 use std::sync::{
     Mutex,
     atomic::{AtomicU64, Ordering},
@@ -417,11 +417,10 @@ pub(crate) fn update_eq(frame: &FrameState, net: &NetState, audio: &mut AudioSta
         .and_then(|snapshot| snapshot.meta.script_dvars(local).string("snd_enableEq"))
         .or_else(|| frame.ui_menu_dvars.get("snd_enableEq"));
     let old = mix.target;
-    mix.target.set_entity_bypass(
-        net.presented
-            .snapshot()
-            .map_or(&[], |snapshot| snapshot.meta.eq_disabled_entities.as_slice()),
-    );
+    mix.target
+        .set_entity_bypass(net.presented.snapshot().map_or(&[], |snapshot| {
+            snapshot.meta.eq_disabled_entities.as_slice()
+        }));
     mix.target.enabled = setting
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|v| v.is_finite())

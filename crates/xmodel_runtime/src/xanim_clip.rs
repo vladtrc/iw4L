@@ -1,5 +1,5 @@
 use anim_iw4::{
-    FrameKind, Quat, Vec3, full_quat, half_quat, quantized_trans, sample_quat, sample_vec3,
+    FrameKind, Quat, Vec3, full_quat, half_quat, lerp_quat, lerp_vec3, quantized_trans, span,
     time_to_frame,
 };
 
@@ -9,7 +9,7 @@ pub use delta::{RootMotionDelta, RootMotionPose};
 const ANIM_LOOP: u8 = 0x1;
 const ANIM_DELTA: u8 = 0x2;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RawXAnimParts {
     pub name: String,
     pub data_byte: Vec<u8>,
@@ -32,7 +32,7 @@ pub struct RawXAnimParts {
     pub delta_quat: Option<RawDeltaQuat>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RawDeltaTrans {
     pub size: u16,
     pub small: bool,
@@ -44,7 +44,7 @@ pub struct RawDeltaTrans {
     pub packed: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RawDeltaQuat {
     pub size: u16,
     pub indices: Vec<u16>,
@@ -96,21 +96,22 @@ pub type Result<T> = core::result::Result<T, ClipError>;
 
 #[derive(Debug, Clone)]
 pub struct Keyed<T> {
-    pub values: Vec<T>,
+    pub values: Box<[T]>,
     pub frames: FrameIndices,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameIndices {
     Dense,
-    Sparse(Vec<u16>),
+    Sparse(Box<[u16]>),
 }
 
 #[derive(Debug, Clone)]
 pub enum Rotation {
     Default,
-    HalfKeyed(Keyed<Quat>),
-    FullKeyed(Keyed<Quat>),
+    HalfKeyed(Keyed<[i16; 2]>),
+    FullKeyed(Keyed<[i16; 4]>),
+    DeltaKeyed(Keyed<[i16; 4]>),
     HalfConstant(Quat),
     FullConstant(Quat),
 }
@@ -118,8 +119,16 @@ pub enum Rotation {
 #[derive(Debug, Clone)]
 pub enum Translation {
     Default,
-    SmallKeyed(Keyed<Vec3>),
-    FullKeyed(Keyed<Vec3>),
+    SmallKeyed {
+        mins: [f32; 3],
+        step: [f32; 3],
+        keys: Keyed<[u8; 3]>,
+    },
+    FullKeyed {
+        mins: [f32; 3],
+        step: [f32; 3],
+        keys: Keyed<[u16; 3]>,
+    },
     Constant(Vec3),
 }
 
@@ -146,7 +155,7 @@ pub struct AnimClip {
     pub delta_rotation_3d: Rotation,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ClipNotify {
     pub name: String,
     pub time: f32,
@@ -193,7 +202,7 @@ impl AnimClip {
             let size = cursor.data_u16()?;
             let indices = cursor.indices(size, byte_indices)?;
             let values = (0..=size)
-                .map(|_| Ok(half_quat([cursor.random_short()?, cursor.random_short()?])))
+                .map(|_| Ok([cursor.random_short()?, cursor.random_short()?]))
                 .collect::<Result<Vec<_>>>()?;
             tracks[bone].rotation = Rotation::HalfKeyed(Keyed::new(values, indices, &parts.name)?);
             bone += 1;
@@ -203,12 +212,12 @@ impl AnimClip {
             let indices = cursor.indices(size, byte_indices)?;
             let values = (0..=size)
                 .map(|_| {
-                    Ok(full_quat([
+                    Ok([
                         cursor.random_short()?,
                         cursor.random_short()?,
                         cursor.random_short()?,
                         cursor.random_short()?,
-                    ]))
+                    ])
                 })
                 .collect::<Result<Vec<_>>>()?;
             tracks[bone].rotation = Rotation::FullKeyed(Keyed::new(values, indices, &parts.name)?);
@@ -239,19 +248,18 @@ impl AnimClip {
             let indices = cursor.indices(size, byte_indices)?;
             let values = (0..=size)
                 .map(|_| {
-                    Ok(quantized_trans(
-                        mins,
-                        step,
-                        [
-                            cursor.random_byte()?,
-                            cursor.random_byte()?,
-                            cursor.random_byte()?,
-                        ],
-                    ))
+                    Ok([
+                        cursor.random_byte()?,
+                        cursor.random_byte()?,
+                        cursor.random_byte()?,
+                    ])
                 })
                 .collect::<Result<Vec<_>>>()?;
-            tracks[bone].translation =
-                Translation::SmallKeyed(Keyed::new(values, indices, &parts.name)?);
+            tracks[bone].translation = Translation::SmallKeyed {
+                mins,
+                step,
+                keys: Keyed::new(values, indices, &parts.name)?,
+            };
         }
         for _ in 0..parts.bone_count[6] {
             let bone = cursor.bone_index(tracks.len(), &parts.name)?;
@@ -262,19 +270,18 @@ impl AnimClip {
             let indices = cursor.indices(size, byte_indices)?;
             let values = (0..=size)
                 .map(|_| {
-                    Ok(quantized_trans(
-                        mins,
-                        step,
-                        [
-                            cursor.random_short()? as u16,
-                            cursor.random_short()? as u16,
-                            cursor.random_short()? as u16,
-                        ],
-                    ))
+                    Ok([
+                        cursor.random_short()? as u16,
+                        cursor.random_short()? as u16,
+                        cursor.random_short()? as u16,
+                    ])
                 })
                 .collect::<Result<Vec<_>>>()?;
-            tracks[bone].translation =
-                Translation::FullKeyed(Keyed::new(values, indices, &parts.name)?);
+            tracks[bone].translation = Translation::FullKeyed {
+                mins,
+                step,
+                keys: Keyed::new(values, indices, &parts.name)?,
+            };
         }
         for _ in 0..parts.bone_count[7] {
             let bone = cursor.bone_index(tracks.len(), &parts.name)?;
@@ -348,9 +355,16 @@ impl AnimClip {
             return match &self.delta_translation {
                 Translation::Default => [0.0; 3],
                 Translation::Constant(value) => *value,
-                Translation::SmallKeyed(keys) | Translation::FullKeyed(keys) => {
-                    keys.values.last().copied().unwrap_or([0.0; 3])
-                }
+                Translation::SmallKeyed { mins, step, keys } => keys
+                    .values
+                    .last()
+                    .copied()
+                    .map_or([0.0; 3], |v| quantized_trans(*mins, *step, v)),
+                Translation::FullKeyed { mins, step, keys } => keys
+                    .values
+                    .last()
+                    .copied()
+                    .map_or([0.0; 3], |v| quantized_trans(*mins, *step, v)),
             };
         }
         let Some(v) = self
@@ -402,23 +416,24 @@ fn decode_delta_trans(parts: &RawXAnimParts) -> Result<Translation> {
     }
     let mins = delta.mins;
     let step = delta.step;
-    let values = if delta.small {
+    if delta.small {
         if delta.packed.len() < n * 3 {
             return Err(ClipError::InvalidDeltaData {
                 name: parts.name.clone(),
                 channel: "translation",
             });
         }
-        (0..n)
+        let values = (0..n)
             .map(|i| {
                 let o = i * 3;
-                quantized_trans(
-                    mins,
-                    step,
-                    [delta.packed[o], delta.packed[o + 1], delta.packed[o + 2]],
-                )
+                [delta.packed[o], delta.packed[o + 1], delta.packed[o + 2]]
             })
-            .collect()
+            .collect();
+        Ok(Translation::SmallKeyed {
+            mins,
+            step,
+            keys: Keyed::new(values, delta.indices.clone(), &parts.name)?,
+        })
     } else {
         if delta.packed.len() < n * 6 {
             return Err(ClipError::InvalidDeltaData {
@@ -426,21 +441,22 @@ fn decode_delta_trans(parts: &RawXAnimParts) -> Result<Translation> {
                 channel: "translation",
             });
         }
-        (0..n)
+        let values = (0..n)
             .map(|i| {
                 let o = i * 6;
-                let x = u16::from_le_bytes([delta.packed[o], delta.packed[o + 1]]);
-                let y = u16::from_le_bytes([delta.packed[o + 2], delta.packed[o + 3]]);
-                let z = u16::from_le_bytes([delta.packed[o + 4], delta.packed[o + 5]]);
-                quantized_trans(mins, step, [x, y, z])
+                [
+                    u16::from_le_bytes([delta.packed[o], delta.packed[o + 1]]),
+                    u16::from_le_bytes([delta.packed[o + 2], delta.packed[o + 3]]),
+                    u16::from_le_bytes([delta.packed[o + 4], delta.packed[o + 5]]),
+                ]
             })
-            .collect()
-    };
-    Ok(if delta.small {
-        Translation::SmallKeyed(Keyed::new(values, delta.indices.clone(), &parts.name)?)
-    } else {
-        Translation::FullKeyed(Keyed::new(values, delta.indices.clone(), &parts.name)?)
-    })
+            .collect();
+        Ok(Translation::FullKeyed {
+            mins,
+            step,
+            keys: Keyed::new(values, delta.indices.clone(), &parts.name)?,
+        })
+    }
 }
 
 fn decode_delta_quat(
@@ -458,26 +474,19 @@ fn decode_delta_quat(
             channel: if planar { "rotation2" } else { "rotation4" },
         });
     }
-    // Delta interpolation uses the stored short magnitudes, without normalizing
-    // individual keys before interpolation.
-    let values: Vec<_> = delta
-        .values
-        .iter()
-        .map(|value| value.map(|v| f32::from(v) / 32767.0))
-        .collect();
     if delta.size == 0 {
+        let first = delta.values[0].map(|v| f32::from(v) / 32767.0);
         return Ok(if planar {
-            Rotation::HalfConstant(values[0])
+            Rotation::HalfConstant(first)
         } else {
-            Rotation::FullConstant(values[0])
+            Rotation::FullConstant(first)
         });
     }
-    let keys = Keyed::new(values, delta.indices.clone(), &parts.name)?;
-    Ok(if planar {
-        Rotation::HalfKeyed(keys)
-    } else {
-        Rotation::FullKeyed(keys)
-    })
+    Ok(Rotation::DeltaKeyed(Keyed::new(
+        delta.values.clone(),
+        delta.indices.clone(),
+        &parts.name,
+    )?))
 }
 
 impl<T> Keyed<T> {
@@ -492,11 +501,11 @@ impl<T> Keyed<T> {
             .enumerate()
             .all(|(i, &frame)| frame == i as u16);
         Ok(Self {
-            values,
+            values: values.into_boxed_slice(),
             frames: if dense {
                 FrameIndices::Dense
             } else {
-                FrameIndices::Sparse(frames)
+                FrameIndices::Sparse(frames.into_boxed_slice())
             },
         })
     }
@@ -504,7 +513,7 @@ impl<T> Keyed<T> {
     fn kind_and_frames(&self) -> (FrameKind, &[u16]) {
         match &self.frames {
             FrameIndices::Dense => (FrameKind::Dense, &[]),
-            FrameIndices::Sparse(frames) => (FrameKind::Sparse, frames.as_slice()),
+            FrameIndices::Sparse(frames) => (FrameKind::Sparse, frames),
         }
     }
 }
@@ -514,9 +523,39 @@ impl Rotation {
         match self {
             Self::Default => None,
             Self::HalfConstant(value) | Self::FullConstant(value) => Some(*value),
-            Self::HalfKeyed(keys) | Self::FullKeyed(keys) => {
+            Self::HalfKeyed(keys) => {
+                if keys.values.is_empty() {
+                    return Some(anim_iw4::QUAT_IDENTITY);
+                }
                 let (kind, frames) = keys.kind_and_frames();
-                Some(sample_quat(kind, frames, &keys.values, frame))
+                let (a, b, t) = span(kind, frames, keys.values.len(), frame);
+                Some(lerp_quat(
+                    half_quat(keys.values[a]),
+                    half_quat(keys.values[b]),
+                    t,
+                ))
+            }
+            Self::FullKeyed(keys) => {
+                if keys.values.is_empty() {
+                    return Some(anim_iw4::QUAT_IDENTITY);
+                }
+                let (kind, frames) = keys.kind_and_frames();
+                let (a, b, t) = span(kind, frames, keys.values.len(), frame);
+                Some(lerp_quat(
+                    full_quat(keys.values[a]),
+                    full_quat(keys.values[b]),
+                    t,
+                ))
+            }
+            Self::DeltaKeyed(keys) => {
+                if keys.values.is_empty() {
+                    return Some(anim_iw4::QUAT_IDENTITY);
+                }
+                let (kind, frames) = keys.kind_and_frames();
+                let (a, b, t) = span(kind, frames, keys.values.len(), frame);
+                let qa = keys.values[a].map(|v| f32::from(v) / 32767.0);
+                let qb = keys.values[b].map(|v| f32::from(v) / 32767.0);
+                Some(lerp_quat(qa, qb, t))
             }
         }
     }
@@ -527,9 +566,29 @@ impl Translation {
         match self {
             Self::Default => None,
             Self::Constant(value) => Some(*value),
-            Self::SmallKeyed(keys) | Self::FullKeyed(keys) => {
+            Self::SmallKeyed { mins, step, keys } => {
+                if keys.values.is_empty() {
+                    return Some(anim_iw4::VEC3_ZERO);
+                }
                 let (kind, frames) = keys.kind_and_frames();
-                Some(sample_vec3(kind, frames, &keys.values, frame))
+                let (a, b, t) = span(kind, frames, keys.values.len(), frame);
+                Some(lerp_vec3(
+                    quantized_trans(*mins, *step, keys.values[a]),
+                    quantized_trans(*mins, *step, keys.values[b]),
+                    t,
+                ))
+            }
+            Self::FullKeyed { mins, step, keys } => {
+                if keys.values.is_empty() {
+                    return Some(anim_iw4::VEC3_ZERO);
+                }
+                let (kind, frames) = keys.kind_and_frames();
+                let (a, b, t) = span(kind, frames, keys.values.len(), frame);
+                Some(lerp_vec3(
+                    quantized_trans(*mins, *step, keys.values[a]),
+                    quantized_trans(*mins, *step, keys.values[b]),
+                    t,
+                ))
             }
         }
     }

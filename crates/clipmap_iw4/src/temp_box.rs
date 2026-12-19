@@ -1,4 +1,4 @@
-use trace_iw4::Trace;
+use crate::trace::Trace;
 
 use crate::capsule_query::sweep_point;
 
@@ -60,13 +60,13 @@ pub fn transformed_temp_capsule_trace(
         })
     };
     let hit = match shape {
-        trace_iw4::TraceShape::Capsule => sweep_point(
+        crate::trace::TraceShape::Capsule => sweep_point(
             relative(start),
             relative(end),
             moving.radius + fixed.radius,
             moving.half_segment + fixed.half_segment,
         ),
-        trace_iw4::TraceShape::Box { half_size, axes } => {
+        crate::trace::TraceShape::Box { half_size, axes } => {
             let project =
                 |v: [f64; 3]| axes.map(|axis| (0..3).map(|i| f64::from(axis[i]) * v[i]).sum());
             let center =

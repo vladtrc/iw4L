@@ -10,7 +10,6 @@ pub const SAFE_AREA_DEFAULT: f32 = 0.85;
 
 pub const SAFE_AREA_ADJUSTED_DEFAULT: f32 = 1.0;
 
-pub const ALIGN_SUB: i32 = 0;
 pub const ALIGN_VIEWABLE: i32 = 1;
 pub const ALIGN_CENTER: i32 = 2;
 pub const ALIGN_VIEWABLE_MAX: i32 = 3;

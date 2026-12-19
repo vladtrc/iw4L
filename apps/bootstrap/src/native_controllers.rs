@@ -1,5 +1,5 @@
 use frame::controller::{
-    GamepadAxis, GamepadButton, GamepadEvent, GamepadRumbleRequest, GamepadsValue, PadId,
+    GamepadAxis, GamepadButton, GamepadEvent, GamepadRumbleRequest, Gamepads, PadId,
 };
 use gilrs::{EventType, Filter, Gilrs, GilrsBuilder, ev::filter::axis_dpad_to_button, ff};
 use std::{collections::HashMap, time::Instant};
@@ -8,7 +8,7 @@ pub(crate) struct NativeControllers {
     backend: Option<Gilrs>,
     effects: HashMap<PadId, Vec<(Instant, ff::Effect)>>,
     initial: bool,
-    pads: GamepadsValue,
+    pads: Gamepads,
 }
 
 impl NativeControllers {
@@ -32,7 +32,7 @@ impl NativeControllers {
         }
     }
 
-    pub fn poll(&mut self) -> &GamepadsValue {
+    pub fn poll(&mut self) -> &Gamepads {
         let pads = &mut self.pads;
         pads.begin_frame();
         let Some(backend) = &mut self.backend else {

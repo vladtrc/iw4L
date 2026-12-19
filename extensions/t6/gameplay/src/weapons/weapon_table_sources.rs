@@ -25,14 +25,8 @@ fn read(
             return Vec::new();
         }
     };
-    let schema = match ext_t6_fastfile::schema::parse() {
-        Ok(schema) => schema,
-        Err(error) => {
-            report.push(format!("t6 class tables: load plan {error:?}"));
-            return Vec::new();
-        }
-    };
-    let (load, walked) = ext_t6_fastfile::load_zone(&schema, &image.bytes, |_, _| true);
+    let schema = ext_t6_fastfile::schema::compiled();
+    let (load, walked) = ext_t6_fastfile::load_zone(schema, &image.bytes, |_, _| true);
     if let Err(error) = walked {
         report.push(format!("t6 class tables: patch_mp walk stopped: {error:?}"));
     }

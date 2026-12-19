@@ -1,14 +1,14 @@
+mod cooked;
 mod sort;
 pub mod state;
 pub use state::compile_material_state;
 pub mod compiler;
 mod technique;
 
-use render_material::{
-    MaterialAssetId, RemapResolution, RuntimeImageId, RuntimeMaterial, RuntimeMaterialBuild,
-    RuntimeMaterialCatalog, RuntimeShaderProgram, RuntimeShaderProgramId, RuntimeShaderStage,
+use crate::runtime::{
+    MaterialAssetId, RemapResolution, RuntimeImageId, RuntimeMaterial, RuntimeMaterialCatalog,
     RuntimeSortedMaterialTable, RuntimeTechniqueSet, RuntimeTechniqueSetId, RuntimeTextureBinding,
-    RuntimeVertexDecl, TECHNIQUE_SLOT_COUNT,
+    TECHNIQUE_SLOT_COUNT,
 };
 use sort::build_sorted_material_table;
 use std::collections::BTreeMap;
@@ -53,8 +53,18 @@ pub fn compile_material_catalog(
             }
         }
     }
+    let lookup = crate::material_catalog::TechsetLookup::new(source.technique_set_facts());
+    let shader_hashes: Vec<_> = source
+        .shaders
+        .iter()
+        .map(|shader| program_hash(&shader.program))
+        .collect();
+    let cache_key = cooked::key(source, &shader_hashes);
+    if let Some(table) = cooked::CookedMaterialTable::load(&cache_key, source) {
+        return Ok(table.publish(source, &shader_hashes, cache_key));
+    }
     let mut technique_sets = Vec::new();
-    let mut vertex_decls = Vec::<(u32, RuntimeVertexDecl)>::new();
+    let mut vertex_decls = std::collections::BTreeSet::new();
     for facts in source.technique_set_facts() {
         let compiler =
             compiler::compiler_for(facts.namespace).expect("validated material compiler");
@@ -70,6 +80,7 @@ pub fn compile_material_catalog(
                     source,
                     slot_index as u8,
                     technique,
+                    &shader_hashes,
                     &mut vertex_decls,
                 ));
             }
@@ -88,7 +99,7 @@ pub fn compile_material_catalog(
     let mut sorted_first_skip = None;
     let mut skip_tech = None;
     let mut skip_cause = None;
-    let sorted_materials = match build_sorted_material_table(source) {
+    let sorted_materials = match build_sorted_material_table(source, &lookup) {
         Ok((
             asset_ids_by_ordinal,
             ordinals_by_asset_id,
@@ -117,7 +128,7 @@ pub fn compile_material_catalog(
         .enumerate()
         .map(|(material_index, material)| {
             let key = crate::TechsetKey::new(material.namespace, material.technique_set.as_str());
-            let local_index = match source.resolve_technique_set(key) {
+            let local_index = match lookup.resolve(key) {
                 crate::TechsetResolve::Hit { index, .. } => Some(index),
                 crate::TechsetResolve::GraphMissing { .. }
                 | crate::TechsetResolve::Foreign { .. }
@@ -241,67 +252,10 @@ pub fn compile_material_catalog(
             }
         })
         .collect();
-    let mut material_indices_by_name = BTreeMap::new();
-    for (index, material) in materials.iter().enumerate() {
-        material_indices_by_name
-            .entry(material.name.clone())
-            .or_insert(index);
-    }
-    let material_indices_by_name = material_indices_by_name.into_iter().collect();
-    let material_indices_by_key = materials
-        .iter()
-        .enumerate()
-        .map(|(index, material)| {
-            (
-                asset_core::MaterialKey {
-                    namespace: material.namespace,
-                    name: material.name.clone(),
-                },
-                index,
-            )
-        })
-        .collect();
-
-    let shader_programs = source
-        .shaders
-        .iter()
-        .enumerate()
-        .map(|(asset_slot, shader)| {
-            let stage = if shader.is_vertex() {
-                RuntimeShaderStage::Vertex
-            } else if shader.is_pixel() {
-                RuntimeShaderStage::Pixel
-            } else {
-                panic!(
-                    "material shader corpus contains non-shader asset type {:?} at slot {asset_slot}",
-                    shader.kind
-                );
-            };
-            let asset_slot = u32::try_from(asset_slot)
-                .expect("shader catalog index exceeds the runtime u32 asset-slot domain");
-
-            if shader.program.is_empty() {
-                return None;
-            }
-            Some(RuntimeShaderProgram {
-                id: RuntimeShaderProgramId {
-                    asset_slot,
-                    program_hash: program_hash(&shader.program),
-                },
-                stage,
-                name: shader.name.to_string(),
-                program: shader.program.clone(),
-            })
-        })
-        .collect();
-
-    Ok(RuntimeMaterialBuild {
+    let table = cooked::CookedMaterialTable {
         materials,
-        material_indices_by_name,
-        material_indices_by_key,
         technique_sets,
-        shader_programs,
-        vertex_decls,
+        vertex_decl_ids: vertex_decls.into_iter().collect(),
         sorted_materials,
         native_diagnostics: {
             let families: std::collections::BTreeSet<_> = source
@@ -327,7 +281,7 @@ pub fn compile_material_catalog(
                         .collect();
                     (
                         family,
-                        render_material::NativeMaterialDiagnostics {
+                        crate::runtime::NativeMaterialDiagnostics {
                             selector_census: compiler::compiler_for(family)
                                 .and_then(|compiler| compiler.selector_census(&entries)),
                             fallback_count: source
@@ -351,8 +305,9 @@ pub fn compile_material_catalog(
         skip_tech,
         skip_cause,
         leftover_unknown_n: remaining_unknown_arg_n(source),
-    }
-    .publish())
+    };
+    table.store(&cache_key);
+    Ok(table.publish(source, &shader_hashes, cache_key))
 }
 
 fn remaining_unknown_arg_n(source: &crate::MaterialDefinitions) -> u32 {

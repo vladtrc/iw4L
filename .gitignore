@@ -19,5 +19,6 @@ iw4l.community.*.tmp
 result
 result-*
 
-# Blender export helper imports.
+# Python helper bytecode caches.
 /scripts/**/__pycache__/
+/extras/**/__pycache__/

@@ -1,19 +1,13 @@
 pub use super::sun_shadow_clip::{
     SunShadowClipInput, SunShadowFrustumRays, sun_shadow_clip_planes, sun_shadow_frustum_rays,
 };
-pub use render_frame::{
+pub use render_gpu::contracts::{
     SUN_SHADOW_FORCED_PROFILE, SunShadowClipPlanes, SunShadowForcedFrame, SunShadowPartition,
     SunShadowReceiverConstants,
 };
-pub use render_frame::{SUN_SHADOW_PARTITION_COUNT, SunShadowAtlasProfile, SunShadowViewport};
-
-#[derive(Default)]
-pub(crate) struct SunShadowStaging {
-    pub surface_vis: [Vec<u8>; 2],
-    pub smodel_vis: [Vec<u8>; 2],
-    pub frustum_draw_msb: [Vec<u32>; 2],
-    pub draw_cell_n: u32,
-}
+pub use render_gpu::contracts::{
+    SUN_SHADOW_PARTITION_COUNT, SunShadowAtlasProfile, SunShadowViewport,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SunShadowMapMetrics {
@@ -134,7 +128,7 @@ pub const SUN_SHADOW_SAMPLE_EXTENT_PIXELS: f32 = 1024.0;
 
 pub const SM_SUN_PARTITION_RATIO: f32 = 4.0;
 
-pub const SUN_SHADOW_CASTER_TECH: u8 = 3;
+pub use asset_material::runtime::SUN_SHADOW_CASTER_TECH;
 
 pub const STATIC_MODEL_FLAG_NO_CAST_SHADOW: u8 = 0x10;
 
@@ -176,14 +170,6 @@ pub fn sun_shadow_lookup_matrix(
     }
     glam::Mat4::from_cols_array_2d(&out)
 }
-
-pub const SUN_SHADOW_STAND_EYE_TO_FEET: f32 = 60.0;
-
-pub const SUN_SHADOW_PAVEMENT_ALONG: f32 = 200.0;
-
-pub const SUN_SHADOW_LOOK_ALONG: f32 = 80.0;
-
-pub const SUN_SHADOW_RIGHT_ALONG: f32 = 40.0;
 
 pub fn shadowmap_polygon_offset(projection_m22: f32) -> [f32; 4] {
     [
@@ -235,10 +221,7 @@ pub fn sun_axes_from_light_dir(dir: [f32; 3]) -> [[f32; 3]; 3] {
     [(-axis2).to_array(), (-axis0).to_array(), axis1.to_array()]
 }
 
-pub fn sun_shadow_view_matrix(
-    sun_axes: [[f32; 3]; 3],
-    snapped_sun_proj: [f32; 2],
-) -> glam::Mat4 {
+pub fn sun_shadow_view_matrix(sun_axes: [[f32; 3]; 3], snapped_sun_proj: [f32; 2]) -> glam::Mat4 {
     let right = glam::Vec3::from_array(sun_axes[1]);
     let up = glam::Vec3::from_array(sun_axes[2]);
     let forward = glam::Vec3::from_array(sun_axes[0]);
@@ -269,7 +252,7 @@ pub fn sun_shadow_ortho_projection(
     )
 }
 
-pub use crate::prepare::scene::frustum::clip_from_world_frustum_planes;
+pub use crate::prepare::scene::clip_from_world_frustum_planes;
 
 pub fn sun_shadow_projection_m22(near_clip: f32, far_clip: f32) -> f32 {
     1.0 / (far_clip - near_clip + 2.0)
@@ -401,23 +384,6 @@ fn sun_shadow_projection_fit(
 
 pub const fn smodel_casts_sun_shadow(flags: u8) -> bool {
     flags & STATIC_MODEL_FLAG_NO_CAST_SHADOW == 0
-}
-
-pub fn sun_shadow_cutout_name(name: &str) -> bool {
-    let n = name.as_bytes();
-    contains_ignore_ascii_case(n, b"chainlink")
-        || contains_ignore_ascii_case(n, b"chain_link")
-        || contains_ignore_ascii_case(n, b"chain-link")
-        || contains_ignore_ascii_case(n, b"fence")
-        || contains_ignore_ascii_case(n, b"grate")
-        || contains_ignore_ascii_case(n, b"grating")
-        || contains_ignore_ascii_case(n, b"razorwire")
-}
-
-fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 pub const fn forced_fallback_metrics() -> SunShadowMapMetrics {
@@ -582,7 +548,7 @@ pub fn sun_shadow_frame_for_view(
 
 pub fn publish_sun_shadow_frame(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let dir_light = frontend.map_dir_primary_light.as_ref();
     let prepared = &scene_state.prepared_scene_view;
@@ -639,7 +605,7 @@ pub fn publish_sun_shadow_frame(
     } else {
         None
     };
-    let candidate = render_scene::PreparedSunShadowFrame(next);
+    let candidate = crate::scene::PreparedSunShadowFrame(next);
     if *published != candidate {
         *published = candidate;
     }

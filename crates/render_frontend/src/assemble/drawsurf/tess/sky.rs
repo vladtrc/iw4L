@@ -1,7 +1,7 @@
-use super::smodel::{SmodelGpuPlan, SmodelPassMaterial, pack_smodel_meshes, runtime_maps};
+use super::smodel::{SmodelGpuPlan, SmodelPassMaterial, runtime_maps};
 use super::xmodel::XModelSurfaceDraw;
 use glam::prelude::*;
-use render_frame::SourceRevisions;
+use render_gpu::contracts::SourceRevisions;
 
 #[derive(Default)]
 pub struct SkyModelDrawPlan {
@@ -17,7 +17,7 @@ pub fn build_sky_model_draw_plan(frontend: &mut crate::RenderFrontendState) {
     if frontend.sky_model_draw_plan.is_some() {
         return;
     }
-    let Some(scene) = frontend.world_scene.as_ref() else {
+    let Some(scene) = frontend.world_scene.as_mut() else {
         return;
     };
     let job = &frontend.world_spawn_job;
@@ -28,7 +28,11 @@ pub fn build_sky_model_draw_plan(frontend: &mut crate::RenderFrontendState) {
     if exact.is_empty() {
         return;
     }
-    let (mut geometry, _, _, _) = pack_smodel_meshes(&scene.sky_models, &[]);
+    let Some(geometry) = scene.cooked_sky_geometry.take() else {
+        diag::warn!(World, "sky geometry was not prepared by cooker");
+        return;
+    };
+    let mut geometry = SmodelGpuPlan::from(geometry);
     let mut draws = Vec::new();
     let mut worlds = Vec::new();
     let sky_surfaces: Vec<_> = geometry
@@ -78,7 +82,6 @@ pub fn build_sky_model_draw_plan(frontend: &mut crate::RenderFrontendState) {
             world_from_local: Mat4::IDENTITY,
             lighting_handle: 0,
             pending_lighting: None,
-            colour_refusal: None,
             object_id: u16::MAX,
             scene_light_index: 0,
             reflection_probe_index: 0,
@@ -104,7 +107,7 @@ pub fn build_sky_model_draw_plan(frontend: &mut crate::RenderFrontendState) {
     revisions.set_topology_from(
         geometry.indices(),
         geometry.surface_ranges(),
-        geometry.decoded_vertices().len(),
+        geometry.smodel_vertex_count as usize,
     );
     revisions.bump_surfaces();
     revisions.bump_draws();
@@ -123,7 +126,7 @@ impl SkyModelDrawPlan {
     pub fn draws_at<'a>(
         &'a self,
         eye: Vec3,
-        view: Option<&'a render_frame::PortalView>,
+        view: Option<&'a render_gpu::contracts::PortalView>,
     ) -> impl Iterator<Item = XModelSurfaceDraw> + 'a {
         self.draws
             .iter()

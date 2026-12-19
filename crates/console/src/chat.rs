@@ -110,7 +110,11 @@ pub(crate) fn keyboard(
             }
         }
     }
-    for event in events.keyboard.iter().filter(|e| e.state == ButtonState::Pressed) {
+    for event in events
+        .keyboard
+        .iter()
+        .filter(|e| e.state == ButtonState::Pressed)
+    {
         if !state.open {
             if !event.repeat {
                 match event
@@ -199,9 +203,7 @@ fn commands(
     };
     for cmd in matching {
         if frame.screen != frame::AppScreen::InGame || replay.playback.is_some() {
-            console
-                .state
-                .echo("chat: requires a live match", capacity);
+            console.state.echo("chat: requires a live match", capacity);
             continue;
         }
         let team = matches!(cmd.name.as_str(), "chatmodeteam" | "say_team");
@@ -217,25 +219,19 @@ fn commands(
 
 fn display(
     frame: &FrameState,
-    net: &net::NetState,
+    net: &mut net::NetState,
     session: &session::SessionState,
     ui: &mut ui::UiState,
     console: &mut ConsoleDomain,
 ) {
     let Some(state) = console.chat.as_mut() else {
-        net.svc_game_notifies
-            .read(&mut console.chat_svc_cursor)
-            .for_each(drop);
+        net.svc_chat_notifies.clear();
         ui.native_ui.set(ui::native_ui::UiCanvasSlot::Chat, None);
         return;
     };
     let now = frame.time_real.elapsed_secs_f64();
     let strings = session.session_presentation.as_ref();
-    for msg in net
-        .svc_game_notifies
-        .read(&mut console.chat_svc_cursor)
-        .filter(|m| m.tag == net::SVC_CHAT)
-    {
+    for msg in net.svc_chat_notifies.drain(..) {
         let (name, body) = msg
             .name
             .split_once(sim::HUD_PRINT_ARG_SEPARATOR)
@@ -322,6 +318,8 @@ fn display(
         String::new()
     };
     paint(&mut canvas, x, next_y, [1.; 4], &next);
-    ui.native_ui
-        .set(ui::native_ui::UiCanvasSlot::Chat, Some(std::sync::Arc::new(canvas)));
+    ui.native_ui.set(
+        ui::native_ui::UiCanvasSlot::Chat,
+        Some(std::sync::Arc::new(canvas)),
+    );
 }

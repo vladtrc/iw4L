@@ -1,29 +1,23 @@
 use crate::TextureData;
-use crate::asset_graph::{AssetRef, AssetRefCensus};
+use asset_core::AssetRef;
 use fastfile_iw4::{AssetType, Ptr};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub const TS_2D: u8 = 0;
-pub const TS_FUNCTION: u8 = 1;
 pub const TS_COLOR_MAP: u8 = 2;
 
-pub const TS_DETAIL_MAP: u8 = 3;
 pub const TS_NORMAL_MAP: u8 = 5;
 pub const TS_SPECULAR_MAP: u8 = 8;
 pub const TS_WATER_MAP: u8 = 0x0B;
 
-pub const TS_T5_COLOR0_MAP: u8 = 0x0C;
-pub const TS_T5_COLOR15_MAP: u8 = 0x1B;
-pub const TS_T5_THROW_MAP: u8 = 0x1C;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ImageVariantId {
     pub payload: u64,
     pub usage: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AuthoredImage {
     pub namespace: crate::FamilyId,
     pub name: AssetRef,
@@ -36,7 +30,7 @@ pub struct AuthoredImage {
     pub depth: u16,
     pub level_count: u8,
     pub format: u32,
-    pub payload: Arc<Vec<u8>>,
+    pub payload: asset_transport::cooked_bundle::CookedRows<u8>,
     pub decoded: Option<Arc<TextureData>>,
     pub common_owned: bool,
     pub decoded_variant: Option<ImageVariantId>,
@@ -82,7 +76,7 @@ pub struct StandInTextures {
     pub specular: Option<(String, Arc<TextureData>, bool)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub struct MaterialTextureBinding {
     pub name_hash: u32,
 
@@ -93,20 +87,20 @@ pub struct MaterialTextureBinding {
     pub image: Option<usize>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MaterialConstant {
     pub name_hash: u32,
     pub name: [u8; 12],
     pub literal: [f32; 4],
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AuthoredShader {
     pub namespace: crate::FamilyId,
     pub name: AssetRef,
     pub kind: AssetType,
 
-    pub program: Vec<u8>,
+    pub program: Arc<Vec<u8>>,
 }
 
 impl AuthoredShader {
@@ -119,8 +113,9 @@ impl AuthoredShader {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AuthoredVertexDecl {
+    #[serde(with = "cooked_layout")]
     pub layout: crate::VertexLayout,
     pub name: AssetRef,
     pub stream_count: u8,
@@ -128,52 +123,7 @@ pub struct AuthoredVertexDecl {
     pub routing: [[u8; 2]; asset_iw4::vertex_decl::ROUTING_COUNT],
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ShaderSourceCensus {
-    pub programs: usize,
-
-    pub unresolved_aliases: usize,
-
-    pub byteless: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct VertexDeclStreamCensus {
-    pub n: usize,
-    pub stream0: usize,
-    pub ppcc_n: usize,
-    pub ppcc_stream_count: Option<u8>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AssetRefDumpCensus {
-    pub materials: AssetRefCensus,
-    pub images: AssetRefCensus,
-    pub shaders: AssetRefCensus,
-    pub decls: AssetRefCensus,
-
-    pub by_family: BTreeMap<crate::FamilyId, usize>,
-}
-
-impl AssetRefDumpCensus {
-    pub fn from_catalog(catalog: &MaterialDefinitions) -> Self {
-        Self {
-            materials: catalog.material_ref_census(),
-            images: catalog.image_ref_census(),
-            shaders: catalog.shader_ref_census(),
-            decls: catalog.vertex_decl_ref_census(),
-            by_family: catalog
-                .materials
-                .iter()
-                .fold(BTreeMap::new(), |mut counts, material| {
-                    *counts.entry(material.namespace).or_default() += 1;
-                    counts
-                }),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AssetPointerIdentity {
     pub block: u8,
     pub offset: u32,
@@ -216,13 +166,13 @@ impl From<MaterialLinkAddress> for AssetPointerIdentity {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct OwnedShaderRef {
     pub pointer_identity: AssetPointerIdentity,
     pub shader: Option<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum OwnedShaderArgument {
     MaterialVertexConstant {
         destination: u16,
@@ -267,7 +217,7 @@ pub enum OwnedShaderArgument {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct OwnedMaterialPass {
     pub pass_index: u8,
     pub vertex_decl_identity: AssetPointerIdentity,
@@ -286,22 +236,22 @@ pub struct OwnedMaterialPass {
     pub arguments_truncated: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct OwnedTechnique {
-    pub source_selection: Option<render_material::SourceTechniqueSelection>,
+    pub source_selection: Option<crate::runtime::SourceTechniqueSelection>,
     pub flags: u16,
     pub passes: Vec<OwnedMaterialPass>,
     pub body_scanned: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct OwnedTechniqueGraph {
     pub slots: Vec<Option<OwnedTechnique>>,
     pub rows_truncated: u16,
     pub arguments_truncated: u16,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TechniqueTable {
     pub slots: u64,
 
@@ -313,9 +263,10 @@ pub struct TechniqueTable {
 
     pub max_pass_count: u16,
 
+    #[serde(with = "fixed_slots")]
     pub pass_count_by_slot: [u8; asset_iw4::size::TECHNIQUE_SLOT_COUNT],
 
-    pub graph: Option<OwnedTechniqueGraph>,
+    pub graph: Option<Arc<OwnedTechniqueGraph>>,
 }
 
 impl Default for TechniqueTable {
@@ -332,12 +283,12 @@ impl Default for TechniqueTable {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CrossGameReason {
     FeatureVariantDonor,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CrossGameTechsetResolution {
     pub want_namespace: crate::FamilyId,
     pub want_name: String,
@@ -346,7 +297,7 @@ pub struct CrossGameTechsetResolution {
     pub reason: CrossGameReason,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TechniqueSetFacts {
     pub namespace: crate::FamilyId,
     pub name: AssetRef,
@@ -392,7 +343,24 @@ pub enum TechsetResolve<'a> {
     Missing,
 }
 
-#[derive(Clone, Debug)]
+/// Per-material draw-key facts. Shader graphs belong exclusively to the
+/// technique-set catalog; material rows never clone or rebase those graphs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct MaterialTechniqueFlags {
+    pub slots: u64,
+    pub technique0_flags: u8,
+}
+
+impl From<&TechniqueTable> for MaterialTechniqueFlags {
+    fn from(table: &TechniqueTable) -> Self {
+        Self {
+            slots: table.slots,
+            technique0_flags: table.technique0_flags,
+        }
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AuthoredMaterial {
     pub name: AssetRef,
 
@@ -416,17 +384,18 @@ pub struct AuthoredMaterial {
 
     pub state_bits: Vec<[u32; 2]>,
 
+    #[serde(with = "optional_slots")]
     pub state_bits_entry: Option<[u8; asset_iw4::size::TECHNIQUE_SLOT_COUNT]>,
 
     pub native_state_bits_entry: Option<Vec<u8>>,
 
-    pub technique_table: Option<TechniqueTable>,
+    pub technique_table: Option<MaterialTechniqueFlags>,
 
     pub route: Option<asset_iw4::MaterialDrawRoute>,
     pub textures: Vec<MaterialTextureBinding>,
     pub constants: Vec<MaterialConstant>,
 
-    pub zone: crate::asset_graph::ZoneOwner,
+    pub zone: asset_core::ZoneOwner,
 }
 
 impl AuthoredMaterial {
@@ -508,7 +477,7 @@ impl AuthoredMaterial {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct MaterialDefinitions {
     pub materials: Vec<AuthoredMaterial>,
     pub images: Vec<AuthoredImage>,
@@ -562,6 +531,100 @@ pub fn alternate_techset_name(family: crate::FamilyId, name: &str) -> String {
     )
 }
 
+/// Immutable lookup used when publishing and compiling a complete catalog.
+/// First-row semantics match the walk's linear resolver.
+pub(crate) struct TechsetLookup<'a> {
+    rows: &'a [TechniqueSetFacts],
+    local: std::collections::HashMap<(crate::FamilyId, &'a str), usize>,
+    real_with_table: std::collections::HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> TechsetLookup<'a> {
+    pub(crate) fn new(rows: &'a [TechniqueSetFacts]) -> Self {
+        let mut local = std::collections::HashMap::new();
+        let mut real_with_table = std::collections::HashMap::<_, Vec<_>>::new();
+        for (index, row) in rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.name.is_real())
+        {
+            local
+                .entry((row.namespace, row.name.as_str()))
+                .or_insert(index);
+            if row.table.is_some() {
+                real_with_table
+                    .entry(row.name.as_str())
+                    .or_default()
+                    .push(index);
+            }
+        }
+        Self {
+            rows,
+            local,
+            real_with_table,
+        }
+    }
+
+    pub(crate) fn resolve(&self, key: TechsetKey<'_>) -> TechsetResolve<'a> {
+        resolve_techset(
+            key,
+            |name| {
+                self.local
+                    .get(&(key.namespace, name))
+                    .map(|&index| (index, &self.rows[index]))
+            },
+            |name| {
+                self.real_with_table
+                    .get(name)?
+                    .iter()
+                    .copied()
+                    .find(|&index| self.rows[index].namespace != key.namespace)
+                    .map(|index| (index, &self.rows[index]))
+            },
+        )
+    }
+}
+
+fn resolve_techset<'a>(
+    key: TechsetKey<'_>,
+    find_named: impl Fn(&str) -> Option<(usize, &'a TechniqueSetFacts)>,
+    find_foreign: impl Fn(&str) -> Option<(usize, &'a TechniqueSetFacts)>,
+) -> TechsetResolve<'a> {
+    let want = AssetRef::bare_name(key.name);
+    if want.is_empty() {
+        return TechsetResolve::Missing;
+    }
+    if let Some((index, facts)) = find_named(want) {
+        if facts.table.is_some() {
+            return TechsetResolve::Hit { index, facts };
+        }
+        let stripped = alternate_techset_name(key.namespace, want);
+        if stripped != want
+            && let Some((index, facts)) = find_named(&stripped)
+            && facts.table.is_some()
+        {
+            return TechsetResolve::Hit { index, facts };
+        }
+        return TechsetResolve::GraphMissing { index };
+    }
+    let stripped = alternate_techset_name(key.namespace, want);
+    if stripped != want
+        && let Some((index, facts)) = find_named(&stripped)
+    {
+        if facts.table.is_some() {
+            return TechsetResolve::Hit { index, facts };
+        }
+        return TechsetResolve::GraphMissing { index };
+    }
+    if let Some((index, facts)) = find_foreign(want) {
+        return TechsetResolve::Foreign {
+            got: facts.namespace,
+            index,
+        };
+    }
+    TechsetResolve::Missing
+}
+
 impl MaterialDefinitions {
     pub fn note_argument_gap(&mut self, family: crate::FamilyId, key: String) {
         *self
@@ -575,59 +638,24 @@ impl MaterialDefinitions {
         techsets: &'a [TechniqueSetFacts],
         key: TechsetKey<'_>,
     ) -> TechsetResolve<'a> {
-        let want = AssetRef::bare_name(key.name);
-        if want.is_empty() {
-            return TechsetResolve::Missing;
-        }
-        let find_named = |name: &str| {
-            techsets.iter().enumerate().find(|(_, facts)| {
-                facts.namespace == key.namespace
-                    && facts.name.is_real()
-                    && facts.name.as_str() == name
-            })
-        };
-        if let Some((index, facts)) = find_named(want) {
-            if facts.table.is_some() {
-                return TechsetResolve::Hit { index, facts };
-            }
-            let stripped = alternate_techset_name(key.namespace, want);
-            if stripped != want
-                && let Some((index, facts)) = find_named(&stripped)
-                && facts.table.is_some()
-            {
-                return TechsetResolve::Hit { index, facts };
-            }
-            return TechsetResolve::GraphMissing { index };
-        }
-        let stripped = alternate_techset_name(key.namespace, want);
-        if stripped != want
-            && let Some((index, facts)) = find_named(&stripped)
-        {
-            if facts.table.is_some() {
-                return TechsetResolve::Hit { index, facts };
-            }
-            return TechsetResolve::GraphMissing { index };
-        }
-        if let Some((index, facts)) = techsets.iter().enumerate().find(|(_, facts)| {
-            facts.namespace != key.namespace
-                && facts.name.is_real()
-                && facts.name.as_str() == want
-                && facts.table.is_some()
-        }) {
-            return TechsetResolve::Foreign {
-                got: facts.namespace,
-                index,
-            };
-        }
-        TechsetResolve::Missing
-    }
-
-    fn ref_census<'a>(names: impl Iterator<Item = &'a AssetRef>) -> AssetRefCensus {
-        let mut census = AssetRefCensus::default();
-        for name in names {
-            census.push(name);
-        }
-        census
+        resolve_techset(
+            key,
+            |name| {
+                techsets.iter().enumerate().find(|(_, facts)| {
+                    facts.namespace == key.namespace
+                        && facts.name.is_real()
+                        && facts.name.as_str() == name
+                })
+            },
+            |name| {
+                techsets.iter().enumerate().find(|(_, facts)| {
+                    facts.namespace != key.namespace
+                        && facts.name.is_real()
+                        && facts.name.as_str() == name
+                        && facts.table.is_some()
+                })
+            },
+        )
     }
 
     pub fn image_memory(&self) -> MaterialImageMemory {
@@ -639,7 +667,7 @@ impl MaterialDefinitions {
             census.payload_bytes += image.payload.len();
             if let Some(decoded) = image.decoded.as_ref() {
                 census.decoded_images += 1;
-                census.decoded_bytes += decoded.data.as_ref().map_or(0, Vec::len);
+                census.decoded_bytes += decoded.data.as_ref().map_or(0, |data| data.len());
             }
         }
         census
@@ -649,7 +677,7 @@ impl MaterialDefinitions {
         self.materials.iter().filter(|m| m.namespace == ns).count()
     }
 
-    pub fn zone_of(&self, index: usize) -> crate::asset_graph::ZoneOwner {
+    pub fn zone_of(&self, index: usize) -> asset_core::ZoneOwner {
         self.materials
             .get(index)
             .map(|material| material.zone)
@@ -685,112 +713,12 @@ impl MaterialDefinitions {
         })
     }
 
-    pub fn material_ref_census(&self) -> AssetRefCensus {
-        Self::ref_census(self.materials.iter().map(|m| &m.name))
-    }
-
-    pub fn image_ref_census(&self) -> AssetRefCensus {
-        Self::ref_census(self.images.iter().map(|image| &image.name))
-    }
-
-    pub fn shader_ref_census(&self) -> AssetRefCensus {
-        Self::ref_census(self.shaders.iter().map(|shader| &shader.name))
-    }
-
-    pub fn vertex_decl_ref_census(&self) -> AssetRefCensus {
-        Self::ref_census(self.vertex_decls.iter().map(|decl| &decl.name))
-    }
-
-    pub fn vertex_decl_stream_census(&self) -> VertexDeclStreamCensus {
-        let mut census = VertexDeclStreamCensus {
-            n: self.vertex_decls.len(),
-            ..VertexDeclStreamCensus::default()
-        };
-        for decl in &self.vertex_decls {
-            if decl.stream_count == 0 {
-                census.stream0 += 1;
-            }
-            if decl.name.as_str() == "ppcc0t0t0nn" {
-                census.ppcc_n += 1;
-                census.ppcc_stream_count = Some(decl.stream_count);
-            }
-        }
-        census
-    }
-
-    pub fn agreed_draw_mode_count(&self) -> usize {
-        self.materials
-            .iter()
-            .filter(|material| material.agreed_draw_mode().is_some())
-            .count()
-    }
-
-    pub fn lit_band_draw_mode_conflict_count(&self) -> usize {
-        self.materials
-            .iter()
-            .filter(|material| {
-                let Some(route) = material.route else {
-                    return false;
-                };
-                if !matches!(route.pass, asset_iw4::MaterialPass::Lit)
-                    || route.takes_model_lighting()
-                {
-                    return false;
-                }
-                asset_iw4::lit_band_decode_conflicts(
-                    material.state_bits_entry.as_ref(),
-                    &material.state_bits,
-                    route.technique_slots,
-                    crate::MaterialDrawMode::from_state_bits,
-                )
-            })
-            .count()
-    }
-
-    pub fn unresolved_draw_mode_count(&self) -> usize {
-        self.materials
-            .iter()
-            .filter(|material| material.agreed_draw_mode().is_none())
-            .count()
-    }
-
     pub fn technique_set_facts(&self) -> &[TechniqueSetFacts] {
         &self.techsets
     }
 
     pub fn resolve_technique_set(&self, key: TechsetKey<'_>) -> TechsetResolve<'_> {
         Self::resolve_technique_set_in(&self.techsets, key)
-    }
-
-    pub fn technique_set_edge_census(&self) -> crate::AssetEdgeCensus {
-        let mut census = crate::AssetEdgeCensus::default();
-        for material in &self.materials {
-            census.push(material.technique_set_edge);
-        }
-        census
-    }
-
-    pub fn shader_source_census(&self) -> ShaderSourceCensus {
-        ShaderSourceCensus {
-            programs: self.shaders.len(),
-            unresolved_aliases: self
-                .shaders
-                .iter()
-                .filter(|shader| shader.name.is_reference())
-                .count(),
-            byteless: self
-                .shaders
-                .iter()
-                .filter(|shader| shader.program.is_empty())
-                .count(),
-        }
-    }
-
-    pub fn unrouted_material_count(&self) -> usize {
-        self.materials
-            .iter()
-            .filter(|material| material.route.is_none())
-            .count()
     }
 
     pub fn constant(material: &AuthoredMaterial, name: &str) -> Option<[f32; 4]> {
@@ -826,64 +754,70 @@ impl MaterialDefinitions {
         named(TS_2D).or_else(|| named(TS_COLOR_MAP))
     }
 
-    pub fn color_binding_count(&self) -> usize {
-        self.materials
-            .iter()
-            .filter(|material| {
-                material
-                    .textures
-                    .iter()
-                    .any(|texture| texture.semantic == TS_COLOR_MAP && texture.image.is_some())
-            })
-            .count()
-    }
-
-    pub fn normal_binding_count(&self) -> usize {
-        self.materials
-            .iter()
-            .filter(|material| {
-                material
-                    .textures
-                    .iter()
-                    .any(|texture| texture.semantic == TS_NORMAL_MAP && texture.image.is_some())
-            })
-            .count()
-    }
-
-    pub fn alpha_test_count(&self) -> usize {
-        self.materials
-            .iter()
-            .filter(|material| {
-                material
-                    .agreed_alpha_test_cutoff()
-                    .is_some_and(|v| v.is_some())
-            })
-            .count()
-    }
-
-    pub fn blend_count(&self) -> usize {
-        self.materials
-            .iter()
-            .filter(|material| {
-                matches!(
-                    material.agreed_draw_mode(),
-                    Some(crate::MaterialDrawMode::Blend)
-                )
-            })
-            .count()
-    }
-
-    pub fn multiply_count(&self) -> usize {
-        self.materials
-            .iter()
-            .filter(|material| material.is_multiply())
-            .count()
-    }
-
     pub fn sky_count(&self) -> usize {
         self.materials
             .iter()
             .filter(|material| material.is_sky())
             .count()
+    }
+}
+
+mod cooked_layout {
+    fn registered(owner: crate::FamilyId) -> Option<crate::VertexLayout> {
+        if owner == crate::IW4_VERTEX_LAYOUT.owner {
+            return Some(crate::IW4_VERTEX_LAYOUT);
+        }
+        crate::material_compile::compiler::compiler_for(owner)
+            .map(|compiler| compiler.vertex_layout())
+            .filter(|layout| layout.owner == owner)
+    }
+    pub fn serialize<S: serde::Serializer>(
+        layout: &crate::VertexLayout,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if registered(layout.owner) != Some(*layout) {
+            return Err(serde::ser::Error::custom(
+                "unsupported cooked vertex layout",
+            ));
+        }
+        serde::Serialize::serialize(&layout.owner, serializer)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<crate::VertexLayout, D::Error> {
+        let owner = <crate::FamilyId as serde::Deserialize>::deserialize(d)?;
+        registered(owner).ok_or_else(|| serde::de::Error::custom("unknown cooked vertex layout"))
+    }
+}
+mod fixed_slots {
+    const N: usize = asset_iw4::size::TECHNIQUE_SLOT_COUNT;
+    pub fn serialize<S: serde::Serializer>(value: &[u8; N], s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(value.as_slice(), s)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; N], D::Error> {
+        <Vec<u8> as serde::Deserialize>::deserialize(d)?
+            .try_into()
+            .map_err(|_| serde::de::Error::custom("invalid technique slots"))
+    }
+}
+mod optional_slots {
+    const N: usize = asset_iw4::size::TECHNIQUE_SLOT_COUNT;
+    pub fn serialize<S: serde::Serializer>(
+        value: &Option<[u8; N]>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&value.as_ref().map(|array| array.as_slice()), s)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<[u8; N]>, D::Error> {
+        let value = <Option<Vec<u8>> as serde::Deserialize>::deserialize(d)?;
+        value
+            .map(|bytes| {
+                bytes
+                    .try_into()
+                    .map_err(|_| serde::de::Error::custom("invalid technique slots"))
+            })
+            .transpose()
     }
 }

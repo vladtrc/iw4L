@@ -1,4 +1,4 @@
-use ext_t5_world::map_models as models;
+use ext_t5_content::map_models as models;
 pub use models::build_t5_static_model_draw;
 mod sink;
 pub mod t5;

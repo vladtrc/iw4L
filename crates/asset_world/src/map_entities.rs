@@ -1,13 +1,13 @@
 use fastfile_iw4::ZoneStream;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct IntermissionView {
     pub origin: [f32; 3],
 
     pub angles: [f32; 3],
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SpawnPoint {
     pub classname: String,
 
@@ -20,13 +20,11 @@ pub struct SpawnPoint {
     pub script_destructable_area: String,
 }
 
-impl SpawnPoint {
-    pub fn is_initial(&self) -> bool {
-        self.classname.ends_with("_start")
-    }
-}
+impl SpawnPoint {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct ScriptModelId(pub(crate) u32);
 
 impl ScriptModelId {
@@ -39,7 +37,7 @@ impl ScriptModelId {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ScriptBrushModelPlacement {
     pub source_ordinal: u32,
 
@@ -61,7 +59,7 @@ pub struct ScriptBrushModelPlacement {
     pub script_fxid: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ScriptBrushModelLink {
     #[default]
     None,
@@ -205,7 +203,7 @@ fn parse_i32(value: &str) -> Option<i32> {
     value.trim().parse().ok()
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FlagDescriptor {
     pub origin: [f32; 3],
     pub script_linkname: String,
@@ -234,7 +232,7 @@ pub fn flag_descriptors(s: &ZoneStream<'_>) -> Vec<FlagDescriptor> {
     parse_flag_descriptors(text)
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MapScriptStruct {
     pub targetname: String,
     pub origin: [f32; 3],
@@ -287,7 +285,7 @@ pub fn intermission_view(s: &ZoneStream<'_>) -> Option<IntermissionView> {
     parse_intermission_view(text)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MinimapCorners {
     pub a: [f32; 2],
     pub b: [f32; 2],
@@ -351,82 +349,13 @@ pub fn script_brush_model_placements(s: &ZoneStream<'_>) -> Vec<ScriptBrushModel
 
 fn entity_string<'a>(s: &'a ZoneStream<'_>) -> Option<&'a str> {
     let map_ents = s.map_ents()?;
-    let ptr = map_ents.entity_string?;
-    let bytes = s.slice_at(ptr, 0, map_ents.entity_chars).ok()?;
-    core::str::from_utf8(bytes).ok()
+    read_native_entity_string(map_ents.entity_string, map_ents.entity_chars, |p, len| {
+        s.slice_at(p, 0, len).ok()
+    })
 }
 
 pub fn map_ents_entity_string<'a>(s: &'a ZoneStream<'_>) -> Option<&'a str> {
     entity_string(s)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MapEntsKeyCensus {
-    pub quoted_pairs: u32,
-    pub unquoted_named: u32,
-    pub numbered: u32,
-}
-
-impl MapEntsKeyCensus {
-    pub fn style(self) -> &'static str {
-        match (
-            self.quoted_pairs > 0,
-            self.unquoted_named > 0,
-            self.numbered > 0,
-        ) {
-            (true, false, false) => "quoted",
-            (false, true, false) => "unquoted",
-            (false, false, true) => "numbered",
-            (false, false, false) => "none",
-            _ => "mixed",
-        }
-    }
-
-    pub fn report_line(self) -> String {
-        format!(
-            "mapents keys={} quoted={} unquoted={} numbered={}",
-            self.style(),
-            self.quoted_pairs,
-            self.unquoted_named,
-            self.numbered
-        )
-    }
-}
-
-pub fn census_entity_string_keys(text: &str) -> MapEntsKeyCensus {
-    let mut census = MapEntsKeyCensus {
-        quoted_pairs: 0,
-        unquoted_named: 0,
-        numbered: 0,
-    };
-    for line in text.lines() {
-        match entity_string_pair_kind(line) {
-            Some("quoted") => census.quoted_pairs += 1,
-            Some("unquoted") => census.unquoted_named += 1,
-            Some("numbered") => census.numbered += 1,
-            _ => {}
-        }
-    }
-    census
-}
-
-fn entity_string_pair_kind(line: &str) -> Option<&'static str> {
-    let line = line.trim();
-    if line.is_empty() || line == "{" || line == "}" || line.starts_with("//") {
-        return None;
-    }
-    if quoted_pair(line).is_some() {
-        return Some("quoted");
-    }
-    let (key, rest) = line.split_once(' ')?;
-    if !rest.contains('"') {
-        return None;
-    }
-    if key.chars().all(|c| c.is_ascii_digit()) {
-        Some("numbered")
-    } else {
-        Some("unquoted")
-    }
 }
 
 pub fn parse_intermission_view(text: &str) -> Option<IntermissionView> {
@@ -831,7 +760,7 @@ fn parse_vec3(value: &str) -> Option<[f32; 3]> {
     (values.next().is_none() && result.iter().all(|value| value.is_finite())).then_some(result)
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MapTriggerHull {
     pub mid: [f32; 3],
     pub half: [f32; 3],
@@ -846,7 +775,7 @@ pub fn trigger_models(s: &ZoneStream<'_>) -> Vec<Vec<MapTriggerHull>> {
         .collect()
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MapSunStage {
     pub origin: [f32; 3],
     pub trigger: Vec<MapTriggerHull>,
@@ -875,19 +804,42 @@ pub fn sun_stages(s: &ZoneStream<'_>) -> Vec<MapSunStage> {
     };
     let stride = s.layout(asset_iw4::size::STAGE, 24);
     let ptr = s.layout(4, 8);
-    (0..geo.stage_count)
+    capture_native_sun_stages(
+        stages,
+        geo.stage_count,
+        stride,
+        ptr,
+        |p, off| s.f32_at(p, off).ok(),
+        |p, off| s.u16_at(p, off).ok(),
+        |p, off| s.u8_at(p, off).ok(),
+        |trigger| capture_trigger_hulls(s, geo, trigger),
+    )
+}
+
+/// Read the common stage rows, letting each family supply its trigger source.
+pub fn capture_native_sun_stages(
+    stages: fastfile_iw4::Ptr,
+    count: usize,
+    stride: usize,
+    origin_offset: usize,
+    read_f32: impl Fn(fastfile_iw4::Ptr, usize) -> Option<f32>,
+    read_u16: impl Fn(fastfile_iw4::Ptr, usize) -> Option<u16>,
+    read_u8: impl Fn(fastfile_iw4::Ptr, usize) -> Option<u8>,
+    hulls: impl Fn(usize) -> Option<Vec<MapTriggerHull>>,
+) -> Vec<MapSunStage> {
+    (0..count)
         .map_while(|n| {
             let stage = stages.at(n * stride);
             let origin = [
-                s.f32_at(stage, ptr).ok()?,
-                s.f32_at(stage, ptr + 4).ok()?,
-                s.f32_at(stage, ptr + 8).ok()?,
+                read_f32(stage, origin_offset)?,
+                read_f32(stage, origin_offset + 4)?,
+                read_f32(stage, origin_offset + 8)?,
             ];
-            let trigger = usize::from(s.u16_at(stage, ptr + 12).ok()?);
+            let trigger = usize::from(read_u16(stage, origin_offset + 12)?);
             Some(MapSunStage {
                 origin,
-                trigger: capture_trigger_hulls(s, geo, trigger).unwrap_or(Vec::new()),
-                sun_primary_light: s.u8_at(stage, ptr + 14).ok()?,
+                trigger: hulls(trigger).unwrap_or(Vec::new()),
+                sun_primary_light: read_u8(stage, origin_offset + 14)?,
             })
         })
         .collect()
@@ -898,30 +850,56 @@ fn capture_trigger_hulls(
     g: fastfile_iw4::MapEntsGeometry,
     index: usize,
 ) -> Option<Vec<MapTriggerHull>> {
+    capture_native_trigger_hulls(
+        NativeTriggerGeometry {
+            trigger_models: g.trigger_models,
+            trigger_model_count: g.trigger_model_count,
+            trigger_hulls: g.trigger_hulls,
+            trigger_hull_count: g.trigger_hull_count,
+            trigger_slabs: g.trigger_slabs,
+            trigger_slab_count: g.trigger_slab_count,
+        },
+        |p, off| s.u16_at(p, off).ok(),
+        |p, off| s.f32_at(p, off).ok(),
+        index,
+    )
+}
+
+pub struct NativeTriggerGeometry {
+    pub trigger_models: Option<fastfile_iw4::Ptr>,
+    pub trigger_model_count: usize,
+    pub trigger_hulls: Option<fastfile_iw4::Ptr>,
+    pub trigger_hull_count: usize,
+    pub trigger_slabs: Option<fastfile_iw4::Ptr>,
+    pub trigger_slab_count: usize,
+}
+
+pub fn capture_native_trigger_hulls(
+    g: NativeTriggerGeometry,
+    read_u16: impl Fn(fastfile_iw4::Ptr, usize) -> Option<u16>,
+    read_f32: impl Fn(fastfile_iw4::Ptr, usize) -> Option<f32>,
+    index: usize,
+) -> Option<Vec<MapTriggerHull>> {
     if index >= g.trigger_model_count {
         return None;
     }
     let model = g.trigger_models?.at(index * 8);
-    let count = usize::from(s.u16_at(model, 4).ok()?);
-    let first = usize::from(s.u16_at(model, 6).ok()?);
+    let count = usize::from(read_u16(model, 4)?);
+    let first = usize::from(read_u16(model, 6)?);
     if first.checked_add(count)? > g.trigger_hull_count || count == 0 {
         return None;
     }
     let mut out = Vec::new();
     for n in first..first + count {
         let hull = g.trigger_hulls?.at(n * 32);
-        let mid = [
-            s.f32_at(hull, 0).ok()?,
-            s.f32_at(hull, 4).ok()?,
-            s.f32_at(hull, 8).ok()?,
-        ];
+        let mid = [read_f32(hull, 0)?, read_f32(hull, 4)?, read_f32(hull, 8)?];
         let half = [
-            s.f32_at(hull, 12).ok()?,
-            s.f32_at(hull, 16).ok()?,
-            s.f32_at(hull, 20).ok()?,
+            read_f32(hull, 12)?,
+            read_f32(hull, 16)?,
+            read_f32(hull, 20)?,
         ];
-        let count = usize::from(s.u16_at(hull, 28).ok()?);
-        let first = usize::from(s.u16_at(hull, 30).ok()?);
+        let count = usize::from(read_u16(hull, 28)?);
+        let first = usize::from(read_u16(hull, 30)?);
         if first.checked_add(count)? > g.trigger_slab_count {
             return None;
         }
@@ -929,13 +907,9 @@ fn capture_trigger_hulls(
         for i in first..first + count {
             let slab = g.trigger_slabs?.at(i * 20);
             slabs.push((
-                [
-                    s.f32_at(slab, 0).ok()?,
-                    s.f32_at(slab, 4).ok()?,
-                    s.f32_at(slab, 8).ok()?,
-                ],
-                s.f32_at(slab, 12).ok()?,
-                s.f32_at(slab, 16).ok()?,
+                [read_f32(slab, 0)?, read_f32(slab, 4)?, read_f32(slab, 8)?],
+                read_f32(slab, 12)?,
+                read_f32(slab, 16)?,
             ));
         }
         out.push(MapTriggerHull { mid, half, slabs });
@@ -1094,4 +1068,36 @@ pub const CARE_PACKAGE_ENTITIES: &str = concat!(
 
 pub fn parse_reference_spawn_points(text: &str) -> Vec<SpawnPoint> {
     parse_spawn_points(text, REFERENCE_MP_SPAWN_CLASSNAMES)
+}
+
+pub fn decode_numbered_entity_keys(text: &str, keys: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 4);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        match trimmed.split_once(' ') {
+            Some((key, value)) if key.bytes().all(|b| b.is_ascii_digit()) && !key.is_empty() => {
+                let name = keys
+                    .iter()
+                    .find(|(id, _)| *id == key)
+                    .map(|(_, name)| *name)
+                    .unwrap_or(key);
+                out.push('"');
+                out.push_str(name);
+                out.push_str("\" ");
+                out.push_str(value.trim());
+            }
+            _ => out.push_str(trimmed),
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Read a map's bounded entity text without changing its raw encoding.
+pub fn read_native_entity_string<'a>(
+    ptr: Option<fastfile_iw4::Ptr>,
+    chars: usize,
+    slice: impl FnOnce(fastfile_iw4::Ptr, usize) -> Option<&'a [u8]>,
+) -> Option<&'a str> {
+    core::str::from_utf8(slice(ptr?, chars)?).ok()
 }

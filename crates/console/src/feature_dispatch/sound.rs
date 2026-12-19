@@ -44,7 +44,7 @@ pub(crate) fn route_sound_commands(
         for _ in 0..count {
             audio
                 .alias_commands
-                .write(audio::AliasCommand::Play(audio::PlayAlias {
+                .push(audio::AliasCommand::Play(audio::PlayAlias {
                     event: None,
                     namespace: sound.game,
                     alias: sound.name.clone(),

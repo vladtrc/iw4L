@@ -12,7 +12,7 @@ use fx_iw4::{
 
 use crate::asset_graph::AssetEdgeFromPtrs;
 use crate::graph_support::AuthoredRef;
-use asset_core::{AssetEdge, AssetEdgeCensus, AssetEdgeReason, ZoneOwner};
+use asset_core::{AssetEdge, AssetEdgeReason, ZoneOwner};
 use asset_material::{MaterialCatalog, MaterialDefinitions, TS_2D, TS_COLOR_MAP};
 
 #[inline]
@@ -108,7 +108,7 @@ pub enum FxBankSound<'a> {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OwnedFxVisual {
     Material {
         material: FxElemMaterial,
@@ -207,16 +207,15 @@ impl OwnedFxVisual {
         }
     }
 
-    pub fn mark_edge_kind(&self, slot: usize) -> Option<&'static str> {
+    pub fn mark_bound_index(&self, slot: usize) -> Option<usize> {
         match self {
-            Self::Mark { materials, .. } if slot < 2 => Some(materials[slot].edge_kind()),
-            Self::UnresolvedMaterial if slot == 0 => Some("decal:array_unpatched"),
+            Self::Mark { materials, .. } if slot < 2 => materials[slot].bound_index(),
             _ => None,
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OwnedFxTrailDef {
     pub scroll_time_msec: i32,
     pub repeat_dist: i32,
@@ -227,7 +226,7 @@ pub struct OwnedFxTrailDef {
     pub inds: Vec<u16>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OwnedFxSparkFountainDef {
     pub gravity: f32,
     pub bounce_frac: f32,
@@ -244,7 +243,7 @@ pub struct OwnedFxSparkFountainDef {
     pub boost_factor: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnedFxElemDef {
     pub view: FxElemDefView,
 
@@ -276,13 +275,6 @@ pub struct OwnedFxElemDef {
 }
 
 impl OwnedFxElemDef {
-    pub const GAP_RANGES: &'static [(usize, usize, &'static str)] = &[
-        (0x0a8, 0x0b0, "FxElemAtlas before elemType"),
-        (0x0d8, 0x0f4, "effectOn* / emitDist before extended"),
-        (0x0f8, 0x0f9, "byte before lightingFrac"),
-        (0x0fb, 0x0fc, "tail byte after useItemClip"),
-    ];
-
     pub fn runner_child_edge(&self, random_seed: u64) -> Option<FxChildEdge> {
         if self.view.elem_type != elem_type::RUNNER {
             return None;
@@ -359,7 +351,7 @@ impl OwnedFxElemDef {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnedFxEffectDef {
     pub namespace: crate::FamilyId,
     pub name: String,
@@ -371,8 +363,9 @@ pub struct OwnedFxEffectDef {
 /// The effects a build finished with. There is no zone link map here and no
 /// half-captured name waiting for the slot it belongs to: the names are the
 /// answers, and a consumer holding this cannot resolve one more pointer.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct FxDefinitions {
+    #[serde(skip)]
     mark_capabilities: std::sync::OnceLock<Vec<bool>>,
     by_key: HashMap<(crate::FamilyId, String), usize>,
 
@@ -386,7 +379,7 @@ pub struct FxDefinitions {
 
 /// The build. `links` and `last_captured` belong to the walk, and `publish`
 /// leaves them behind with it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct FxCatalog {
     published: FxDefinitions,
 
@@ -565,7 +558,13 @@ impl FxCatalog {
         if let Some(arr) = geometry.elem_defs {
             for i in 0..geometry.elem_def_count {
                 let elem_ptr = arr.at(i * s.layout(sz::FX_ELEM_DEF, 288));
-                match capture_elem(s, elem_ptr, materials, xmodel_names) {
+                match capture_elem(
+                    s,
+                    elem_ptr,
+                    materials,
+                    xmodel_names,
+                    s.layout(sz::FX_ELEM_DEF, 288),
+                ) {
                     Some(elem) => elems.push(elem),
                     None => {
                         self.capture_gaps += 1;
@@ -605,36 +604,9 @@ impl FxCatalog {
         }
         None
     }
-
-    pub fn bind_named_slot(
-        &mut self,
-        slot: impl Into<asset_material::AssetPointerIdentity>,
-        name: &str,
-    ) {
-        let slot = slot.into();
-        let ns = self
-            .capture_ns
-            .expect("asset capture requires an explicit family");
-        if self.index_in(ns, name).is_none() {
-            self.insert_owned(OwnedFxEffectDef {
-                namespace: ns,
-                name: name.to_owned(),
-                view: FxEffectDefView {
-                    flags: 0,
-                    msec_looping_life: 0,
-                    looping_count: 0,
-                    one_shot_count: 0,
-                    emission_count: 0,
-                },
-                header_raw: Vec::new(),
-                elems: Vec::new(),
-            });
-        }
-        self.links.insert(slot, FxLink::Direct(name.to_owned()));
-    }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum FxLink {
     Direct(String),
     Alias(asset_material::AssetPointerIdentity),
@@ -922,30 +894,6 @@ impl FxDefinitions {
         }
     }
 
-    pub fn material_visual_bound_count(&self) -> usize {
-        self.effects()
-            .flat_map(|effect| effect.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-            .filter(|v| v.bound_index().is_some())
-            .count()
-    }
-
-    pub fn material_visual_unresolved_count(&self) -> usize {
-        self.effects()
-            .flat_map(|effect| effect.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-            .filter(|v| matches!(v, OwnedFxVisual::Material { material, .. } if material.is_unresolved()))
-            .count()
-    }
-
-    pub fn material_visual_count(&self) -> usize {
-        self.effects()
-            .flat_map(|effect| effect.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-            .filter(|v| matches!(v, OwnedFxVisual::Material { .. }))
-            .count()
-    }
-
     pub fn material_visual_unique_bound_count(&self) -> usize {
         self.unique_bound_hints().len()
     }
@@ -989,91 +937,8 @@ impl FxDefinitions {
         seen.into_iter().collect()
     }
 
-    pub fn material_visual_decal_count(&self) -> usize {
-        self.effects()
-            .flat_map(|effect| effect.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-            .filter(|v| {
-                matches!(
-                    v,
-                    OwnedFxVisual::Mark { .. } | OwnedFxVisual::UnresolvedMaterial
-                )
-            })
-            .count()
-    }
-
-    pub fn material_visual_decal_unpatched_count(&self) -> usize {
-        self.effects()
-            .flat_map(|effect| effect.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-            .filter(|v| matches!(v, OwnedFxVisual::UnresolvedMaterial))
-            .count()
-    }
-
-    pub fn decal_mark_bound_slot_count(&self) -> usize {
-        self.decal_mark_slot_count(|m| m.is_bound())
-    }
-
-    pub fn decal_mark_unresolved_slot_count(&self) -> usize {
-        self.decal_mark_slot_count(|m| m.is_unresolved())
-    }
-
-    pub fn decal_mark_temp_slot_count(&self) -> usize {
-        self.decal_mark_slot_count(|m| {
-            matches!(
-                m,
-                FxElemMaterial::Unresolved(FxElemMaterialReason::TempFieldNotAliasable)
-            )
-        })
-    }
-
     pub fn unique_decal_mark_hints(&self) -> Vec<(usize, &str)> {
         self.unique_decal_mark_hints_in_slots(&[0, 1])
-    }
-
-    pub fn unique_decal_mark_mc_hints(&self) -> Vec<(usize, &str)> {
-        self.unique_decal_mark_hints_in_slots(&[0])
-    }
-
-    pub fn unique_decal_mark_wc_hints(&self) -> Vec<(usize, &str)> {
-        self.unique_decal_mark_hints_in_slots(&[1])
-    }
-
-    pub fn unique_decal_mark_count(&self) -> usize {
-        self.unique_decal_mark_hints().len()
-    }
-
-    pub fn unique_decal_mark_mc_count(&self) -> usize {
-        self.unique_decal_mark_mc_hints().len()
-    }
-
-    pub fn unique_decal_mark_wc_count(&self) -> usize {
-        self.unique_decal_mark_wc_hints().len()
-    }
-
-    pub fn unique_decal_mark_decoded_color_count(&self, materials: &MaterialDefinitions) -> usize {
-        self.unique_decal_mark_hints()
-            .into_iter()
-            .filter(|(index, _)| material_has_decoded_color(materials, *index))
-            .count()
-    }
-
-    pub fn unique_decal_mark_decoded_miss_samples(
-        &self,
-        materials: &MaterialDefinitions,
-        cap: usize,
-    ) -> Vec<String> {
-        let mut out = Vec::new();
-        for (index, hint) in self.unique_decal_mark_hints() {
-            if out.len() >= cap {
-                break;
-            }
-            if material_has_decoded_color(materials, index) {
-                continue;
-            }
-            out.push(hint.to_owned());
-        }
-        out
     }
 
     fn unique_decal_mark_hints_in_slots(&self, slots: &[usize]) -> Vec<(usize, &str)> {
@@ -1104,110 +969,6 @@ impl FxDefinitions {
         seen.into_iter().collect()
     }
 
-    fn decal_mark_slot_count(&self, pred: impl Fn(&FxElemMaterial) -> bool) -> usize {
-        self.effects()
-            .flat_map(|effect| effect.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-            .filter_map(|v| match v {
-                OwnedFxVisual::Mark { materials, .. } => Some(materials.as_slice()),
-                _ => None,
-            })
-            .flatten()
-            .filter(|m| pred(m))
-            .count()
-    }
-
-    pub fn decal_mark_samples(&self, cap: usize) -> Vec<String> {
-        let mut out = Vec::new();
-        for effect in self.effects() {
-            for (elem_i, elem) in effect.elems.iter().enumerate() {
-                for vis in &elem.visuals {
-                    if out.len() >= cap {
-                        return out;
-                    }
-                    match vis {
-                        OwnedFxVisual::UnresolvedMaterial => {
-                            out.push(format!("{}:{elem_i}:array_unpatched", effect.name));
-                        }
-                        OwnedFxVisual::Mark {
-                            materials, hints, ..
-                        } => {
-                            let a = hints[0].as_deref().filter(|n| !n.is_empty()).unwrap_or("-");
-                            let b = hints[1].as_deref().filter(|n| !n.is_empty()).unwrap_or("-");
-                            out.push(format!(
-                                "{}:{elem_i}:{}|{}:{}|{}",
-                                effect.name,
-                                materials[0].edge_kind(),
-                                materials[1].edge_kind(),
-                                a,
-                                b
-                            ));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    pub fn material_visual_absent_count(&self) -> usize {
-        self.effects()
-            .flat_map(|effect| effect.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-            .filter(|v| {
-                matches!(
-                    v,
-                    OwnedFxVisual::Material {
-                        material: FxElemMaterial::Absent,
-                        ..
-                    }
-                )
-            })
-            .count()
-    }
-
-    pub fn nested_child_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for elem in self.effects().flat_map(|def| def.elems.iter()) {
-            census.push(elem.effect_on_impact);
-            census.push(elem.effect_on_death);
-            census.push(elem.effect_emitted);
-        }
-        census
-    }
-
-    pub fn runner_child_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for vis in self
-            .effects()
-            .flat_map(|def| def.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-        {
-            if let OwnedFxVisual::Runner { edge, .. } = vis {
-                census.push(*edge);
-            }
-        }
-        census
-    }
-
-    pub fn model_elem_n(&self) -> usize {
-        self.effects()
-            .flat_map(|def| def.elems.iter())
-            .filter(|elem| elem.view.elem_type == elem_type::MODEL)
-            .count()
-    }
-
-    pub fn model_named_n(&self) -> usize {
-        self.effects()
-            .flat_map(|def| def.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-            .filter(|vis| {
-                matches!(vis, OwnedFxVisual::Model { hint: Some(name), .. } if !name.is_empty())
-            })
-            .count()
-    }
-
     pub fn model_hints(&self) -> HashSet<(crate::FamilyId, String)> {
         self.effects()
             .flat_map(|def| def.elems.iter().map(move |elem| (def.namespace, elem)))
@@ -1236,93 +997,6 @@ impl FxDefinitions {
         }
         seen.into_iter().collect()
     }
-
-    pub fn model_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for vis in self
-            .effects()
-            .flat_map(|effect| effect.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-        {
-            if let OwnedFxVisual::Model { edge, .. } = vis {
-                census.push(*edge);
-            }
-        }
-        census
-    }
-
-    pub fn material_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for vis in self
-            .effects()
-            .flat_map(|effect| effect.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-        {
-            match vis {
-                OwnedFxVisual::Material { material, .. } => census.push(*material),
-                OwnedFxVisual::Mark { materials, .. } => {
-                    census.push(materials[0]);
-                    census.push(materials[1]);
-                }
-                OwnedFxVisual::UnresolvedMaterial
-                | OwnedFxVisual::Model { .. }
-                | OwnedFxVisual::Runner { .. }
-                | OwnedFxVisual::Sound { .. }
-                | OwnedFxVisual::None => {}
-            }
-        }
-        census
-    }
-
-    pub fn material_visual_unresolved_temp_count(&self) -> usize {
-        self.unresolved_reason_count(FxElemMaterialReason::TempFieldNotAliasable)
-    }
-
-    pub fn material_visual_unresolved_miss_count(&self) -> usize {
-        self.unresolved_reason_count(FxElemMaterialReason::CatalogMiss)
-    }
-
-    fn unresolved_reason_count(&self, reason: FxElemMaterialReason) -> usize {
-        self.effects()
-            .flat_map(|effect| effect.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-            .filter(|v| {
-                matches!(
-                    v,
-                    OwnedFxVisual::Material {
-                        material: FxElemMaterial::Unresolved(r),
-                        ..
-                    } if *r == reason
-                )
-            })
-            .count()
-    }
-
-    pub fn unresolved_material_samples(&self, cap: usize) -> Vec<String> {
-        let mut out = Vec::new();
-        for effect in self.effects() {
-            for (elem_i, elem) in effect.elems.iter().enumerate() {
-                for vis in &elem.visuals {
-                    let OwnedFxVisual::Material { material, hint, .. } = vis else {
-                        continue;
-                    };
-                    if !material.is_unresolved() {
-                        continue;
-                    }
-                    let hint = hint.as_deref().filter(|n| !n.is_empty()).unwrap_or("-");
-                    out.push(format!(
-                        "{}[{elem_i}] {} hint={hint}",
-                        effect.name,
-                        material.edge_kind()
-                    ));
-                    if out.len() >= cap {
-                        return out;
-                    }
-                }
-            }
-        }
-        out
-    }
 }
 
 impl AssetLinkSink for FxCatalog {
@@ -1346,16 +1020,61 @@ impl AssetLinkSink for FxCatalog {
     }
 }
 
-fn capture_elem(
-    s: &ZoneStream<'_>,
+/// Read-only zone operations shared by reference-layout FX captures.
+pub trait FxCaptureStream {
+    type Error;
+    fn layout(&self, x86: usize, x64: usize) -> usize;
+    fn pointer_bytes(&self) -> usize;
+    fn slice_at(
+        &self,
+        p: Ptr,
+        offset: usize,
+        len: usize,
+    ) -> std::result::Result<&[u8], Self::Error>;
+    fn ptr_at(&self, p: Ptr, offset: usize) -> std::result::Result<ZonePtr, Self::Error>;
+    fn resolve_alias(&self, p: Ptr) -> Ptr;
+    fn i32_at(&self, p: Ptr, offset: usize) -> std::result::Result<i32, Self::Error>;
+    fn cstr(&self, p: Ptr) -> std::result::Result<&str, Self::Error>;
+}
+
+impl FxCaptureStream for ZoneStream<'_> {
+    type Error = fastfile_iw4::ZoneError;
+    fn layout(&self, x86: usize, x64: usize) -> usize {
+        self.layout(x86, x64)
+    }
+    fn pointer_bytes(&self) -> usize {
+        self.pointer_bytes()
+    }
+    fn slice_at(
+        &self,
+        p: Ptr,
+        offset: usize,
+        len: usize,
+    ) -> std::result::Result<&[u8], Self::Error> {
+        self.slice_at(p, offset, len)
+    }
+    fn ptr_at(&self, p: Ptr, offset: usize) -> std::result::Result<ZonePtr, Self::Error> {
+        self.ptr_at(p, offset)
+    }
+    fn resolve_alias(&self, p: Ptr) -> Ptr {
+        self.resolve_alias(p)
+    }
+    fn i32_at(&self, p: Ptr, offset: usize) -> std::result::Result<i32, Self::Error> {
+        self.i32_at(p, offset)
+    }
+    fn cstr(&self, p: Ptr) -> std::result::Result<&str, Self::Error> {
+        self.cstr(p)
+    }
+}
+
+pub fn capture_elem(
+    s: &impl FxCaptureStream,
     p: Ptr,
     materials: &MaterialCatalog,
     xmodel_names: &HashMap<Ptr, Ptr>,
+    elem_stride: usize,
 ) -> Option<OwnedFxElemDef> {
-    let raw = s
-        .slice_at(p, 0, s.layout(sz::FX_ELEM_DEF, 288))
-        .ok()?
-        .to_vec();
+    let raw = s.slice_at(p, 0, elem_stride).ok()?.to_vec();
     let view = if s.pointer_bytes() == 8 {
         fx_iw4::elem_def_view_x64(&raw)?
     } else {
@@ -1418,7 +1137,7 @@ fn capture_elem(
     })
 }
 
-fn capture_trail_def(s: &ZoneStream<'_>, elem: Ptr) -> Option<OwnedFxTrailDef> {
+fn capture_trail_def(s: &impl FxCaptureStream, elem: Ptr) -> Option<OwnedFxTrailDef> {
     let ZonePtr::Offset(trail) = s.ptr_at(elem, s.layout(0xf4, 272)).ok()? else {
         return None;
     };
@@ -1471,7 +1190,10 @@ fn capture_trail_def(s: &ZoneStream<'_>, elem: Ptr) -> Option<OwnedFxTrailDef> {
     })
 }
 
-fn capture_spark_fountain_def(s: &ZoneStream<'_>, elem: Ptr) -> Option<OwnedFxSparkFountainDef> {
+fn capture_spark_fountain_def(
+    s: &impl FxCaptureStream,
+    elem: Ptr,
+) -> Option<OwnedFxSparkFountainDef> {
     let ZonePtr::Offset(def) = s.ptr_at(elem, s.layout(0xf4, 272)).ok()? else {
         return None;
     };
@@ -1506,7 +1228,7 @@ fn capture_spark_fountain_def(s: &ZoneStream<'_>, elem: Ptr) -> Option<OwnedFxSp
 }
 
 fn capture_visuals(
-    s: &ZoneStream<'_>,
+    s: &impl FxCaptureStream,
     p: Ptr,
     view: &FxElemDefView,
     materials: &MaterialCatalog,
@@ -1676,7 +1398,7 @@ fn model_phys_piece(
 }
 
 fn resolve_material_visual(
-    s: &ZoneStream<'_>,
+    s: &impl FxCaptureStream,
     materials: &MaterialCatalog,
     slot: Ptr,
 ) -> OwnedFxVisual {
@@ -1774,7 +1496,7 @@ pub fn color_decoded_in_catalog(materials: &MaterialDefinitions, material: usize
 }
 
 fn read_xmodel_name(
-    s: &ZoneStream<'_>,
+    s: &impl FxCaptureStream,
     slot: Ptr,
     xmodel_names: &HashMap<Ptr, Ptr>,
 ) -> Option<String> {
@@ -1859,7 +1581,7 @@ impl std::fmt::Display for FxName<'_> {
     }
 }
 
-fn read_name_field(s: &ZoneStream<'_>, p: Ptr, field: usize) -> String {
+fn read_name_field(s: &impl FxCaptureStream, p: Ptr, field: usize) -> String {
     match s.ptr_at(p, field) {
         Ok(ZonePtr::Offset(name)) => s.cstr(s.resolve_alias(name)).ok().unwrap_or("").to_owned(),
         _ => String::new(),
@@ -1867,7 +1589,7 @@ fn read_name_field(s: &ZoneStream<'_>, p: Ptr, field: usize) -> String {
 }
 
 fn copy_ptr_array(
-    s: &ZoneStream<'_>,
+    s: &impl FxCaptureStream,
     parent: Ptr,
     field: usize,
     count: usize,

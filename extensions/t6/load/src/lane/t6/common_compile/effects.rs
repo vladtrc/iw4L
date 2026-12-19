@@ -6,7 +6,7 @@ pub(in crate::lane::t6) fn bind_t6_fx(
     catalog: &mut asset_game::FxCatalog,
     refusals: &mut Vec<String>,
 ) -> String {
-    let bound = ext_t6_material::capture::bind_native_materials(
+    let bound = ext_t6_content::capture::bind_native_materials(
         &content.path,
         &content.fx_materials,
         &content.techsets,

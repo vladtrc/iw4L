@@ -11,7 +11,7 @@ pub fn step(
 ) -> TickResult
 ```
 
-`crates/sim/src/carrier.rs`. `TickInput` carries commands, actions and recorded
+`crates/iw_sim/src/carrier.rs`. `TickInput` carries commands, actions and recorded
 shot-sample provenance into the authoritative frame. The tick
 publishes a `TickResult` containing the snapshot, per-client action outcomes,
 script effects and presentation metadata. `try_step` returns
@@ -35,7 +35,7 @@ Authority and prediction share player movement and weapon primitives; prediction
 does not execute the full authoritative frame. Demo playback reads recorded
 frames and snapshots rather than rerunning the world step.
 
-`crates/sim/src/step.rs::run_frame` calls the phases directly: time, scripts,
+`crates/iw_sim/src/step.rs::run_frame` calls the phases directly: time, scripts,
 actions, players, collision history, entity updates, touches, finalization and
 publication. `SimWorld` owns plain native Rust simulation state; these phases
 do not use an ECS schedule.

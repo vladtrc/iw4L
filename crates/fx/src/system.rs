@@ -68,7 +68,7 @@ pub struct FxEffectSlot {
 
     pub random_seed: u64,
 
-    pub own_handle: u16,
+    pub wants_spotlight: bool,
 
     pub packed_lighting: [u8; 3],
 
@@ -119,7 +119,7 @@ impl Default for FxEffectSlot {
             first_sorted_elem_handle: FX_ELEM_HANDLE_NONE,
             first_trail_handle: FX_ELEM_HANDLE_NONE,
             random_seed: 0,
-            own_handle: 0,
+            wants_spotlight: false,
             packed_lighting: [0xff; 3],
             packed_lighting_src: FxPackedLightingSrc::White,
             bolt: 0xff,
@@ -182,20 +182,16 @@ pub enum SpawnFail {
 pub struct PendingRunnerSpawn {
     pub products: FxSpawnProducts,
     pub mark_entity: Option<u16>,
-    pub parent_name: String,
     pub catalog_index: u16,
     pub def_index: u8,
     pub msec_begin: i32,
     pub random_seed: u64,
     pub origin: [f32; 3],
     pub axis: [[f32; 3]; 3],
-
-    pub rot_deg: Option<f32>,
 }
 
 #[derive(Clone, Debug)]
 pub struct PendingSoundSpawn {
-    pub parent_name: String,
     pub catalog_index: u16,
     pub def_index: u8,
     pub msec_begin: i32,
@@ -205,10 +201,8 @@ pub struct PendingSoundSpawn {
 
 #[derive(Clone, Debug)]
 pub struct PendingDecalSpawn {
-    pub parent_name: String,
     pub catalog_index: u16,
     pub def_index: u8,
-    pub msec_begin: i32,
     pub random_seed: u64,
     pub origin: [f32; 3],
 
@@ -238,6 +232,10 @@ pub struct FxSystemHost {
     effects: Vec<FxEffectSlot>,
 
     pub(crate) elems: Vec<FxElemSlot>,
+    pub(crate) pending_apply: Vec<(usize, i32, i32)>,
+    pub(crate) collide_jobs: Vec<crate::update::PendingCollide>,
+    pub(crate) collide_cache:
+        std::collections::HashMap<u16, Option<crate::update::FxElemMotionResult>>,
     pub(crate) sort_distances: Vec<(u32, f32)>,
     pub(crate) sort_epoch: u32,
 
@@ -253,29 +251,22 @@ pub struct FxSystemHost {
 
     pub trail_live_count: u32,
 
-    pub trail_alloc_failures: u32,
-
     pub(crate) trail_elems: Vec<FxTrailElemSlot>,
 
     pub(crate) trail_elem_first_free: Option<usize>,
 
     pub trail_elem_live_count: u32,
 
-    pub trail_elem_alloc_failures: u32,
-
     pub(crate) spark_clouds: Vec<crate::spark::FxSparkCloudHistorySlot>,
 
     pub(crate) spark_first_free: Option<usize>,
     pub spark_live_count: u32,
-
-    pub spark_alloc_failures: u32,
 
     pub(crate) spark_fountains: Vec<crate::spark_fountain::FxSparkFountainClusterSlot>,
 
     pub(crate) spark_fountain_first_free: Option<usize>,
 
     pub spark_fountain_live_count: u32,
-    pub spark_fountain_alloc_failures: u32,
     pub(crate) spark_fountain_meshes: Vec<crate::spark_fountain::FxSparkFountainMeshSlot>,
     pub(crate) spark_fountain_mesh_first_free: Option<usize>,
 
@@ -293,8 +284,6 @@ pub struct FxSystemHost {
     pub first_free_effect: i32,
     pub spotlight_count: i32,
 
-    pub bolted_warn_count: i32,
-
     pub bolt_first_free: i32,
 
     bolt_next: Vec<i32>,
@@ -306,93 +295,25 @@ pub struct FxSystemHost {
 
     pub needs_garbage_collection: bool,
 
-    pub last_runner_parent: Option<String>,
-
-    pub last_runner_elem: Option<u8>,
-
-    pub last_runner_child: Option<String>,
-
-    pub last_runner_msec: Option<i32>,
-
-    pub last_runner_rot_deg: Option<f32>,
-
-    pub last_decal_parent: Option<String>,
-
-    pub last_decal_elem: Option<u8>,
-
-    pub last_decal_msec: Option<i32>,
-
-    pub last_decal_vis: Option<u8>,
-
     pub last_decal_size0: Option<f32>,
 
     pub last_decal_rotation: Option<f32>,
 
-    pub last_decal_mat0_edge: Option<String>,
-    pub last_decal_mat1_edge: Option<String>,
-
     pub last_decal_mat0: Option<String>,
     pub last_decal_mat1: Option<String>,
+    pub last_decal_mat_index: [Option<usize>; 2],
 
     pub last_decal_origin: Option<[f32; 3]>,
 
     pub last_decal_axis: Option<[[f32; 3]; 3]>,
 
-    pub last_decal_bolt: Option<u8>,
-
     pub last_decal_against_world: Option<bool>,
 
     pub last_decal_against_models: Option<bool>,
 
-    pub mark_pool_live: Option<u32>,
-
-    pub mark_first_free: Option<u16>,
-
-    pub tri_first_free: Option<u32>,
-
-    pub point_first_free: Option<u32>,
-
-    pub mark_alloced: Option<u32>,
-
-    pub mark_go_world_skip: Option<u32>,
-
-    pub mark_go_world_fire: Option<u32>,
-
-    pub mark_go_models_skip: Option<u32>,
-
-    pub mark_go_models_fire: Option<u32>,
-
-    pub last_models_smodel_n: Option<u32>,
-
-    pub last_models_clip_kept: Option<u32>,
-
-    pub last_models_no_instance: Option<u32>,
-
-    pub last_models_no_cpu: Option<u32>,
-
-    pub last_models_no_mesh: Option<u32>,
-
-    pub last_models_surf_keep: Option<u32>,
-
-    pub mark_box_surfaces_skip: Option<u32>,
-
-    pub mark_box_surfaces_run: Option<u32>,
-
     pub gfx_mark_draw_n: Option<u32>,
-    pub gfx_mark_draw_tri: Option<u32>,
-    pub gfx_mark_draw_skip_why: Option<String>,
 
-    pub last_mark_lmap: Option<u8>,
-
-    pub last_mark_primary_light: Option<u8>,
-
-    pub last_mark_probe: Option<u8>,
-
-    pub last_mark_lmap_none_n: Option<u32>,
-
-    pub last_mark_lmap_page_n: Option<u32>,
-
-    pub last_mark_mesh: Option<crate::GfxMarkMesh>,
+    pub last_mark_mesh: Option<std::sync::Arc<crate::GfxMarkMesh>>,
 
     pub last_decal_color: Option<u32>,
 
@@ -407,11 +328,6 @@ pub struct FxSystemHost {
     pub pending_trail_impacts: Vec<PendingTrailImpact>,
 
     pub mark_receivers: crate::MarkReceiverEnable,
-    mark_trace_seq: u32,
-
-    pub mark_traces: Vec<crate::MarkTraceRecord>,
-
-    pub last_mark_alloc_slot: Option<u16>,
 }
 
 impl Default for FxSystemHost {
@@ -523,6 +439,9 @@ impl FxSystemHost {
                 .map(|_| FxEffectSlot::default())
                 .collect(),
             elems,
+            pending_apply: Vec::new(),
+            collide_jobs: Vec::new(),
+            collide_cache: Default::default(),
             sort_distances: vec![(0, 0.0); FX_ELEM_POOL_CAPACITY as usize],
             sort_epoch: 0,
             elem_first_free: Some(0),
@@ -531,19 +450,15 @@ impl FxSystemHost {
             trails,
             trail_first_free: Some(0),
             trail_live_count: 0,
-            trail_alloc_failures: 0,
             trail_elems,
             trail_elem_first_free: Some(0),
             trail_elem_live_count: 0,
-            trail_elem_alloc_failures: 0,
             spark_clouds,
             spark_first_free: Some(0),
             spark_live_count: 0,
-            spark_alloc_failures: 0,
             spark_fountains,
             spark_fountain_first_free: Some(0),
             spark_fountain_live_count: 0,
-            spark_fountain_alloc_failures: 0,
             spark_fountain_meshes,
             spark_fountain_mesh_first_free: Some(0),
             spark_fountain_holdrand: fx_iw4::MSVCRT_HOLDRAND_DEFAULT,
@@ -555,62 +470,31 @@ impl FxSystemHost {
             first_new_effect: 0,
             first_free_effect: 0,
             spotlight_count: 0,
-            bolted_warn_count: 0,
             bolt_first_free: 0,
             bolt_next,
             msec_now: 0,
             frame_stamp: 0,
             iterator_count: 0,
             needs_garbage_collection: false,
-            last_runner_parent: None,
-            last_runner_elem: None,
-            last_runner_child: None,
-            last_runner_msec: None,
-            last_runner_rot_deg: None,
-            last_decal_parent: None,
-            last_decal_elem: None,
-            last_decal_msec: None,
-            last_decal_vis: None,
+
             last_decal_size0: None,
             last_decal_rotation: None,
-            last_decal_mat0_edge: None,
-            last_decal_mat1_edge: None,
+
             last_decal_mat0: None,
             last_decal_mat1: None,
+            last_decal_mat_index: [None, None],
             last_decal_color: None,
             last_decal_origin: None,
             last_decal_axis: None,
-            last_decal_bolt: None,
+
             spawn_mark_entity: None,
             spawn_products: FxSpawnProducts::All,
             last_decal_mark_entity: None,
             last_decal_against_world: None,
             last_decal_against_models: None,
-            mark_pool_live: Some(0),
-            mark_first_free: Some(0),
-            tri_first_free: Some(0),
-            point_first_free: Some(0),
-            mark_alloced: Some(0),
-            mark_go_world_skip: Some(0),
-            mark_go_world_fire: Some(0),
-            mark_go_models_skip: Some(0),
-            mark_go_models_fire: Some(0),
-            last_models_smodel_n: None,
-            last_models_clip_kept: None,
-            last_models_no_instance: None,
-            last_models_no_cpu: None,
-            last_models_no_mesh: None,
-            last_models_surf_keep: None,
-            mark_box_surfaces_skip: Some(0),
-            mark_box_surfaces_run: Some(0),
+
             gfx_mark_draw_n: None,
-            gfx_mark_draw_tri: None,
-            gfx_mark_draw_skip_why: None,
-            last_mark_lmap: None,
-            last_mark_primary_light: None,
-            last_mark_probe: None,
-            last_mark_lmap_none_n: None,
-            last_mark_lmap_page_n: None,
+
             last_mark_mesh: None,
             marks: crate::FxMarksSystemHost::init(),
             pending_runners: Vec::new(),
@@ -618,15 +502,18 @@ impl FxSystemHost {
             pending_decals: Vec::new(),
             pending_trail_impacts: Vec::new(),
             mark_receivers: crate::MarkReceiverEnable::default(),
-            mark_trace_seq: 0,
-            mark_traces: Vec::new(),
-            last_mark_alloc_slot: None,
         }
     }
 
     pub fn live_effects(&self) -> impl Iterator<Item = &FxEffectSlot> {
         self.effects
             .iter()
+            .filter(|e| e.ring_resident && e.has_refs())
+    }
+
+    pub fn live_effects_mut(&mut self) -> impl Iterator<Item = &mut FxEffectSlot> {
+        self.effects
+            .iter_mut()
             .filter(|e| e.ring_resident && e.has_refs())
     }
 
@@ -654,22 +541,6 @@ impl FxSystemHost {
         };
         crate::spawn::stop_effect_non_recursive(self, slot);
         self.play_release_ownership(handle);
-    }
-
-    pub fn kill_def_newer_than(&mut self, def_name: &str, msec_begin: i32) {
-        let slots: Vec<_> = self
-            .effects
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, effect)| {
-                (effect.ring_resident
-                    && effect.has_refs()
-                    && effect.def_name == def_name
-                    && effect.msec_begin >= msec_begin)
-                    .then_some(slot)
-            })
-            .collect();
-        self.kill_slots(slots);
     }
 
     pub fn kill_bolted(&mut self, dobj: u32) {
@@ -776,57 +647,28 @@ impl FxSystemHost {
     }
 
     pub fn record_impact_mark_from_decal(&mut self, bolt: u8) -> crate::MarkImpactResult {
-        let skip_world = marks_iw4::impact_mark_skip_world_from_stored_bolt(bolt);
+        let skip_world = dpvs_iw4::marks::impact_mark_skip_world_from_stored_bolt(bolt);
         let result = self.marks.impact_mark(crate::MarkImpactRequest {
             skip_world,
             receivers: self.mark_receivers,
         });
         self.last_decal_against_world = result.entered.then_some(result.against_world);
         self.last_decal_against_models = result.entered.then_some(result.against_models);
-        self.sync_mark_pool_heads();
         result
     }
 
-    pub fn sync_mark_pool_heads(&mut self) {
-        self.mark_pool_live = Some(self.marks.live_count());
-        self.mark_first_free = Some(self.marks.first_free_handle());
-        self.tri_first_free = Some(self.marks.tri_first_free());
-        self.point_first_free = Some(self.marks.point_first_free());
-        self.mark_alloced = Some(self.marks.alloced_count());
-    }
-
-    pub fn note_box_surfaces_skip(&mut self) {
-        self.mark_box_surfaces_skip = Some(self.mark_box_surfaces_skip.unwrap_or(0) + 1);
-    }
-
-    pub fn note_box_surfaces_run(&mut self) {
-        self.mark_box_surfaces_run = Some(self.mark_box_surfaces_run.unwrap_or(0) + 1);
-    }
-
     pub fn note_world_go_skip(&mut self, def_index: u8) {
-        self.mark_go_world_skip = Some(self.mark_go_world_skip.unwrap_or(0) + 1);
         diag::warn_once!(
             World,
             "elem {def_index} impact mark entered Generate; mark fragments are not supported"
         );
-    }
-
-    pub fn note_world_go_fire(&mut self) {
-        self.mark_go_world_fire = Some(self.mark_go_world_fire.unwrap_or(0) + 1);
-        self.sync_mark_pool_heads();
     }
 
     pub fn note_models_go_skip(&mut self, def_index: u8) {
-        self.mark_go_models_skip = Some(self.mark_go_models_skip.unwrap_or(0) + 1);
         diag::warn_once!(
             World,
             "elem {def_index} impact mark entered Generate; mark fragments are not supported"
         );
-    }
-
-    pub fn note_models_go_fire(&mut self) {
-        self.mark_go_models_fire = Some(self.mark_go_models_fire.unwrap_or(0) + 1);
-        self.sync_mark_pool_heads();
     }
 
     pub fn note_impact_mark_outer_skip(&mut self, def_index: u8) {
@@ -841,12 +683,12 @@ impl FxSystemHost {
             self.stamp_empty_world_mark_mesh();
             return;
         }
-        let mesh = self.marks.generate_world_mark_verts();
+        let mesh = self.marks.cached_world_mark_mesh();
         self.last_mark_mesh = Some(mesh);
     }
 
     fn stamp_empty_world_mark_mesh(&mut self) {
-        let mesh = crate::GfxMarkMesh::default();
+        let mesh = std::sync::Arc::new(crate::GfxMarkMesh::default());
         self.last_mark_mesh = Some(mesh);
     }
 
@@ -859,7 +701,6 @@ impl FxSystemHost {
             .unwrap_or(fx_iw4::FX_BOLT_FREE_NONE);
         let (idx, new_first) = bolt_alloc(first, next)?;
         self.bolt_first_free = new_first;
-        self.bolted_warn_count = self.bolted_warn_count.saturating_add(1);
         Some(idx as u8)
     }
 
@@ -915,7 +756,7 @@ impl FxSystemHost {
             first_trail_handle: FX_ELEM_HANDLE_NONE,
 
             random_seed: effect_random_key(u64::from(alloc as u32), msec),
-            own_handle: handle,
+            wants_spotlight,
             packed_lighting: [0xff; 3],
             packed_lighting_src: FxPackedLightingSrc::White,
             bolt: bolt_index,
@@ -1000,6 +841,9 @@ impl FxSystemHost {
                 if bolt != 0xff {
                     self.free_bolt_record(bolt);
                 }
+                if self.effects[slot].wants_spotlight {
+                    self.spotlight_count = self.spotlight_count.saturating_sub(1);
+                }
                 self.effects[slot] = FxEffectSlot::default();
             }
         }
@@ -1013,66 +857,6 @@ impl FxSystemHost {
 
     pub fn advance_frame_stamp(&mut self) {
         self.frame_stamp = self.frame_stamp.wrapping_add(1);
-    }
-
-    pub fn push_mark_trace(&mut self, result: &crate::MarkImpactResult) {
-        self.mark_trace_seq = self.mark_trace_seq.wrapping_add(1);
-        if self.mark_trace_seq == 0 {
-            self.mark_trace_seq = 1;
-        }
-        let slot = self.last_mark_alloc_slot;
-        let constructed = slot.and_then(|h| self.marks.constructed(h).copied());
-        let skip_why = if !result.entered {
-            if self.marks.no_marks {
-                Some("no_marks")
-            } else if !self.mark_receivers.fx_marks {
-                Some("fx_marks=0")
-            } else {
-                Some("outer_gate")
-            }
-        } else if slot.is_none() {
-            Some("no_alloc")
-        } else {
-            None
-        };
-        let rec = crate::MarkTraceRecord {
-            id: self.mark_trace_seq,
-            bolt: self.last_decal_bolt.unwrap_or(0xff),
-            entered: result.entered,
-            against_world: result.against_world,
-            against_models: result.against_models,
-            parent: self.last_decal_parent.clone(),
-            elem: self.last_decal_elem,
-            msec: self.last_decal_msec,
-            origin: self.last_decal_origin,
-            size0: self.last_decal_size0,
-            color: self.last_decal_color,
-            color_kind: if self.last_decal_color.is_some() {
-                "sampled"
-            } else {
-                "none"
-            },
-            mat0: self.last_decal_mat0.clone(),
-            mat1: self.last_decal_mat1.clone(),
-            bound: slot.and_then(|s| self.marks.material_name(s).map(str::to_owned)),
-            slot,
-            tri_n: constructed.map(|c| c.tri_count),
-            point_n: constructed.map(|c| c.point_count),
-            native_color: constructed.map(|c| c.native_color),
-            context: constructed.map(|c| c.context),
-            skip_why,
-            vis: self.last_decal_vis,
-            mat0_edge: self.last_decal_mat0_edge.clone(),
-            mat1_edge: self.last_decal_mat1_edge.clone(),
-            nx: self.last_decal_axis.map(|a| a[2][0]),
-            ny: self.last_decal_axis.map(|a| a[2][1]),
-            nz: self.last_decal_axis.map(|a| a[2][2]),
-        };
-        if self.mark_traces.len() >= 512 {
-            self.mark_traces.remove(0);
-        }
-        self.mark_traces.push(rec);
-        self.last_mark_alloc_slot = None;
     }
 
     pub fn mark_profile_line(&self) -> String {

@@ -1,72 +1,103 @@
-use render_anim::geometry::install_retained_packed;
+use render_gpu::contracts::skinning::{
+    PackedSkinJob, PackedSkinShape, PackedSkinVertex, PackedVertexLayout, SkinVertexRange,
+    skin_output_ranges,
+};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use glam::prelude::*;
 
-use super::smodel::{PackedVertexRefusal, SmodelPassMaterial, SmodelVertex};
+use super::smodel::{PackedVertexRefusal, SmodelPassMaterial};
 
-pub use render_anim::{
-    BODY_PACKED_UNAVAILABLE, DynEntAssetDraw, DynEntDrawPlan, DynEntOwnerDraw,
-    FPV_PACKED_EMPTY_PLAN, FPV_PACKED_UNAVAILABLE, FpvDrawPlan, FpvSurfaceDraw, ItemAssetDraw,
-    ItemDrawPlan, ItemOwnerDraw, MissileDrawPlan, MissileOwnerDraw, RemoteBodyDrawPlan,
-    RemoteBodySurfaceDraw, ScriptModelAssetDraw, ScriptModelDrawPlan, ScriptModelOwnerDraw,
-    XMODEL_OBJECT_ID_BODY_BASE, XMODEL_OBJECT_ID_DYNENT_BASE, XMODEL_OBJECT_ID_ITEM_BASE,
-    XMODEL_OBJECT_ID_MISSILE_BASE, XMODEL_PACKED_EMPTY_PLAN, XMODEL_PACKED_UNAVAILABLE,
+pub use crate::presentation_anim::{
+    DynEntAssetDraw, DynEntDrawPlan, DynEntOwnerDraw, FPV_PACKED_EMPTY_PLAN,
+    FPV_PACKED_UNAVAILABLE, FpvDrawPlan, FpvSurfaceDraw, ItemAssetDraw, ItemDrawPlan,
+    ItemOwnerDraw, MissileDrawPlan, MissileOwnerDraw, RemoteBodyDrawPlan, RemoteBodySurfaceDraw,
+    ScriptModelAssetDraw, ScriptModelDrawPlan, ScriptModelOwnerDraw, XMODEL_OBJECT_ID_BODY_BASE,
+    XMODEL_OBJECT_ID_DYNENT_BASE, XMODEL_OBJECT_ID_ITEM_BASE, XMODEL_OBJECT_ID_MISSILE_BASE,
+    XMODEL_PACKED_EMPTY_PLAN, XMODEL_PACKED_UNAVAILABLE,
 };
-pub use render_anim::{
-    BodyPackedSession, append_dynent_asset, append_dynent_surfaces, append_item_surfaces,
-    append_missile_surfaces, append_remote_body_cpu_blob, append_script_model_asset,
-    authored_lit_xmodel_pass_material, body_lit_pass_material, bound_lit_xmodel_pass_material,
-    finish_remote_body_draw_plan, install_body_packed_session, push_remote_body_cpu_draw,
-    retain_script_model_assets, take_body_packed_session,
+pub use crate::presentation_anim::{
+    append_dynent_asset, append_dynent_surfaces, append_item_surfaces, append_missile_surfaces,
+    append_remote_body_topology, append_script_model_asset, authored_lit_xmodel_pass_material,
+    body_lit_pass_material, bound_lit_xmodel_pass_material, finish_remote_body_draw_plan,
+    push_remote_body_cpu_draw, retain_script_model_assets,
 };
-pub use render_fx::append_fx_model_asset;
+pub use crate::presentation_fx::{
+    FxModelAssetDraw, FxModelDrawPlan, XMODEL_OBJECT_ID_FX_BASE, append_fx_model_asset,
+};
+pub use crate::scene::XModelSurfaceDraw;
+pub use render_gpu::contracts::XMODEL_OBJECT_ID_VIEWMODEL;
 
-pub use render_frame::XMODEL_OBJECT_ID_VIEWMODEL;
-pub use render_fx::{FxModelAssetDraw, FxModelDrawPlan, XMODEL_OBJECT_ID_FX_BASE};
-pub use render_scene::{XModelColourRefusal, XModelSurfaceDraw};
+type SkyInput<'a> = Option<(
+    &'a super::sky::SkyModelDrawPlan,
+    Vec3,
+    Option<&'a render_gpu::contracts::PortalView>,
+)>;
+
+#[derive(Default)]
+struct PackedVertexAssembly {
+    vertex_count: usize,
+    rows: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
+    spans: Vec<(usize, std::ops::Range<usize>)>,
+}
+
+impl PackedVertexAssembly {
+    fn clear(&mut self) {
+        self.vertex_count = 0;
+        self.rows.clear();
+        self.spans.clear();
+    }
+
+    fn append(&mut self, destination: usize, rows: &[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]) {
+        if rows.is_empty() {
+            return;
+        }
+        let start = self.rows.len();
+        self.rows.extend_from_slice(rows);
+        let end = self.rows.len();
+        if let Some((previous, range)) = self.spans.last_mut()
+            && *previous + range.len() == destination
+            && range.end == start
+        {
+            range.end = end;
+        } else {
+            self.spans.push((destination, start..end));
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct XModelDrawPlan {
-    pub skin_jobs: Vec<render_frame::skinning::PackedSkinJob>,
-    pub vertices: Vec<SmodelVertex>,
-
+    pub skin_jobs: Vec<render_gpu::contracts::skinning::PackedSkinJob>,
     pub decoded_n: usize,
     pub indices: Vec<u32>,
     pub surface_ranges: Vec<(u32, u32)>,
     pub materials: Vec<SmodelPassMaterial>,
     pub draws: Vec<XModelSurfaceDraw>,
-
     pub fx_object_id_exhausted: u32,
     pub revision: u64,
-
     pub topology_revision: u64,
-
-    pub packed_vertices: asset_world::PackedVertexPayload,
-
-    pub packed_share: Option<Arc<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>>,
-
+    pub packed_share: Option<Arc<PackedVertexLayout>>,
     published_packed: Option<PackedContentKey>,
-
+    rigid_shape: Option<Arc<PackedSkinShape>>,
+    rigid_shape_base: usize,
+    dynent_skin: Option<PackedSkinJob>,
+    dynent_skin_key: Option<(u64, u64, usize)>,
     pub index_share: Option<Arc<Vec<u32>>>,
     pub range_share: Option<Arc<Vec<(u32, u32)>>>,
-    pub decoded_share: Option<Arc<Vec<SmodelVertex>>>,
-    packed_banks: super::ShareBanks<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
+    skin_coverage: [Vec<std::ops::Range<usize>>; 4],
     index_banks: super::ShareBanks<u32>,
     range_banks: super::ShareBanks<(u32, u32)>,
-
     last_input: Option<XModelMergeStamp>,
     last_topology: Option<XModelTopologyKey>,
-    concat_layout: bool,
     last_admitted: u8,
 }
 
 impl XModelDrawPlan {
     pub fn clear(&mut self) {
         self.skin_jobs.clear();
-        self.vertices.clear();
         self.decoded_n = 0;
         self.indices.clear();
         self.surface_ranges.clear();
@@ -74,26 +105,17 @@ impl XModelDrawPlan {
         self.draws.clear();
         self.fx_object_id_exhausted = 0;
         self.packed_share = None;
+        self.rigid_shape = None;
         self.index_share = None;
         self.range_share = None;
-        self.decoded_share = None;
         self.last_input = None;
         self.last_topology = None;
-        self.concat_layout = false;
         self.last_admitted = 0;
-        self.packed_vertices = asset_world::PackedVertexPayload::Unavailable {
-            source_layout: XMODEL_PACKED_UNAVAILABLE,
-        };
+        self.skin_coverage.iter_mut().for_each(Vec::clear);
     }
 
-    pub fn packed_rows(&self) -> Option<&[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]> {
-        if let Some(share) = self.packed_share.as_ref() {
-            return Some(share.as_slice());
-        }
-        match &self.packed_vertices {
-            asset_world::PackedVertexPayload::Iw4(rows) => Some(rows.as_slice()),
-            asset_world::PackedVertexPayload::Unavailable { .. } => None,
-        }
+    pub fn packed_vertex_count(&self) -> Option<usize> {
+        self.packed_share.as_ref().map(|share| share.vertex_count)
     }
 
     pub fn index_rows(&self) -> &[u32] {
@@ -104,80 +126,112 @@ impl XModelDrawPlan {
         super::published_rows(&self.range_share)
     }
 
-    pub fn exact_packed_vertices(
-        &self,
-    ) -> Result<&[[u8; asset_iw4::size::GFX_PACKED_VERTEX]], PackedVertexRefusal> {
+    pub fn exact_packed_vertices(&self) -> Result<&Arc<PackedVertexLayout>, PackedVertexRefusal> {
         let table_stride =
             asset_iw4::vertex_decl::stream_extent(asset_iw4::vertex_decl::PACKED_VERTEX_TYPE, 0);
         if table_stride != Some(asset_iw4::size::GFX_PACKED_VERTEX as u16) {
             return Err(PackedVertexRefusal::StrideMismatch { table_stride });
         }
-        let vertices = match self.packed_rows() {
-            Some(vertices) => vertices,
-            None => {
-                let source_layout = match &self.packed_vertices {
-                    asset_world::PackedVertexPayload::Unavailable { source_layout } => {
-                        *source_layout
-                    }
-                    asset_world::PackedVertexPayload::Iw4(_) => XMODEL_PACKED_UNAVAILABLE,
-                };
-                return Err(PackedVertexRefusal::ForeignLayout { source_layout });
-            }
+        let Some(vertices) = self.packed_share.as_ref() else {
+            return Err(PackedVertexRefusal::ForeignLayout {
+                source_layout: if self.decoded_n == 0 {
+                    XMODEL_PACKED_EMPTY_PLAN
+                } else {
+                    XMODEL_PACKED_UNAVAILABLE
+                },
+            });
         };
-        let decoded = if self.vertices.is_empty() {
-            self.decoded_n
-        } else {
-            self.vertices.len()
-        };
-        if vertices.len() != decoded {
+        if vertices.vertex_count != self.decoded_n {
             return Err(PackedVertexRefusal::VertexCountMismatch {
-                packed: vertices.len(),
-                decoded,
+                packed: vertices.vertex_count,
+                decoded: self.decoded_n,
             });
         }
         Ok(vertices)
     }
+
     fn publish_topology_shares(
         &mut self,
         prev_index: Option<Arc<Vec<u32>>>,
         prev_range: Option<Arc<Vec<(u32, u32)>>>,
     ) {
-        let Self {
-            indices,
-            surface_ranges: ranges,
-            index_share,
-            range_share,
-            topology_revision,
-            index_banks,
-            range_banks,
-            ..
-        } = self;
-
         let indices_same = prev_index
             .as_ref()
-            .is_some_and(|prev| prev.as_slice() == indices.as_slice());
+            .is_some_and(|p| p.as_slice() == self.indices.as_slice());
         let ranges_same = prev_range
             .as_ref()
-            .is_some_and(|prev| prev.as_slice() == ranges.as_slice());
+            .is_some_and(|p| p.as_slice() == self.surface_ranges.as_slice());
+        self.index_banks
+            .put_write(std::mem::take(&mut self.indices));
+        self.range_banks
+            .put_write(std::mem::take(&mut self.surface_ranges));
         if indices_same && ranges_same {
-            *index_share = prev_index;
-            *range_share = prev_range;
-            index_banks.put_write(std::mem::take(indices));
-            range_banks.put_write(std::mem::take(ranges));
+            self.index_share = prev_index;
+            self.range_share = prev_range;
             return;
         }
-        *topology_revision = topology_revision.wrapping_add(1);
-        index_banks.put_write(std::mem::take(indices));
-        range_banks.put_write(std::mem::take(ranges));
-        *index_share = Some(index_banks.published());
-        *range_share = Some(range_banks.published());
+        self.topology_revision = self.topology_revision.wrapping_add(1);
+        self.index_share = Some(self.index_banks.published());
+        self.range_share = Some(self.range_banks.published());
+    }
+
+    fn publish_packed(
+        &mut self,
+        prev: Option<Arc<PackedVertexLayout>>,
+        packed_ok: bool,
+        packed: PackedVertexAssembly,
+        stamp: &XModelMergeStamp,
+        coverage_changed: bool,
+    ) {
+        if packed_ok && packed.vertex_count == self.decoded_n && self.decoded_n != 0 {
+            let key = PackedContentKey {
+                topology: stamp.topology,
+                admitted: self.last_admitted,
+                rows: self.decoded_n,
+                vertices: stamp.vertices,
+            };
+            if !coverage_changed && self.published_packed == Some(key) && prev.is_some() {
+                self.packed_share = prev;
+                return;
+            }
+            self.rigid_shape_base = packed.spans.first().map_or(0, |(base, _)| *base);
+            self.rigid_shape = rigid_skin_shape(&packed, self.rigid_shape_base);
+            self.revision = self.revision.wrapping_add(1);
+            self.packed_share = Some(Arc::new(PackedVertexLayout {
+                vertex_count: packed.vertex_count,
+            }));
+            self.published_packed = Some(key);
+        } else {
+            if prev.is_some() {
+                self.revision = self.revision.wrapping_add(1);
+            }
+            self.packed_share = None;
+            self.published_packed = None;
+            self.rigid_shape = None;
+        }
     }
 }
 
-pub const HOST_XMODEL_RIGID_TESS_INFO_PACKED_ARM: u8 = 1;
-
-pub fn xmodel_rigid_vert_decl_type(tess_info_byte_10: u8) -> u8 {
-    render_frame::xmodel_tess_info_vert_decl_type(tess_info_byte_10)
+fn rigid_skin_shape(packed: &PackedVertexAssembly, base: usize) -> Option<Arc<PackedSkinShape>> {
+    if packed.spans.is_empty() {
+        return None;
+    }
+    let mut vertices = vec![
+        PackedSkinVertex {
+            bones: [u32::MAX; 4],
+            ..Default::default()
+        };
+        packed.vertex_count - base
+    ];
+    for (destination, source) in &packed.spans {
+        for (offset, row) in packed.rows[source.clone()].iter().enumerate() {
+            let vertex = &mut vertices[*destination + offset - base];
+            for (word, bytes) in vertex.packed.iter_mut().zip(row.as_chunks::<4>().0) {
+                *word = u32::from_le_bytes(*bytes);
+            }
+        }
+    }
+    Some(PackedSkinShape::new(vertices))
 }
 
 #[must_use]
@@ -196,27 +250,33 @@ fn scene_ent_admitted(scene: Option<&crate::GfxScene>, entnum: Option<u32>) -> b
 #[must_use]
 fn script_draw_admitted(scene: Option<&crate::GfxScene>, draw: &XModelSurfaceDraw) -> bool {
     scene_ent_admitted(scene, draw.scene_entnum)
-        || (draw.colour_refusal.is_some()
-            && draw
-                .scene_entnum
-                .is_some_and(|n| scene.is_some_and(|s| s.scene_ent_hidden(n))))
 }
+
+const PRODUCER_COUNT: usize = 8;
+const ADMIT_BODY: u8 = 1 << 0;
+const ADMIT_FPV: u8 = 1 << 1;
+const ADMIT_SCRIPT: u8 = 1 << 2;
+const ADMIT_MISSILE: u8 = 1 << 3;
+const ADMIT_ITEM: u8 = 1 << 4;
+const ADMIT_FX: u8 = 1 << 5;
+const ADMIT_DYNENT: u8 = 1 << 6;
+const ADMIT_SKY: u8 = 1 << 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct XModelTopologyKey {
-    generation: [u64; 8],
-    topology: [u64; 8],
-    admission: [u64; 8],
+    generation: [u64; PRODUCER_COUNT],
+    topology: [u64; PRODUCER_COUNT],
+    admission: [u64; PRODUCER_COUNT],
     occupancy: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct XModelMergeStamp {
     topology: XModelTopologyKey,
-    vertices: [u64; 8],
-    materials: [u64; 8],
-    draws: [u64; 8],
-    producer_revision: [u64; 8],
+    vertices: [u64; PRODUCER_COUNT],
+    materials: [u64; PRODUCER_COUNT],
+    draws: [u64; PRODUCER_COUNT],
+    producer_revision: [u64; PRODUCER_COUNT],
     fpv_world: [u32; 16],
     fpv_lighting: u32,
     fpv_scene_light: u8,
@@ -227,46 +287,62 @@ struct XModelMergeStamp {
     sky_eye: Option<[u32; 3]>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PackedContentKey {
-    generation: [u64; 8],
-    admission: [u64; 8],
-    occupancy: u64,
-    admitted: u8,
-    rows: usize,
-    vertices: [u64; 8],
-}
-
-impl PackedContentKey {
-    fn new(stamp: &XModelMergeStamp, admitted: u8, rows: usize) -> Self {
-        Self {
-            generation: stamp.topology.generation,
-            admission: stamp.topology.admission,
-            occupancy: stamp.topology.occupancy,
-            admitted,
-            rows,
-            vertices: stamp.vertices,
-        }
+impl XModelMergeStamp {
+    fn concat_draws_changed(self, other: &Self) -> bool {
+        self.draws != other.draws
+            || self.materials != other.materials
+            || self.fpv_world != other.fpv_world
+            || self.fpv_lighting != other.fpv_lighting
+            || self.fpv_scene_light != other.fpv_scene_light
+            || self.fpv_probe != other.fpv_probe
+            || self.fpv_visible != other.fpv_visible
+            || self.fpv_drawgun != other.fpv_drawgun
+            || self.fpv_colour != other.fpv_colour
+            || self.sky_eye != other.sky_eye
     }
 }
 
-const ADMIT_BODY: u8 = 1 << 0;
-const ADMIT_FPV: u8 = 1 << 1;
-const ADMIT_SCRIPT: u8 = 1 << 2;
-const ADMIT_MISSILE: u8 = 1 << 3;
-const ADMIT_ITEM: u8 = 1 << 4;
-const ADMIT_FX: u8 = 1 << 5;
-const ADMIT_DYNENT: u8 = 1 << 6;
-const ADMIT_SKY: u8 = 1 << 7;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PackedContentKey {
+    topology: XModelTopologyKey,
+    admitted: u8,
+    rows: usize,
+    vertices: [u64; PRODUCER_COUNT],
+}
 
-struct ProducerKeys {
-    generation: [u64; 8],
-    topology: [u64; 8],
-    admission: [u64; 8],
-    vertices: [u64; 8],
-    materials: [u64; 8],
-    draws: [u64; 8],
-    producer_revision: [u64; 8],
+#[derive(Clone, Copy)]
+struct ProducerSlot<'a> {
+    admit: u8,
+    generation: u64,
+    revisions: render_gpu::contracts::SourceRevisions,
+    producer_revision: u64,
+    geom: XModelGeometrySource<'a>,
+}
+
+macro_rules! producer_slot {
+    ($admit:expr, $plan:expr, $decoded_n:expr) => {
+        producer_slot!(
+            $admit,
+            $plan,
+            $decoded_n,
+            packed_source_rows($plan.packed_vertices())
+        )
+    };
+    ($admit:expr, $plan:expr, $decoded_n:expr, $packed_rows:expr) => {
+        ProducerSlot {
+            admit: $admit,
+            generation: $plan.generation,
+            revisions: $plan.revisions,
+            producer_revision: $plan.revision,
+            geom: XModelGeometrySource {
+                decoded_n: $decoded_n,
+                indices: $plan.indices(),
+                surface_ranges: $plan.surface_ranges(),
+                materials: $plan.materials(),
+                packed_rows: $packed_rows,
+            },
+        }
+    };
 }
 
 #[derive(Clone, Copy)]
@@ -281,655 +357,381 @@ pub struct XModelProducers<'a> {
 }
 
 impl<'a> XModelProducers<'a> {
-    fn keys(self, sky: Option<&super::sky::SkyModelDrawPlan>) -> ProducerKeys {
-        let Self {
-            fpv,
-            bodies,
-            scripts,
-            missiles,
-            items,
-            fx_models,
-            dynents,
-        } = self;
-        let sky_rev = sky
-            .map(|sky| sky.revisions)
-            .unwrap_or_else(render_frame::SourceRevisions::default);
-        let sky_gen = sky.map(|sky| sky.generation).unwrap_or(0);
-        ProducerKeys {
-            generation: [
-                fpv.generation,
-                bodies.generation,
-                scripts.generation,
-                missiles.generation,
-                items.generation,
-                fx_models.generation,
-                dynents.generation,
-                sky_gen,
-            ],
-            topology: [
-                fpv.revisions.topology,
-                bodies.revisions.topology,
-                scripts.revisions.topology,
-                missiles.revisions.topology,
-                items.revisions.topology,
-                fx_models.revisions.topology,
-                dynents.revisions.topology,
-                sky_rev.topology,
-            ],
-            admission: [
-                fpv.revisions.admission,
-                bodies.revisions.admission,
-                scripts.revisions.admission,
-                missiles.revisions.admission,
-                items.revisions.admission,
-                fx_models.revisions.admission,
-                dynents.revisions.admission,
-                sky_rev.admission,
-            ],
-            vertices: [
-                fpv.revisions.vertices,
-                bodies.revisions.vertices,
-                scripts.revisions.vertices,
-                missiles.revisions.vertices,
-                items.revisions.vertices,
-                fx_models.revisions.vertices,
-                dynents.revisions.vertices,
-                sky_rev.vertices,
-            ],
-            materials: [
-                fpv.revisions.materials,
-                bodies.revisions.materials,
-                scripts.revisions.materials,
-                missiles.revisions.materials,
-                items.revisions.materials,
-                fx_models.revisions.materials,
-                dynents.revisions.materials,
-                sky_rev.materials,
-            ],
-            draws: [
-                fpv.revisions.draws,
-                bodies.revisions.draws,
-                scripts.revisions.draws,
-                missiles.revisions.draws,
-                items.revisions.draws,
-                fx_models.revisions.draws,
-                dynents.revisions.draws,
-                sky_rev.draws,
-            ],
-            producer_revision: [
-                fpv.revision,
-                bodies.revision,
-                scripts.revision,
-                missiles.revision,
-                items.revision,
-                fx_models.revision,
-                dynents.revision,
-                0,
-            ],
-        }
+    fn slots(
+        self,
+        sky: Option<&'a super::sky::SkyModelDrawPlan>,
+    ) -> [ProducerSlot<'a>; PRODUCER_COUNT] {
+        let sky_slot = ProducerSlot {
+            admit: ADMIT_SKY,
+            generation: sky.map_or(0, |s| s.generation),
+            revisions: sky.map_or_else(render_gpu::contracts::SourceRevisions::default, |s| {
+                s.revisions
+            }),
+            producer_revision: 0,
+            geom: sky.map_or(
+                XModelGeometrySource {
+                    decoded_n: 0,
+                    indices: &[],
+                    surface_ranges: &[],
+                    materials: &[],
+                    packed_rows: None,
+                },
+                |s| XModelGeometrySource {
+                    decoded_n: s.geometry.smodel_vertex_count as usize,
+                    indices: s.geometry.indices(),
+                    surface_ranges: s.geometry.surface_ranges(),
+                    materials: &s.geometry.materials,
+                    packed_rows: s.geometry.packed_share.as_ref().map(|rows| rows.as_slice()),
+                },
+            ),
+        };
+        [
+            producer_slot!(ADMIT_DYNENT, self.dynents, self.dynents.vertex_count()),
+            producer_slot!(ADMIT_BODY, self.bodies, self.bodies.decoded_n(), None),
+            producer_slot!(ADMIT_FPV, self.fpv, self.fpv.decoded_n()),
+            producer_slot!(ADMIT_SCRIPT, self.scripts, self.scripts.vertex_count()),
+            producer_slot!(ADMIT_MISSILE, self.missiles, self.missiles.vertex_count()),
+            producer_slot!(ADMIT_ITEM, self.items, self.items.vertex_count()),
+            producer_slot!(ADMIT_FX, self.fx_models, self.fx_models.vertex_count()),
+            sky_slot,
+        ]
     }
 
     fn merge_stamp(
         self,
+        slots: &[ProducerSlot<'_>; PRODUCER_COUNT],
         scene: Option<&crate::GfxScene>,
-        sky: Option<(
-            &super::sky::SkyModelDrawPlan,
-            Vec3,
-            Option<&render_frame::PortalView>,
-        )>,
+        sky: SkyInput<'_>,
     ) -> XModelMergeStamp {
-        let Self {
-            fpv,
-            bodies,
-            scripts,
-            missiles,
-            items,
-            fx_models,
-            dynents,
-        } = self;
+        let fpv_colour = fpv_scene_colour(self.fpv, scene);
         let mut occupancy = DefaultHasher::new();
-        fpv_scene_colour(fpv, scene).hash(&mut occupancy);
-        for draw in bodies.draws() {
-            scene_ent_admitted(scene, draw.scene_entnum).hash(&mut occupancy);
+        fpv_colour.hash(&mut occupancy);
+        for d in self.bodies.draws() {
+            scene_ent_admitted(scene, d.scene_entnum).hash(&mut occupancy);
         }
-        for draw in scripts.draws() {
-            script_draw_admitted(scene, draw).hash(&mut occupancy);
+        for d in self.scripts.draws() {
+            script_draw_admitted(scene, d).hash(&mut occupancy);
         }
-        for draw in missiles.draws() {
-            scene_ent_admitted(scene, draw.scene_entnum).hash(&mut occupancy);
+        for d in self.missiles.draws() {
+            scene_ent_admitted(scene, d.scene_entnum).hash(&mut occupancy);
         }
-        for draw in items.draws() {
-            scene_ent_admitted(scene, draw.scene_entnum).hash(&mut occupancy);
+        for d in self.items.draws() {
+            scene_ent_admitted(scene, d.scene_entnum).hash(&mut occupancy);
         }
-        (!fx_models.draws().is_empty()).hash(&mut occupancy);
-        (!dynents.draws().is_empty()).hash(&mut occupancy);
-        let sky_eye = sky.map(|(_, eye, _)| [eye.x.to_bits(), eye.y.to_bits(), eye.z.to_bits()]);
-        let keys = self.keys(sky.map(|(sky, _, _)| sky));
+        (!self.fx_models.draws().is_empty()).hash(&mut occupancy);
+        (!self.dynents.draws().is_empty()).hash(&mut occupancy);
         XModelMergeStamp {
             topology: XModelTopologyKey {
-                generation: keys.generation,
-                topology: keys.topology,
-                admission: keys.admission,
+                generation: slots.map(|s| s.generation),
+                topology: slots.map(|s| s.revisions.topology),
+                admission: slots.map(|s| s.revisions.admission),
                 occupancy: occupancy.finish(),
             },
-            vertices: keys.vertices,
-            materials: keys.materials,
-            draws: keys.draws,
-            producer_revision: keys.producer_revision,
-            fpv_world: mat4_bits(fpv.world_from_local),
-            fpv_lighting: fpv.lighting_handle,
-            fpv_scene_light: fpv.scene_light_index,
-            fpv_probe: fpv.reflection_probe_index,
-            fpv_visible: fpv.visible,
-            fpv_drawgun: fpv.drawgun,
-            fpv_colour: fpv_scene_colour(fpv, scene),
-            sky_eye,
+            vertices: slots.map(|s| s.revisions.vertices),
+            materials: slots.map(|s| s.revisions.materials),
+            draws: slots.map(|s| s.revisions.draws),
+            producer_revision: slots.map(|s| s.producer_revision),
+            fpv_world: self.fpv.world_from_local.to_cols_array().map(f32::to_bits),
+            fpv_lighting: self.fpv.lighting_handle,
+            fpv_scene_light: self.fpv.scene_light_index,
+            fpv_probe: self.fpv.reflection_probe_index,
+            fpv_visible: self.fpv.visible,
+            fpv_drawgun: self.fpv.drawgun,
+            fpv_colour,
+            sky_eye: sky.map(|(_, eye, _)| [eye.x.to_bits(), eye.y.to_bits(), eye.z.to_bits()]),
         }
+    }
+
+    fn collect_draws(
+        self,
+        scene: Option<&crate::GfxScene>,
+        sky: SkyInput<'_>,
+        include_dynents: bool,
+    ) -> ([Vec<XModelSurfaceDraw>; PRODUCER_COUNT], u32) {
+        let mut next_body_object = XMODEL_OBJECT_ID_BODY_BASE;
+        let body_draws = self
+            .bodies
+            .draws()
+            .iter()
+            .filter(|d| scene_ent_admitted(scene, d.scene_entnum))
+            .map(|d| {
+                let object_id = next_body_object;
+                next_body_object = next_body_object.saturating_add(1);
+                skinned_surface_draw(
+                    d.surface,
+                    d.material,
+                    d.world_from_local,
+                    d.lighting_handle,
+                    object_id,
+                    d.scene_light_index,
+                    d.reflection_probe_index,
+                    false,
+                    d.scene_entnum,
+                    d.scene_entnum,
+                )
+            })
+            .collect();
+        let fpv_draws = if fpv_scene_colour(self.fpv, scene) {
+            self.fpv
+                .draws()
+                .iter()
+                .map(|d| {
+                    skinned_surface_draw(
+                        d.surface,
+                        d.material,
+                        self.fpv.world_from_local,
+                        self.fpv.lighting_handle,
+                        XMODEL_OBJECT_ID_VIEWMODEL,
+                        self.fpv.scene_light_index,
+                        self.fpv.reflection_probe_index,
+                        d.is_scope,
+                        Some(crate::SCENE_VIEWMODEL_ENTNUM),
+                        None,
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let (fx_draws, fx_exhausted) = dense_fx_object_ids(
+            self.fx_models.draws(),
+            self.dynents.draws().iter().map(|d| d.object_id).max(),
+        );
+        (
+            [
+                if include_dynents {
+                    self.dynents.draws().to_vec()
+                } else {
+                    Vec::new()
+                },
+                body_draws,
+                fpv_draws,
+                self.scripts
+                    .draws()
+                    .iter()
+                    .copied()
+                    .filter(|d| script_draw_admitted(scene, d))
+                    .collect(),
+                self.missiles
+                    .draws()
+                    .iter()
+                    .copied()
+                    .filter(|d| scene_ent_admitted(scene, d.scene_entnum))
+                    .collect(),
+                self.items
+                    .draws()
+                    .iter()
+                    .copied()
+                    .filter(|d| scene_ent_admitted(scene, d.scene_entnum))
+                    .collect(),
+                fx_draws,
+                sky.map(|(s, eye, view)| s.draws_at(eye, view).collect())
+                    .unwrap_or_default(),
+            ],
+            fx_exhausted,
+        )
     }
 
     pub fn merge_into(
         self,
         merged: &mut XModelDrawPlan,
         scene: Option<&crate::GfxScene>,
-        sky: Option<(
-            &'a super::sky::SkyModelDrawPlan,
-            Vec3,
-            Option<&'a render_frame::PortalView>,
-        )>,
+        sky: SkyInput<'a>,
     ) {
-        let Self {
-            fpv,
-            bodies,
-            scripts,
-            missiles,
-            items,
-            fx_models,
-            dynents,
-        } = self;
-        let stamp = self.merge_stamp(scene, sky);
-        if merged.last_input == Some(stamp) {
-            publish_skin_jobs(merged, fpv, bodies, scripts);
+        let slots = self.slots(sky.map(|(s, _, _)| s));
+        let stamp = self.merge_stamp(&slots, scene, sky);
+        let mut coverage: [Vec<std::ops::Range<usize>>; 4] = Default::default();
+        for (i, jobs) in [
+            self.bodies.skin_jobs.as_slice(),
+            self.fpv.skin_jobs.as_slice(),
+            self.scripts.skin_jobs.as_slice(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            skin_output_ranges(jobs, slots[i + 1].geom.decoded_n, &mut coverage[i + 1]);
+        }
+        let dynent = slots[0];
+        let dynent_key = (
+            dynent.generation,
+            dynent.revisions.vertices,
+            dynent.geom.decoded_n,
+        );
+        if merged.dynent_skin_key != Some(dynent_key) {
+            merged.dynent_skin_key = Some(dynent_key);
+            merged.dynent_skin = dynent
+                .geom
+                .packed_rows
+                .filter(|rows| !rows.is_empty() && rows.len() == dynent.geom.decoded_n)
+                .map(|rows| {
+                    let vertices = rows
+                        .iter()
+                        .map(|row| {
+                            let mut vertex = PackedSkinVertex {
+                                bones: [u32::MAX; 4],
+                                ..Default::default()
+                            };
+                            for (word, bytes) in
+                                vertex.packed.iter_mut().zip(row.as_chunks::<4>().0)
+                            {
+                                *word = u32::from_le_bytes(*bytes);
+                            }
+                            vertex
+                        })
+                        .collect();
+                    PackedSkinJob {
+                        shape: PackedSkinShape::new(vertices),
+                        bones: Arc::from([Mat4::IDENTITY.to_cols_array_2d()]),
+                        ranges: Arc::from([SkinVertexRange {
+                            start: 0,
+                            count: rows.len() as u32,
+                            rigid: true,
+                        }]),
+                        destination: 0,
+                        offset: [0.0; 3],
+                    }
+                });
+        }
+        if merged.dynent_skin.is_some() {
+            coverage[0].push(0..dynent.geom.decoded_n);
+        }
+        let coverage_changed = merged.skin_coverage != coverage;
+        if merged.last_input == Some(stamp) && !coverage_changed {
+            publish_skin_jobs(
+                merged,
+                self.fpv,
+                self.bodies,
+                self.scripts,
+                self.dynents.vertex_count(),
+            );
             return;
         }
-        if merged.last_topology == Some(stamp.topology) && merged.concat_layout {
+        let retain_dynents = merged.last_input.is_some_and(|p| {
+            p.topology.generation[0] == stamp.topology.generation[0]
+                && p.topology.topology[0] == stamp.topology.topology[0]
+                && p.topology.admission[0] == stamp.topology.admission[0]
+                && p.draws[0] == stamp.draws[0]
+                && p.materials[0] == stamp.materials[0]
+                && p.producer_revision[0] == stamp.producer_revision[0]
+        }) && merged.last_admitted & ADMIT_DYNENT != 0;
+        if merged.last_topology == Some(stamp.topology) {
             let prev = merged.last_input;
-            let vertices_changed = prev.is_none_or(|p| p.vertices != stamp.vertices);
-            let draws_changed = prev.is_none_or(|p| concat_draws_changed(p, &stamp));
-            if vertices_changed {
+            if coverage_changed || prev.is_none_or(|p| p.vertices != stamp.vertices) {
                 let prev_packed = merged.packed_share.take();
-                let mut packed = merged.packed_banks.take_write();
+                let mut packed = PackedVertexAssembly::default();
                 let mut packed_ok = true;
-                recopy_concat_packed_bank(
-                    &mut packed,
-                    &mut packed_ok,
-                    merged.last_admitted,
-                    self.packed_owners(sky),
-                );
-                let key = packed_ok
-                    .then(|| PackedContentKey::new(&stamp, merged.last_admitted, packed.len()));
-                let payload = install_retained_packed(
-                    packed_ok,
-                    packed,
-                    merged.decoded_n,
-                    XMODEL_PACKED_EMPTY_PLAN,
-                    XMODEL_PACKED_UNAVAILABLE,
-                );
-                publish_packed_payload(merged, prev_packed, payload, key);
+                packed.clear();
+                let mut base = 0;
+                for (i, s) in slots.iter().enumerate() {
+                    if merged.last_admitted & s.admit != 0 {
+                        append_packed_source(
+                            &mut packed,
+                            &mut packed_ok,
+                            s.geom.packed_rows,
+                            s.geom.decoded_n,
+                            s.geom.indices,
+                            base,
+                            coverage.get(i).map_or(&[][..], Vec::as_slice),
+                        );
+                        base += s.geom.decoded_n;
+                    }
+                }
+                merged.publish_packed(prev_packed, packed_ok, packed, &stamp, coverage_changed);
             }
-            if draws_changed {
-                self.refresh_draws(merged, scene, sky);
+            if prev.is_none_or(|p| p.concat_draws_changed(&stamp)) {
+                merged.revision = merged.revision.wrapping_add(1);
+                let mut range_base = 0u32;
+                if retain_dynents {
+                    merged.draws.truncate(self.dynents.draws().len());
+                    merged.materials.truncate(slots[0].geom.materials.len());
+                    range_base = slots[0].geom.surface_ranges.len() as u32;
+                } else {
+                    merged.draws.clear();
+                    merged.materials.clear();
+                }
+                let (slot_draws, fx_exhausted) = self.collect_draws(scene, sky, !retain_dynents);
+                merged.fx_object_id_exhausted = fx_exhausted;
+                for (slot, draws) in slots.iter().zip(slot_draws) {
+                    if draws.is_empty() {
+                        continue;
+                    }
+                    let mat_base = merged.materials.len() as u32;
+                    merged.materials.extend_from_slice(slot.geom.materials);
+                    for mut d in draws {
+                        d.surface = d.surface.saturating_add(range_base);
+                        d.material = d.material.saturating_add(mat_base);
+                        merged.draws.push(d);
+                    }
+                    range_base = range_base.saturating_add(slot.geom.surface_ranges.len() as u32);
+                }
             }
             merged.last_input = Some(stamp);
-            publish_skin_jobs(merged, fpv, bodies, scripts);
+            merged.skin_coverage = coverage;
+            publish_skin_jobs(
+                merged,
+                self.fpv,
+                self.bodies,
+                self.scripts,
+                self.dynents.vertex_count(),
+            );
             return;
         }
+
         let prev_packed = merged.packed_share.take();
         let prev_index = merged.index_share.take();
         let prev_range = merged.range_share.take();
-        let mut packed = merged.packed_banks.take_write();
+        let mut packed = PackedVertexAssembly::default();
         packed.clear();
         let indices = merged.index_banks.take_write();
         let ranges = merged.range_banks.take_write();
+        let retained = retain_dynents.then(|| {
+            merged.draws.truncate(self.dynents.draws().len());
+            merged.materials.truncate(slots[0].geom.materials.len());
+            (
+                std::mem::take(&mut merged.draws),
+                std::mem::take(&mut merged.materials),
+            )
+        });
         merged.clear();
+        if let Some((draws, materials)) = retained {
+            merged.draws = draws;
+            merged.materials = materials;
+        }
         merged.indices = indices;
         merged.surface_ranges = ranges;
         merged.indices.clear();
         merged.surface_ranges.clear();
-        merged.concat_layout = true;
 
-        packed.reserve(
-            packed_row_count(bodies.packed_vertices())
-                + packed_row_count(fpv.packed_vertices())
-                + packed_row_count(scripts.packed_vertices())
-                + packed_row_count(missiles.packed_vertices())
-                + packed_row_count(items.packed_vertices())
-                + packed_row_count(fx_models.packed_vertices())
-                + packed_row_count(dynents.packed_vertices()),
-        );
         let mut packed_ok = true;
         let mut admitted = 0u8;
-        let mut next_body_object = XMODEL_OBJECT_ID_BODY_BASE;
-        let (fx_draws, fx_object_id_exhausted) = dense_fx_object_ids(
-            fx_models.draws(),
-            merged
-                .draws
-                .iter()
-                .chain(dynents.draws().iter())
-                .map(|draw| draw.object_id)
-                .max(),
-        );
-        merged.fx_object_id_exhausted = fx_object_id_exhausted;
-        if (XModelGeometrySource {
-            decoded_n: bodies.decoded_n(),
-            indices: bodies.indices(),
-            surface_ranges: bodies.surface_ranges(),
-            materials: bodies.materials(),
-            packed_payload: bodies.packed_vertices(),
-        })
-        .append_skinned(
-            merged,
-            &mut packed,
-            &mut packed_ok,
-            bodies
-                .draws()
-                .iter()
-                .filter(|&d| scene_ent_admitted(scene, d.scene_entnum))
-                .map(|d| {
-                    let object_id = next_body_object;
-                    next_body_object = next_body_object.saturating_add(1);
-                    XModelSurfaceDraw {
-                        surface: d.surface,
-                        material: d.material,
-                        world_from_local: d.world_from_local,
-                        lighting_handle: d.lighting_handle,
-
-                        pending_lighting: None,
-                        colour_refusal: None,
-                        object_id,
-                        scene_light_index: d.scene_light_index,
-                        reflection_probe_index: d.reflection_probe_index,
-                        packed_lighting: None,
-                        is_scope: false,
-                        scene_entnum: d.scene_entnum,
-                        body_client: d.scene_entnum,
-                        // Remote bodies carry no radius here; unbounded keeps
-                        // every player caster in both partitions.
-                        caster_bound: None,
-                    }
-                }),
-        ) {
-            admitted |= ADMIT_BODY;
-        }
-
-        if fpv_scene_colour(fpv, scene)
-            && (XModelGeometrySource {
-                decoded_n: fpv.decoded_n(),
-                indices: fpv.indices(),
-                surface_ranges: fpv.surface_ranges(),
-                materials: fpv.materials(),
-                packed_payload: fpv.packed_vertices(),
-            })
-            .append_skinned(
+        let (slot_draws, fx_exhausted) = self.collect_draws(scene, sky, !retain_dynents);
+        merged.fx_object_id_exhausted = fx_exhausted;
+        for (i, (slot, draws)) in slots.iter().zip(slot_draws).enumerate() {
+            if slot.geom.append(
                 merged,
                 &mut packed,
                 &mut packed_ok,
-                fpv.draws().iter().map(|d| XModelSurfaceDraw {
-                    surface: d.surface,
-                    material: d.material,
-                    world_from_local: fpv.world_from_local,
-                    lighting_handle: fpv.lighting_handle,
-                    pending_lighting: None,
-                    colour_refusal: None,
-                    object_id: XMODEL_OBJECT_ID_VIEWMODEL,
-                    scene_light_index: fpv.scene_light_index,
-                    reflection_probe_index: fpv.reflection_probe_index,
-                    packed_lighting: None,
-                    is_scope: d.is_scope,
-                    scene_entnum: Some(crate::SCENE_VIEWMODEL_ENTNUM),
-                    body_client: None,
-                    caster_bound: None,
-                }),
-            )
-        {
-            admitted |= ADMIT_FPV;
-        }
-
-        if (XModelGeometrySource {
-            decoded_n: scripts.vertex_count(),
-            indices: scripts.indices(),
-            surface_ranges: scripts.surface_ranges(),
-            materials: scripts.materials(),
-            packed_payload: scripts.packed_vertices(),
-        })
-        .append_skinned(
-            merged,
-            &mut packed,
-            &mut packed_ok,
-            scripts
-                .draws()
-                .iter()
-                .copied()
-                .filter(|d| script_draw_admitted(scene, d)),
-        ) {
-            admitted |= ADMIT_SCRIPT;
-        }
-
-        if (XModelGeometrySource {
-            decoded_n: missiles.vertices().len(),
-            indices: missiles.indices(),
-            surface_ranges: missiles.surface_ranges(),
-            materials: missiles.materials(),
-            packed_payload: missiles.packed_vertices(),
-        })
-        .append_admitted(
-            merged,
-            &mut packed,
-            &mut packed_ok,
-            missiles
-                .draws()
-                .iter()
-                .copied()
-                .filter(|d| scene_ent_admitted(scene, d.scene_entnum)),
-        ) {
-            admitted |= ADMIT_MISSILE;
-        }
-
-        if (XModelGeometrySource {
-            decoded_n: items.vertices().len(),
-            indices: items.indices(),
-            surface_ranges: items.surface_ranges(),
-            materials: items.materials(),
-            packed_payload: items.packed_vertices(),
-        })
-        .append_admitted(
-            merged,
-            &mut packed,
-            &mut packed_ok,
-            items
-                .draws()
-                .iter()
-                .copied()
-                .filter(|d| scene_ent_admitted(scene, d.scene_entnum)),
-        ) {
-            admitted |= ADMIT_ITEM;
-        }
-        if !fx_draws.is_empty() {
-            admitted |= ADMIT_FX;
-            append_source_plan(
-                merged,
-                fx_models.vertices().len(),
-                fx_models.indices(),
-                fx_models.surface_ranges(),
-                fx_models.materials(),
-                fx_draws.into_iter(),
-            );
-            append_packed_source(
-                &mut packed,
-                &mut packed_ok,
-                fx_models.packed_vertices(),
-                fx_models.vertices().len(),
-            );
-        }
-        if (XModelGeometrySource {
-            decoded_n: dynents.vertices().len(),
-            indices: dynents.indices(),
-            surface_ranges: dynents.surface_ranges(),
-            materials: dynents.materials(),
-            packed_payload: dynents.packed_vertices(),
-        })
-        .append_admitted(
-            merged,
-            &mut packed,
-            &mut packed_ok,
-            dynents.draws().iter().copied(),
-        ) {
-            admitted |= ADMIT_DYNENT;
-        }
-        if let Some((sky, eye, view)) = sky
-            && (XModelGeometrySource {
-                decoded_n: sky.geometry.decoded_vertices().len(),
-                indices: sky.geometry.indices(),
-                surface_ranges: sky.geometry.surface_ranges(),
-                materials: &sky.geometry.materials,
-                packed_payload: &sky.geometry.packed_vertices,
-            })
-            .append_admitted(
-                merged,
-                &mut packed,
-                &mut packed_ok,
-                sky.draws_at(eye, view),
-            )
-        {
-            admitted |= ADMIT_SKY;
+                draws,
+                coverage.get(i).map_or(&[][..], Vec::as_slice),
+                i == 0 && retain_dynents,
+            ) {
+                admitted |= slot.admit;
+            }
         }
         merged.last_admitted = admitted;
-        let key =
-            packed_ok.then(|| PackedContentKey::new(&stamp, merged.last_admitted, packed.len()));
-        let payload = install_retained_packed(
-            packed_ok,
-            packed,
-            merged.decoded_n,
-            XMODEL_PACKED_EMPTY_PLAN,
-            XMODEL_PACKED_UNAVAILABLE,
-        );
-        publish_packed_payload(merged, prev_packed, payload, key);
+        merged.publish_packed(prev_packed, packed_ok, packed, &stamp, coverage_changed);
         merged.publish_topology_shares(prev_index, prev_range);
-        publish_decoded_share(merged);
         merged.last_input = Some(stamp);
         merged.last_topology = Some(stamp.topology);
-        publish_skin_jobs(merged, fpv, bodies, scripts);
+        merged.skin_coverage = coverage;
+        publish_skin_jobs(
+            merged,
+            self.fpv,
+            self.bodies,
+            self.scripts,
+            self.dynents.vertex_count(),
+        );
     }
-
-    fn packed_owners(
-        self,
-        sky: Option<(
-            &'a super::sky::SkyModelDrawPlan,
-            Vec3,
-            Option<&'a render_frame::PortalView>,
-        )>,
-    ) -> [ConcatPackedOwner<'a>; 8] {
-        let Self {
-            fpv,
-            bodies,
-            scripts,
-            missiles,
-            items,
-            fx_models,
-            dynents,
-        } = self;
-        let sky_geom = sky.map(|(sky, _, _)| &sky.geometry);
-        [
-            ConcatPackedOwner {
-                admit: ADMIT_BODY,
-                payload: bodies.packed_vertices(),
-                decoded_n: bodies.decoded_n(),
-            },
-            ConcatPackedOwner {
-                admit: ADMIT_FPV,
-                payload: fpv.packed_vertices(),
-                decoded_n: fpv.decoded_n(),
-            },
-            ConcatPackedOwner {
-                admit: ADMIT_SCRIPT,
-                payload: scripts.packed_vertices(),
-                decoded_n: scripts.vertex_count(),
-            },
-            ConcatPackedOwner {
-                admit: ADMIT_MISSILE,
-                payload: missiles.packed_vertices(),
-                decoded_n: missiles.vertices().len(),
-            },
-            ConcatPackedOwner {
-                admit: ADMIT_ITEM,
-                payload: items.packed_vertices(),
-                decoded_n: items.vertices().len(),
-            },
-            ConcatPackedOwner {
-                admit: ADMIT_FX,
-                payload: fx_models.packed_vertices(),
-                decoded_n: fx_models.vertices().len(),
-            },
-            ConcatPackedOwner {
-                admit: ADMIT_DYNENT,
-                payload: dynents.packed_vertices(),
-                decoded_n: dynents.vertices().len(),
-            },
-            ConcatPackedOwner {
-                admit: ADMIT_SKY,
-                payload: sky_geom
-                    .map(|g| &g.packed_vertices)
-                    .unwrap_or(bodies.packed_vertices()),
-                decoded_n: sky_geom.map(|g| g.decoded_vertices().len()).unwrap_or(0),
-            },
-        ]
-    }
-
-    fn refresh_draws(
-        self,
-        merged: &mut XModelDrawPlan,
-        scene: Option<&crate::GfxScene>,
-        sky: Option<(
-            &super::sky::SkyModelDrawPlan,
-            Vec3,
-            Option<&render_frame::PortalView>,
-        )>,
-    ) {
-        let Self {
-            fpv,
-            bodies,
-            scripts,
-            missiles,
-            items,
-            fx_models,
-            dynents,
-        } = self;
-        merged.draws.clear();
-        merged.materials.clear();
-        let mut range_base = 0u32;
-        let mut next_body_object = XMODEL_OBJECT_ID_BODY_BASE;
-        let (fx_draws, fx_object_id_exhausted) = dense_fx_object_ids(
-            fx_models.draws(),
-            dynents.draws().iter().map(|draw| draw.object_id).max(),
-        );
-        merged.fx_object_id_exhausted = fx_object_id_exhausted;
-        append_concat_owner_draws(
-            merged,
-            &mut range_base,
-            bodies.surface_ranges().len(),
-            bodies.materials(),
-            bodies
-                .draws()
-                .iter()
-                .filter(|&d| scene_ent_admitted(scene, d.scene_entnum))
-                .map(|d| {
-                    let object_id = next_body_object;
-                    next_body_object = next_body_object.saturating_add(1);
-                    XModelSurfaceDraw {
-                        surface: d.surface,
-                        material: d.material,
-                        world_from_local: d.world_from_local,
-                        lighting_handle: d.lighting_handle,
-                        pending_lighting: None,
-                        colour_refusal: None,
-                        object_id,
-                        scene_light_index: d.scene_light_index,
-                        reflection_probe_index: d.reflection_probe_index,
-                        packed_lighting: None,
-                        is_scope: false,
-                        scene_entnum: d.scene_entnum,
-                        body_client: d.scene_entnum,
-                        // Remote bodies carry no radius here; unbounded keeps
-                        // every player caster in both partitions.
-                        caster_bound: None,
-                    }
-                }),
-        );
-        if fpv_scene_colour(fpv, scene) {
-            append_concat_owner_draws(
-                merged,
-                &mut range_base,
-                fpv.surface_ranges().len(),
-                fpv.materials(),
-                fpv.draws().iter().map(|d| XModelSurfaceDraw {
-                    surface: d.surface,
-                    material: d.material,
-                    world_from_local: fpv.world_from_local,
-                    lighting_handle: fpv.lighting_handle,
-                    pending_lighting: None,
-                    colour_refusal: None,
-                    object_id: XMODEL_OBJECT_ID_VIEWMODEL,
-                    scene_light_index: fpv.scene_light_index,
-                    reflection_probe_index: fpv.reflection_probe_index,
-                    packed_lighting: None,
-                    is_scope: d.is_scope,
-                    scene_entnum: Some(crate::SCENE_VIEWMODEL_ENTNUM),
-                    body_client: None,
-                    caster_bound: None,
-                }),
-            );
-        }
-        append_concat_owner_draws(
-            merged,
-            &mut range_base,
-            scripts.surface_ranges().len(),
-            scripts.materials(),
-            scripts
-                .draws()
-                .iter()
-                .copied()
-                .filter(|d| script_draw_admitted(scene, d)),
-        );
-        append_concat_owner_draws(
-            merged,
-            &mut range_base,
-            missiles.surface_ranges().len(),
-            missiles.materials(),
-            missiles
-                .draws()
-                .iter()
-                .copied()
-                .filter(|d| scene_ent_admitted(scene, d.scene_entnum)),
-        );
-        append_concat_owner_draws(
-            merged,
-            &mut range_base,
-            items.surface_ranges().len(),
-            items.materials(),
-            items
-                .draws()
-                .iter()
-                .copied()
-                .filter(|d| scene_ent_admitted(scene, d.scene_entnum)),
-        );
-        append_concat_owner_draws(
-            merged,
-            &mut range_base,
-            fx_models.surface_ranges().len(),
-            fx_models.materials(),
-            fx_draws,
-        );
-        append_concat_owner_draws(
-            merged,
-            &mut range_base,
-            dynents.surface_ranges().len(),
-            dynents.materials(),
-            dynents.draws().iter().copied(),
-        );
-        if let Some((sky, eye, view)) = sky {
-            append_concat_owner_draws(
-                merged,
-                &mut range_base,
-                sky.geometry.surface_ranges().len(),
-                &sky.geometry.materials,
-                sky.draws_at(eye, view),
-            );
-        }
-    }
-}
-
-fn mat4_bits(m: Mat4) -> [u32; 16] {
-    let cols = m.to_cols_array();
-    std::array::from_fn(|i| cols[i].to_bits())
 }
 
 fn publish_skin_jobs(
@@ -937,9 +739,19 @@ fn publish_skin_jobs(
     fpv: &FpvDrawPlan,
     bodies: &RemoteBodyDrawPlan,
     scripts: &ScriptModelDrawPlan,
+    dynent_vertices: usize,
 ) {
     merged.skin_jobs.clear();
-    let mut base = 0usize;
+    if merged.last_admitted & ADMIT_DYNENT != 0
+        && let Some(job) = &merged.dynent_skin
+    {
+        merged.skin_jobs.push(job.clone());
+    }
+    let mut base = if merged.last_admitted & ADMIT_DYNENT != 0 {
+        dynent_vertices
+    } else {
+        0
+    };
     for (admit, count, jobs) in [
         (ADMIT_BODY, bodies.decoded_n(), bodies.skin_jobs.as_slice()),
         (ADMIT_FPV, fpv.decoded_n(), fpv.skin_jobs.as_slice()),
@@ -964,6 +776,35 @@ fn publish_skin_jobs(
             .checked_add(count)
             .expect("xmodel vertex base overflow");
     }
+    let Some(shape) = merged.rigid_shape.clone() else {
+        return;
+    };
+    let mut covered = Vec::new();
+    skin_output_ranges(&merged.skin_jobs, merged.decoded_n, &mut covered);
+    let mut ranges = Vec::new();
+    let mut cursor = merged.rigid_shape_base;
+    for range in covered
+        .into_iter()
+        .chain(std::iter::once(merged.decoded_n..merged.decoded_n))
+    {
+        if cursor < range.start {
+            ranges.push(SkinVertexRange {
+                start: (cursor - merged.rigid_shape_base) as u32,
+                count: (range.start - cursor) as u32,
+                rigid: true,
+            });
+        }
+        cursor = cursor.max(range.end);
+    }
+    if !ranges.is_empty() {
+        merged.skin_jobs.push(PackedSkinJob {
+            shape,
+            bones: Arc::from([glam::Mat4::IDENTITY.to_cols_array_2d()]),
+            ranges: ranges.into(),
+            destination: merged.rigid_shape_base as u32,
+            offset: [0.0; 3],
+        });
+    }
 }
 
 fn dense_fx_object_ids(
@@ -976,9 +817,7 @@ fn dense_fx_object_ids(
             .map(|id| id.max(XMODEL_OBJECT_ID_FX_BASE)),
         None => Some(XMODEL_OBJECT_ID_FX_BASE),
     };
-    let mut previous_source = None;
-    let mut current = None;
-    let mut exhausted = 0u32;
+    let (mut previous_source, mut current, mut exhausted) = (None, None, 0u32);
     let mut dense = Vec::with_capacity(draws.len());
     for draw in draws {
         if previous_source != Some(draw.object_id) {
@@ -995,138 +834,78 @@ fn dense_fx_object_ids(
     (dense, exhausted)
 }
 
-fn concat_draws_changed(prev: XModelMergeStamp, stamp: &XModelMergeStamp) -> bool {
-    prev.draws != stamp.draws
-        || prev.materials != stamp.materials
-        || prev.fpv_world != stamp.fpv_world
-        || prev.fpv_lighting != stamp.fpv_lighting
-        || prev.fpv_scene_light != stamp.fpv_scene_light
-        || prev.fpv_probe != stamp.fpv_probe
-        || prev.fpv_visible != stamp.fpv_visible
-        || prev.fpv_drawgun != stamp.fpv_drawgun
-        || prev.fpv_colour != stamp.fpv_colour
-        || prev.sky_eye != stamp.sky_eye
-}
-
-struct ConcatPackedOwner<'a> {
-    admit: u8,
-    payload: &'a asset_world::PackedVertexPayload,
-    decoded_n: usize,
-}
-
-fn concat_packed_layout(admitted: u8, owners: &[ConcatPackedOwner<'_>; 8]) -> ([usize; 8], usize) {
-    let mut counts = [0usize; 8];
-    let mut expected = 0usize;
-    for (i, owner) in owners.iter().enumerate() {
-        if admitted & owner.admit == 0 || owner.decoded_n == 0 {
-            continue;
-        }
-        counts[i] = packed_row_count(owner.payload);
-        expected = expected.saturating_add(counts[i]);
-    }
-    (counts, expected)
-}
-
-fn recopy_concat_packed_bank(
-    packed: &mut Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
-    packed_ok: &mut bool,
-    admitted: u8,
-    owners: [ConcatPackedOwner<'_>; 8],
-) {
-    let (_, expected) = concat_packed_layout(admitted, &owners);
-    packed.clear();
-    packed.reserve(expected);
-    for owner in &owners {
-        if admitted & owner.admit != 0 {
-            append_packed_source(packed, packed_ok, owner.payload, owner.decoded_n);
-        }
+#[allow(clippy::too_many_arguments)]
+fn skinned_surface_draw(
+    surface: u32,
+    material: u32,
+    world_from_local: Mat4,
+    lighting_handle: u32,
+    object_id: u16,
+    scene_light_index: u8,
+    reflection_probe_index: u8,
+    is_scope: bool,
+    scene_entnum: Option<u32>,
+    body_client: Option<u32>,
+) -> XModelSurfaceDraw {
+    XModelSurfaceDraw {
+        surface,
+        material,
+        world_from_local,
+        lighting_handle,
+        pending_lighting: None,
+        object_id,
+        scene_light_index,
+        reflection_probe_index,
+        packed_lighting: None,
+        is_scope,
+        scene_entnum,
+        body_client,
+        caster_bound: None,
     }
 }
 
-fn append_concat_owner_draws(
-    merged: &mut XModelDrawPlan,
-    range_base: &mut u32,
-    surface_n: usize,
-    materials: &[SmodelPassMaterial],
-    draws: impl IntoIterator<Item = XModelSurfaceDraw>,
-) {
-    let mat_base = merged.materials.len() as u32;
-    let mut any = false;
-    for mut d in draws {
-        if !any {
-            any = true;
-            merged.materials.extend_from_slice(materials);
-        }
-        d.surface = d.surface.saturating_add(*range_base);
-        d.material = d.material.saturating_add(mat_base);
-        merged.draws.push(d);
-    }
-    if !any {
-        return;
-    }
-    *range_base = range_base.saturating_add(surface_n as u32);
-}
-
-fn publish_packed_payload(
-    merged: &mut XModelDrawPlan,
-    prev: Option<Arc<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>>,
-    payload: asset_world::PackedVertexPayload,
-    key: Option<PackedContentKey>,
-) {
+fn packed_source_rows(
+    payload: &asset_world::PackedVertexPayload,
+) -> Option<&[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]> {
     match payload {
-        asset_world::PackedVertexPayload::Iw4(rows) => {
-            let resident = key.is_some() && merged.published_packed == key;
-            merged.packed_banks.put_write(rows);
-            match prev.as_ref().filter(|_| resident) {
-                Some(prev) => merged.packed_share = Some(Arc::clone(prev)),
-                None => {
-                    merged.revision = merged.revision.wrapping_add(1);
-                    merged.packed_share = Some(merged.packed_banks.published());
-                    merged.published_packed = key;
-                }
-            }
-            merged.packed_vertices = asset_world::PackedVertexPayload::Unavailable {
-                source_layout: XMODEL_PACKED_UNAVAILABLE,
-            };
-        }
-        other => {
-            if prev.is_some() {
-                merged.revision = merged.revision.wrapping_add(1);
-            }
-            merged.packed_share = None;
-            merged.published_packed = None;
-            merged.packed_vertices = other;
-        }
-    }
-}
-
-fn publish_decoded_share(merged: &mut XModelDrawPlan) {
-    if merged.vertices.is_empty() {
-        merged.decoded_share = None;
-        return;
-    }
-    merged.decoded_share = Some(Arc::new(std::mem::take(&mut merged.vertices)));
-}
-
-fn packed_row_count(payload: &asset_world::PackedVertexPayload) -> usize {
-    match payload {
-        asset_world::PackedVertexPayload::Iw4(rows) => rows.len(),
-        asset_world::PackedVertexPayload::Unavailable { .. } => 0,
+        asset_world::PackedVertexPayload::Iw4(rows) => Some(rows),
+        _ => None,
     }
 }
 
 fn append_packed_source(
-    packed: &mut Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
+    packed: &mut PackedVertexAssembly,
     packed_ok: &mut bool,
-    payload: &asset_world::PackedVertexPayload,
+    payload: Option<&[[u8; asset_iw4::size::GFX_PACKED_VERTEX]]>,
     decoded_count: usize,
+    indices: &[u32],
+    base: usize,
+    skin: &[std::ops::Range<usize>],
 ) {
     if !*packed_ok || decoded_count == 0 {
         return;
     }
     match payload {
-        asset_world::PackedVertexPayload::Iw4(vertices) if vertices.len() == decoded_count => {
-            packed.extend_from_slice(vertices);
+        Some(vertices) if vertices.len() == decoded_count => {
+            let mut cursor = 0;
+            for range in skin
+                .iter()
+                .chain(std::iter::once(&(decoded_count..decoded_count)))
+            {
+                packed.append(base + cursor, &vertices[cursor..range.start]);
+                cursor = range.end;
+            }
+            packed.vertex_count += decoded_count;
+        }
+        // A GPU-only producer has no CPU rows. Every indexed vertex
+        // must be covered by a job; holes that no index references need no upload.
+        None if indices.iter().all(|&index| {
+            let index = index as usize;
+            let slot = skin.partition_point(|range| range.end <= index);
+            index < decoded_count && skin.get(slot).is_some_and(|range| range.start <= index)
+        }) =>
+        {
+            packed.vertex_count += decoded_count;
         }
         _ => {
             *packed_ok = false;
@@ -1141,228 +920,72 @@ struct XModelGeometrySource<'a> {
     indices: &'a [u32],
     surface_ranges: &'a [(u32, u32)],
     materials: &'a [SmodelPassMaterial],
-    packed_payload: &'a asset_world::PackedVertexPayload,
+    packed_rows: Option<&'a [[u8; asset_iw4::size::GFX_PACKED_VERTEX]]>,
 }
 
 impl XModelGeometrySource<'_> {
-    fn append_skinned(
+    fn append(
         self,
         merged: &mut XModelDrawPlan,
-        packed: &mut Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
+        packed: &mut PackedVertexAssembly,
         packed_ok: &mut bool,
-        draws: impl IntoIterator<Item = XModelSurfaceDraw>,
-    ) -> bool {
-        let draws: Vec<_> = draws.into_iter().collect();
-        if draws.is_empty() {
-            return false;
-        }
-        // Skin jobs address full source ranges, including vertices with no admitted draw.
-        append_source_plan(
-            merged,
-            self.decoded_n,
-            self.indices,
-            self.surface_ranges,
-            self.materials,
-            draws.into_iter(),
-        );
-        append_packed_source(packed, packed_ok, self.packed_payload, self.decoded_n);
-        true
-    }
-
-    fn append_admitted(
-        self,
-        merged: &mut XModelDrawPlan,
-        packed: &mut Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
-        packed_ok: &mut bool,
-        draws: impl IntoIterator<Item = XModelSurfaceDraw>,
-    ) -> bool {
-        let Self {
-            decoded_n,
-            indices,
-            surface_ranges,
-            materials,
-            packed_payload,
-        } = self;
-        let draws: Vec<XModelSurfaceDraw> = draws.into_iter().collect();
-        if draws.is_empty() {
-            return false;
-        }
-        let mut used = vec![false; surface_ranges.len()];
-        for d in &draws {
-            if let Some(slot) = used.get_mut(d.surface as usize) {
-                *slot = true;
-            }
-        }
-        let all_surfaces_live = !used.is_empty() && used.iter().all(|&live| live);
-        if all_surfaces_live {
-            append_source_plan(
-                merged,
-                decoded_n,
-                indices,
-                surface_ranges,
-                materials,
-                draws.into_iter(),
-            );
-            append_packed_source(packed, packed_ok, packed_payload, decoded_n);
-            return true;
-        }
-        self.compact_admitted(merged, packed, packed_ok, &used, draws);
-        true
-    }
-
-    fn compact_admitted(
-        self,
-        merged: &mut XModelDrawPlan,
-        packed: &mut Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
-        packed_ok: &mut bool,
-        used_surfaces: &[bool],
         draws: Vec<XModelSurfaceDraw>,
-    ) {
-        let Self {
-            decoded_n,
-            indices,
-            surface_ranges,
-            materials,
-            packed_payload,
-        } = self;
-        let source_rows = match packed_payload {
-            asset_world::PackedVertexPayload::Iw4(rows) if rows.len() == decoded_n => {
-                Some(rows.as_slice())
-            }
-            _ => {
-                if decoded_n != 0 {
-                    *packed_ok = false;
-                    packed.clear();
-                }
-                None
-            }
-        };
-        const UNMAPPED: u32 = u32::MAX;
-        let mut vert_remap = vec![UNMAPPED; decoded_n];
-        let mut surf_remap = vec![UNMAPPED; surface_ranges.len()];
+        skin: &[std::ops::Range<usize>],
+        retained: bool,
+    ) -> bool {
+        if draws.is_empty() && !retained {
+            return false;
+        }
         let vert_base = merged.decoded_n as u32;
-        let mut new_verts = 0u32;
-        for (si, &(start, count)) in surface_ranges.iter().enumerate() {
-            if !used_surfaces.get(si).copied().unwrap_or(false) {
-                continue;
-            }
-            let start = start as usize;
-            let end = start.saturating_add(count as usize);
-            let Some(span) = indices.get(start..end) else {
-                continue;
-            };
-            let new_start = merged.indices.len() as u32;
-            for &old in span {
-                let old = old as usize;
-                let Some(slot) = vert_remap.get_mut(old) else {
-                    continue;
-                };
-                if *slot == UNMAPPED {
-                    *slot = vert_base.saturating_add(new_verts);
-                    if *packed_ok && let Some(rows) = source_rows {
-                        packed.push(rows[old]);
-                    }
-                    new_verts = new_verts.saturating_add(1);
-                }
-                merged.indices.push(*slot);
-            }
-            surf_remap[si] = merged.surface_ranges.len() as u32;
-            merged.surface_ranges.push((new_start, count));
+        let index_base = merged.indices.len() as u32;
+        let range_base = merged.surface_ranges.len() as u32;
+        let mat_base = merged.materials.len() as u32;
+        merged.decoded_n = merged.decoded_n.saturating_add(self.decoded_n);
+        merged.indices.reserve(self.indices.len());
+        merged
+            .indices
+            .extend(self.indices.iter().map(|&i| i.saturating_add(vert_base)));
+        merged.surface_ranges.extend(
+            self.surface_ranges
+                .iter()
+                .map(|&(s, c)| (s.saturating_add(index_base), c)),
+        );
+        if !retained {
+            merged.materials.extend_from_slice(self.materials);
         }
-        let mut mat_remap = vec![UNMAPPED; materials.len()];
-        let mut used_mat = vec![false; materials.len()];
-        for d in &draws {
-            if let Some(slot) = used_mat.get_mut(d.material as usize) {
-                *slot = true;
-            }
-        }
-        for (mi, live) in used_mat.iter().enumerate() {
-            if !*live {
-                continue;
-            }
-            mat_remap[mi] = merged.materials.len() as u32;
-            merged.materials.push(materials[mi].clone());
-        }
-        merged.decoded_n = merged.decoded_n.saturating_add(new_verts as usize);
-        merged.concat_layout = false;
         for mut d in draws {
-            if let Some(&mapped) = surf_remap.get(d.surface as usize)
-                && mapped != UNMAPPED
-            {
-                d.surface = mapped;
-            }
-            if let Some(&mapped) = mat_remap.get(d.material as usize)
-                && mapped != UNMAPPED
-            {
-                d.material = mapped;
-            }
+            d.surface = d.surface.saturating_add(range_base);
+            d.material = d.material.saturating_add(mat_base);
             merged.draws.push(d);
         }
-    }
-}
-
-fn append_source_plan(
-    merged: &mut XModelDrawPlan,
-    decoded_n: usize,
-    indices: &[u32],
-    surface_ranges: &[(u32, u32)],
-    materials: &[SmodelPassMaterial],
-    draws: impl Iterator<Item = XModelSurfaceDraw>,
-) {
-    let vert_base = merged.decoded_n as u32;
-    let index_base = merged.indices.len() as u32;
-    let range_base = merged.surface_ranges.len() as u32;
-    let mat_base = merged.materials.len() as u32;
-
-    merged.decoded_n = merged.decoded_n.saturating_add(decoded_n);
-    merged.indices.reserve(indices.len());
-    for &i in indices {
-        merged.indices.push(i.saturating_add(vert_base));
-    }
-    for &(start, count) in surface_ranges {
-        merged
-            .surface_ranges
-            .push((start.saturating_add(index_base), count));
-    }
-    merged.materials.extend_from_slice(materials);
-    for mut d in draws {
-        d.surface = d.surface.saturating_add(range_base);
-        d.material = d.material.saturating_add(mat_base);
-        merged.draws.push(d);
+        append_packed_source(
+            packed,
+            packed_ok,
+            self.packed_rows,
+            self.decoded_n,
+            self.indices,
+            vert_base as usize,
+            skin,
+        );
+        true
     }
 }
 
 pub fn apply_resolved_xmodel_lighting(
-    anim: &mut render_anim::RenderAnimState,
-    scene_state: &render_scene::RenderSceneState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let resolved = &scene_state.resolved_model_lighting;
-    let script = &mut anim.script_model_draw_plan;
-    let script_failed = script.finalize_lighting(resolved);
+    let _ = anim.script_model_draw_plan.finalize_lighting(resolved);
     anim.item_draw_plan.finalize_lighting(resolved);
     anim.missile_draw_plan.finalize_lighting(resolved);
     anim.dyn_ent_draw_plan.finalize_lighting(resolved);
     anim.fpv_draw_plan.finalize_lighting(resolved);
-    if let Some(frame) = anim.render_focus.frame.as_mut()
-        && let Some(object_id) = frame.object_id
-    {
-        if script_failed.contains(&object_id) {
-            frame.outcome = "lighting_failed";
-            frame.lighting_handle = None;
-        } else if let Some(handle) = script
-            .draws()
-            .iter()
-            .find(|draw| draw.object_id == object_id)
-            .map(|draw| draw.lighting_handle)
-        {
-            frame.lighting_handle = Some(handle);
-        }
-    }
 }
 
 pub fn apply_resolved_fx_model_lighting(
-    fx: &mut render_fx::RenderFxState,
-    scene_state: &render_scene::RenderSceneState,
+    fx: &mut crate::presentation_fx::RenderFxState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     fx.model_draw_plan
         .finalize_lighting(&scene_state.resolved_model_lighting);

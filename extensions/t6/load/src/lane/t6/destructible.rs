@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use crate::world::world_t6::Reader;
 use ext_t6_fastfile::{AssetType, LoadedAsset, Ptr, ZoneLoad};
-use xmodel_runtime::{T5DestructibleDef, T5DestructiblePiece, T5DestructibleStage};
+use xmodel_runtime::{DestructibleDef, DestructiblePiece, DestructibleStage};
 
-pub(super) fn capture(load: &ZoneLoad) -> Result<BTreeMap<String, Arc<T5DestructibleDef>>, String> {
+pub(super) fn capture(load: &ZoneLoad) -> Result<BTreeMap<String, Arc<DestructibleDef>>, String> {
     load.assets
         .iter()
         .filter(|asset| asset.ty == AssetType::DestructibleDef)
@@ -49,7 +49,7 @@ pub(super) fn capture(load: &ZoneLoad) -> Result<BTreeMap<String, Arc<T5Destruct
                     for (slot, model) in spawn_models.iter_mut().enumerate() {
                         *model = asset_name(load, asset, st.at(32 + slot as u32 * 4))?;
                     }
-                    stages.push(T5DestructibleStage {
+                    stages.push(DestructibleStage {
                         show_bone,
                         break_health: reader.f32(st.at(4))?,
                         max_time: reader.f32(st.at(8))?,
@@ -84,7 +84,7 @@ pub(super) fn capture(load: &ZoneLoad) -> Result<BTreeMap<String, Arc<T5Destruct
                 } else {
                     None
                 };
-                pieces.push(T5DestructiblePiece {
+                pieces.push(DestructiblePiece {
                     stages: stages.try_into().unwrap(),
                     parent_piece: reader.bytes(p.at(240), 1)?[0],
                     parent_damage_percent: reader.f32(p.at(244))?,
@@ -97,7 +97,7 @@ pub(super) fn capture(load: &ZoneLoad) -> Result<BTreeMap<String, Arc<T5Destruct
             }
             Ok((
                 name.to_owned(),
-                Arc::new(T5DestructibleDef {
+                Arc::new(DestructibleDef {
                     name: name.to_owned(),
                     model: model.to_owned(),
                     pieces,
@@ -108,9 +108,7 @@ pub(super) fn capture(load: &ZoneLoad) -> Result<BTreeMap<String, Arc<T5Destruct
         .collect()
 }
 
-pub(super) fn model_names(
-    definitions: &BTreeMap<String, Arc<T5DestructibleDef>>,
-) -> BTreeSet<&str> {
+pub(super) fn model_names(definitions: &BTreeMap<String, Arc<DestructibleDef>>) -> BTreeSet<&str> {
     definitions
         .values()
         .flat_map(|def| {

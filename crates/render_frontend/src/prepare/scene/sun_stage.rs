@@ -1,11 +1,10 @@
-use super::world::cell_caster_bits;
 use crate::assemble::drawsurf::SunShadowUnmatchedLights;
 
 const SUN_DIR_MATCH_DOT: f32 = 0.9999;
 
 pub fn update_active_sun_stage(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let prepared = &scene_state.prepared_scene_view;
     let unmatched = &mut frontend.sun_shadow_unmatched_lights;
@@ -52,7 +51,4 @@ pub fn update_active_sun_stage(
     *unmatched = mask;
     *dir_light = active;
     scene.active_sun_light = Some(index);
-    if let Some(cull) = scene.cull.as_mut() {
-        cull.dpvs.cell_caster_bits = cell_caster_bits(&cull.dpvs, dir);
-    }
 }

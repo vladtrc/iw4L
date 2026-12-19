@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FlameTube {
     pub size: [f32; 2],
     pub length: f32,
@@ -6,7 +6,7 @@ pub struct FlameTube {
     pub anim_loop_s: f32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FlameStreamView {
     pub chunk_gravity: [f32; 2],
     pub chunk_max_size: f32,
@@ -41,7 +41,7 @@ pub struct FlameStreamView {
     pub materials: [Option<String>; 8],
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponFlameStream {
     pub views: [FlameStreamView; 2],
 }

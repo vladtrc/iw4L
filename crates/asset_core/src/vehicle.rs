@@ -1,5 +1,5 @@
 /// Prepared vehicle motion and wheel contact inputs, in world units.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VehicleMotion {
     pub kind: u32,
     pub physics: Option<VehiclePhysics>,
@@ -24,7 +24,7 @@ impl VehicleMotion {
 }
 
 /// Authored chassis material and impact inputs. Speeds are world units/s.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VehiclePhysics {
     pub mass: f32,
     pub bounce: f32,
@@ -61,7 +61,7 @@ impl VehiclePhysics {
 }
 
 /// Authored engine aliases and transition durations, in milliseconds.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VehicleEngineSounds {
     pub idle_low: Option<String>,
     pub idle_high: Option<String>,

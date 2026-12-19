@@ -2,17 +2,17 @@
 use std::sync::Arc;
 
 use frame::FrameState;
-use render_contracts::layers::{NativeFrameLayer, NativeLayerFrame};
-use render_contracts::native_camera::NativeViewId;
-use gpu_core::canvas::Canvas;
-use render_contracts::canvas_layer::{CanvasCommands, NativeCanvasLayer};
-use render_scene::RenderSceneState;
-use render_scene::camera_state::{Camera, RenderTarget};
+use render_frontend::scene::RenderSceneState;
+use render_frontend::scene::camera_state::{Camera, RenderTarget};
+use render_gpu::contracts::canvas_layer::{CanvasCommands, NativeCanvasLayer};
+use render_gpu::contracts::layers::{NativeFrameLayer, NativeLayerFrame};
+use render_gpu::contracts::native_camera::NativeViewId;
+use render_gpu::resources::canvas::Canvas;
 
 use crate::UiState;
 
-pub use gpu_core::canvas;
-pub use gpu_core::texture::{NativeTexture, TextureHandle, TextureUpload};
+pub use render_gpu::resources::canvas;
+pub use render_gpu::resources::texture::{NativeTexture, TextureHandle, TextureUpload};
 
 pub const FONT_BYTES: &[u8] = include_bytes!("../assets/OpenMono-Regular.ttf");
 
@@ -100,7 +100,7 @@ impl NativeUiLayer {
             }
         };
         if let Some(cam) = scene.active_camera.get() {
-            consider(render_scene::VIEW_ID_SCENE, &cam.camera, false);
+            consider(render_frontend::scene::VIEW_ID_SCENE, &cam.camera, false);
         }
         for (id, slot) in scene.cameras.overlay_slots() {
             if let Some(slot) = slot {
@@ -108,19 +108,22 @@ impl NativeUiLayer {
             }
         }
         let target = best.map(|(_, _, _, id)| id);
-        let visible = crate::screen::layers_for_screen(
-            frame.screen,
-            frame.ui_draw.0,
-            has_loading_screen,
+        let visible =
+            crate::screen::layers_for_screen(frame.screen, frame.ui_draw.0, has_loading_screen);
+        self.0.set_view(
+            target,
+            UiCanvasSlot::ALL.map(|slot| visible.contains(&slot.group())),
         );
-        self.0
-            .set_view(target, UiCanvasSlot::ALL.map(|slot| visible.contains(&slot.group())));
         ui.native_ui.commands.transfer(&mut self.0);
     }
 }
 
 impl NativeFrameLayer for NativeUiLayer {
-    fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<gpu_core::wgpu::CommandEncoder> {
-        self.0.record(frame)
+    fn record(
+        &mut self,
+        frame: NativeLayerFrame<'_>,
+        encoder: &mut render_gpu::resources::wgpu::CommandEncoder,
+    ) {
+        self.0.record(frame, encoder);
     }
 }

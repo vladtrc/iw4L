@@ -79,7 +79,8 @@ and an identity root; unsupported rotations fail validation.
 
 
 Input producers: [INPUT-BOUNDARY.md](INPUT-BOUNDARY.md).
-Headless design: [HEADLESS.md](HEADLESS.md).
+The authority simulation entry point is `iw_sim::try_step`; its caller supplies
+commands and advances the authority clock without a renderer.
 
 A portal replacement may target a BSP door without a model leaf: omit its model
 identity fields (`render_instance`, `model_name`, `model_origin`, `clip_models`).

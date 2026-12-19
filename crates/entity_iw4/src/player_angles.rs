@@ -158,7 +158,3 @@ pub fn player_angles(
         legs_dest,
     }
 }
-
-pub fn legs_offset_deg(torso_yaw: f32, legs_yaw: f32) -> f32 {
-    angle_subtract(legs_yaw, torso_yaw)
-}

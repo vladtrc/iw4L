@@ -150,14 +150,6 @@ pub fn cmd_buf_set_2d(viewport: &GfxViewport) -> Option<GfxSet2dMatrices> {
 }
 
 #[must_use]
-pub fn set_2d_clip_xy(x: f32, y: f32, projection: &[f32; 16]) -> (f32, f32) {
-    (
-        x * projection[0] + projection[12],
-        y * projection[5] + projection[13],
-    )
-}
-
-#[must_use]
 pub fn set_2d_clip_coeffs(projection: &[f32; 16]) -> [f32; 4] {
     [projection[0], projection[5], projection[12], projection[13]]
 }

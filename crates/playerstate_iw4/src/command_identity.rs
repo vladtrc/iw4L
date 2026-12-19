@@ -1,6 +1,30 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct ClientId(pub u32);
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct LifeSequence(pub u32);
 
 impl LifeSequence {
@@ -9,9 +33,21 @@ impl LifeSequence {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct CommandSequence(pub u32);
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FireCause {
     pub client: ClientId,
     pub life: LifeSequence,
@@ -36,7 +72,7 @@ impl FireCause {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PendingBrass {
     pub cause: Option<FireCause>,
     pub life: LifeSequence,
@@ -44,7 +80,19 @@ pub struct PendingBrass {
     pub weapon: u32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct ShotId(pub u32);
 
 impl ShotId {
@@ -72,7 +120,7 @@ fn mix_root_domain(root: u64, domain: RngDomain) -> u64 {
     z ^ (z >> 31)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MatchRng {
     seed: u64,
 
@@ -100,10 +148,6 @@ impl MatchRng {
 
     pub fn draws(&self) -> u64 {
         self.draws
-    }
-
-    pub fn restore_draws(&mut self, draws: u64) {
-        self.draws = draws;
     }
 
     pub fn next_u32(&mut self) -> u32 {

@@ -313,7 +313,7 @@ impl<C: CollisionBackend> MantleCapsuleTrace for CollisionMantleTrace<'_, C> {
         mins: [f32; 3],
         maxs: [f32; 3],
         contentmask: u32,
-    ) -> trace_iw4::Trace {
+    ) -> clipmap_iw4::trace::Trace {
         let _ = self.bounds;
         self.collision.trace(GroundTraceInput {
             start,

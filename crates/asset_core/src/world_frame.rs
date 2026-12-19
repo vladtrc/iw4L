@@ -1,7 +1,7 @@
 //! Rigid native-to-scene placements. Overlapping scene placements require an
 //! owning WorldId; a scene-space point cannot recover it.
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WorldFrame {
     origin: [f32; 3],
     /// Native X, Y and Z axes expressed in scene coordinates (columns).
@@ -190,7 +190,7 @@ impl ScenePoint {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum SceneSpace {
     #[default]
     PortalAtlas,
@@ -220,17 +220,6 @@ impl SceneSpace {
                 .point_to_scene(point.xyz()),
         };
         ScenePoint::from_xyz(xyz)
-    }
-
-    pub fn scene_to_local(&self, world: crate::atlas::WorldId, point: ScenePoint) -> LocalPoint {
-        let xyz = match self {
-            Self::PortalAtlas => SimPoint::new(world, point.xyz()).to_local().xyz(),
-            Self::Shared(_) => self
-                .frame(world)
-                .expect("scene point references a validated world")
-                .point_to_local(point.xyz()),
-        };
-        LocalPoint::new(world, xyz)
     }
 
     fn clamp_owner(&self, world: crate::atlas::WorldId) -> crate::atlas::WorldId {

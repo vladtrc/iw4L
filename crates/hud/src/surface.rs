@@ -64,10 +64,7 @@ impl Hud2dSurface {
     }
 }
 
-pub(crate) fn update_hud_surface(
-    windows: Option<&WindowRuntime>,
-    surface: &mut Hud2dSurface,
-) {
+pub(crate) fn update_hud_surface(windows: Option<&WindowRuntime>, surface: &mut Hud2dSurface) {
     let next = match windows.map(|runtime| &runtime.window) {
         Some(window) => Hud2dSurface::new(window.width(), window.height()),
         None => Hud2dSurface::new(0.0, 0.0),

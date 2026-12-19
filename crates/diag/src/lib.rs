@@ -1,14 +1,17 @@
-mod alloc_count;
 pub mod exit;
-pub mod wgsl_dump;
 
-pub use alloc_count::{
-    AllocScope, AllocTag, AllocTagStat, ProcessAllocationStats, ProcessCountingAllocator,
-    TaggedFuture, alloc_scope, alloc_tag_stats, alloc_tags_enabled, counting_enabled,
-    current_alloc_tag, format_alloc_tag_summary, process_allocation_saturated,
-    process_allocation_slots_used, process_allocations, process_live_heap_bytes, release_freed_heap,
-    tag_future,
-};
+pub fn trim_allocator_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+pub fn release_freed_heap() -> std::time::Duration {
+    let at = std::time::Instant::now();
+    trim_allocator_memory();
+    at.elapsed()
+}
 
 use std::{
     fs::{File, OpenOptions},
@@ -138,7 +141,11 @@ pub fn init_log(artifacts_root: &Path) -> PathBuf {
 
     let path = std::env::var_os("IW4L_LOG")
         .map(PathBuf::from)
-        .unwrap_or_else(|| artifacts_root.join("logs").join(format!("{stamp}.log")));
+        .unwrap_or_else(|| {
+            artifacts_root
+                .join("logs")
+                .join(format!("{stamp}-{}.log", std::process::id()))
+        });
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -152,7 +159,7 @@ pub fn init_log(artifacts_root: &Path) -> PathBuf {
         Some(dir) => {
             let dir = PathBuf::from(dir);
             let _ = std::fs::create_dir_all(&dir);
-            let tp = dir.join(format!("{stamp}.jsonl"));
+            let tp = dir.join(format!("{stamp}-{}.jsonl", std::process::id()));
             let f = OpenOptions::new().create(true).append(true).open(&tp).ok();
             (f, Some(tp))
         }

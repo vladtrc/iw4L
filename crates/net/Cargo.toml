@@ -6,9 +6,8 @@ license.workspace = true
 description = "Our wire: frames, deltas, prediction, interpolation. Not retail's netcode."
 
 [dependencies]
-glam.workspace = true
 community.workspace = true
-structured_data_iw4.workspace = true
+asset_core.workspace = true
 ring = "0.17.14"
 diag.workspace = true
 math_iw4.workspace = true
@@ -21,11 +20,10 @@ movement_iw4.workspace = true
 input_iw4.workspace = true
 weapon_iw4.workspace = true
 gamemode_iw4.workspace = true
-killcam_iw4.workspace = true
 sim.workspace = true
 hud_iw4.workspace = true
 perf.workspace = true
-master_protocol.workspace = true
+master_protocol = { workspace = true, features = ["quinn-stream"] }
 quinn = { version = "0.11.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rustls = { version = "0.23.31", default-features = false, features = ["ring", "std"] }
 tokio = { version = "1.47", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

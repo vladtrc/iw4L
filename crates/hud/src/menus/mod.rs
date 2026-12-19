@@ -21,7 +21,10 @@ pub struct MenuState<'w> {
     frontend: Option<&'w FrontendMenus>,
 }
 impl<'w> MenuState<'w> {
-    pub(crate) fn new(scoped: Option<&'w ScriptMenus>, frontend: Option<&'w FrontendMenus>) -> Self {
+    pub(crate) fn new(
+        scoped: Option<&'w ScriptMenus>,
+        frontend: Option<&'w FrontendMenus>,
+    ) -> Self {
         Self { scoped, frontend }
     }
 
@@ -46,8 +49,6 @@ impl<'w> MenuState<'w> {
     }
 }
 
-use std::collections::HashMap;
-
 use asset_game::MenuDef;
 use frame::{AppScreen, RuntimeRole, UiExecCommand, UiMenuKey, UiMenuRequest, UiPlaySound};
 use net::{ClientActionInbox, ClientActionInput};
@@ -57,7 +58,7 @@ use crate::chrome::{
     ChromeMenuOverrides, MenuVisOnError, OwnerDrawArgs, OwnerDrawPaint, item_screen_rects,
     push_owner_pic,
 };
-use crate::draw2d::{Draw2dList, Draw2dOp, tessellate_fonts};
+use crate::draw2d::{Draw2dList, Draw2dOp};
 use crate::expr_cache::MenuExprCache;
 use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::{HudGpuAccess, HudImages};
@@ -191,7 +192,7 @@ pub(crate) struct MenuInputs<'w> {
     hud_input: Option<&'w mut frame::HudInputView>,
     screen: &'w AppScreen,
     actions: Option<&'w ClientActionInput>,
-    requests: &'w mut frame::UiQueue<UiMenuRequest>,
+    requests: &'w mut Vec<UiMenuRequest>,
     classes: Option<&'w frame::HostClassLoadouts>,
     weapons: Option<&'w assets::PreparedWeapons>,
     compass: Option<&'w assets::SessionCompass>,
@@ -216,11 +217,11 @@ struct Pressed {
 }
 
 pub(crate) struct MenuOutputs<'w> {
-    binds: &'w mut frame::UiQueue<frame::UiBindRequest>,
-    sounds: &'w mut frame::UiQueue<UiPlaySound>,
-    music: &'w mut frame::UiQueue<frame::UiPlayMusic>,
-    stop_music: &'w mut frame::UiQueue<frame::UiStopMusic>,
-    exec: &'w mut frame::UiQueue<UiExecCommand>,
+    binds: &'w mut Vec<frame::UiBindRequest>,
+    sounds: &'w mut Vec<UiPlaySound>,
+    music: &'w mut Vec<frame::UiPlayMusic>,
+    stop_music: &'w mut Vec<frame::UiStopMusic>,
+    exec: &'w mut Vec<UiExecCommand>,
     inbox: Option<&'w mut ClientActionInbox>,
 }
 
@@ -255,15 +256,15 @@ impl ScriptMenuRuntime<'_> {
         mut input: MenuInputs<'_>,
         canvas: &mut ScriptMenuCanvas<'_>,
     ) {
-        let requests: Vec<UiMenuRequest> = input.requests.read().collect();
+        let requests: Vec<UiMenuRequest> = input.requests.drain(..).collect();
         let FrontendMenus {
             menus: frontend_menus,
             restore_lobby,
         } = &mut *self.menu_states.1;
         for request in &requests {
             match request {
-                frame::UiMenuRequestValue::RestoreLobby => *restore_lobby = true,
-                frame::UiMenuRequestValue::Close(name) if name == "game_lobby" => *restore_lobby = false,
+                frame::UiMenuRequest::RestoreLobby => *restore_lobby = true,
+                frame::UiMenuRequest::Close(name) if name == "game_lobby" => *restore_lobby = false,
                 _ => {}
             }
         }
@@ -300,7 +301,7 @@ impl ScriptMenuRuntime<'_> {
         let frontend = *input.screen == AppScreen::MainMenu;
         if (!in_game && !frontend) || (in_game && meta.is_none()) {
             if menus.screen.is_some() {
-                self.out.stop_music.write(frame::UiStopMusic);
+                self.out.stop_music.push(frame::UiStopMusic);
                 self.binding.command = None;
                 *menus = ScriptMenus::default();
             }
@@ -319,7 +320,7 @@ impl ScriptMenuRuntime<'_> {
                 screen: Some(*input.screen),
                 ..Default::default()
             };
-            self.out.stop_music.write(frame::UiStopMusic);
+            self.out.stop_music.push(frame::UiStopMusic);
         }
         let localize = if in_game {
             self.session.map(|state| &state.strings).map(|s| &s.0)
@@ -350,9 +351,7 @@ impl ScriptMenuRuntime<'_> {
             scores_open: in_game
                 && (snapshot.is_some_and(|s| {
                     crate::scoreboard::recorded_hold(s, presentation.client_id())
-                }) || input
-                    .actions
-                    .is_some_and(|a| a.client.kb.scores.active)),
+                }) || input.actions.is_some_and(|a| a.client.kb.scores.active)),
             classes: input.classes,
             weapons: input.weapons.map(|w| w.registry().as_ref()),
             emp_jammed: in_game
@@ -383,7 +382,7 @@ impl ScriptMenuRuntime<'_> {
             if let Some(def) = catalog.get("main")
                 && !def.sound_name.is_empty()
             {
-                self.out.music.write(frame::UiPlayMusicValue {
+                self.out.music.push(frame::UiPlayMusic {
                     alias: def.sound_name.clone(),
                 });
             }
@@ -421,11 +420,11 @@ impl ScriptMenuRuntime<'_> {
         let mut pressed = Pressed::default();
         for request in requests {
             match request {
-                frame::UiMenuRequestValue::Toggle => pressed.escape = true,
-                frame::UiMenuRequestValue::RestoreLobby => {}
-                frame::UiMenuRequestValue::Open(name) => runner.open(&name),
-                frame::UiMenuRequestValue::Close(name) => runner.close(&name),
-                frame::UiMenuRequestValue::Focus { menu, item } => {
+                frame::UiMenuRequest::Toggle => pressed.escape = true,
+                frame::UiMenuRequest::RestoreLobby => {}
+                frame::UiMenuRequest::Open(name) => runner.open(&name),
+                frame::UiMenuRequest::Close(name) => runner.close(&name),
+                frame::UiMenuRequest::Focus { menu, item } => {
                     if let Some(index) = runner.catalog.get(&menu).and_then(|definition| {
                         definition
                             .items
@@ -435,17 +434,17 @@ impl ScriptMenuRuntime<'_> {
                         runner.set_focus(&menu, index);
                     }
                 }
-                frame::UiMenuRequestValue::Key(UiMenuKey::Escape) => pressed.escape = true,
-                frame::UiMenuRequestValue::Key(UiMenuKey::Enter) => pressed.enter = true,
-                frame::UiMenuRequestValue::Key(UiMenuKey::Up) => pressed.up = true,
-                frame::UiMenuRequestValue::Key(UiMenuKey::Down) => pressed.down = true,
-                frame::UiMenuRequestValue::Key(UiMenuKey::Left) => pressed.left = true,
-                frame::UiMenuRequestValue::Key(UiMenuKey::Right) => pressed.right = true,
-                frame::UiMenuRequestValue::Key(UiMenuKey::Home) => pressed.home = true,
-                frame::UiMenuRequestValue::Key(UiMenuKey::End) => pressed.end = true,
-                frame::UiMenuRequestValue::Key(UiMenuKey::Backspace) => pressed.backspace = true,
-                frame::UiMenuRequestValue::Key(UiMenuKey::Delete) => pressed.delete = true,
-                frame::UiMenuRequestValue::Text(text) => pressed.text.push(text),
+                frame::UiMenuRequest::Key(UiMenuKey::Escape) => pressed.escape = true,
+                frame::UiMenuRequest::Key(UiMenuKey::Enter) => pressed.enter = true,
+                frame::UiMenuRequest::Key(UiMenuKey::Up) => pressed.up = true,
+                frame::UiMenuRequest::Key(UiMenuKey::Down) => pressed.down = true,
+                frame::UiMenuRequest::Key(UiMenuKey::Left) => pressed.left = true,
+                frame::UiMenuRequest::Key(UiMenuKey::Right) => pressed.right = true,
+                frame::UiMenuRequest::Key(UiMenuKey::Home) => pressed.home = true,
+                frame::UiMenuRequest::Key(UiMenuKey::End) => pressed.end = true,
+                frame::UiMenuRequest::Key(UiMenuKey::Backspace) => pressed.backspace = true,
+                frame::UiMenuRequest::Key(UiMenuKey::Delete) => pressed.delete = true,
+                frame::UiMenuRequest::Text(text) => pressed.text.push(text),
             }
         }
         // Reopen after a teardown resets the stack; only acknowledgement clears
@@ -687,14 +686,7 @@ impl ScriptMenuCanvas<'_> {
             layers.push((open.name.clone(), def, overrides, slider_parts, focus_rect));
         }
         for (name, def, overrides, extra_items, focus_rect) in &layers {
-            let host = MenuHost {
-                world,
-                dvars,
-                menu: def,
-                locals,
-                open: &menus.stack,
-                focus_rect: *focus_rect,
-            };
+            let host = MenuHost::new(world, def, dvars, locals, &menus.stack, *focus_rect);
             let mut owner_draw = |args: OwnerDrawArgs<'_>, frame: &mut ChromeFrame| {
                 if args.item.owner_draw == 181
                     && let Some(map_namespace) = self.hud_images.map_namespace()
@@ -770,19 +762,12 @@ impl ScriptMenuCanvas<'_> {
             list.cmds.extend(frame.list.cmds);
         }
         menus.reported = reported;
-        let mut fonts: HashMap<String, &asset_game::FontDef> = HashMap::new();
         for cmd in &list.cmds {
             let _ = self
                 .hud_images
                 .get_native(cmd.material_namespace, &cmd.material, &self.gpu);
-            if let Draw2dOp::TextRun { font, .. } = &cmd.op
-                && !fonts.contains_key(font)
-                && let Some(def) = catalog.font(font)
-            {
-                fonts.insert(font.clone(), def);
-            }
         }
-        let (quads, _) = tessellate_fonts(&list, &fonts);
+        let quads = crate::chrome::tessellate_with_catalog(&list, Some(catalog));
         if !quads.is_empty() {
             self.pass.script_menus = TessJob::Quads(quads);
         }
@@ -791,7 +776,7 @@ impl ScriptMenuCanvas<'_> {
 
 pub(crate) fn update_script_menus(
     frame: &mut frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
@@ -994,14 +979,14 @@ fn handle_input(
     let Some(def) = runner.catalog.get(&top) else {
         return;
     };
-    let host = MenuHost {
-        world: runner.world,
-        dvars: runner.dvars,
-        menu: def,
-        locals: runner.locals,
-        open: &runner.menus.stack,
-        focus_rect: None,
-    };
+    let host = MenuHost::new(
+        runner.world,
+        def,
+        runner.dvars,
+        runner.locals,
+        &runner.menus.stack,
+        None,
+    );
     let rects = item_screen_rects(def, &host, surface, runner.exprs);
     let visible = runner.visible_items(&top);
     if let Some((menu, index)) = runner.menus.slider_drag.clone() {
@@ -1039,14 +1024,14 @@ fn flush_outputs(
     local: sim::ClientId,
 ) {
     for command in menus.bind_requests.drain(..) {
-        out.binds.write(frame::UiBindRequestValue { command });
+        out.binds.push(frame::UiBindRequest { command });
     }
     for alias in menus.sounds.drain(..) {
-        out.sounds.write(frame::UiPlaySoundValue { alias });
+        out.sounds.push(frame::UiPlaySound { alias });
     }
     for text in menus.exec.drain(..) {
         diag::info!(Ui, "menu exec: {text}");
-        out.exec.write(frame::UiExecCommandValue { text });
+        out.exec.push(frame::UiExecCommand { text });
     }
     let private_host =
         dvars.get("ui_lobby_host") == Some("1") && dvars.get("ui_lobby_public") != Some("1");
@@ -1057,7 +1042,7 @@ fn flush_outputs(
             return true;
         }
         diag::info!(Ui, "menu exec: disconnect");
-        out.exec.write(frame::UiExecCommandValue {
+        out.exec.push(frame::UiExecCommand {
             text: "disconnect".into(),
         });
         false
@@ -1074,7 +1059,7 @@ fn flush_outputs(
                 .and_then(|n| n.checked_sub(1))
                 .filter(|slot| *slot < sim::match_state::PERSONAL_CLASS_SLOTS)
         {
-            out.exec.write(frame::UiExecCommandValue {
+            out.exec.push(frame::UiExecCommand {
                 text: format!("spawn {slot} &"),
             });
             continue;

@@ -1,4 +1,15 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    bytemuck::Pod,
+    bytemuck::Zeroable,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct Bounds {
     mid: [f32; 3],
     half: [f32; 3],
@@ -104,7 +115,7 @@ pub const AABB_NODE_STRIDE: usize = 44;
 
 pub const MAX_CLIP_PLANES: usize = 16;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AabbNodeView {
     pub bounds: Bounds,
 
@@ -154,27 +165,6 @@ pub struct DpvsVisData<'a> {
     pub smodel_vis: &'a mut [u8],
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AabbCullStats {
-    pub nodes_visited: u32,
-
-    pub nodes_rejected: u32,
-
-    pub nodes_accepted_whole: u32,
-
-    pub planes_dropped: u32,
-    pub surfaces_admitted: u32,
-    pub surfaces_rejected_by_bounds: u32,
-
-    pub surfaces_admitted_unbounded: u32,
-    pub smodels_admitted: u32,
-    pub smodels_rejected_by_bounds: u32,
-
-    pub smodels_admitted_unbounded: u32,
-
-    pub clip_planes_overflow: u32,
-}
-
 #[inline]
 fn plane_dist_radius(bounds: Bounds, plane: [f32; 4]) -> (f32, f32) {
     let (mid, half) = (bounds.mid(), bounds.half());
@@ -203,66 +193,42 @@ pub fn bounds_culled(bounds: Bounds, planes: &[[f32; 4]]) -> bool {
     planes.iter().any(|&plane| bounds_outside(bounds, plane))
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SkyCullStats {
-    pub already_visible: u32,
-    pub admitted: u32,
-    pub rejected_by_bounds: u32,
-
-    pub admitted_unbounded: u32,
-
-    pub missing_slot: u32,
-}
-
 pub fn add_sky_surfaces_dpvs(
     sky_start_surfs: &[u32],
     surfaces_bounds: &[Bounds],
     planes_without_far: &[[f32; 4]],
     surface_vis: &mut [u8],
-) -> SkyCullStats {
-    let mut stats = SkyCullStats::default();
+) {
     for &surf in sky_start_surfs {
         let surf = surf as usize;
         let Some(slot) = surface_vis.get_mut(surf) else {
-            stats.missing_slot = stats.missing_slot.saturating_add(1);
             continue;
         };
         if *slot != 0 {
-            stats.already_visible = stats.already_visible.saturating_add(1);
             continue;
         }
-        match surfaces_bounds.get(surf) {
-            Some(&bounds) if !planes_without_far.is_empty() => {
-                if bounds_culled(bounds, planes_without_far) {
-                    stats.rejected_by_bounds = stats.rejected_by_bounds.saturating_add(1);
-                    continue;
-                }
-                stats.admitted = stats.admitted.saturating_add(1);
-            }
-            Some(_) => stats.admitted = stats.admitted.saturating_add(1),
-            None => stats.admitted_unbounded = stats.admitted_unbounded.saturating_add(1),
+        if !planes_without_far.is_empty()
+            && let Some(&bounds) = surfaces_bounds.get(surf)
+            && bounds_culled(bounds, planes_without_far)
+        {
+            continue;
         }
         *slot = 1;
     }
-    stats
 }
 
 pub fn add_aabb_tree_surfaces_in_frustum(
     tree: &AabbTreeCull<'_>,
     clip_planes: &[[f32; 4]],
     out: &mut DpvsVisData<'_>,
-    stats: &mut AabbCullStats,
 ) {
     if tree.nodes.is_empty() {
         return;
     }
     let mut root = [[0.0f32; 4]; MAX_CLIP_PLANES];
     let count = clip_planes.len().min(MAX_CLIP_PLANES);
-    if clip_planes.len() > MAX_CLIP_PLANES {
-        stats.clip_planes_overflow += (clip_planes.len() - MAX_CLIP_PLANES) as u32;
-    }
     root[..count].copy_from_slice(&clip_planes[..count]);
-    add_node(tree, 0, &root[..count], out, stats);
+    add_node(tree, 0, &root[..count], out);
 }
 
 pub struct AabbSphereBits<'a> {
@@ -355,35 +321,27 @@ fn add_node(
     index: usize,
     clip_planes: &[[f32; 4]],
     out: &mut DpvsVisData<'_>,
-    stats: &mut AabbCullStats,
 ) {
     let Some(node) = tree.nodes.get(index) else {
         return;
     };
-    stats.nodes_visited += 1;
     let bounds = node.bounds;
 
     let mut child = [[0.0f32; 4]; MAX_CLIP_PLANES];
     let mut child_count = 0usize;
     for &plane in clip_planes {
         if bounds_outside(bounds, plane) {
-            stats.nodes_rejected += 1;
             return;
         }
         if bounds_straddle(bounds, plane) {
             child[child_count] = plane;
             child_count += 1;
-        } else {
-            stats.planes_dropped += 1;
         }
     }
     let child = &child[..child_count];
 
     if child.is_empty() {
-        stats.nodes_accepted_whole += 1;
-        let (start, count) = node_span(tree, node);
-        admit_span(tree, start, count, &[], out, stats);
-        admit_smodels(tree, node, &[], out, stats);
+        admit_node_contents(tree, node, &[], out);
         return;
     }
 
@@ -391,88 +349,69 @@ fn add_node(
         if node.children_offset > 0 {
             let child0 = index + (node.children_offset as usize) / AABB_NODE_STRIDE;
             for c in 0..usize::from(node.child_count) {
-                add_node(tree, child0 + c, child, out, stats);
+                add_node(tree, child0 + c, child, out);
             }
         }
         return;
     }
 
-    let (start, count) = node_span(tree, node);
-    admit_span(tree, start, count, child, out, stats);
-    admit_smodels(tree, node, child, out, stats);
+    admit_node_contents(tree, node, child, out);
 }
 
-fn admit_span(
-    tree: &AabbTreeCull<'_>,
-    start: u16,
-    count: u16,
-    clip_planes: &[[f32; 4]],
-    out: &mut DpvsVisData<'_>,
-    stats: &mut AabbCullStats,
-) {
-    let start = usize::from(start);
-    for i in 0..usize::from(count) {
-        let Some(&surf) = tree.sorted_surf_index.get(start + i) else {
-            break;
-        };
-        let surf = usize::from(surf);
-        let Some(slot) = out.surface_vis.get(surf) else {
-            continue;
-        };
-        if *slot != 0 {
-            continue;
-        }
-        match tree.surfaces_bounds.get(surf) {
-            Some(&bounds) if !clip_planes.is_empty() => {
-                if bounds_culled(bounds, clip_planes) {
-                    stats.surfaces_rejected_by_bounds += 1;
-                    continue;
-                }
-                stats.surfaces_admitted += 1;
-            }
-            Some(_) => stats.surfaces_admitted += 1,
-
-            None => stats.surfaces_admitted_unbounded += 1,
-        }
-        if let Some(slot) = out.surface_vis.get_mut(surf) {
-            *slot = 1;
-        }
-    }
-}
-
-fn admit_smodels(
+fn admit_node_contents(
     tree: &AabbTreeCull<'_>,
     node: &AabbNodeView,
     clip_planes: &[[f32; 4]],
     out: &mut DpvsVisData<'_>,
-    stats: &mut AabbCullStats,
 ) {
-    let start = node.smodel_index_start as usize;
-    for i in 0..usize::from(node.smodel_index_count) {
-        let Some(&smodel) = tree.smodel_indexes.get(start + i) else {
+    let (start, count) = node_span(tree, node);
+    admit_vis_indices(
+        tree.sorted_surf_index,
+        usize::from(start),
+        usize::from(count),
+        tree.surfaces_bounds,
+        clip_planes,
+        out.surface_vis,
+    );
+    admit_vis_indices(
+        tree.smodel_indexes,
+        node.smodel_index_start as usize,
+        usize::from(node.smodel_index_count),
+        tree.smodel_bounds,
+        clip_planes,
+        out.smodel_vis,
+    );
+}
+
+fn admit_vis_indices(
+    indices: &[u16],
+    start: usize,
+    count: usize,
+    bounds_table: &[Bounds],
+    clip_planes: &[[f32; 4]],
+    vis: &mut [u8],
+) {
+    if vis.is_empty() {
+        return;
+    }
+    for i in 0..count {
+        let Some(&idx) = indices.get(start + i) else {
             break;
         };
-        let smodel = usize::from(smodel);
-        let Some(slot) = out.smodel_vis.get(smodel) else {
+        let idx = usize::from(idx);
+        let Some(slot) = vis.get_mut(idx) else {
             continue;
         };
         if *slot != 0 {
             continue;
         }
-        match tree.smodel_bounds.get(smodel) {
-            Some(&bounds) if !clip_planes.is_empty() => {
-                if bounds_culled(bounds, clip_planes) {
-                    stats.smodels_rejected_by_bounds += 1;
-                    continue;
-                }
-                stats.smodels_admitted += 1;
-            }
-            Some(_) => stats.smodels_admitted += 1,
-            None => stats.smodels_admitted_unbounded += 1,
+        if !clip_planes.is_empty()
+            && let Some(&bounds) = bounds_table.get(idx)
+            && bounds_culled(bounds, clip_planes)
+        {
+            continue;
         }
-        if let Some(slot) = out.smodel_vis.get_mut(smodel) {
-            *slot = 1;
-        }
+        *slot = 1;
     }
 }
 
@@ -481,19 +420,13 @@ pub fn admit_cell_root_span(
     start: u16,
     count: u16,
     out: &mut DpvsVisData<'_>,
-    stats: &mut AabbCullStats,
 ) {
-    let start = usize::from(start);
-    for i in 0..usize::from(count) {
-        let Some(&surf) = sorted_surf_index.get(start + i) else {
-            break;
-        };
-        let surf = usize::from(surf);
-        if let Some(slot) = out.surface_vis.get_mut(surf)
-            && *slot == 0
-        {
-            *slot = 1;
-            stats.surfaces_admitted_unbounded += 1;
-        }
-    }
+    admit_vis_indices(
+        sorted_surf_index,
+        usize::from(start),
+        usize::from(count),
+        &[],
+        &[],
+        out.surface_vis,
+    );
 }

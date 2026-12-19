@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+use crate::AudioState;
 use frame::FrameState;
 use net::NetState;
-use crate::AudioState;
 
 pub(crate) const DEFAULT_FADE_MS: u32 = 500;
 

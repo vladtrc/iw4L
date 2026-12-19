@@ -117,7 +117,7 @@ pub(crate) fn prepare_atlas(
         doors: atlas
             .portals
             .iter()
-            .map(|portal| render_frame::PortalPair {
+            .map(|portal| render_gpu::contracts::PortalPair {
                 a: door(&portal.a),
                 b: door(&portal.b),
                 flip: portal.flip,

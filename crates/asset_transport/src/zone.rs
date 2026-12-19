@@ -100,10 +100,34 @@ impl std::error::Error for ZoneOpenError {
     }
 }
 
+/// Shared inflated source bytes used during cooking.
+#[derive(Clone)]
+pub struct ZoneBytes(Arc<Vec<u8>>);
+
+impl From<Vec<u8>> for ZoneBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(Arc::new(bytes))
+    }
+}
+
+impl std::ops::Deref for ZoneBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+impl ZoneBytes {
+    pub fn as_slice(&self) -> &[u8] {
+        self
+    }
+}
+
 pub struct ZoneImage {
     pub game: FamilyId,
     pub version: u32,
-    pub bytes: Vec<u8>,
+    pub bytes: ZoneBytes,
 
     pub iw4_wire_format: Option<Iw4WireFormat>,
 }
@@ -143,11 +167,14 @@ impl ZoneImage {
 
 pub fn open_zone_shared(path: impl AsRef<Path>) -> Result<Arc<ZoneImage>, ZoneOpenError> {
     let path = path.as_ref();
+    // A source-mode weak cache must never bypass packed admission.
+    if crate::iwpack::selected_pack_active() {
+        return open_zone(path).map(Arc::new);
+    }
     let Some(key) = source_key(path) else {
         return open_zone(path).map(Arc::new);
     };
     if let Some(image) = shared_live(&key) {
-        SHARED_HIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return Ok(image);
     }
     let flight = flight_for(&key);
@@ -156,7 +183,6 @@ pub fn open_zone_shared(path: impl AsRef<Path>) -> Result<Arc<ZoneImage>, ZoneOp
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     if let Some(image) = shared_live(&key) {
-        SHARED_HIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return Ok(image);
     }
     let image = Arc::new(open_zone(path)?);
@@ -164,19 +190,9 @@ pub fn open_zone_shared(path: impl AsRef<Path>) -> Result<Arc<ZoneImage>, ZoneOp
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(key, Arc::downgrade(&image));
-    SHARED_MISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
     Ok(image)
 }
-
-pub fn zone_share_counts() -> (u64, u64) {
-    (
-        SHARED_HIT.load(std::sync::atomic::Ordering::Relaxed),
-        SHARED_MISS.load(std::sync::atomic::Ordering::Relaxed),
-    )
-}
-
-static SHARED_HIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static SHARED_MISS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 type ZoneSourceKey = (std::path::PathBuf, u64);
 
@@ -214,14 +230,19 @@ fn flight_for(key: &ZoneSourceKey) -> Arc<Mutex<()>> {
 
 pub fn open_zone(path: impl AsRef<Path>) -> Result<ZoneImage, ZoneOpenError> {
     let path = path.as_ref();
+    crate::iwpack::note_raw_zone(path).map_err(|reason| {
+        ZoneOpenError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            reason,
+        ))
+    })?;
     let result = std::fs::read(path)
         .map_err(ZoneOpenError::Io)
         .and_then(|bytes| parse_zone_image(&bytes));
-    let image = result.map_err(|source| ZoneOpenError::AtPath {
+    result.map_err(|source| ZoneOpenError::AtPath {
         path: path.to_owned(),
         source: Box::new(source),
-    })?;
-    Ok(image)
+    })
 }
 
 fn select_iw4_table(image: &[u8]) -> Result<WireAssetTable<'_>, ZoneOpenError> {
@@ -318,7 +339,7 @@ pub fn parse_iw4_zone_image(bytes: &[u8]) -> Result<ZoneImage, ZoneOpenError> {
     Ok(ZoneImage {
         game: FamilyId::IW4,
         version: header.version,
-        bytes: image,
+        bytes: image.into(),
         iw4_wire_format,
     })
 }

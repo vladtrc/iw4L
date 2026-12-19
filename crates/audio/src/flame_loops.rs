@@ -61,10 +61,11 @@ pub(crate) fn update(
     weapons: Option<&assets::PreparedWeapons>,
 ) {
     let Some(runtime) = audio.runtime.as_ref() else {
+        audio.flame_fires.clear();
         return;
     };
     if audio.sound_bank.is_none() || weapons.is_none() {
-        for _ in audio.flame_fires.read(&mut audio.flame_fire_cursor) {}
+        audio.flame_fires.clear();
         audio.flame_streams.clear(runtime);
         return;
     }
@@ -78,11 +79,7 @@ pub(crate) fn update(
             false
         }
     });
-    let fires: Vec<_> = audio
-        .flame_fires
-        .read(&mut audio.flame_fire_cursor)
-        .cloned()
-        .collect();
+    let fires = std::mem::take(&mut audio.flame_fires);
     let now = frame.time.elapsed_secs();
     for entry in net.centity_slots.iter_entries() {
         let entity = entry.id;

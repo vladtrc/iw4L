@@ -315,10 +315,10 @@ pub(crate) fn sync_profile(
     if sent.0.as_ref() == Some(&next) {
         return;
     }
-    if let Err(error) = net.action_inbox.push(
-        local,
-        sim::ClientAction::SetProfile { profile: selection },
-    ) {
+    if let Err(error) = net
+        .action_inbox
+        .push(local, sim::ClientAction::SetProfile { profile: selection })
+    {
         diag::warn!(Console, "profile: not queued — {error}");
     } else {
         sent.0 = Some(next);

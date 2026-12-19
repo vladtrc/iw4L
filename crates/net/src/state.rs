@@ -2,16 +2,13 @@ use frame::{EventJournal, JournalCursor, RuntimeRole, Tracked};
 
 use crate::authority::inbox::{AuthorityClock, ClientActionInbox, ClientCommandInbox};
 use crate::authority::runtime::{
-    AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples, DumpDeathLog,
-    LastAuthorityRoster, ListenFanoutCensus, NetDiagnostics, PendingAcks, PendingAuthorityInput,
-    PendingConnectionFaults, PendingStepResult, ServerTick,
+    AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples, LastAuthorityRoster,
+    NetDiagnostics, PendingAcks, PendingAuthorityInput, PendingConnectionFaults, PendingStepResult,
+    ServerTick,
 };
-use crate::client::frame_census::UpdatePhaseCensus;
-use crate::client::frame_clock::{FrameClock, GameActive, GameJoinCensus};
+use crate::client::frame_clock::{FrameClock, GameActive};
 use crate::client::input::{ClientActionInput, LookState};
-use crate::client::presentation::entities::{
-    CEntityBirthCensus, CEntityRetired, CEntitySlots, SelectedEntityTick,
-};
+use crate::client::presentation::entities::{CEntityRetired, CEntitySlots, SelectedEntityTick};
 use crate::client::presentation::entity_event_dispatch::{
     AppliedEntityEventWalk, EntityBulletHit, EntityEjectBrass, EntityEventCursor, EntityEventSound,
     EntityExplosion, EntityGrenadeContact, EntityMeleeBlood, EntityMovementSound, EntityObituary,
@@ -19,7 +16,7 @@ use crate::client::presentation::entity_event_dispatch::{
     WeaponFirePingBus,
 };
 use crate::client::presentation::presented::{
-    LocalPresentClient, LocalPresentation, PresentLocalCensus, PresentedSnapshot, ViewweaponAim,
+    LocalPresentClient, LocalPresentation, PresentedSnapshot, ViewweaponAim,
 };
 use crate::client::realtime::ClientRealtime;
 use crate::client::runtime::{
@@ -130,8 +127,6 @@ pub struct NetState {
     pub pending_game_notify: PendingGameNotify,
     pub pending_scoreboard: PendingScoreboard,
     pub(crate) fixed_span_open: bool,
-    pub listen_fanout_census: ListenFanoutCensus,
-    pub dump_death_log: DumpDeathLog,
     pub last_authority_roster: LastAuthorityRoster,
     pub pending_connection_faults: PendingConnectionFaults,
 
@@ -147,11 +142,9 @@ pub struct NetState {
     pub client_clock: ClientClock,
     pub frame_clock: FrameClock,
     pub game_active: GameActive,
-    pub game_join_census: GameJoinCensus,
     pub client_realtime: ClientRealtime,
     pub received_ticks: ReceivedTicks,
     pub last_adopted: LastAdoptedSnapshot,
-    pub present_local_census: PresentLocalCensus,
     pub pending_presented_entity_events: PendingPresentedEntityEvents,
     pub pending_pellet_fx: PendingPelletFx,
     pub pending_accepted_impacts: PendingAcceptedImpacts,
@@ -165,11 +158,9 @@ pub struct NetState {
     pub gameplay_send_pacer: GameplaySendPacer,
     pub remote_proxy: RemoteProxyState,
     pub scoreboard: Scoreboard,
-    pub update_phase_census: UpdatePhaseCensus,
     pub viewweapon_aim: ViewweaponAim,
     pub selected_entity_tick: SelectedEntityTick,
     pub centity_slots: CEntitySlots,
-    pub centity_birth_census: CEntityBirthCensus,
     pub entity_event_cursor: EntityEventCursor,
     pub applied_entity_event_walk: AppliedEntityEventWalk,
     pub unsupported_entity_events: UnsupportedEntityEvents,
@@ -177,16 +168,17 @@ pub struct NetState {
     pub dispatched_events: DispatchedEntityEvents,
 
     // Journals
-    pub accepted_impacts: EventJournal<AcceptedImpact>,
-    pub impact_reconstruction: EventJournal<ImpactReconstruction>,
+    pub accepted_impacts: Vec<AcceptedImpact>,
+    pub impact_reconstruction: Vec<ImpactReconstruction>,
     pub reliable_control_events: EventJournal<ReliableControlEvent>,
-    pub svc_local_sounds: EventJournal<SvcLocalSound>,
+    pub svc_local_sounds: Vec<SvcLocalSound>,
     pub svc_script_audio: EventJournal<SvcScriptAudio>,
-    pub svc_objectives: EventJournal<SvcObjective>,
-    pub svc_card_slots: EventJournal<SvcCardSlotCmd>,
-    pub svc_open_menus: EventJournal<SvcOpenMenuCmd>,
+    pub svc_objectives: Vec<SvcObjective>,
+    pub svc_card_slots: Vec<SvcCardSlotCmd>,
+    pub svc_open_menus: Vec<SvcOpenMenuCmd>,
     pub svc_hud_splashes: EventJournal<SvcHudSplash>,
-    pub svc_game_notifies: EventJournal<SvcGameNotify>,
+    pub svc_game_notifies: Vec<SvcGameNotify>,
+    pub svc_chat_notifies: Vec<SvcGameNotify>,
     pub(crate) weapon_switch_cursor: JournalCursor,
 
     // Master & optional dynamic state
@@ -205,7 +197,6 @@ pub struct NetState {
     pub archive_budget: Option<ArchiveBudget>,
 
     // Internal per-system state (formerly Local<T>)
-    pub(crate) ingress_queue_census: Option<i64>,
     pub(crate) signon_last_installed_serial: u64,
     pub(crate) signon_bridge_observation: SignonBridgeObservation,
     pub(crate) map_load_sent: Option<(u64, u32)>,
@@ -257,8 +248,6 @@ impl NetState {
             pending_game_notify: PendingGameNotify::default(),
             pending_scoreboard: PendingScoreboard::default(),
             fixed_span_open: false,
-            listen_fanout_census: ListenFanoutCensus::default(),
-            dump_death_log: DumpDeathLog::default(),
             last_authority_roster: LastAuthorityRoster::default(),
             pending_connection_faults: PendingConnectionFaults::default(),
             look_state: LookState::default(),
@@ -272,11 +261,9 @@ impl NetState {
             client_clock: ClientClock::default(),
             frame_clock: FrameClock::default(),
             game_active: GameActive::default(),
-            game_join_census: GameJoinCensus::default(),
             client_realtime: ClientRealtime::default(),
             received_ticks: ReceivedTicks::default(),
             last_adopted: LastAdoptedSnapshot::default(),
-            present_local_census: PresentLocalCensus::default(),
             pending_presented_entity_events: PendingPresentedEntityEvents::default(),
             pending_pellet_fx: PendingPelletFx::default(),
             pending_accepted_impacts: PendingAcceptedImpacts::default(),
@@ -290,26 +277,25 @@ impl NetState {
             gameplay_send_pacer: GameplaySendPacer::default(),
             remote_proxy: RemoteProxyState::default(),
             scoreboard: Scoreboard::default(),
-            update_phase_census: UpdatePhaseCensus::default(),
             viewweapon_aim: ViewweaponAim::default(),
             selected_entity_tick: SelectedEntityTick::default(),
             centity_slots: CEntitySlots::default(),
-            centity_birth_census: CEntityBirthCensus::default(),
             entity_event_cursor: EntityEventCursor::default(),
             applied_entity_event_walk: AppliedEntityEventWalk::default(),
             unsupported_entity_events: UnsupportedEntityEvents::default(),
             weapon_fire_ping_bus: WeaponFirePingBus::default(),
             dispatched_events: DispatchedEntityEvents::default(),
-            accepted_impacts: EventJournal::default(),
-            impact_reconstruction: EventJournal::default(),
+            accepted_impacts: Vec::new(),
+            impact_reconstruction: Vec::new(),
             reliable_control_events: EventJournal::default(),
-            svc_local_sounds: EventJournal::default(),
+            svc_local_sounds: Vec::new(),
             svc_script_audio: EventJournal::default(),
-            svc_objectives: EventJournal::default(),
-            svc_card_slots: EventJournal::default(),
-            svc_open_menus: EventJournal::default(),
+            svc_objectives: Vec::new(),
+            svc_card_slots: Vec::new(),
+            svc_open_menus: Vec::new(),
             svc_hud_splashes: EventJournal::default(),
-            svc_game_notifies: EventJournal::default(),
+            svc_game_notifies: Vec::new(),
+            svc_chat_notifies: Vec::new(),
             weapon_switch_cursor: JournalCursor::default(),
             master_launch_intent,
             pending_master_menu_action: PendingMasterMenuAction::default(),
@@ -324,7 +310,6 @@ impl NetState {
             match_descriptor: None,
             local_account: None,
             archive_budget: None,
-            ingress_queue_census: None,
             signon_last_installed_serial: 0,
             signon_bridge_observation: SignonBridgeObservation::default(),
             map_load_sent: None,
@@ -345,17 +330,18 @@ impl NetState {
         }
     }
 
+    pub(crate) fn push_game_notify(&mut self, cmd: SvcGameNotify) {
+        if cmd.tag == crate::SVC_CHAT {
+            self.svc_chat_notifies.push(cmd);
+        } else {
+            self.svc_game_notifies.push(cmd);
+        }
+    }
+
     pub fn advance_journals(&mut self) {
-        self.accepted_impacts.advance();
-        self.impact_reconstruction.advance();
         self.reliable_control_events.advance();
-        self.svc_local_sounds.advance();
         self.svc_script_audio.advance();
-        self.svc_objectives.advance();
-        self.svc_card_slots.advance();
-        self.svc_open_menus.advance();
         self.svc_hud_splashes.advance();
-        self.svc_game_notifies.advance();
     }
 
     pub fn exit_timeline_scope(&mut self, role: RuntimeRole) {
@@ -365,9 +351,7 @@ impl NetState {
         }
         self.frame_clock = FrameClock::default();
         self.game_active = GameActive::default();
-        self.game_join_census = GameJoinCensus::default();
         self.last_adopted = LastAdoptedSnapshot::default();
-        self.present_local_census = PresentLocalCensus::default();
         self.pending_presented_entity_events = PendingPresentedEntityEvents::default();
         self.pending_pellet_fx = PendingPelletFx::default();
         self.pending_accepted_impacts = PendingAcceptedImpacts::default();
@@ -376,7 +360,6 @@ impl NetState {
         self.scoreboard = Scoreboard::default();
         self.selected_entity_tick = SelectedEntityTick::default();
         self.centity_slots = CEntitySlots::default();
-        self.centity_birth_census = CEntityBirthCensus::default();
         self.entity_event_cursor = EntityEventCursor::default();
         self.dispatched_events.clear();
         self.accepted_impacts.clear();
@@ -388,11 +371,12 @@ impl NetState {
         self.svc_open_menus.clear();
         self.svc_hud_splashes.clear();
         self.svc_game_notifies.clear();
+        self.svc_chat_notifies.clear();
     }
 
     pub fn enter_timeline_scope(&mut self, role: RuntimeRole) {
         if role.runs_client() {
-            self.impact_reconstruction.write(ImpactReconstruction);
+            self.impact_reconstruction.push(ImpactReconstruction);
         }
     }
 

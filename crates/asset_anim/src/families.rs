@@ -46,3 +46,99 @@ pub fn install_animation_families(families: AnimationFamilies) -> Result<(), &'s
 pub fn animation_family(id: FamilyId) -> Option<&'static AnimationFamily> {
     FAMILIES.get()?.0.get(&id)
 }
+
+use crate::{NamedAnimCondition, ParsedAnimCondition, UnknownCondition, UnknownDefine};
+pub const TREYARCH_ANIM_GRAMMAR: PlayerAnimGrammar = PlayerAnimGrammar {
+    numeric_modifiers: &["blendouttime", "animrate"],
+    flag_modifiers: &["grenadeanim", "weapontimescale", "allowmovementinterrupt"],
+    unknown_defines: UnknownDefine::SkipLine,
+    unknown_conditions: UnknownCondition::SkipItem,
+    named_conditions: &[
+        NamedAnimCondition {
+            name: "stance",
+            value: "crouch",
+            conditions: &[ParsedAnimCondition {
+                index: anim_iw4::ANIM_COND_MOVETYPE,
+                bitflags: true,
+                bits: 209092,
+                value: 0,
+            }],
+        },
+        NamedAnimCondition {
+            name: "stance",
+            value: "prone",
+            conditions: &[ParsedAnimCondition {
+                index: anim_iw4::ANIM_COND_MOVETYPE,
+                bitflags: true,
+                bits: 776,
+                value: 0,
+            }],
+        },
+        NamedAnimCondition {
+            name: "stance",
+            value: "stand",
+            conditions: &[ParsedAnimCondition {
+                index: anim_iw4::ANIM_COND_MOVETYPE,
+                bitflags: true,
+                bits: 18446744073709341747,
+                value: 0,
+            }],
+        },
+        NamedAnimCondition {
+            name: "direction",
+            value: "backward",
+            conditions: &[
+                ParsedAnimCondition {
+                    index: anim_iw4::ANIM_COND_MOVETYPE,
+                    bitflags: true,
+                    bits: 10912,
+                    value: 0,
+                },
+                ParsedAnimCondition {
+                    index: anim_iw4::ANIM_COND_STRAFING,
+                    bitflags: false,
+                    bits: 0,
+                    value: 0,
+                },
+            ],
+        },
+        NamedAnimCondition {
+            name: "direction",
+            value: "forward",
+            conditions: &[
+                ParsedAnimCondition {
+                    index: anim_iw4::ANIM_COND_MOVETYPE,
+                    bitflags: true,
+                    bits: 18446744073709540703,
+                    value: 0,
+                },
+                ParsedAnimCondition {
+                    index: anim_iw4::ANIM_COND_STRAFING,
+                    bitflags: false,
+                    bits: 0,
+                    value: 0,
+                },
+            ],
+        },
+        NamedAnimCondition {
+            name: "direction",
+            value: "left",
+            conditions: &[ParsedAnimCondition {
+                index: anim_iw4::ANIM_COND_STRAFING,
+                bitflags: false,
+                bits: 0,
+                value: 1,
+            }],
+        },
+        NamedAnimCondition {
+            name: "direction",
+            value: "right",
+            conditions: &[ParsedAnimCondition {
+                index: anim_iw4::ANIM_COND_STRAFING,
+                bitflags: false,
+                bits: 0,
+                value: 2,
+            }],
+        },
+    ],
+};

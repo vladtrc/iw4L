@@ -442,7 +442,7 @@ impl<'a> Walker<'a> {
     fn eval(&self, frame: &Frame<'_>, e: &Eval) -> Result<i64> {
         Ok(match e {
             Eval::Num(n) => *n,
-            Eval::Op(op, a, b) => {
+            Eval::Bin(op, a, b) => {
                 let a = self.eval(frame, a)?;
                 let b = self.eval(frame, b)?;
                 match op {
@@ -474,13 +474,13 @@ impl<'a> Walker<'a> {
                 kind,
             } => {
                 let mut p = frame.vars[*var].ok_or(WalkError::Schema)?;
-                for &(off, deref) in steps {
+                for &(off, deref) in *steps {
                     p = p.at(off);
                     if deref {
                         p = self.deref(p)?;
                     }
                 }
-                for (idx, stride) in indices {
+                for (idx, stride) in *indices {
                     let i = self.eval(frame, idx)?;
                     p = p.at((i as u32).wrapping_mul(*stride));
                 }
@@ -523,7 +523,7 @@ impl<'a> Walker<'a> {
                 StartLoad::None => {}
             }
         }
-        self.run_body(frame, f.var, &f.body, false)
+        self.run_body(frame, f.var, f.body, false)
     }
 
     fn run_body(
@@ -560,7 +560,7 @@ impl<'a> Walker<'a> {
                 }
             }
             Op::Chain(cases) => {
-                for (cond, body) in cases {
+                for (cond, body) in *cases {
                     let take = match cond {
                         Some(c) => self.eval(frame, c)? != 0,
                         None => true,
@@ -788,7 +788,7 @@ impl<'a> Walker<'a> {
                 frame.vars[root.var] = Some(at);
                 self.run_load(&mut frame, schema.root, true)?;
 
-                let ty = asset_type_for(&schema.name).ok_or(WalkError::Schema)?;
+                let ty = asset_type_for(schema.name).ok_or(WalkError::Schema)?;
                 let header = self.mem.bytes(at, root.size as usize)?.to_vec();
                 let image_data = if ty == AssetType::Image {
                     match self.mem.ptr_at(at)? {

@@ -1,11 +1,10 @@
 use crate::draw2d::{
-    Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, TextRunGlow, tessellate_fonts,
+    Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, TextRunGlow, tessellate_single_font,
 };
 use crate::gpu_list::TessJob;
 use crate::surface::Hud2dSurface;
 use asset_game::{FontDef, MenuCatalog};
 use sim::{ActorOverlay, ScriptDvars};
-use std::collections::HashMap;
 
 fn color(dvars: ScriptDvars<'_>, key: &str, default: [f32; 4]) -> [f32; 4] {
     let Some(raw) = dvars.string(key) else {
@@ -77,8 +76,7 @@ pub(crate) fn draw(
         text_scale,
         (name_color, glow_color),
     );
-    let fonts = HashMap::from([(font_name.to_owned(), font)]);
-    let (quads, _) = tessellate_fonts(&list, &fonts);
+    let quads = tessellate_single_font(&list, font_name, font);
     if quads.is_empty() {
         TessJob::Hide
     } else {

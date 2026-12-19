@@ -1,5 +1,3 @@
-use crate::ENTITYNUM_NONE;
-
 pub const KILLCAM_DEFAULT_LERP_MS: i32 = 300;
 
 pub const KILLCAM_TURRET_LERP_MS: i32 = 900;
@@ -55,7 +53,7 @@ pub const KILLCAM_EXIT_STEPS: [KillcamExitStep; 6] = [
     KillcamExitStep::FreeActiveFx,
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum KillCamMode {
     Mode0 = 0,
@@ -72,15 +70,6 @@ pub enum KillCamMode {
 impl KillCamMode {
     pub const fn as_u8(self) -> u8 {
         self as u8
-    }
-}
-
-#[inline]
-pub fn mode0_from_kill_cam_entity(kill_cam_entity: i32) -> Option<KillCamMode> {
-    if kill_cam_entity == ENTITYNUM_NONE {
-        Some(KillCamMode::Mode0)
-    } else {
-        None
     }
 }
 

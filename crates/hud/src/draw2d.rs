@@ -74,6 +74,43 @@ pub struct Draw2dCmd {
     pub layer: u8,
 }
 
+impl Draw2dCmd {
+    pub(crate) fn stretch_pic(
+        rect: [f32; 4],
+        color: [f32; 4],
+        material: String,
+        material_namespace: asset_core::FamilyId,
+        provenance: Draw2dProvenance,
+        layer: u8,
+    ) -> Self {
+        Self {
+            x: rect[0],
+            y: rect[1],
+            w: rect[2],
+            h: rect[3],
+            s0: 0.0,
+            t0: 0.0,
+            s1: 1.0,
+            t1: 1.0,
+            color,
+            material,
+            material_namespace,
+            op: Draw2dOp::StretchPic,
+            provenance,
+            layer,
+        }
+    }
+}
+
+pub(crate) fn tessellate_single_font(
+    list: &Draw2dList,
+    font_name: &str,
+    font: &FontDef,
+) -> Vec<Draw2dQuad> {
+    let fonts = HashMap::from([(font_name.to_owned(), font)]);
+    tessellate_fonts(list, &fonts)
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Draw2dList {
     pub cmds: Vec<Draw2dCmd>,
@@ -193,6 +230,19 @@ impl fmt::Display for Draw2dList {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VectorGlyphQuad {
+    pub ch: char,
+    pub baseline_x: f32,
+    pub baseline_y: f32,
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub cap_h_px: f32,
+    pub aspect: f32,
+    pub iw4_advance: f32,
+    pub glow_radius_px: u8,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draw2dQuad {
     pub xy: [[f32; 2]; 4],
@@ -205,6 +255,7 @@ pub struct Draw2dQuad {
     pub layer: u8,
 
     pub clip: Option<[f32; 4]>,
+    pub vector_glyph: Option<VectorGlyphQuad>,
 }
 
 pub const DRAW2D_QUAD_INDICES: [u16; 6] = hud_iw4::RB_DRAW_STRETCHPIC_INDICES;
@@ -248,16 +299,6 @@ pub fn rotate_st_corners(
     ]
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Draw2dCmdCensus {
-    pub used: u32,
-    pub walk_n: u32,
-    pub type8_n: u32,
-    pub type10_n: u32,
-    pub skip_n: u32,
-    pub overflow_n: u32,
-}
-
 enum CmdSlot {
     Buf,
     Rotate(Draw2dQuad),
@@ -275,7 +316,7 @@ struct CmdHost {
     scene_time: Option<i32>,
 }
 
-pub fn tessellate(list: &Draw2dList) -> (Vec<Draw2dQuad>, Draw2dCmdCensus) {
+pub fn tessellate(list: &Draw2dList) -> Vec<Draw2dQuad> {
     tessellate_fonts(list, &HashMap::new())
 }
 
@@ -283,14 +324,11 @@ thread_local! {
     static CMD_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-pub fn tessellate_fonts(
-    list: &Draw2dList,
-    fonts: &HashMap<String, &FontDef>,
-) -> (Vec<Draw2dQuad>, Draw2dCmdCensus) {
+pub fn tessellate_fonts(list: &Draw2dList, fonts: &HashMap<String, &FontDef>) -> Vec<Draw2dQuad> {
     let mut raw = CMD_BUF.with(|buf| std::mem::take(&mut *buf.borrow_mut()));
     raw.resize(hud_iw4::GFX_RENDER_CMD_BUF_SIZE as usize, 0);
-    let out = tessellate_fonts_in(list, fonts, &mut raw);
-    let used = (out.1.used as usize).min(raw.len());
+    let (out, used) = tessellate_fonts_in(list, fonts, &mut raw);
+    let used = (used as usize).min(raw.len());
     raw[..used].fill(0);
     CMD_BUF.with(|buf| *buf.borrow_mut() = raw);
     out
@@ -300,13 +338,12 @@ fn tessellate_fonts_in(
     list: &Draw2dList,
     fonts: &HashMap<String, &FontDef>,
     raw: &mut [u8],
-) -> (Vec<Draw2dQuad>, Draw2dCmdCensus) {
+) -> (Vec<Draw2dQuad>, u32) {
     let mut clip: Option<[f32; 4]> = None;
     let mut rc = hud_iw4::GfxRenderCommandBuf::new(raw);
     let mut mats: Vec<String> = Vec::new();
     let mut hosts: Vec<CmdHost> = Vec::new();
     let mut slots: Vec<CmdSlot> = Vec::new();
-    let mut overflow_n = 0u32;
     for cmd in &list.cmds {
         match &cmd.op {
             Draw2dOp::ClipRect => {
@@ -370,7 +407,7 @@ fn tessellate_fonts_in(
                         });
                         slots.push(CmdSlot::Buf);
                     }
-                    hud_iw4::AddDrawTextCmd::Refused => overflow_n += 1,
+                    hud_iw4::AddDrawTextCmd::Refused => {}
                     hud_iw4::AddDrawTextCmd::Empty => {}
                 }
             }
@@ -403,7 +440,7 @@ fn tessellate_fonts_in(
                         });
                         slots.push(CmdSlot::Buf);
                     }
-                    hud_iw4::AddStretchPicCmd::Refused => overflow_n += 1,
+                    hud_iw4::AddStretchPicCmd::Refused => {}
                 }
             }
             Draw2dOp::RotateSt { .. } => {
@@ -411,11 +448,7 @@ fn tessellate_fonts_in(
             }
         }
     }
-    let mut census = Draw2dCmdCensus {
-        used: rc.used,
-        overflow_n,
-        ..Draw2dCmdCensus::default()
-    };
+    let used = rc.used;
     let mut walk = hud_iw4::walk_render_commands(rc.buf, rc.used);
     let mut host_i = 0usize;
     let mut out = Vec::new();
@@ -424,28 +457,23 @@ fn tessellate_fonts_in(
             CmdSlot::Rotate(quad) => out.push(quad),
             CmdSlot::Buf => {
                 let Some(view) = walk.next() else {
-                    census.skip_n += 1;
                     break;
                 };
                 let view = match view {
                     Ok(v) => v,
                     Err(_) => {
-                        census.skip_n += 1;
                         break;
                     }
                 };
-                census.walk_n += 1;
+
                 let host = &hosts[host_i];
                 host_i += 1;
                 match view.ty {
                     hud_iw4::GFX_CMD_DRAW_STRETCHPIC => {
-                        census.type8_n += 1;
                         let Some(parsed) = hud_iw4::parse_gfx_cmd_stretch_pic(view.bytes) else {
-                            census.skip_n += 1;
                             continue;
                         };
                         let Some(material) = mats.get(parsed.material as usize).cloned() else {
-                            census.skip_n += 1;
                             continue;
                         };
                         out.push(quad_from_stretch(
@@ -458,20 +486,16 @@ fn tessellate_fonts_in(
                         ));
                     }
                     hud_iw4::GFX_CMD_DRAW_TEXT_2D => {
-                        census.type10_n += 1;
                         let Some(parsed) = hud_iw4::parse_gfx_cmd_draw_text(view.bytes) else {
-                            census.skip_n += 1;
                             continue;
                         };
                         let Some(font_name) = mats.get(parsed.font as usize) else {
-                            census.skip_n += 1;
                             continue;
                         };
                         let Some(def) = fonts.get(font_name) else {
                             continue;
                         };
                         let Some(material) = host.glyph_material.clone() else {
-                            census.skip_n += 1;
                             continue;
                         };
                         let fx = parsed
@@ -489,6 +513,8 @@ fn tessellate_fonts_in(
                                 &glow.material,
                                 parsed.render_flags & !hud_iw4::TEXT_RENDERFLAG_DROP_SHADOW,
                                 fx,
+                                true,
+                                true,
                             ));
                         }
                         out.extend(host.text_run_quads(
@@ -498,14 +524,16 @@ fn tessellate_fonts_in(
                             &material,
                             parsed.render_flags,
                             fx,
+                            true,
+                            false,
                         ));
                     }
-                    _ => census.skip_n += 1,
+                    _ => {}
                 }
             }
         }
     }
-    (out, census)
+    (out, used)
 }
 
 fn quad_from_stretch(
@@ -537,10 +565,12 @@ fn quad_from_stretch(
         provenance,
         layer,
         clip,
+        vector_glyph: None,
     }
 }
 
 impl CmdHost {
+    #[allow(clippy::too_many_arguments)]
     fn text_run_quads(
         &self,
         font: &FontDef,
@@ -549,6 +579,8 @@ impl CmdHost {
         material: &str,
         render_flags: u32,
         fx: Option<TextRunFx>,
+        allow_vector: bool,
+        is_glow: bool,
     ) -> Vec<Draw2dQuad> {
         let text = parsed.text;
         let x = parsed.x;
@@ -675,6 +707,7 @@ impl CmdHost {
                         provenance: provenance.clone(),
                         layer,
                         clip,
+                        vector_glyph: None,
                     });
                 }
                 cursor_x += size * x_scale;
@@ -709,6 +742,39 @@ impl CmdHost {
                 let gy = y + f32::from(glyph.y0) * y_scale;
                 let gw = f32::from(glyph.pixel_width) * x_scale;
                 let gh = f32::from(glyph.pixel_height) * y_scale;
+                let (cap_h_px, baseline_y) = match font.glyph('H' as u32) {
+                    Some(g) if g.pixel_height > 2 => (
+                        f32::from(g.pixel_height) * y_scale,
+                        y + (f32::from(g.y0) + f32::from(g.pixel_height)) * y_scale,
+                    ),
+                    _ => (font.pixel_height as f32 * 0.72 * y_scale, y),
+                };
+                let aspect = if y_scale.abs() > 1e-4 {
+                    x_scale / y_scale
+                } else {
+                    1.0
+                };
+                let glow_radius_px = if is_glow {
+                    (cap_h_px * 0.14).round().clamp(2.0, 10.0) as u8
+                } else {
+                    0
+                };
+                let vector_ch = (allow_vector && extra_index.is_none())
+                    .then(|| char::from_u32(letter))
+                    .flatten();
+                let make_vg = |offset_x: f32, offset_y: f32| {
+                    vector_ch.map(|ch| VectorGlyphQuad {
+                        ch,
+                        baseline_x: cursor_x + decay_offset * x_scale,
+                        baseline_y,
+                        offset_x,
+                        offset_y,
+                        cap_h_px,
+                        aspect,
+                        iw4_advance: f32::from(advance) * x_scale,
+                        glow_radius_px,
+                    })
+                };
                 let (quad_material, s0, t0, s1, t1) = match extra_index {
                     Some(index) => {
                         let (s0, s1) = hud_iw4::decode_fx_char_st(index);
@@ -745,6 +811,7 @@ impl CmdHost {
                             provenance: provenance.clone(),
                             layer,
                             clip,
+                            vector_glyph: make_vg(size * dx, size * dy),
                         });
                     }
                 }
@@ -775,6 +842,7 @@ impl CmdHost {
                         provenance: provenance.clone(),
                         layer,
                         clip,
+                        vector_glyph: make_vg(off, off),
                     });
                 }
                 let (xy, st) = hud_iw4::draw_stretch_pic_corners(
@@ -798,6 +866,7 @@ impl CmdHost {
                     provenance: provenance.clone(),
                     layer,
                     clip,
+                    vector_glyph: make_vg(0.0, 0.0),
                 });
             }
             cursor_x += f32::from(advance) * x_scale;
@@ -847,6 +916,7 @@ fn quad_from_cmd(cmd: &Draw2dCmd, clip: Option<[f32; 4]>) -> Draw2dQuad {
         provenance: cmd.provenance.clone(),
         layer: cmd.layer,
         clip,
+        vector_glyph: None,
     }
 }
 

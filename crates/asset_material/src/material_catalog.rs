@@ -1,34 +1,84 @@
-use crate::asset_graph::AssetRef;
+use asset_core::AssetRef;
 use std::sync::Arc;
 
 use fastfile_iw4::{AssetLinkSink, AssetType, GfxImageGeometry, Ptr, Result, ZoneStream};
 
 mod definitions;
 mod zone_link;
+pub(crate) use definitions::TechsetLookup;
 pub use definitions::{
-    AssetPointerIdentity, AssetRefDumpCensus, AuthoredImage, AuthoredMaterial, AuthoredShader,
-    AuthoredVertexDecl, CrossGameReason, CrossGameTechsetResolution, ImageVariantId,
-    MaterialConstant, MaterialDefinitions, MaterialImageMemory, MaterialLinkAddress,
+    AssetPointerIdentity, AuthoredImage, AuthoredMaterial, AuthoredShader, AuthoredVertexDecl,
+    CrossGameReason, CrossGameTechsetResolution, ImageVariantId, MaterialConstant,
+    MaterialDefinitions, MaterialImageMemory, MaterialLinkAddress, MaterialTechniqueFlags,
     MaterialTextureBinding, OwnedMaterialPass, OwnedShaderArgument, OwnedShaderRef, OwnedTechnique,
-    OwnedTechniqueGraph, ShaderSourceCensus, StandInTextures, TS_2D, TS_COLOR_MAP, TS_DETAIL_MAP,
-    TS_FUNCTION, TS_NORMAL_MAP, TS_SPECULAR_MAP, TS_T5_COLOR0_MAP, TS_T5_COLOR15_MAP,
-    TS_T5_THROW_MAP, TS_WATER_MAP, TechniqueSetFacts, TechniqueTable, TechsetKey, TechsetResolve,
-    VertexDeclStreamCensus, alternate_techset_name,
+    OwnedTechniqueGraph, StandInTextures, TS_2D, TS_COLOR_MAP, TS_NORMAL_MAP, TS_SPECULAR_MAP,
+    TS_WATER_MAP, TechniqueSetFacts, TechniqueTable, TechsetKey, TechsetResolve,
+    alternate_techset_name,
 };
 pub use zone_link::{LinkKind, ZoneLinkState};
+
+/// Build-local first-row indexes. Direct mutations through the public
+/// definitions invalidate them; known append/replace operations update
+/// the indexed identity without rescanning the catalog.
+#[derive(Clone, Debug)]
+struct LinkIndex<K> {
+    names: std::collections::HashMap<K, std::collections::HashMap<String, usize>>,
+    indexed: usize,
+}
+
+impl<K> Default for LinkIndex<K> {
+    fn default() -> Self {
+        Self {
+            names: Default::default(),
+            indexed: 0,
+        }
+    }
+}
+
+impl<K: Eq + std::hash::Hash> LinkIndex<K> {
+    fn lookup<'a, T>(
+        &mut self,
+        rows: &'a [T],
+        key: K,
+        name: &str,
+        row_key: impl Fn(&'a T) -> (K, &'a AssetRef),
+    ) -> Option<usize> {
+        for (index, row) in rows.iter().enumerate().skip(self.indexed) {
+            let (key, name) = row_key(row);
+            self.names
+                .entry(key)
+                .or_default()
+                .entry(name.as_str().to_owned())
+                .or_insert(index);
+        }
+        self.indexed = rows.len();
+        self.names.get(&key)?.get(name).copied()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct LinkIndexes {
+    images: LinkIndex<crate::FamilyId>,
+    materials: LinkIndex<crate::FamilyId>,
+    shaders: LinkIndex<(crate::FamilyId, AssetType)>,
+    techsets: LinkIndex<crate::FamilyId>,
+}
 
 /// The build. It owns the definitions while they are still being assembled,
 /// plus the state that assembling needs; `publish` hands the definitions on and
 /// drops the rest on the floor, which is the whole point of the two types.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct MaterialCatalog {
     defs: MaterialDefinitions,
+    #[serde(skip)]
+    names: LinkIndexes,
 
     link: ZoneLinkState,
-    capture_zone: crate::asset_graph::ZoneOwner,
+    capture_zone: asset_core::ZoneOwner,
     capture_ns: Option<crate::FamilyId>,
 
     cross_zone_link: bool,
+    shell_metadata: bool,
 }
 
 impl std::ops::Deref for MaterialCatalog {
@@ -41,13 +91,22 @@ impl std::ops::Deref for MaterialCatalog {
 
 impl std::ops::DerefMut for MaterialCatalog {
     fn deref_mut(&mut self) -> &mut Self::Target {
+        self.names = Default::default();
         &mut self.defs
     }
 }
 
 impl MaterialCatalog {
+    pub fn note_capture_gap(&mut self) {
+        self.defs.capture_gaps += 1;
+    }
+
+    pub fn note_argument_gap(&mut self, family: crate::FamilyId, key: String) {
+        self.defs.note_argument_gap(family, key);
+    }
+
     pub fn mark_images_common_owned(&mut self) {
-        for image in &mut self.images {
+        for image in &mut self.defs.images {
             image.common_owned = true;
         }
     }
@@ -74,6 +133,16 @@ impl MaterialCatalog {
 }
 
 impl MaterialCatalog {
+    /// Shell walks need material/image identities and authored bindings, not texels
+    /// or shader programs. Match builds never enable this capture mode.
+    pub fn set_shell_metadata(&mut self) {
+        self.shell_metadata = true;
+    }
+
+    pub fn shell_metadata(&self) -> bool {
+        self.shell_metadata
+    }
+
     pub fn links(&self) -> &ZoneLinkState {
         &self.link
     }
@@ -83,7 +152,7 @@ impl MaterialCatalog {
     pub fn capture_zone(&self) -> crate::ZoneOwner {
         self.capture_zone
     }
-    pub fn set_capture_zone(&mut self, zone: crate::asset_graph::ZoneOwner) {
+    pub fn set_capture_zone(&mut self, zone: asset_core::ZoneOwner) {
         self.capture_zone = zone;
     }
 
@@ -118,42 +187,47 @@ impl MaterialCatalog {
             || !self.shaders.is_empty()
             || !self.vertex_decls.is_empty()
             || !self.techsets.is_empty();
-        self.link_reused_materials = 0;
-        self.link_reused_images = 0;
+        self.defs.link_reused_materials = 0;
+        self.defs.link_reused_images = 0;
     }
 
     pub fn link_image(&mut self, mut incoming: AuthoredImage) -> usize {
-        if let Some(index) = self.images.iter().position(|owned| {
-            owned.namespace == incoming.namespace && owned.name.same_name(&incoming.name)
-        }) {
-            let existing = &self.images[index];
+        if let Some(index) = self.names.images.lookup(
+            &self.defs.images,
+            incoming.namespace,
+            incoming.name.as_str(),
+            |owned| (owned.namespace, &owned.name),
+        ) {
+            let existing = &self.defs.images[index];
             if existing.name.is_real()
                 && incoming.name.is_real()
                 && existing.use_srgb_reads != incoming.use_srgb_reads
             {
-                let index = self.images.len();
-                self.images.push(incoming);
+                let index = self.defs.images.len();
+                self.defs.images.push(incoming);
                 return index;
             }
-            self.link_reused_images = self.link_reused_images.saturating_add(1);
-            let take_body = AssetRef::incoming_owns_slot(&self.images[index].name, &incoming.name)
-                && !(incoming.payload.is_empty() && !self.images[index].payload.is_empty());
+            self.defs.link_reused_images = self.defs.link_reused_images.saturating_add(1);
+            let take_body =
+                AssetRef::incoming_owns_slot(&self.defs.images[index].name, &incoming.name)
+                    && !(incoming.payload.is_empty()
+                        && !self.defs.images[index].payload.is_empty());
             if take_body {
                 let mut owned = incoming;
-                if owned.decoded.is_none() && owned.accepts_decoded_from(&self.images[index]) {
-                    owned.take_decoded_from(&mut self.images[index]);
+                if owned.decoded.is_none() && owned.accepts_decoded_from(&self.defs.images[index]) {
+                    owned.take_decoded_from(&mut self.defs.images[index]);
                 }
-                self.images[index] = owned;
+                self.defs.images[index] = owned;
             } else if incoming.decoded.is_some()
-                && self.images[index].decoded.is_none()
-                && self.images[index].accepts_decoded_from(&incoming)
+                && self.defs.images[index].decoded.is_none()
+                && self.defs.images[index].accepts_decoded_from(&incoming)
             {
-                self.images[index].take_decoded_from(&mut incoming);
+                self.defs.images[index].take_decoded_from(&mut incoming);
             }
             index
         } else {
-            let index = self.images.len();
-            self.images.push(incoming);
+            let index = self.defs.images.len();
+            self.defs.images.push(incoming);
             index
         }
     }
@@ -162,28 +236,31 @@ impl MaterialCatalog {
         if self.cross_zone_link {
             self.link_image(incoming)
         } else {
-            let index = self.images.len();
-            self.images.push(incoming);
+            let index = self.defs.images.len();
+            self.defs.images.push(incoming);
             index
         }
     }
 
-    fn linkable_material_index(&self, incoming: &AuthoredMaterial) -> Option<usize> {
-        self.materials.iter().position(|owned| {
-            owned.namespace == incoming.namespace && owned.name.same_name(&incoming.name)
-        })
+    fn linkable_material_index(&mut self, incoming: &AuthoredMaterial) -> Option<usize> {
+        self.names.materials.lookup(
+            &self.defs.materials,
+            incoming.namespace,
+            incoming.name.as_str(),
+            |owned| (owned.namespace, &owned.name),
+        )
     }
 
     pub fn link_material(&mut self, incoming: AuthoredMaterial) -> usize {
         if let Some(index) = self.linkable_material_index(&incoming) {
-            self.link_reused_materials = self.link_reused_materials.saturating_add(1);
-            if AssetRef::incoming_owns_slot(&self.materials[index].name, &incoming.name) {
-                self.materials[index] = incoming;
+            self.defs.link_reused_materials = self.defs.link_reused_materials.saturating_add(1);
+            if AssetRef::incoming_owns_slot(&self.defs.materials[index].name, &incoming.name) {
+                self.defs.materials[index] = incoming;
             }
             index
         } else {
-            let index = self.materials.len();
-            self.materials.push(incoming);
+            let index = self.defs.materials.len();
+            self.defs.materials.push(incoming);
             index
         }
     }
@@ -192,17 +269,17 @@ impl MaterialCatalog {
         if self.cross_zone_link {
             self.link_material(incoming)
         } else {
-            let index = self.materials.len();
-            self.materials.push(incoming);
+            let index = self.defs.materials.len();
+            self.defs.materials.push(incoming);
             index
         }
     }
 
     fn link_material_host_real_wins(&mut self, incoming: AuthoredMaterial) -> usize {
         if let Some(index) = self.linkable_material_index(&incoming)
-            && self.materials[index].name.is_real()
+            && self.defs.materials[index].name.is_real()
         {
-            self.link_reused_materials = self.link_reused_materials.saturating_add(1);
+            self.defs.link_reused_materials = self.defs.link_reused_materials.saturating_add(1);
             index
         } else {
             self.link_material(incoming)
@@ -210,20 +287,23 @@ impl MaterialCatalog {
     }
 
     pub fn link_shader(&mut self, incoming: AuthoredShader) -> usize {
-        if let Some(index) = self.shaders.iter().position(|owned| {
-            owned.namespace == incoming.namespace
-                && owned.kind == incoming.kind
-                && owned.name.same_name(&incoming.name)
-        }) {
-            let take_body = AssetRef::incoming_owns_slot(&self.shaders[index].name, &incoming.name)
-                && !(incoming.program.is_empty() && !self.shaders[index].program.is_empty());
+        if let Some(index) = self.names.shaders.lookup(
+            &self.defs.shaders,
+            (incoming.namespace, incoming.kind),
+            incoming.name.as_str(),
+            |owned| ((owned.namespace, owned.kind), &owned.name),
+        ) {
+            let take_body =
+                AssetRef::incoming_owns_slot(&self.defs.shaders[index].name, &incoming.name)
+                    && !(incoming.program.is_empty()
+                        && !self.defs.shaders[index].program.is_empty());
             if take_body {
-                self.shaders[index] = incoming;
+                self.defs.shaders[index] = incoming;
             }
             index
         } else {
-            let index = self.shaders.len();
-            self.shaders.push(incoming);
+            let index = self.defs.shaders.len();
+            self.defs.shaders.push(incoming);
             index
         }
     }
@@ -232,14 +312,14 @@ impl MaterialCatalog {
         if self.cross_zone_link {
             self.link_shader(incoming)
         } else {
-            let index = self.shaders.len();
-            self.shaders.push(incoming);
+            let index = self.defs.shaders.len();
+            self.defs.shaders.push(incoming);
             index
         }
     }
 
     pub fn link_vertex_decl(&mut self, incoming: AuthoredVertexDecl) -> usize {
-        if let Some(index) = self.vertex_decls.iter().position(|owned| {
+        if let Some(index) = self.defs.vertex_decls.iter().position(|owned| {
             owned.layout == incoming.layout
                 && if incoming.name.is_empty() {
                     owned == &incoming
@@ -248,15 +328,16 @@ impl MaterialCatalog {
                 }
         }) {
             let take_body =
-                AssetRef::incoming_owns_slot(&self.vertex_decls[index].name, &incoming.name)
-                    && !(incoming.stream_count == 0 && self.vertex_decls[index].stream_count != 0);
+                AssetRef::incoming_owns_slot(&self.defs.vertex_decls[index].name, &incoming.name)
+                    && !(incoming.stream_count == 0
+                        && self.defs.vertex_decls[index].stream_count != 0);
             if take_body {
-                self.vertex_decls[index] = incoming;
+                self.defs.vertex_decls[index] = incoming;
             }
             index
         } else {
-            let index = self.vertex_decls.len();
-            self.vertex_decls.push(incoming);
+            let index = self.defs.vertex_decls.len();
+            self.defs.vertex_decls.push(incoming);
             index
         }
     }
@@ -265,8 +346,8 @@ impl MaterialCatalog {
         if self.cross_zone_link && !incoming.name.is_empty() {
             self.link_vertex_decl(incoming)
         } else {
-            let index = self.vertex_decls.len();
-            self.vertex_decls.push(incoming);
+            let index = self.defs.vertex_decls.len();
+            self.defs.vertex_decls.push(incoming);
             index
         }
     }
@@ -278,24 +359,22 @@ impl MaterialCatalog {
             .all(|pass| pass.vertex_shader.shader.is_some() && pass.pixel_shader.shader.is_some())
     }
 
-    fn same_techset_identity(owned: &TechniqueSetFacts, incoming: &TechniqueSetFacts) -> bool {
-        owned.namespace == incoming.namespace && owned.name.same_name(&incoming.name)
-    }
-
     pub fn link_techset(&mut self, mut facts: TechniqueSetFacts) -> usize {
-        if let Some(index) = self
-            .techsets
-            .iter()
-            .position(|owned| Self::same_techset_identity(owned, &facts))
-        {
+        if let Some(index) = self.names.techsets.lookup(
+            &self.defs.techsets,
+            facts.namespace,
+            facts.name.as_str(),
+            |owned| (owned.namespace, &owned.name),
+        ) {
             let has_source_techniques =
-                facts.has_source_techniques || self.techsets[index].has_source_techniques;
+                facts.has_source_techniques || self.defs.techsets[index].has_source_techniques;
             if let Some(mut incoming) = facts.table.take() {
-                if let Some(existing) = &self.techsets[index].table {
+                if let Some(existing) = &self.defs.techsets[index].table {
                     incoming.slots |= existing.slots;
                     incoming.scanned |= existing.scanned;
                     match (&mut incoming.graph, &existing.graph) {
                         (Some(incoming_graph), Some(existing_graph)) => {
+                            let incoming_graph = Arc::make_mut(incoming_graph);
                             if incoming_graph.slots.len() < existing_graph.slots.len() {
                                 incoming_graph
                                     .slots
@@ -325,13 +404,13 @@ impl MaterialCatalog {
                         _ => {}
                     }
                 }
-                let existing_wvf = self.techsets[index].world_vert_format;
+                let existing_wvf = self.defs.techsets[index].world_vert_format;
                 let fallback = facts
                     .fallback_table
                     .take()
-                    .or_else(|| self.techsets[index].fallback_table.take());
+                    .or_else(|| self.defs.techsets[index].fallback_table.take());
 
-                self.techsets[index] = TechniqueSetFacts {
+                self.defs.techsets[index] = TechniqueSetFacts {
                     namespace: facts.namespace,
                     name: facts.name,
                     zone: facts.zone,
@@ -345,23 +424,23 @@ impl MaterialCatalog {
                     ),
                 };
             } else {
-                if AssetRef::incoming_owns_slot(&self.techsets[index].name, &facts.name) {
-                    self.techsets[index].name = facts.name.clone();
-                    self.techsets[index].zone = facts.zone;
+                if AssetRef::incoming_owns_slot(&self.defs.techsets[index].name, &facts.name) {
+                    self.defs.techsets[index].name = facts.name.clone();
+                    self.defs.techsets[index].zone = facts.zone;
                 }
-                self.techsets[index].has_source_techniques = has_source_techniques;
-                if self.techsets[index].fallback_table.is_none() {
-                    self.techsets[index].fallback_table = facts.fallback_table;
+                self.defs.techsets[index].has_source_techniques = has_source_techniques;
+                if self.defs.techsets[index].fallback_table.is_none() {
+                    self.defs.techsets[index].fallback_table = facts.fallback_table;
                 }
-                self.techsets[index].world_vert_format = merge_world_vert_format(
+                self.defs.techsets[index].world_vert_format = merge_world_vert_format(
                     facts.world_vert_format,
-                    self.techsets[index].world_vert_format,
+                    self.defs.techsets[index].world_vert_format,
                 );
             }
             index
         } else {
-            let index = self.techsets.len();
-            self.techsets.push(facts);
+            let index = self.defs.techsets.len();
+            self.defs.techsets.push(facts);
             index
         }
     }
@@ -370,11 +449,12 @@ impl MaterialCatalog {
         let index = if self.cross_zone_link {
             self.link_techset(facts)
         } else {
-            let index = self.techsets.len();
-            self.techsets.push(facts);
+            let index = self.defs.techsets.len();
+            self.defs.techsets.push(facts);
             index
         };
-        self.link.select_techset(self.techsets.get(index).cloned());
+        self.link
+            .select_techset(self.defs.techsets.get(index).cloned());
         index
     }
 
@@ -385,15 +465,16 @@ impl MaterialCatalog {
             ..
         } = &mut self.defs;
         let techsets = &*techsets;
+        let lookup = TechsetLookup::new(techsets);
         for material in materials {
             if material.technique_set.is_empty() {
                 material.technique_set_edge = crate::AssetEdge::Absent;
                 continue;
             }
-            material.technique_set_edge = match MaterialDefinitions::resolve_technique_set_in(
-                techsets,
-                TechsetKey::new(material.namespace, material.technique_set.as_str()),
-            ) {
+            material.technique_set_edge = match lookup.resolve(TechsetKey::new(
+                material.namespace,
+                material.technique_set.as_str(),
+            )) {
                 TechsetResolve::Hit { index, .. } | TechsetResolve::GraphMissing { index } => {
                     crate::AssetEdge::bind_order(index, techsets[index].zone)
                 }
@@ -410,7 +491,7 @@ impl MaterialCatalog {
         shader_ids: &[usize],
     ) -> TechniqueTable {
         if let Some(graph) = &mut table.graph {
-            for technique in graph.slots.iter_mut().flatten() {
+            for technique in Arc::make_mut(graph).slots.iter_mut().flatten() {
                 for pass in &mut technique.passes {
                     pass.vertex_decl = pass
                         .vertex_decl
@@ -499,7 +580,6 @@ impl MaterialCatalog {
                         .image
                         .and_then(|index| image_ids.get(index).copied());
                 }
-                material.technique_table = material.technique_table.map(&rebase_table);
                 if host_materials_win {
                     self.link_material_host_real_wins(material)
                 } else {
@@ -587,7 +667,6 @@ impl MaterialCatalog {
                     .image
                     .and_then(|index| image_ids.get(index).copied());
             }
-            material.technique_table = material.technique_table.map(&rebase_table);
             self.link_material(material);
         }
     }
@@ -780,7 +859,7 @@ impl MaterialCatalog {
     fn table_without_donor_indices(table: &TechniqueTable) -> TechniqueTable {
         let mut table = table.clone();
         if let Some(graph) = &mut table.graph {
-            for technique in graph.slots.iter_mut().flatten() {
+            for technique in Arc::make_mut(graph).slots.iter_mut().flatten() {
                 for pass in &mut technique.passes {
                     pass.vertex_decl = None;
                     pass.vertex_shader.shader = None;
@@ -810,7 +889,7 @@ impl MaterialCatalog {
             ) else {
                 continue;
             };
-            material.technique_table = Some(table.clone());
+            material.technique_table = Some((&table).into());
             material.route = Some(route_from_table(
                 material.sort_key,
                 material.info_game_flags,
@@ -854,40 +933,46 @@ impl MaterialCatalog {
     }
 
     fn capture_image(&mut self, s: &ZoneStream<'_>, geometry: GfxImageGeometry) -> Option<usize> {
-        let name = geometry
-            .name
-            .and_then(|name| s.cstr(name).ok())
-            .map(AssetRef::decode)?;
-        let payload = if geometry.source_len == 0 {
+        self.capture_native_image(
+            geometry,
+            |p| s.cstr(p).ok(),
+            |offset, len| s.source_slice(offset, len).ok(),
+        )
+    }
+
+    /// Image metadata is shared by the native zone formats; only the backing
+    /// stream differs. Capture one canonical image row for all of them.
+    pub fn capture_native_image<'a>(
+        &mut self,
+        geometry: GfxImageGeometry,
+        name: impl FnOnce(Ptr) -> Option<&'a str>,
+        source: impl FnOnce(usize, usize) -> Option<&'a [u8]>,
+    ) -> Option<usize> {
+        let name = name(geometry.name?).map(AssetRef::decode)?;
+        let payload = if self.shell_metadata() || geometry.source_len == 0 {
             Vec::new()
         } else {
-            s.source_slice(geometry.source_offset, geometry.source_len)
-                .ok()?
-                .to_vec()
+            source(geometry.source_offset, geometry.source_len)?.to_vec()
         };
-        Some(
-            self.take_image_slot(AuthoredImage {
-                namespace: self
-                    .capture_ns
-                    .expect("asset capture requires an explicit family"),
-                name,
-                map_type: geometry.map_type,
-                semantic: geometry.semantic,
-                category: geometry.category,
-                use_srgb_reads: geometry.use_srgb_reads,
-                width: geometry.width,
-                height: geometry.height,
-                depth: geometry.depth,
-                level_count: geometry.level_count,
-                format: geometry.format,
-                payload: Arc::new(payload),
-                decoded: None,
-                common_owned: false,
-                decoded_variant: None,
-                decoded_by: None,
-                pending_decode: None,
-            }),
-        )
+        Some(self.take_image_slot(AuthoredImage {
+            namespace: self.capture_ns(),
+            name,
+            map_type: geometry.map_type,
+            semantic: geometry.semantic,
+            category: geometry.category,
+            use_srgb_reads: geometry.use_srgb_reads,
+            width: geometry.width,
+            height: geometry.height,
+            depth: geometry.depth,
+            level_count: geometry.level_count,
+            format: geometry.format,
+            payload: payload.into(),
+            decoded: None,
+            common_owned: false,
+            decoded_variant: None,
+            decoded_by: None,
+            pending_decode: None,
+        }))
     }
 
     fn reference_material_index(&self, s: &ZoneStream<'_>) -> Option<usize> {
@@ -994,7 +1079,7 @@ impl MaterialCatalog {
                 state_bits_entry: geometry.state_bits_entry,
                 native_state_bits_entry: None,
 
-                technique_table: table,
+                technique_table: table.as_ref().map(Into::into),
                 route,
                 textures,
                 constants,
@@ -1167,7 +1252,7 @@ impl MaterialCatalog {
 
         let graph = s
             .latest_technique_graph()
-            .map(|graph| self.capture_owned_technique_graph(geometry, graph));
+            .map(|graph| Arc::new(self.capture_owned_technique_graph(geometry, graph)));
         let table = (geometry.technique_slots != 0).then_some(TechniqueTable {
             slots: geometry.technique_slots,
             scanned: geometry.technique_slots_scanned,
@@ -1209,8 +1294,11 @@ impl MaterialCatalog {
             .name
             .and_then(|name| s.cstr(name).ok())
             .map(AssetRef::decode)?;
-        let mut bytes = Vec::with_capacity(geometry.program_words * 4);
-        if let Some(program) = geometry.program {
+        let mut bytes = Vec::new();
+        if !self.shell_metadata
+            && let Some(program) = geometry.program
+        {
+            bytes.reserve(geometry.program_words * 4);
             for i in 0..geometry.program_words {
                 bytes.extend_from_slice(&s.u32_at(program, i * 4).ok()?.to_le_bytes());
             }
@@ -1222,7 +1310,7 @@ impl MaterialCatalog {
                     .expect("asset capture requires an explicit family"),
                 name,
                 kind,
-                program: bytes,
+                program: Arc::new(bytes),
             }),
         )
     }
@@ -1235,7 +1323,7 @@ impl MaterialCatalog {
             .map(AssetRef::decode)
             .unwrap_or_else(|| AssetRef::Real(String::new()));
         Some(self.take_vertex_decl_slot(AuthoredVertexDecl {
-            layout: render_material::IW4_VERTEX_LAYOUT,
+            layout: crate::runtime::IW4_VERTEX_LAYOUT,
             name,
             stream_count: geometry.stream_count,
             has_optional_source: geometry.has_optional_source,
@@ -1255,11 +1343,11 @@ impl AssetLinkSink for MaterialCatalog {
         let (map, index) = match ty {
             AssetType::Image => {
                 let Some(geometry) = s.latest_image() else {
-                    self.capture_gaps += 1;
+                    self.note_capture_gap();
                     return Ok(());
                 };
                 let Some(index) = self.capture_image(s, geometry) else {
-                    self.capture_gaps += 1;
+                    self.note_capture_gap();
                     return Ok(());
                 };
                 (LinkKind::Image, index)
@@ -1270,7 +1358,7 @@ impl AssetLinkSink for MaterialCatalog {
                     .capture_material(s)
                     .or_else(|| self.reference_material_index(s))
                 else {
-                    self.capture_gaps += 1;
+                    self.note_capture_gap();
                     return Ok(());
                 };
                 if let Some(header) = header {
@@ -1280,21 +1368,21 @@ impl AssetLinkSink for MaterialCatalog {
             }
             AssetType::TechniqueSet => {
                 let Some(index) = self.capture_technique_set(s) else {
-                    self.capture_gaps += 1;
+                    self.note_capture_gap();
                     return Ok(());
                 };
                 (LinkKind::Techset, index)
             }
             AssetType::VertexDecl => {
                 let Some(index) = self.capture_vertex_decl(s) else {
-                    self.capture_gaps += 1;
+                    self.note_capture_gap();
                     return Ok(());
                 };
                 (LinkKind::VertexDecl, index)
             }
             AssetType::PixelShader | AssetType::VertexShader => {
                 let Some(index) = self.capture_shader(s, ty) else {
-                    self.capture_gaps += 1;
+                    self.note_capture_gap();
                     return Ok(());
                 };
                 let links = match ty {

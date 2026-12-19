@@ -29,7 +29,6 @@ use super::account_wire::{AccountMessage, profile_payload};
 
 type ControlQueue = Arc<Mutex<Vec<(MemberId, Vec<u8>, std::time::Instant)>>>;
 
-const RELAY_MAIL_CAP: usize = 64;
 pub(crate) const CMDS_PER_PACKET: usize = 16;
 
 #[derive(Clone, Debug)]
@@ -108,10 +107,6 @@ impl RelayMailbox {
             }
         }
         Ok(())
-    }
-
-    pub fn with_default_cap() -> Self {
-        Self::new(RELAY_MAIL_CAP)
     }
 
     pub fn push_inbound(&self, member: MemberId, bytes: Vec<u8>) -> bool {
@@ -1380,10 +1375,6 @@ impl UdpClientLink {
         self.applied_bootstrap_id.filter(|id| *id != 0)
     }
 
-    pub fn note_applied_bootstrap(&mut self, bootstrap_id: u32) {
-        self.applied_bootstrap_id = Some(bootstrap_id);
-    }
-
     pub fn note_reject(&mut self, reason: HandshakeReject) {
         self.failed = Some(reason);
     }
@@ -1506,7 +1497,7 @@ impl UdpClientLink {
         &mut self,
         identity: Option<crate::SessionIdentity>,
         account: Option<&mut crate::LocalAccount>,
-        schemas: &BTreeMap<String, Arc<structured_data_iw4::DefinitionSet>>,
+        schemas: &BTreeMap<String, Arc<asset_core::structured_data::DefinitionSet>>,
         receipt: Option<&crate::AccountSaveReceipt>,
     ) -> Result<(), String> {
         let Some(identity) = identity else {

@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WorldDrawPolicy {
     pub family: asset_core::FamilyId,
     pub resolve_specular_env: bool,

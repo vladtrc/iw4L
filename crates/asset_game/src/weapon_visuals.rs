@@ -1,6 +1,6 @@
 use asset_core::{AssetEdge, MaterialSpace};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponReticleAssets {
     pub center_material: Option<String>,
 

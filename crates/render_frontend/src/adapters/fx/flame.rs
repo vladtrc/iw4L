@@ -1,10 +1,10 @@
 use frame::pose::LocalPose;
 use std::collections::HashMap;
 
+use crate::presentation_fx::FxWorldColorImages;
 use asset_game::FlameStreamView;
-use glam::prelude::*;
 use fx_iw4::{FX_TRAIL_TANGENT_PACKED, FxSpriteAtlasUv, trail_pack_normal, trail_pack_texcoord};
-use render_fx::FxWorldColorImages;
+use glam::prelude::*;
 
 use crate::adapters::fx::system::{FxCodeMeshBind, code_mesh_bind};
 use crate::assemble::drawsurf::MaterialGeneration;
@@ -364,11 +364,11 @@ fn present_fires(
             continue;
         }
         let frac = (now_ms - fire.birth_ms) as f32 / (fire.death_ms - fire.birth_ms).max(1) as f32;
-        let transform = LocalPose(frame::pose::LocalPoseValue {
+        let transform = frame::pose::LocalPose {
             translation: fire.pos,
             rotation: cam.rotation * Quat::from_rotation_z(fire.rot.to_radians()),
             scale: Vec3::new(2.0 * fire.size, 2.0 * fire.size, 1.0),
-        });
+        };
         if !plan.push_quad(transform, [255; 4], atlas_frame(atlas, frac)) {
             break;
         }
@@ -509,8 +509,8 @@ fn resample(points: &[Vec3], count: usize) -> Vec<Vec3> {
 
 pub(crate) fn tick_flame_streams(
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let flames = &mut frontend.flame_streams;

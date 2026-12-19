@@ -2,10 +2,6 @@ use sim::ClientId;
 
 use crate::transport::wire::{WireError, WireReader, WireWriter};
 
-pub const SVC_CARD_SLOT: u8 = b'K';
-
-pub const SVC_OPEN_MENU: u8 = b'u';
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SvcCardSlot {
     pub client: u32,

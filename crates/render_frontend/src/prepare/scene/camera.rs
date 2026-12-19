@@ -1,14 +1,14 @@
-pub use render_scene::{
+pub use crate::scene::{
     ActiveSceneCamera, FlyCamera, SimCamera, WorldCameraPose, transform_from_iw_view,
 };
 
-use glam::prelude::*;
 use frame::input::KeyCode;
+use glam::prelude::*;
 
 pub fn fly_camera(
     frame: &mut frame::FrameState,
     net: &net::NetState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
 ) {
     let time = &frame.time;
     let input = &frame.input_frame;
@@ -22,10 +22,7 @@ pub fn fly_camera(
     }
     // A portal-atlas point names its slab; a shared-scene point does not.
     let slab_owned = !matches!(
-        level
-            .content
-            .atlas()
-            .map(|atlas| &atlas.space),
+        level.content.atlas().map(|atlas| &atlas.space),
         Some(asset_core::world_frame::SceneSpace::Shared(_))
     );
     let dt = time.delta_secs();

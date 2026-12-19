@@ -8,23 +8,29 @@ pub fn pack_unit_vec(v: [f32; 3]) -> u32 {
     let mut best_dir = f32::MAX;
     let mut best_len = f32::MAX;
     for scale_byte in 0..=255u8 {
-        let encode = 32_385.0 / (f32::from(scale_byte) + 192.0);
-        let byte = |c: f32| (c * encode + 127.5) as i32 as i8 as u8;
-        let bytes = [byte(n[0]), byte(n[1]), byte(n[2]), scale_byte];
-        let candidate = u32::from_le_bytes(bytes);
-        let decoded = unpack_unit_vec(candidate);
-        let len =
-            (decoded[0] * decoded[0] + decoded[1] * decoded[1] + decoded[2] * decoded[2]).sqrt();
+        let w = f32::from(scale_byte) + 192.0;
+        let encode = 32_385.0 / w;
+        let b0 = (n[0] * encode + 127.5) as i32 as i8 as u8;
+        let b1 = (n[1] * encode + 127.5) as i32 as i8 as u8;
+        let b2 = (n[2] * encode + 127.5) as i32 as i8 as u8;
+        let scale = w / 32_385.0;
+        let d0 = (f32::from(b0) - 127.0) * scale;
+        let d1 = (f32::from(b1) - 127.0) * scale;
+        let d2 = (f32::from(b2) - 127.0) * scale;
+        let len_sq = d0 * d0 + d1 * d1 + d2 * d2;
+        if !(0.998_000_5..=1.002_001_5).contains(&len_sq) {
+            continue;
+        }
+        let len = len_sq.sqrt();
         let len_error = (len - 1.0).abs();
         if len_error >= 0.001 {
             continue;
         }
-        let d = normalize_or_up(decoded);
-        let dir_error = (d[0] * n[0] + d[1] * n[1] + d[2] * n[2] - 1.0).abs();
+        let dir_error = ((d0 / len) * n[0] + (d1 / len) * n[1] + (d2 / len) * n[2] - 1.0).abs();
         if best_dir > dir_error || (best_dir <= dir_error && best_len > len_error) {
             best_dir = dir_error;
             best_len = len_error;
-            out = candidate;
+            out = u32::from_le_bytes([b0, b1, b2, scale_byte]);
             if len_error + dir_error == 0.0 {
                 break;
             }

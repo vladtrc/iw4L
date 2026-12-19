@@ -1,5 +1,3 @@
-use crate::entity_state::EntityState;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CorpseInfoPlayerAnimCopy {
     pub legs_anim: i32,
@@ -9,17 +7,6 @@ pub struct CorpseInfoPlayerAnimCopy {
     pub torso_pitch: u32,
 
     pub waist_pitch: u32,
-}
-
-impl CorpseInfoPlayerAnimCopy {
-    pub fn from_entity_state(es: &EntityState) -> Self {
-        Self {
-            legs_anim: es.legs_anim,
-            torso_anim: es.torso_anim,
-            torso_pitch: es.torso_pitch,
-            waist_pitch: es.waist_pitch,
-        }
-    }
 }
 
 pub fn slot_for_entnum(entnums: &[i32], s_number: i32) -> usize {

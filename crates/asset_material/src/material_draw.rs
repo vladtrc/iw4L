@@ -36,14 +36,6 @@ impl MaterialDrawMode {
         }
         Self::Opaque
     }
-
-    pub fn alpha_cutoff(self) -> Option<f32> {
-        match self {
-            Self::AlphaTest { ge_half: true } => Some(0.5),
-            Self::AlphaTest { ge_half: false } => Some(0.01),
-            _ => None,
-        }
-    }
 }
 
 pub fn alpha_test_cutoff_from_state_bits(load_bits: [u32; 2]) -> Option<f32> {
@@ -51,13 +43,6 @@ pub fn alpha_test_cutoff_from_state_bits(load_bits: [u32; 2]) -> Option<f32> {
         asset_iw4::Gfxs0AlphaTest::GreaterEqual128 => 0.5,
         asset_iw4::Gfxs0AlphaTest::GreaterThanZero | asset_iw4::Gfxs0AlphaTest::LessThan128 => 0.01,
     })
-}
-
-pub const GFXS0_SRGBWRITEENABLE: u32 = 0x4000_0000;
-
-#[inline]
-pub fn srgb_write_enable_from_state_bits(load_bits: [u32; 2]) -> bool {
-    (load_bits[0] & GFXS0_SRGBWRITEENABLE) != 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

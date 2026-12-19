@@ -1,8 +1,7 @@
-use render_scene::camera_state::Projection;
-use std::collections::HashMap;
+use render_frontend::scene::camera_state::Projection;
 
-use asset_game::{CapturedStringTable, MenuCatalog};
-use assets::{BoundWeapons, PreparedWeapons, SessionCompass};
+use asset_game::MenuDef;
+use assets::{BoundWeapons, PreparedWeapons};
 use glam::prelude::*;
 use hud_iw4::{
     ExprError, ExprHost, LowAmmoWarningQuery, Operand, PERKS_INFO_HD_MENU, SCREEN_BLEND_BLURRED,
@@ -10,7 +9,7 @@ use hud_iw4::{
     draw_player_weapon_low_ammo_warning, fade_color, get_perk_slot_index, is_flashbanged,
     low_ammo_warning_color_pair, low_ammo_warning_pulse_frac, perk_code_key, vec4_lerp,
 };
-use net::{FrameClock, PresentedSnapshot, WeaponSelect};
+use net::{FrameClock, PresentedSnapshot};
 use playerstate_iw4::{ENTITYNUM_NONE, PM_TYPE_DEAD, PlayerState};
 use weapon_iw4::{get_viewmodel_weapon_index, player_weapons_find_slot};
 
@@ -21,20 +20,21 @@ use crate::ammo::{
     paint_clip_pips, stock_digits, weaponbar_ammo,
 };
 use crate::chrome::{
-    ChromeAssets, ChromeFrame, ChromeGapKind, ChromeMenuAnim, MenuVisOnError, OwnerDrawArgs,
-    OwnerDrawPaint, push_owner_pic, push_owner_text, push_owner_text_right_of_rect,
+    ChromeAssets, ChromeFrame, ChromeGapKind, ChromeMenuAnim, ChromeMenuOverrides,
+    ChromeMenuPainter, MenuVisOnError, OwnerDrawArgs, OwnerDrawPaint, missing_image_reason,
+    push_owner_pic, push_owner_text, push_owner_text_right_of_rect, tessellate_with_catalog,
 };
-use crate::draw2d::{Draw2dOp, tessellate_fonts};
-use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::{HudGpuAccess, HudImages};
-use crate::playercard::UiLocalVars;
+use crate::draw2d::Draw2dOp;
+use crate::expr_host::{
+    HudExprContext, delegate_expr_base, delegate_expr_methods, match_game_ended,
+};
+use crate::gpu_list::TessJob;
+use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess};
 use crate::scorebar::milliseconds;
 use crate::weapon_name::localized_weapon_name;
 
 const EFLAGS_HIDE_AMMO_HUD: u32 = 0x100000;
-
 const WEAPFLAGS_HIDE_AMMO_HUD: u32 = 0x80;
-
 const WEAPON_NAME_RIGHT_INSET: f32 = 28.0;
 
 fn chrome_error(frame: &ChromeFrame) -> Option<String> {
@@ -48,39 +48,39 @@ fn chrome_error(frame: &ChromeFrame) -> Option<String> {
         .map(|(item, kind)| format!("item {item}: {kind:?}"))
 }
 
+fn paint_result(res: Result<(), ChromeGapKind>) -> OwnerDrawPaint {
+    match res {
+        Ok(()) => OwnerDrawPaint::Painted,
+        Err(kind) => OwnerDrawPaint::Gap(kind),
+    }
+}
+
 struct WeaponbarExprHost<'a> {
+    ctx: HudExprContext<'a>,
     weapons: Option<&'a BoundWeapons<'a>>,
     ps: Option<&'a PlayerState>,
     input: Option<&'a frame::HudInputView>,
-    ms: i32,
-    cg_time: i32,
     fov: f32,
-    shock_screen_type: i32,
-    in_killcam: bool,
-    missilecam: bool,
-    game_ended: bool,
-    spectating_client: bool,
-    dvars: sim::ScriptDvars<'a>,
-    local_vars: &'a UiLocalVars,
-    catalog: Option<&'a MenuCatalog>,
-    menu: Option<&'a asset_game::MenuDef>,
     perk_slots: [u32; 8],
-    weapon_script: String,
-
-    lock: Option<hud_iw4::WeaponLockView>,
     frag_ammo: i32,
     smoke_ammo: i32,
     stock_ammo: i32,
     clip_ammo: i32,
 }
 
-impl WeaponbarExprHost<'_> {
-    fn table(&self, name: &str) -> Option<&CapturedStringTable> {
-        self.catalog.and_then(|c| c.string_table(name))
-    }
-}
-
 impl ExprHost for WeaponbarExprHost<'_> {
+    delegate_expr_base!(ctx);
+    delegate_expr_methods!(
+        ctx;
+        static_dvar_int,
+        team_field,
+        other_team_field,
+        local_var_int,
+        gametype_name,
+        table_lookup,
+        table_lookup_by_row,
+    );
+
     fn binding_label(&self, command: &str) -> Option<&str> {
         let keys = &self.input?.binding_keys;
         keys.get(command)
@@ -92,9 +92,6 @@ impl ExprHost for WeaponbarExprHost<'_> {
             .map(String::as_str)
     }
 
-    fn ui_active(&self) -> Result<i32, ExprError> {
-        Ok(i32::from(self.input.is_some_and(|i| i.script_menu_open)))
-    }
     fn action_slot_usable(&self, slot: i32) -> Result<i32, ExprError> {
         if self
             .ps
@@ -113,6 +110,7 @@ impl ExprHost for WeaponbarExprHost<'_> {
                 .is_some(),
         ))
     }
+
     fn key_binding(&self, command: &str) -> Result<Operand, ExprError> {
         let slot = command
             .strip_prefix("+actionslot ")
@@ -124,19 +122,7 @@ impl ExprHost for WeaponbarExprHost<'_> {
             .unwrap_or("");
         Ok(Operand::Str(text.into()))
     }
-    fn milliseconds(&self) -> i32 {
-        self.ms
-    }
-    fn static_dvar_int(&self, index: i32) -> Result<i32, ExprError> {
-        let name = self
-            .menu
-            .and_then(|menu| menu.static_dvar_name(index))
-            .ok_or(ExprError::Host("static dvar name"))?;
-        self.dvar_int(name)
-    }
-    fn team_field(&self, _field: &str) -> Result<Operand, ExprError> {
-        Err(ExprError::Host("team field"))
-    }
+
     fn player_field(&self, field: &str) -> Result<Operand, ExprError> {
         if field.eq_ignore_ascii_case("fragAmmo") {
             Ok(Operand::Int(self.frag_ammo))
@@ -152,38 +138,16 @@ impl ExprHost for WeaponbarExprHost<'_> {
             Err(ExprError::Host("player field"))
         }
     }
-    fn other_team_field(&self, _field: &str) -> Result<Operand, ExprError> {
-        Err(ExprError::Host("other team field"))
-    }
+
     fn local_var_string(&self, name: &str) -> Result<Operand, ExprError> {
-        Ok(Operand::Str(self.local_vars.int(name).to_string()))
+        Ok(Operand::Str(self.ctx.local_var_int(name)?.to_string()))
     }
-    fn local_var_int(&self, name: &str) -> Result<i32, ExprError> {
-        Ok(self.local_vars.int(name))
-    }
-    fn time_left(&self) -> Result<i32, ExprError> {
-        Err(ExprError::Host("timeleft"))
-    }
-    fn score_at_rank(&self, _rank: i32) -> Result<i32, ExprError> {
-        Err(ExprError::Host("score"))
-    }
-    fn gametype_name(&self) -> Result<Operand, ExprError> {
-        Err(ExprError::Host("gametype"))
-    }
-    fn weapon_lock(&self) -> Result<hud_iw4::WeaponLockView, ExprError> {
-        self.lock.ok_or(ExprError::Host("weapon lock"))
-    }
-    fn emp_jammed(&self) -> Result<i32, ExprError> {
-        Ok(i32::from(
-            self.ps.is_some_and(|ps| ps.other_flags & 0x400 != 0),
-        ))
-    }
+
     fn dvar_int(&self, name: &str) -> Result<i32, ExprError> {
-        if let Some(value) = self.dvars.int(name) {
-            Ok(value)
-        } else if name.eq_ignore_ascii_case("scr_gameended") {
-            Ok(i32::from(self.game_ended))
-        } else if name.eq_ignore_ascii_case("g_hardcore")
+        if let Ok(value) = self.ctx.dvar_int(name) {
+            return Ok(value);
+        }
+        if name.eq_ignore_ascii_case("g_hardcore")
             || name.eq_ignore_ascii_case("onlinegame")
             || name.eq_ignore_ascii_case("xblive_privatematch")
             || name.eq_ignore_ascii_case("cg_thirdPersonSpectator")
@@ -195,37 +159,16 @@ impl ExprHost for WeaponbarExprHost<'_> {
             Err(ExprError::Host("dvarint"))
         }
     }
-    fn dvar_bool(&self, name: &str) -> Result<i32, ExprError> {
-        self.dvar_int(name)
-    }
+
     fn dvar_float(&self, name: &str) -> Result<f32, ExprError> {
-        self.dvars
+        self.ctx
+            .dvars
             .string(name)
             .and_then(|value| value.parse().ok())
             .or_else(|| name.eq_ignore_ascii_case("cg_fov").then_some(self.fov))
             .ok_or(ExprError::Host("dvarfloat"))
     }
-    fn table_lookup(
-        &self,
-        table: &str,
-        col0: i32,
-        key: &str,
-        result_col: i32,
-    ) -> Result<Operand, ExprError> {
-        let Some(t) = self.table(table) else {
-            return Ok(Operand::Str(String::new()));
-        };
-        match t.lookup_row_in_col(col0, key) {
-            Some(row) => Ok(Operand::Str(String::from(t.cell(row, result_col)))),
-            None => Ok(Operand::Str(String::new())),
-        }
-    }
-    fn table_lookup_by_row(&self, table: &str, row: i32, col: i32) -> Result<Operand, ExprError> {
-        let Some(t) = self.table(table) else {
-            return Ok(Operand::Str(String::new()));
-        };
-        Ok(Operand::Str(String::from(t.cell(row, col))))
-    }
+
     fn get_perk(&self, name: &str) -> Result<Operand, ExprError> {
         let Some(slot) = get_perk_slot_index(name) else {
             return Ok(Operand::Str(SPECIALTY_NULL.to_owned()));
@@ -234,25 +177,28 @@ impl ExprHost for WeaponbarExprHost<'_> {
         let Some(key) = perk_code_key(code) else {
             return Ok(Operand::Str(SPECIALTY_NULL.to_owned()));
         };
-        let Some(t) = self.table("mp/perkTable.csv") else {
+        let Some(t) = self
+            .ctx
+            .catalog
+            .and_then(|c| c.string_table("mp/perkTable.csv"))
+        else {
             return Err(ExprError::Host("perkTable"));
         };
-        match t.lookup_row_in_col(0, &key) {
-            Some(row) => Ok(Operand::Str(String::from(t.cell(row, 1)))),
-            None => Ok(Operand::Str(SPECIALTY_NULL.to_owned())),
-        }
+        Ok(Operand::Str(t.lookup_row_in_col(0, &key).map_or_else(
+            || SPECIALTY_NULL.to_owned(),
+            |row| t.cell(row, 1).to_owned(),
+        )))
     }
-    fn in_killcam(&self) -> Result<i32, ExprError> {
-        Ok(i32::from(self.in_killcam))
-    }
+
     fn in_killcam_npc(&self) -> Result<i32, ExprError> {
         Ok(i32::from(
-            self.in_killcam
+            self.ctx.in_killcam
                 && self
                     .ps
                     .is_some_and(|ps| ps.kill_cam_entity != ENTITYNUM_NONE),
         ))
     }
+
     fn is_reloading(&self) -> Result<i32, ExprError> {
         Ok(i32::from(self.ps.is_some_and(|ps| {
             [ps.weaponstate_primary, ps.weaponstate_secondary]
@@ -260,26 +206,7 @@ impl ExprHost for WeaponbarExprHost<'_> {
                 .any(|state| (8..=12).contains(state))
         })))
     }
-    fn missilecam(&self) -> Result<i32, ExprError> {
-        Ok(i32::from(self.missilecam))
-    }
-    fn flashbanged(&self) -> Result<i32, ExprError> {
-        let Some(ps) = self.ps else {
-            return Ok(0);
-        };
-        Ok(is_flashbanged(
-            self.cg_time,
-            ps.shellshock_time,
-            ps.shellshock_duration,
-            self.shock_screen_type,
-        ))
-    }
-    fn weapon_name(&self) -> Result<Operand, ExprError> {
-        Ok(Operand::Str(self.weapon_script.clone()))
-    }
-    fn spectating_client(&self) -> Result<i32, ExprError> {
-        Ok(i32::from(self.spectating_client))
-    }
+
     fn is_item_unlocked(&self, _item: &str) -> Result<i32, ExprError> {
         Ok(0)
     }
@@ -304,10 +231,9 @@ fn paint_owner(
     args: OwnerDrawArgs<'_>,
     frame: &mut ChromeFrame,
 ) -> OwnerDrawPaint {
-    if !state.hud_visible {
-        return OwnerDrawPaint::Painted;
-    }
-    if state.hide_ammo && matches!(args.item.owner_draw, OWNERDRAW_CLIP | OWNERDRAW_CLIP_LEFT) {
+    if !state.hud_visible
+        || (state.hide_ammo && matches!(args.item.owner_draw, OWNERDRAW_CLIP | OWNERDRAW_CLIP_LEFT))
+    {
         return OwnerDrawPaint::Painted;
     }
     match args.item.owner_draw {
@@ -315,14 +241,16 @@ fn paint_owner(
         190 if state.ps.e_flags & 0x20000 == 0 => OwnerDrawPaint::Painted,
         171..=174 => paint_action_slot(state, args, frame),
         OWNERDRAW_STOCK => paint_stock(state, &args, frame),
-        OWNERDRAW_CLIP => match state.ammo.as_ref() {
-            Some(ammo) => paint_clip_pips(&args, ammo, 0, frame),
-            None => OwnerDrawPaint::Painted,
-        },
-        OWNERDRAW_CLIP_LEFT => match state.ammo.as_ref() {
-            Some(ammo) => paint_clip_pips(&args, ammo, 1, frame),
-            None => OwnerDrawPaint::Painted,
-        },
+        OWNERDRAW_CLIP | OWNERDRAW_CLIP_LEFT => {
+            state.ammo.as_ref().map_or(OwnerDrawPaint::Painted, |ammo| {
+                paint_clip_pips(
+                    &args,
+                    ammo,
+                    i32::from(args.item.owner_draw == OWNERDRAW_CLIP_LEFT),
+                    frame,
+                )
+            })
+        }
         OWNERDRAW_WEAPON_NAME => paint_weapon_name(state, &args, frame, true),
         OWNERDRAW_WEAPON_NAME_KILLCAM => paint_weapon_name(state, &args, frame, false),
         OWNERDRAW_OFFHAND_FRAG => paint_offhand(state, &args, frame, state.ps.offhand_primary),
@@ -353,10 +281,12 @@ fn paint_stock(
     ) {
         return OwnerDrawPaint::Painted;
     }
-    match push_owner_text(args, &stock_digits(count), args.color, frame) {
-        Ok(()) => OwnerDrawPaint::Painted,
-        Err(kind) => OwnerDrawPaint::Gap(kind),
-    }
+    paint_result(push_owner_text(
+        args,
+        &stock_digits(count),
+        args.color,
+        frame,
+    ))
 }
 
 fn paint_low_ammo(
@@ -367,22 +297,17 @@ fn paint_low_ammo(
     let Some(ammo) = state.ammo.as_ref() else {
         return OwnerDrawPaint::Painted;
     };
-    let Some(clip) = ammo.clip else {
+    let (Some(clip), Some(stock)) = (ammo.clip, ammo.stock) else {
         return OwnerDrawPaint::Painted;
     };
-    let Some(stock) = ammo.stock else {
-        return OwnerDrawPaint::Painted;
-    };
-    let hands = if ammo.dual { 2 } else { 1 };
-    let clip_alt = ammo.clip_alt.unwrap_or(0);
     let Some(kind) = draw_player_weapon_low_ammo_warning(LowAmmoWarningQuery {
         pm_type: state.ps.pm_type,
         e_flags: state.ps.e_flags,
         weapon: state.ps.weapon,
         ammo_counter_clip: ammo.ammo_counter_clip,
         weaponstate: [state.ps.weaponstate_primary, state.ps.weaponstate_secondary],
-        hands,
-        clip: [clip, clip_alt],
+        hands: if ammo.dual { 2 } else { 1 },
+        clip: [clip, ammo.clip_alt.unwrap_or(0)],
         clip_size: ammo.clip_size,
         stock,
         threshold: ammo.low_ammo_warning_threshold,
@@ -390,25 +315,13 @@ fn paint_low_ammo(
     }) else {
         return OwnerDrawPaint::Painted;
     };
-    let Some(table) = args.assets.localize else {
-        return OwnerDrawPaint::Gap(ChromeGapKind::Localize);
-    };
-    let Some(text) = table.text(kind.loc_key()) else {
+    let Some(text) = args.assets.localize.and_then(|t| t.text(kind.loc_key())) else {
         return OwnerDrawPaint::Gap(ChromeGapKind::Localize);
     };
     let (c1, c2) = low_ammo_warning_color_pair(kind);
-    let pulse = low_ammo_warning_pulse_frac(state.cg_time);
-    let lerped = vec4_lerp(c1, c2, pulse);
-    let color = [
-        lerped[0].clamp(0.0, 1.0),
-        lerped[1].clamp(0.0, 1.0),
-        lerped[2].clamp(0.0, 1.0),
-        lerped[3].clamp(0.0, 1.0),
-    ];
-    match push_owner_text(args, text, color, frame) {
-        Ok(()) => OwnerDrawPaint::Painted,
-        Err(kind) => OwnerDrawPaint::Gap(kind),
-    }
+    let lerped = vec4_lerp(c1, c2, low_ammo_warning_pulse_frac(state.cg_time));
+    let color = lerped.map(|v| v.clamp(0.0, 1.0));
+    paint_result(push_owner_text(args, text, color, frame))
 }
 
 fn paint_weapon_name(
@@ -435,10 +348,13 @@ fn paint_weapon_name(
     let Some(name) = state.name.as_deref() else {
         return OwnerDrawPaint::Painted;
     };
-    match push_owner_text_right_of_rect(args, name, WEAPON_NAME_RIGHT_INSET, color, frame) {
-        Ok(()) => OwnerDrawPaint::Painted,
-        Err(kind) => OwnerDrawPaint::Gap(kind),
-    }
+    paint_result(push_owner_text_right_of_rect(
+        args,
+        name,
+        WEAPON_NAME_RIGHT_INSET,
+        color,
+        frame,
+    ))
 }
 
 fn selected_weapon_index(ps: &PlayerState, selected: u32) -> u32 {
@@ -453,10 +369,7 @@ fn paint_offhand(
     frame: &mut ChromeFrame,
     class: i32,
 ) -> OwnerDrawPaint {
-    if state.hide_ammo || args.color[3] <= 0.0 {
-        return OwnerDrawPaint::Painted;
-    }
-    if state.ps.pm_type >= PM_TYPE_DEAD {
+    if state.hide_ammo || args.color[3] <= 0.0 || state.ps.pm_type >= PM_TYPE_DEAD {
         return OwnerDrawPaint::Painted;
     }
     let Some(weapons) = state.weapons else {
@@ -494,7 +407,7 @@ fn paint_heading_tape(
     push_owner_pic(
         args,
         material,
-        crate::images::HUD_CHROME_NAMESPACE,
+        HUD_CHROME_NAMESPACE,
         args.color,
         Draw2dOp::StretchPic,
         frame,
@@ -515,11 +428,10 @@ fn paint_compass_ring(
     let Some(material) = background_stem(&args.item.background) else {
         return OwnerDrawPaint::Gap(ChromeGapKind::MaterialExp);
     };
-    let deg = -(state.yaw - state.north_yaw);
     push_owner_pic(
         args,
         material,
-        crate::images::HUD_CHROME_NAMESPACE,
+        HUD_CHROME_NAMESPACE,
         args.color,
         Draw2dOp::RotateSt {
             center_s: 0.5,
@@ -527,7 +439,7 @@ fn paint_compass_ring(
             radius_st: 0.5,
             scale_final_s: 1.0,
             scale_final_t: 1.0,
-            deg,
+            deg: -(state.yaw - state.north_yaw),
         },
         frame,
     );
@@ -536,11 +448,7 @@ fn paint_compass_ring(
 
 fn background_stem(background: &str) -> Option<String> {
     let stem = background.trim_start_matches(',').trim();
-    if stem.is_empty() {
-        None
-    } else {
-        Some(stem.to_owned())
-    }
+    (!stem.is_empty()).then(|| stem.to_owned())
 }
 
 fn ads_javelin(ps: &PlayerState, weapons: &BoundWeapons<'_>) -> bool {
@@ -598,18 +506,13 @@ impl HudPlayerVisInput<'_> {
                         .script_name_of(get_viewmodel_weapon_index(ps))
                         .to_owned()
                 })
-                .unwrap_or(String::new()),
+                .unwrap_or_default(),
             ads_javelin: weapons.is_some_and(|w| ads_javelin(ps, w)),
             missilecam: snapshot
                 .and_then(|s| s.meta.for_client(local))
                 .is_some_and(|m| m.remote_missile.is_some()),
             emp_jammed: ps.other_flags & 0x400 != 0,
-            game_ended: snapshot.is_some_and(|s| {
-                matches!(
-                    s.meta.phase,
-                    sim::MatchPhase::Intermission | sim::MatchPhase::PostGame
-                )
-            }),
+            game_ended: match_game_ended(snapshot),
         }
     }
 }
@@ -626,10 +529,12 @@ fn weapon_lock_view(
     let lock = meta
         .map(|m| m.weapon_lock)
         .filter(|lock| lock.weapon == ps.weapon && ps.health > 0)
-        .unwrap_or_else(sim::WeaponLock::default);
+        .unwrap_or_default();
     let mut screen_pos = [0.0; 2];
     if lock.flags & 3 != 0
-        && let Some(Projection(render_scene::camera_state::ProjectionState::Perspective(projection))) = projection
+        && let Some(Projection(render_frontend::scene::camera_state::ProjectionState::Perspective(
+            projection,
+        ))) = projection
     {
         let eye = Vec3::from_array(ps.origin) + Vec3::Z * ps.view_height_current;
         let delta = Vec3::from_array(lock.target) - eye;
@@ -659,386 +564,282 @@ fn ammo_hud_hidden(ps: &PlayerState) -> bool {
     (ps.e_flags & EFLAGS_HIDE_AMMO_HUD) != 0 || (ps.weap_flags & WEAPFLAGS_HIDE_AMMO_HUD) != 0
 }
 
-pub(crate) struct WeaponbarInput<'w> {
-    settings: &'w frame::GameSettings,
-    select: &'w WeaponSelect,
-    input: Option<&'w frame::HudInputView>,
-    cameras: &'w render_scene::ActiveSceneCamera,
-}
-
-pub(crate) struct WeaponHudDisplay<'w> {
-    catalog: Option<&'w assets::FrontendContent>,
-    strings: Option<&'w assets::SessionPresentation>,
-    compass: Option<&'w SessionCompass>,
-    cg_clock: &'w FrameClock,
-    hud_images: &'w mut HudImages,
-    gpu: HudGpuAccess<'w>,
-    pass: &'w mut HudTessPass,
-    exprs: &'w mut crate::expr_cache::MenuExprCache,
-}
-
-impl WeaponHudDisplay<'_> {
-    fn hide(&mut self) {
-        self.pass.weaponbar = TessJob::Hide;
+fn paint_weaponbar_menu<'a>(
+    menu: &'a MenuDef,
+    host: &mut WeaponbarExprHost<'a>,
+    owner_state: &OwnerDrawState<'_>,
+    surface: &crate::surface::Hud2dSurface,
+    chrome_assets: ChromeAssets<'_>,
+    exprs: &mut crate::expr_cache::MenuExprCache,
+    label: &str,
+) -> ChromeFrame {
+    host.ctx.menu = Some(menu);
+    let mut hook =
+        |args: OwnerDrawArgs<'_>, frame: &mut ChromeFrame| paint_owner(owner_state, args, frame);
+    let frame = ChromeMenuPainter::new(
+        menu,
+        host,
+        surface,
+        chrome_assets,
+        ChromeMenuAnim::IDENTITY,
+        exprs,
+    )
+    .paint(
+        MenuVisOnError::HideAll,
+        Some(&mut hook),
+        ChromeMenuOverrides::default(),
+    );
+    if let Some(error) = chrome_error(&frame) {
+        diag::warn_once!(Ui, "{label}: {error}", label = label.to_owned());
     }
-
-    fn update(
-        &mut self,
-        surface: &crate::surface::Hud2dSurface,
-        weapons: Option<&PreparedWeapons>,
-        local_vars: &UiLocalVars,
-        presentation: net::LocalPresentation<'_>,
-        view: Option<&frame::ViewSubject>,
-        client_input: WeaponbarInput<'_>,
-    ) {
-        let weapons = weapons.map(|weapons| weapons.bound());
-        if !surface.is_ready() {
-            return;
-        }
-        let Some(ps) = presentation.player() else {
-            self.hide();
-            return;
-        };
-        let Some(catalog) = self.catalog.map(|content| &content.menus) else {
-            let perks_live = local_vars.int("ui_show_perks") != 0;
-            if perks_live {
-                diag::warn_once!(Ui, "MenuCatalog is not loaded; perks_info_hd cannot run");
-            }
-            diag::warn_once!(
-                Ui,
-                "MenuCatalog has no `{name}`",
-                name = WEAPONBAR_HD_MENU.to_owned()
-            );
-            self.hide();
-            return;
-        };
-
-        let meta = presentation
-            .snapshot()
-            .and_then(|s| s.meta.for_client(presentation.client_id()));
-        let ammo = weapons.as_ref().and_then(|w| weaponbar_ammo(ps, w, meta));
-        let viewmodel = get_viewmodel_weapon_index(ps);
-        let weapon_script = weapons
-            .as_ref()
-            .map(|w| w.registry().script_name_of(viewmodel))
-            .unwrap_or(String::new());
-        let name = localized_weapon_name(
-            selected_weapon_index(ps, client_input.select.index),
-            weapons.as_ref(),
-            self.strings.map(|state| &state.strings),
-        );
-        let hide_ammo = ammo_hud_hidden(ps)
-            || presentation.snapshot().is_some_and(|snapshot| {
-                snapshot
-                    .meta
-                    .script_dvars(presentation.client_id())
-                    .int("ammocounterhide")
-                    .is_some_and(|value| value != 0)
-            });
-        let frag_ammo = weapons
-            .as_ref()
-            .map(|w| offhand_ammo(ps, w, ps.offhand_primary))
-            .unwrap_or(0);
-        let smoke_ammo = weapons
-            .as_ref()
-            .map(|w| offhand_ammo(ps, w, ps.offhand_secondary))
-            .unwrap_or(0);
-        let mut host = WeaponbarExprHost {
-            weapons: weapons.as_ref(),
-            ps: Some(ps),
-            input: client_input.input,
-            ms: milliseconds() as i32,
-            cg_time: self.cg_clock.time(),
-            fov: client_input.settings.fov,
-            shock_screen_type: presentation
-                .shellshock()
-                .map_or(SCREEN_BLEND_BLURRED, |shock| shock.screen_type),
-            in_killcam: view.is_some_and(|v| v.in_killcam()),
-            missilecam: meta.is_some_and(|m| m.remote_missile.is_some()),
-            game_ended: presentation.snapshot().is_some_and(|s| {
-                matches!(
-                    s.meta.phase,
-                    sim::MatchPhase::Intermission | sim::MatchPhase::PostGame
-                )
-            }),
-            spectating_client: false,
-            dvars: presentation
-                .snapshot()
-                .map(|s| s.meta.script_dvars(presentation.client_id()))
-                .unwrap_or_else(sim::ScriptDvars::default),
-            local_vars,
-            catalog: Some(catalog),
-            menu: None,
-            perk_slots: ps.perk_slots,
-            weapon_script,
-            lock: Some(
-                weapons
-                    .as_ref()
-                    .map(|weapons| {
-                        weapon_lock_view(
-                            ps,
-                            weapons,
-                            meta,
-                            self.cg_clock.time(),
-                            client_input.cameras.projection(),
-                            surface,
-                        )
-                    })
-                    .unwrap_or_else(hud_iw4::WeaponLockView::default),
-            ),
-            frag_ammo,
-            smoke_ammo,
-            stock_ammo: ammo.as_ref().and_then(|a| a.stock).unwrap_or(0),
-            clip_ammo: ammo.as_ref().and_then(|a| a.clip).unwrap_or(0),
-        };
-        let north_yaw = self
-            .compass
-            .as_ref()
-            .and_then(|c| c.at(ps.origin))
-            .and_then(|c| c.north_yaw)
-            .unwrap_or(0.0);
-        let owner_state = OwnerDrawState {
-            ps,
-            weapons: weapons.as_ref(),
-            ammo,
-            name,
-            select_time: client_input.select.time,
-            cg_time: self.cg_clock.time(),
-            yaw: ps.viewangles[1],
-            north_yaw,
-            ticker_stretch: host
-                .dvars
-                .string("compassTickertapeStretch")
-                .and_then(|value| value.parse::<f32>().ok())
-                .unwrap_or(0.5)
-                .clamp(0.01, 1.0),
-            hide_ammo,
-            hud_visible: crate::gameplay_hud_visible(&presentation),
-        };
-
-        let mut list = crate::draw2d::Draw2dList::default();
-
-        if let Some(menu) = catalog.get(WEAPONBAR_HD_MENU) {
-            host.menu = Some(menu);
-            let mut hook = |args: OwnerDrawArgs<'_>, frame: &mut ChromeFrame| {
-                paint_owner(&owner_state, args, frame)
-            };
-            let frame = crate::chrome::ChromeMenuPainter::new(
-                menu,
-                &host,
-                surface,
-                ChromeAssets {
-                    catalog: Some(catalog),
-                    localize: self.strings.map(|state| &state.strings).map(|s| &s.0),
-                },
-                ChromeMenuAnim::IDENTITY,
-                self.exprs,
-            )
-            .paint(
-                MenuVisOnError::HideAll,
-                Some(&mut hook),
-                crate::chrome::ChromeMenuOverrides::default(),
-            );
-            if let Some(error) = chrome_error(&frame) {
-                diag::warn_once!(Ui, "weaponbar_hd: {error}");
-            }
-
-            list.cmds.extend(frame.list.cmds);
-        } else {
-            diag::warn_once!(
-                Ui,
-                "MenuCatalog has no `{name}`",
-                name = WEAPONBAR_HD_MENU.to_owned()
-            );
-        }
-
-        for name in [
-            "dpad_hd",
-            "javelin_overlay_hd",
-            "missilecam_hud_hd",
-            "remote_chopper_overlay_hd",
-            "ac130_hud_hd",
-        ] {
-            if name == "dpad_hd" && host.in_killcam {
-                continue;
-            }
-            let Some(menu) = catalog.get(name) else {
-                continue;
-            };
-            host.menu = Some(menu);
-            let mut hook = |args: OwnerDrawArgs<'_>, frame: &mut ChromeFrame| {
-                paint_owner(&owner_state, args, frame)
-            };
-            let frame = crate::chrome::ChromeMenuPainter::new(
-                menu,
-                &host,
-                surface,
-                ChromeAssets {
-                    catalog: Some(catalog),
-                    localize: self.strings.map(|state| &state.strings).map(|s| &s.0),
-                },
-                ChromeMenuAnim::IDENTITY,
-                self.exprs,
-            )
-            .paint(
-                MenuVisOnError::HideAll,
-                Some(&mut hook),
-                crate::chrome::ChromeMenuOverrides::default(),
-            );
-            if let Some(error) = chrome_error(&frame) {
-                diag::warn_once!(Ui, "weaponbar_hd: {error}");
-            }
-            list.cmds.extend(frame.list.cmds);
-        }
-
-        let perks_live = {
-            let show = local_vars.int("ui_show_perks");
-            host.ms.wrapping_sub(show) < 5000 || host.in_killcam
-        };
-
-        if let Some(menu) = catalog.get(PERKS_INFO_HD_MENU) {
-            host.menu = Some(menu);
-            if host.table("mp/perkTable.csv").is_none() && perks_live {
-                diag::warn_once!(
-                    Ui,
-                    "string table `{name}` was not in the UI-zone walk",
-                    name = String::from("mp/perkTable.csv")
-                );
-            }
-            let mut hook = |args: OwnerDrawArgs<'_>, frame: &mut ChromeFrame| {
-                paint_owner(&owner_state, args, frame)
-            };
-            let frame = crate::chrome::ChromeMenuPainter::new(
-                menu,
-                &host,
-                surface,
-                ChromeAssets {
-                    catalog: Some(catalog),
-                    localize: self.strings.map(|state| &state.strings).map(|s| &s.0),
-                },
-                ChromeMenuAnim::IDENTITY,
-                self.exprs,
-            )
-            .paint(
-                MenuVisOnError::HideAll,
-                Some(&mut hook),
-                crate::chrome::ChromeMenuOverrides::default(),
-            );
-            if let Some(error) = chrome_error(&frame) {
-                diag::warn_once!(Ui, "perks_info_hd: {error}");
-            }
-
-            if perks_live
-                && frame.list.cmds.is_empty()
-                && frame.coverage.vis_false < frame.coverage.items_total
-            {
-                diag::warn_once!(
-                    Ui,
-                    "`{name}` paint emitted no tess quads",
-                    name = PERKS_INFO_HD_MENU.to_owned()
-                );
-            }
-            list.cmds.extend(frame.list.cmds);
-        } else if perks_live {
-            diag::warn_once!(
-                Ui,
-                "MenuCatalog has no `{name}`",
-                name = PERKS_INFO_HD_MENU.to_owned()
-            );
-        }
-
-        let mut fonts: HashMap<String, &asset_game::FontDef> = HashMap::new();
-
-        for cmd in &list.cmds {
-            if self
-                .hud_images
-                .get_native(cmd.material_namespace, &cmd.material, &self.gpu)
-                .is_none()
-            {
-                let miss = if self.hud_images.has_games_root() {
-                    "not a zone atlas and not in the IWD"
-                } else {
-                    "no games root is set"
-                };
-                if matches!(
-                    cmd.provenance,
-                    crate::draw2d::Draw2dProvenance::OwnerDraw(OWNERDRAW_COMPASS_RING)
-                ) || cmd.material.contains("compass_letters")
-                {
-                    diag::warn_once!(
-                        Ui,
-                        "compass ring image `{name}` is {miss}",
-                        name = cmd.material.clone()
-                    );
-                } else if matches!(&cmd.provenance, crate::Draw2dProvenance::MenuItem { menu, .. } if menu == PERKS_INFO_HD_MENU)
-                {
-                    diag::warn_once!(
-                        Ui,
-                        "perk image `{name}` is {miss}",
-                        name = cmd.material.clone()
-                    );
-                } else {
-                    diag::warn_once!(
-                        Ui,
-                        "weaponbar_hd: {error}",
-                        error = format!("image `{}` is {miss}", cmd.material)
-                    );
-                }
-            }
-            if let Draw2dOp::TextRun { font, .. } = &cmd.op {
-                if fonts.contains_key(font) {
-                    continue;
-                }
-                if let Some(def) = catalog.font(font) {
-                    fonts.insert(font.clone(), def);
-                }
-            }
-        }
-
-        let (quads, _) = tessellate_fonts(&list, &fonts);
-        if quads.is_empty() {
-            self.hide();
-            return;
-        }
-        self.pass.weaponbar = TessJob::Quads(quads);
-    }
+    frame
 }
 
 pub(crate) fn update_weaponbar(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
 ) {
+    if !hud.surface.is_ready() {
+        return;
+    }
+    hud.pass.weaponbar = TessJob::Hide;
+    let presentation = net.local_presentation();
+    let Some(ps) = presentation.player() else {
+        return;
+    };
     let local_vars = hud
         .ui_local_vars
         .as_ref()
         .unwrap_or(&hud.frontend_local_vars.0);
-    let client_input = WeaponbarInput {
-        settings: &frame.settings,
-        select: &net.weapon_select,
-        input: Some(&frame.hud_input_view),
-        cameras: &scene.active_camera,
+    let Some(catalog) = assets.frontend.map(|content| &content.menus) else {
+        if local_vars.int("ui_show_perks") != 0 {
+            diag::warn_once!(Ui, "MenuCatalog is not loaded; perks_info_hd cannot run");
+        }
+        diag::warn_once!(
+            Ui,
+            "MenuCatalog has no `{name}`",
+            name = WEAPONBAR_HD_MENU.to_owned()
+        );
+        return;
     };
-    let mut display = WeaponHudDisplay {
-        catalog: assets.frontend,
-        strings: assets.session,
-        compass: assets.compass,
-        cg_clock: &net.frame_clock,
-        hud_images: &mut hud.images,
-        gpu: HudGpuAccess::from_scene(scene),
-        pass: &mut hud.pass,
-        exprs: &mut hud.expr_cache,
-    };
-    display.update(
-        &hud.surface,
-        assets.weapons,
-        local_vars,
-        net.local_presentation(),
-        Some(&frame.view_subject),
-        client_input,
+
+    let weapons = assets.weapons.map(|w| w.bound());
+    let snapshot = presentation.snapshot();
+    let client = presentation.client_id();
+    let meta = snapshot.and_then(|s| s.meta.for_client(client));
+    let ammo = weapons.as_ref().and_then(|w| weaponbar_ammo(ps, w, meta));
+    let viewmodel = get_viewmodel_weapon_index(ps);
+    let weapon_script = weapons
+        .as_ref()
+        .map(|w| w.registry().script_name_of(viewmodel))
+        .unwrap_or_default();
+    let name = localized_weapon_name(
+        selected_weapon_index(ps, net.weapon_select.index),
+        weapons.as_ref(),
+        assets.session.map(|state| &state.strings),
     );
+    let dvars = snapshot
+        .map(|s| s.meta.script_dvars(client))
+        .unwrap_or_default();
+    let hide_ammo = ammo_hud_hidden(ps) || dvars.int("ammocounterhide").is_some_and(|v| v != 0);
+    let cg_time = net.frame_clock.time();
+    let shock_screen_type = presentation
+        .shellshock()
+        .map_or(SCREEN_BLEND_BLURRED, |shock| shock.screen_type);
+    let mut host = WeaponbarExprHost {
+        ctx: HudExprContext {
+            ms: milliseconds() as i32,
+            catalog: Some(catalog),
+            dvars,
+            local_vars: Some(local_vars),
+            weapon_lock: Some(weapons.as_ref().map_or_else(
+                hud_iw4::WeaponLockView::default,
+                |w| {
+                    weapon_lock_view(
+                        ps,
+                        w,
+                        meta,
+                        cg_time,
+                        scene.active_camera.projection(),
+                        &hud.surface,
+                    )
+                },
+            )),
+            weapon_script: Some(&weapon_script),
+            game_ended: Some(match_game_ended(snapshot)),
+            in_killcam: frame.view_subject.in_killcam(),
+            ui_active: frame.hud_input_view.script_menu_open,
+            missilecam: meta.is_some_and(|m| m.remote_missile.is_some()),
+            emp_jammed: ps.other_flags & 0x400 != 0,
+            flashbanged: Some(is_flashbanged(
+                cg_time,
+                ps.shellshock_time,
+                ps.shellshock_duration,
+                shock_screen_type,
+            )),
+            ..Default::default()
+        },
+        weapons: weapons.as_ref(),
+        ps: Some(ps),
+        input: Some(&frame.hud_input_view),
+        fov: frame.settings.fov,
+        perk_slots: ps.perk_slots,
+        frag_ammo: weapons
+            .as_ref()
+            .map_or(0, |w| offhand_ammo(ps, w, ps.offhand_primary)),
+        smoke_ammo: weapons
+            .as_ref()
+            .map_or(0, |w| offhand_ammo(ps, w, ps.offhand_secondary)),
+        stock_ammo: ammo.as_ref().and_then(|a| a.stock).unwrap_or(0),
+        clip_ammo: ammo.as_ref().and_then(|a| a.clip).unwrap_or(0),
+    };
+    let owner_state = OwnerDrawState {
+        ps,
+        weapons: weapons.as_ref(),
+        ammo,
+        name,
+        select_time: net.weapon_select.time,
+        cg_time,
+        yaw: ps.viewangles[1],
+        north_yaw: assets
+            .compass
+            .and_then(|c| c.at(ps.origin))
+            .and_then(|c| c.north_yaw)
+            .unwrap_or(0.0),
+        ticker_stretch: dvars
+            .string("compassTickertapeStretch")
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.5)
+            .clamp(0.01, 1.0),
+        hide_ammo,
+        hud_visible: crate::gameplay_hud_visible(&presentation),
+    };
+    let chrome_assets = ChromeAssets {
+        catalog: Some(catalog),
+        localize: assets.session.map(|state| &state.strings.0),
+    };
+    let mut list = crate::draw2d::Draw2dList::default();
+
+    if let Some(menu) = catalog.get(WEAPONBAR_HD_MENU) {
+        let f = paint_weaponbar_menu(
+            menu,
+            &mut host,
+            &owner_state,
+            &hud.surface,
+            chrome_assets,
+            &mut hud.expr_cache,
+            "weaponbar_hd",
+        );
+        list.cmds.extend(f.list.cmds);
+    } else {
+        diag::warn_once!(
+            Ui,
+            "MenuCatalog has no `{name}`",
+            name = WEAPONBAR_HD_MENU.to_owned()
+        );
+    }
+
+    for menu_name in [
+        "dpad_hd",
+        "javelin_overlay_hd",
+        "missilecam_hud_hd",
+        "remote_chopper_overlay_hd",
+        "ac130_hud_hd",
+    ] {
+        if menu_name == "dpad_hd" && host.ctx.in_killcam {
+            continue;
+        }
+        if let Some(menu) = catalog.get(menu_name) {
+            let f = paint_weaponbar_menu(
+                menu,
+                &mut host,
+                &owner_state,
+                &hud.surface,
+                chrome_assets,
+                &mut hud.expr_cache,
+                "weaponbar_hd",
+            );
+            list.cmds.extend(f.list.cmds);
+        }
+    }
+
+    let perks_live =
+        host.ctx.ms.wrapping_sub(local_vars.int("ui_show_perks")) < 5000 || host.ctx.in_killcam;
+    if let Some(menu) = catalog.get(PERKS_INFO_HD_MENU) {
+        if catalog.string_table("mp/perkTable.csv").is_none() && perks_live {
+            diag::warn_once!(
+                Ui,
+                "string table `{name}` was not in the UI-zone walk",
+                name = String::from("mp/perkTable.csv")
+            );
+        }
+        let f = paint_weaponbar_menu(
+            menu,
+            &mut host,
+            &owner_state,
+            &hud.surface,
+            chrome_assets,
+            &mut hud.expr_cache,
+            "perks_info_hd",
+        );
+        if perks_live && f.list.cmds.is_empty() && f.coverage.vis_false < f.coverage.items_total {
+            diag::warn_once!(
+                Ui,
+                "`{name}` paint emitted no tess quads",
+                name = PERKS_INFO_HD_MENU.to_owned()
+            );
+        }
+        list.cmds.extend(f.list.cmds);
+    } else if perks_live {
+        diag::warn_once!(
+            Ui,
+            "MenuCatalog has no `{name}`",
+            name = PERKS_INFO_HD_MENU.to_owned()
+        );
+    }
+
+    let gpu = HudGpuAccess::from_scene(scene);
+    for cmd in &list.cmds {
+        if hud
+            .images
+            .get_native(cmd.material_namespace, &cmd.material, &gpu)
+            .is_none()
+        {
+            let miss = missing_image_reason(&hud.images);
+            if matches!(
+                cmd.provenance,
+                crate::draw2d::Draw2dProvenance::OwnerDraw(OWNERDRAW_COMPASS_RING)
+            ) || cmd.material.contains("compass_letters")
+            {
+                diag::warn_once!(
+                    Ui,
+                    "compass ring image `{name}` is {miss}",
+                    name = cmd.material.clone()
+                );
+            } else if matches!(&cmd.provenance, crate::Draw2dProvenance::MenuItem { menu, .. } if menu == PERKS_INFO_HD_MENU)
+            {
+                diag::warn_once!(
+                    Ui,
+                    "perk image `{name}` is {miss}",
+                    name = cmd.material.clone()
+                );
+            } else {
+                diag::warn_once!(
+                    Ui,
+                    "weaponbar_hd: {error}",
+                    error = format!("image `{}` is {miss}", cmd.material)
+                );
+            }
+        }
+    }
+
+    let quads = tessellate_with_catalog(&list, Some(catalog));
+    if !quads.is_empty() {
+        hud.pass.weaponbar = TessJob::Quads(quads);
+    }
 }
 
 fn action_slot_weapon(
@@ -1080,25 +881,25 @@ fn paint_action_slot(
     mut args: OwnerDrawArgs<'_>,
     frame: &mut ChromeFrame,
 ) -> OwnerDrawPaint {
+    let slot = args.item.owner_draw - 171;
     if state
         .ps
         .action_slot_type
-        .get((args.item.owner_draw - 171) as usize)
+        .get(slot as usize)
         .is_some_and(|kind| !matches!(kind, 0..=2))
     {
         return OwnerDrawPaint::Gap(ChromeGapKind::OwnerDraw);
     }
-    let Some(weapon) = action_slot_weapon(state.ps, args.item.owner_draw - 171, state.weapons)
-    else {
+    let Some(weapon) = action_slot_weapon(state.ps, slot, state.weapons) else {
         return OwnerDrawPaint::Painted;
     };
-    let Some(weapons) = state.weapons else {
+    let Some((material, ratio)) = state
+        .weapons
+        .and_then(|w| w.registry().dpad_icon_of(weapon))
+    else {
         return OwnerDrawPaint::Gap(ChromeGapKind::MaterialExp);
     };
-    let Some((material, ratio)) = weapons.registry().dpad_icon_of(weapon) else {
-        return OwnerDrawPaint::Gap(ChromeGapKind::MaterialExp);
-    };
-
+    let weapons = state.weapons.expect("dpad_icon_of succeeded");
     match ratio {
         1 => args.rect.w *= 2.0,
         2 => {

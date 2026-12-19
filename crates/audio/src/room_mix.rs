@@ -3,10 +3,10 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+use crate::AudioState;
 use crate::render_core::{QUANTUM, SAMPLE_RATE};
 use frame::FrameState;
 use net::NetState;
-use crate::AudioState;
 
 #[derive(Clone, Copy)]
 pub(crate) struct RoomVoice {
@@ -273,12 +273,7 @@ pub(crate) fn update_room_mix(frame: &FrameState, net: &NetState, audio: &mut Au
     let setting = net
         .presented
         .snapshot()
-        .and_then(|snapshot| {
-            snapshot
-                .meta
-                .script_dvars(local)
-                .string("snd_enableReverb")
-        })
+        .and_then(|snapshot| snapshot.meta.script_dvars(local).string("snd_enableReverb"))
         .or_else(|| frame.ui_menu_dvars.get("snd_enableReverb"));
     mix.target.enabled = setting
         .and_then(|v| v.parse::<f32>().ok())

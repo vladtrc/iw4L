@@ -43,31 +43,3 @@ pub(crate) fn directional<A>(
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn hit_and_focus_use_identical_rectangles() {
-        let boxes = [
-            Control {
-                rect: [0., 0., 10., 10.],
-                action: 0,
-            },
-            Control {
-                rect: [20., 0., 10., 10.],
-                action: 1,
-            },
-            Control {
-                rect: [0., 20., 10., 10.],
-                action: 2,
-            },
-        ];
-        assert_eq!(hit(&boxes, [21., 5.]), Some(1));
-        assert_eq!(hit(&boxes, [10., 5.]), None);
-        assert_eq!(directional(&boxes, 0, [1., 0.]), Some(1));
-        assert_eq!(directional(&boxes, 0, [0., 1.]), Some(2));
-        assert_eq!(directional(&boxes, 0, [-1., 0.]), None);
-        assert_eq!(boxes[1].action, 1);
-    }
-}

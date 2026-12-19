@@ -1,0 +1,33 @@
+pub mod combat;
+pub mod drawsurf;
+pub mod entity_marks;
+mod fire_occurrence;
+pub mod host;
+pub mod model_draw;
+pub mod present;
+pub mod product;
+mod state;
+pub mod system;
+pub mod tracer;
+
+pub use drawsurf::*;
+pub use entity_marks::{EntityMarkAttachment, EntityMarkRequest, EntityMarkStore, EntityMarks};
+pub use fire_occurrence::{FireFxOccurrence, FireFxOutcome, FireFxRequest, PresentedFireFx};
+pub use host::{
+    FxCameraOrigin, FxMarkDvars, FxWorldColorImages, HostFxDlights, HostFxPostLights, HostFxSystem,
+    LaserDvars, PreparedFxCatalog, PreparedFxElemInfos, PreparedFxModels, PreparedImpactFx,
+    PresentedVehicleFx, PresentedVehicleFxRow,
+};
+pub use model_draw::{
+    FxModelAssetDraw, FxModelDrawPlan, FxModelStaging, PreparedFxModelGeometry,
+    XMODEL_OBJECT_ID_FX_BASE, append_fx_model_asset, fx_model_packed_mismatch,
+};
+pub use product::{
+    FxFrameOutcome, FxGeneratedFrame, FxUnavailableCause, clear_fx_owned_plans,
+    publish_empty_fx_owned_plans,
+};
+pub use state::RenderFxState;
+pub use tracer::{
+    PreparedTracers, QueuedBeam, TracerDrawGate, TracerPellet, TracerSegment, TracerSpawnSkip,
+    TracerWorld, tick_tracer_beams,
+};

@@ -6,277 +6,277 @@ use crate::zone::{
     ZonePtr, ZoneStream,
 };
 
+fastfile_iw4::zone_struct! {
+    #[family(iw5)]
+    struct ClipMapFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        context(links: &mut dyn AssetLinkSink);
+        header(s, p, 4, s.layout(sz::CLIP_MAP, 512));
+        info_off: usize = s.layout(8, 16);
+        plane_count: usize = s.i32_at(p, info_off)?.max(0) as usize;
+        material_count: usize = s.u32_at(p, info_off + s.layout(8, 16))? as usize;
+        brush_side_count: usize = s.u32_at(p, info_off + s.layout(16, 32))? as usize;
+        leafbrush_node_count: usize = s.u32_at(p, info_off + s.layout(32, 64))? as usize;
+        brush_count: usize = s.u16_at(p, info_off + s.layout(48, 96))? as usize;
+        static_model_count: usize = s.u32_at(p, s.layout(0x4c, 152))? as usize;
+        node_count: usize = s.u32_at(p, s.layout(0x54, 168))? as usize;
+        leaf_count: usize = s.u32_at(p, s.layout(0x5c, 184))? as usize;
+        vert_count: usize = s.u32_at(p, s.layout(0x64, 200))? as usize;
+        tri_count: usize = s.i32_at(p, s.layout(0x6c, 216))?.max(0) as usize;
+        cmodel_count: usize = s.u32_at(p, s.layout(0x90, 288))? as usize;
+        #[block(XFILE_BLOCK_VIRTUAL)]
+        {
+            #[string(0)] name: Option<Ptr>;
+            #[custom(load_clip_info(s, p.at(info_off))?)] info: ClipInfoFields;
+            #[custom(load_clip_info_ptr(s, p.at(s.layout(0x48, 144)))?)] _secondary_info: ();
+            #[custom(s.walk_stage = "clip_map.static_models")] _static_models_stage: ();
+            #[custom(load_static_models(s, links, p, static_model_count)?)] static_models: Option<Ptr>;
+            #[custom(s.walk_stage = "clip_map.nodes")] _nodes_stage: ();
+            #[custom(load_nodes(s, p, node_count)?)] nodes: Option<Ptr>;
+            #[custom(s.walk_stage = "clip_map.geometry")] _geometry_stage: ();
+            #[array((s.layout(0x60, 192), 4, sz::C_LEAF, leaf_count))] leaves: Option<Ptr>;
+            #[array((s.layout(0x68, 208), 4, 12, vert_count))] verts: Option<Ptr>;
+            #[array((s.layout(0x70, 224), 2, 2, 3 * tri_count))] tri_indices: Option<Ptr>;
+            #[bytes((s.layout(0x74, 232), 1, (3 * tri_count).div_ceil(32) * 4))] tri_edge_is_walkable: Option<Ptr>;
+            #[custom(s.i32_at(p, s.layout(0x78, 240))?.max(0) as usize)] border_count: usize;
+            #[array((s.layout(0x7c, 248), 4, sz::COLLISION_BORDER, border_count))] _borders: Option<Ptr>;
+            #[custom(s.i32_at(p, s.layout(0x80, 256))?.max(0) as usize)] partition_count: usize;
+            #[custom(load_partitions(s, p, partition_count)?)] collision_partitions: Option<Ptr>;
+            #[custom(s.i32_at(p, s.layout(0x88, 272))?.max(0) as usize)] aabb_tree_count: usize;
+            #[array((s.layout(0x8c, 280), 16, sz::COLLISION_AABB_TREE, aabb_tree_count))] collision_aabb_trees: Option<Ptr>;
+            #[custom(s.walk_stage = "clip_map.cmodels")] _cmodels_stage: ();
+            #[custom(load_cmodels(s, p, cmodel_count)?)] cmodels: Option<Ptr>;
+            #[custom(s.walk_stage = "clip_map.smodel_nodes")] _smodel_nodes_stage: ();
+            #[custom(s.u16_at(p, s.layout(0xbc, 376))? as usize)] smodel_node_count: usize;
+            #[array((s.layout(0xc0, 384), 4, sz::SMODEL_AABB_NODE, smodel_node_count))] _smodel_nodes: Option<Ptr>;
+            #[custom(asset_ptr_at(s, links, AssetType::MapEnts, p.at(s.layout(0x98, 304)))?)] _map_ents: ();
+            #[custom(s.walk_stage = "clip_map.stages")] _stages_stage: ();
+            #[custom(s.u8_at(p, s.layout(0xa0, 320))? as usize)] stage_count: usize;
+            #[custom(load_stages(s, p, stage_count)?)] stages: Option<Ptr>;
+            #[custom(load_map_triggers(s, p.at(s.layout(0xa4, 328)))?)] stage_trigger: crate::zone::MapEntsGeometry;
+            #[custom(s.walk_stage = "clip_map.dyn_entities")] _dyn_entities_stage: ();
+            #[custom(load_dyn_entity_defs(s, links, p, 0)?)] _dyn_entity_defs0: ();
+            #[custom(load_dyn_entity_defs(s, links, p, 1)?)] _dyn_entity_defs1: ();
+            #[custom(load_dyn_entity_runtime(s, p)?)] _dyn_entity_runtime: ();
+        }
+    }
+}
+
 pub(super) fn load_clipmap(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
     s.walk_stage = "clip_map";
-    let width = s.pointer_bytes();
-
-    let p = s.alloc_load(4, s.layout(sz::CLIP_MAP, 512))?;
-
-    let info_off = s.layout(8, 16);
-    let plane_count = s.i32_at(p, info_off)?.max(0) as usize;
-    let material_count = s.u32_at(p, info_off + s.layout(8, 16))? as usize;
-    let brush_side_count = s.u32_at(p, info_off + s.layout(16, 32))? as usize;
-    let leafbrush_node_count = s.u32_at(p, info_off + s.layout(32, 64))? as usize;
-    let brush_count = s.u16_at(p, info_off + s.layout(48, 96))? as usize;
-    let static_model_count = s.u32_at(p, s.layout(0x4c, 152))? as usize;
-    let node_count = s.u32_at(p, s.layout(0x54, 168))? as usize;
-    let leaf_count = s.u32_at(p, s.layout(0x5c, 184))? as usize;
-    let vert_count = s.u32_at(p, s.layout(0x64, 200))? as usize;
-    let tri_count = s.i32_at(p, s.layout(0x6c, 216))?.max(0) as usize;
-    let cmodel_count = s.u32_at(p, s.layout(0x90, 288))? as usize;
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    let name = s.follow_string(p, 0)?;
-
-    let info = load_clip_info(s, p.at(info_off))?;
-    load_clip_info_ptr(s, p.at(s.layout(0x48, 144)))?;
-
-    s.walk_stage = "clip_map.static_models";
-    let static_model = s.layout(sz::C_STATIC_MODEL, 80);
-    let static_models = if let Some(models) =
-        s.plain_array(p, s.layout(0x50, 160), 4, static_model, static_model_count)?
-    {
-        for i in 0..static_model_count {
-            asset_ptr_at(s, links, AssetType::XModel, models.at(i * static_model))?;
-        }
-        Some(models)
-    } else {
-        None
-    };
-
-    s.walk_stage = "clip_map.nodes";
-    let c_node = s.layout(sz::C_NODE, 16);
-    let nodes = if let Some(nodes) = s.plain_array(p, s.layout(0x58, 176), 4, c_node, node_count)? {
-        for i in 0..node_count {
-            s.plain_array(nodes.at(i * c_node), 0, 4, sz::CPLANE, 1)?;
-        }
-        Some(nodes)
-    } else {
-        None
-    };
-
-    s.walk_stage = "clip_map.geometry";
-    let leaves = s.plain_array(p, s.layout(0x60, 192), 4, sz::C_LEAF, leaf_count)?;
-    let verts = s.plain_array(p, s.layout(0x68, 208), 4, 12, vert_count)?;
-    let index_count = 3 * tri_count;
-    let tri_indices = s.plain_array(p, s.layout(0x70, 224), 2, 2, index_count)?;
-    let tri_edge_is_walkable =
-        s.plain_array(p, s.layout(0x74, 232), 1, 1, index_count.div_ceil(32) * 4)?;
-    let border_count = s.i32_at(p, s.layout(0x78, 240))?.max(0) as usize;
-    s.plain_array(
-        p,
-        s.layout(0x7c, 248),
-        4,
-        sz::COLLISION_BORDER,
-        border_count,
-    )?;
-
-    let partition = s.layout(sz::COLLISION_PARTITION, 16);
-    let partition_count = s.i32_at(p, s.layout(0x80, 256))?.max(0) as usize;
-    let collision_partitions = if let Some(parts) =
-        s.plain_array(p, s.layout(0x84, 264), 4, partition, partition_count)?
-    {
-        for i in 0..partition_count {
-            s.plain_array(parts.at(i * partition), 8, 4, sz::COLLISION_BORDER, 1)?;
-        }
-        Some(parts)
-    } else {
-        None
-    };
-
-    let aabb_tree_count = s.i32_at(p, s.layout(0x88, 272))?.max(0) as usize;
-    let collision_aabb_trees = s.plain_array(
-        p,
-        s.layout(0x8c, 280),
-        16,
-        sz::COLLISION_AABB_TREE,
-        aabb_tree_count,
-    )?;
-
-    s.walk_stage = "clip_map.cmodels";
-    let cmodel = s.layout(sz::CMODEL, 80);
-    let cmodels =
-        if let Some(models) = s.plain_array(p, s.layout(0x94, 296), 4, cmodel, cmodel_count)? {
-            for i in 0..cmodel_count {
-                load_clip_info_ptr(s, models.at(i * cmodel + s.layout(0x1c, 32)))?;
-            }
-            Some(models)
+    let fields = ClipMapFields::read(s, links)?;
+    s.record_clip_map(ClipMapGeometry {
+        name: fields.name,
+        plane_count: fields.plane_count,
+        material_count: fields.info.material_count,
+        brush_count: fields.brush_count,
+        cmodel_count: fields.cmodel_count,
+        static_model_count: fields.static_model_count,
+        leaf_count: fields.leaf_count,
+        node_count: fields.node_count,
+        vert_count: fields.vert_count,
+        tri_count: fields.tri_count,
+        leafbrush_count: fields.info.leafbrush_count,
+        partition_count: fields.partition_count,
+        aabb_tree_count: fields.aabb_tree_count,
+        planes: fields.info.planes,
+        materials: fields.info.materials,
+        brush_sides: fields.info.brush_sides,
+        brushes: fields.info.brushes,
+        brush_bounds: fields.info.brush_bounds,
+        brush_contents: fields.info.brush_contents,
+        nodes: fields.nodes,
+        leaves: fields.leaves,
+        leafbrushes: fields.info.leafbrushes,
+        leafbrush_nodes: fields.info.leafbrush_nodes,
+        verts: fields.verts,
+        tri_indices: fields.tri_indices,
+        tri_edge_is_walkable: fields.tri_edge_is_walkable,
+        collision_partitions: fields.collision_partitions,
+        collision_aabb_trees: fields.collision_aabb_trees,
+        cmodels: fields.cmodels,
+        static_models: fields.static_models,
+        stages: fields.stages,
+        stage_count: if fields.stages.is_some() {
+            fields.stage_count
         } else {
-            None
-        };
+            0
+        },
+        stage_trigger: fields.stage_trigger,
+    });
+    let _ = (
+        fields.material_count,
+        fields.brush_side_count,
+        fields.leafbrush_node_count,
+    );
+    Ok(())
+}
 
-    s.walk_stage = "clip_map.smodel_nodes";
-    let smodel_node_count = s.u16_at(p, s.layout(0xbc, 376))? as usize;
-    s.plain_array(
-        p,
-        s.layout(0xc0, 384),
-        4,
-        sz::SMODEL_AABB_NODE,
-        smodel_node_count,
-    )?;
-    asset_ptr_at(s, links, AssetType::MapEnts, p.at(s.layout(0x98, 304)))?;
-
-    s.walk_stage = "clip_map.stages";
-    let stage = s.layout(sz::STAGE, 24);
-    let stage_count = s.u8_at(p, s.layout(0xa0, 320))? as usize;
-    let stages = s.plain_array(p, s.layout(0x9c, 312), 4, stage, stage_count)?;
-    if let Some(stages) = stages {
-        for i in 0..stage_count {
-            follow_name(s, stages.at(i * stage), 0)?;
+fn load_static_models(
+    s: &mut ZoneStream<'_>,
+    links: &mut dyn AssetLinkSink,
+    p: Ptr,
+    count: usize,
+) -> Result<Option<Ptr>> {
+    let row = s.layout(sz::C_STATIC_MODEL, 80);
+    let models = s.plain_array(p, s.layout(0x50, 160), 4, row, count)?;
+    if let Some(models) = models {
+        for i in 0..count {
+            asset_ptr_at(s, links, AssetType::XModel, models.at(i * row))?;
         }
     }
-    let stage_trigger = load_map_triggers(s, p.at(s.layout(0xa4, 328)))?;
+    Ok(models)
+}
 
-    s.walk_stage = "clip_map.dyn_entities";
-    let dyn_count = s.layout(0xc4, 392);
-    for ty in 0..2 {
-        load_dyn_entity_defs(s, links, p, ty)?;
+fn load_nodes(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let row = s.layout(sz::C_NODE, 16);
+    let nodes = s.plain_array(p, s.layout(0x58, 176), 4, row, count)?;
+    if let Some(nodes) = nodes {
+        for i in 0..count {
+            s.plain_array(nodes.at(i * row), 0, 4, sz::CPLANE, 1)?;
+        }
     }
+    Ok(nodes)
+}
+
+fn load_partitions(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let row = s.layout(sz::COLLISION_PARTITION, 16);
+    let partitions = s.plain_array(p, s.layout(0x84, 264), 4, row, count)?;
+    if let Some(partitions) = partitions {
+        for i in 0..count {
+            s.plain_array(partitions.at(i * row), 8, 4, sz::COLLISION_BORDER, 1)?;
+        }
+    }
+    Ok(partitions)
+}
+
+fn load_cmodels(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let row = s.layout(sz::CMODEL, 80);
+    let models = s.plain_array(p, s.layout(0x94, 296), 4, row, count)?;
+    if let Some(models) = models {
+        for i in 0..count {
+            load_clip_info_ptr(s, models.at(i * row + s.layout(0x1c, 32)))?;
+        }
+    }
+    Ok(models)
+}
+
+fn load_stages(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let row = s.layout(sz::STAGE, 24);
+    let stages = s.plain_array(p, s.layout(0x9c, 312), 4, row, count)?;
+    if let Some(stages) = stages {
+        for i in 0..count {
+            follow_name(s, stages.at(i * row), 0)?;
+        }
+    }
+    Ok(stages)
+}
+
+fn load_dyn_entity_runtime(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
+    let width = s.pointer_bytes();
+    let count_offset = s.layout(0xc4, 392);
     for (base, elem) in [
         (s.layout(0xd0, 416), sz::DYN_ENTITY_POSE),
         (s.layout(0xd8, 432), s.layout(sz::DYN_ENTITY_CLIENT, 24)),
         (s.layout(0xe0, 448), sz::DYN_ENTITY_COLL),
     ] {
         for ty in 0..2 {
-            let count = s.u16_at(p, dyn_count + ty * 2)? as usize;
+            let count = s.u16_at(p, count_offset + ty * 2)? as usize;
             runtime_array(s, p, base + ty * width, 4, elem, count)?;
         }
     }
-
-    s.record_clip_map(ClipMapGeometry {
-        name,
-        plane_count,
-        material_count: info.material_count,
-        brush_count,
-        cmodel_count,
-        static_model_count,
-        leaf_count,
-        node_count,
-        vert_count,
-        tri_count,
-        leafbrush_count: info.leafbrush_count,
-        partition_count,
-        aabb_tree_count,
-        planes: info.planes,
-        materials: info.materials,
-        brush_sides: info.brush_sides,
-        brushes: info.brushes,
-        brush_bounds: info.brush_bounds,
-        brush_contents: info.brush_contents,
-        nodes,
-        leaves,
-        leafbrushes: info.leafbrushes,
-        leafbrush_nodes: info.leafbrush_nodes,
-        verts,
-        tri_indices,
-        tri_edge_is_walkable,
-        collision_partitions,
-        collision_aabb_trees,
-        cmodels,
-        static_models,
-        stages,
-        stage_count: if stages.is_some() { stage_count } else { 0 },
-        stage_trigger,
-    });
-    let _ = (material_count, brush_side_count, leafbrush_node_count);
-
-    s.pop()
+    Ok(())
 }
 
-struct ClipInfoGeom {
-    planes: Option<Ptr>,
-    materials: Option<Ptr>,
-    material_count: usize,
-    brush_sides: Option<Ptr>,
-    brushes: Option<Ptr>,
-    brush_bounds: Option<Ptr>,
-    brush_contents: Option<Ptr>,
-    leafbrush_nodes: Option<Ptr>,
-    leafbrushes: Option<Ptr>,
-    leafbrush_count: usize,
+fastfile_iw4::zone_struct! {
+    #[family(iw5)]
+    struct ClipInfoFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        embedded(s, p);
+        plane_count: usize = s.i32_at(p, 0)?.max(0) as usize;
+        material_count: usize = s.u32_at(p, s.layout(8, 16))? as usize;
+        brush_side_count: usize = s.u32_at(p, s.layout(0x10, 32))? as usize;
+        leafbrush_node_count: usize = s.u32_at(p, s.layout(0x20, 64))? as usize;
+        brush_count: usize = s.u16_at(p, s.layout(0x30, 96))? as usize;
+        {
+            #[custom(s.walk_stage = "clip_info.planes")] _planes_stage: ();
+            #[array((s.layout(4, 8), 4, sz::CPLANE, plane_count))] planes: Option<Ptr>;
+            #[custom(s.walk_stage = "clip_info.materials")] _materials_stage: ();
+            #[custom(load_clip_materials(s, p, material_count)?)] materials: Option<Ptr>;
+            #[custom(s.walk_stage = "clip_info.brush_sides")] _brush_sides_stage: ();
+            #[custom(load_brush_sides(s, p, brush_side_count)?)] brush_sides: Option<Ptr>;
+            #[custom(s.walk_stage = "clip_info.brush_edges")] _brush_edges_stage: ();
+            #[custom(s.u32_at(p, s.layout(0x18, 48))? as usize)] brush_edge_count: usize;
+            #[bytes((s.layout(0x1c, 56), 1, brush_edge_count))] _brush_edges: Option<Ptr>;
+            #[custom(s.walk_stage = "clip_info.leafbrush_nodes")] _leafbrush_nodes_stage: ();
+            #[custom(load_leafbrush_nodes(s, p, leafbrush_node_count)?)] leafbrush_nodes: Option<Ptr>;
+            #[custom(s.u32_at(p, s.layout(0x28, 80))? as usize)] leafbrush_count: usize;
+            #[array((s.layout(0x2c, 88), 2, 2, leafbrush_count))] leafbrushes: Option<Ptr>;
+            #[custom(s.walk_stage = "clip_info.brushes")] _brushes_stage: ();
+            #[custom(load_brushes(s, p, brush_count)?)] brushes: Option<Ptr>;
+            #[array((s.layout(0x38, 112), 128, sz::BOUNDS, brush_count))] brush_bounds: Option<Ptr>;
+            #[array((s.layout(0x3c, 120), 4, 4, brush_count))] brush_contents: Option<Ptr>;
+        }
+    }
 }
 
-fn load_clip_info(s: &mut ZoneStream<'_>, info: Ptr) -> Result<ClipInfoGeom> {
-    let plane_count = s.i32_at(info, 0)?.max(0) as usize;
-    let material_count = s.u32_at(info, s.layout(8, 16))? as usize;
-    let brush_side_count = s.u32_at(info, s.layout(0x10, 32))? as usize;
-    let leafbrush_node_count = s.u32_at(info, s.layout(0x20, 64))? as usize;
-    let brush_count = s.u16_at(info, s.layout(0x30, 96))? as usize;
+fn load_clip_info(s: &mut ZoneStream<'_>, p: Ptr) -> Result<ClipInfoFields> {
+    ClipInfoFields::read(s, p)
+}
 
-    s.walk_stage = "clip_info.planes";
-    let planes = s.plain_array(info, s.layout(4, 8), 4, sz::CPLANE, plane_count)?;
-    s.walk_stage = "clip_info.materials";
-
-    let clip_material = s.layout(sz::CLIP_MATERIAL, 16);
-    let materials = s.plain_array(info, s.layout(0xc, 24), 4, clip_material, material_count)?;
+fn load_clip_materials(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let row = s.layout(sz::CLIP_MATERIAL, 16);
+    let materials = s.plain_array(p, s.layout(0xc, 24), 4, row, count)?;
     if let Some(materials) = materials {
-        for i in 0..material_count {
-            follow_name(s, materials.at(i * clip_material), 0)?;
+        for i in 0..count {
+            follow_name(s, materials.at(i * row), 0)?;
         }
     }
+    Ok(materials)
+}
 
-    s.walk_stage = "clip_info.brush_sides";
-    let brush_side = s.layout(sz::CBRUSH_SIDE, 16);
-    let brush_sides = s.plain_array(info, s.layout(0x14, 40), 4, brush_side, brush_side_count)?;
-    if let Some(sides) = brush_sides {
-        for i in 0..brush_side_count {
-            s.plain_array(sides.at(i * brush_side), 0, 4, sz::CPLANE, 1)?;
+fn load_brush_sides(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let row = s.layout(sz::CBRUSH_SIDE, 16);
+    let sides = s.plain_array(p, s.layout(0x14, 40), 4, row, count)?;
+    if let Some(sides) = sides {
+        for i in 0..count {
+            s.plain_array(sides.at(i * row), 0, 4, sz::CPLANE, 1)?;
         }
     }
+    Ok(sides)
+}
 
-    s.walk_stage = "clip_info.brush_edges";
-    let brush_edge_count = s.u32_at(info, s.layout(0x18, 48))? as usize;
-    s.plain_array(info, s.layout(0x1c, 56), 1, 1, brush_edge_count)?;
-
-    s.walk_stage = "clip_info.leafbrush_nodes";
-    let leaf_brush_node = s.layout(sz::C_LEAF_BRUSH_NODE, 24);
-    let leafbrush_nodes = if let Some(nodes) = s.plain_array(
-        info,
-        s.layout(0x24, 72),
-        4,
-        leaf_brush_node,
-        leafbrush_node_count,
-    )? {
-        for i in 0..leafbrush_node_count {
-            let node = nodes.at(i * leaf_brush_node);
-            let leaf_brush_count = s.i16_at(node, 2)?;
-            if leaf_brush_count > 0 {
-                s.plain_array(node, 8, 2, 2, leaf_brush_count as usize)?;
+fn load_leafbrush_nodes(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let row = s.layout(sz::C_LEAF_BRUSH_NODE, 24);
+    let nodes = s.plain_array(p, s.layout(0x24, 72), 4, row, count)?;
+    if let Some(nodes) = nodes {
+        for i in 0..count {
+            let node = nodes.at(i * row);
+            let brush_count = s.i16_at(node, 2)?;
+            if brush_count > 0 {
+                s.plain_array(node, 8, 2, 2, brush_count as usize)?;
             }
         }
-        Some(nodes)
-    } else {
-        None
-    };
+    }
+    Ok(nodes)
+}
 
-    let leafbrush_count = s.u32_at(info, s.layout(0x28, 80))? as usize;
-    let leafbrushes = s.plain_array(info, s.layout(0x2c, 88), 2, 2, leafbrush_count)?;
-
-    s.walk_stage = "clip_info.brushes";
-    let cbrush = s.layout(sz::CBRUSH, 48);
-    let brushes = s.plain_array(info, s.layout(0x34, 104), 128, cbrush, brush_count)?;
+fn load_brushes(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let row = s.layout(sz::CBRUSH, 48);
+    let side = s.layout(sz::CBRUSH_SIDE, 16);
+    let brushes = s.plain_array(p, s.layout(0x34, 104), 128, row, count)?;
     if let Some(brushes) = brushes {
-        for i in 0..brush_count {
-            let brush = brushes.at(i * cbrush);
-            s.plain_array(brush, s.layout(4, 8), 4, brush_side, 1)?;
+        for i in 0..count {
+            let brush = brushes.at(i * row);
+            s.plain_array(brush, s.layout(4, 8), 4, side, 1)?;
             s.plain_array(brush, s.layout(8, 16), 1, 1, 1)?;
         }
     }
-    let brush_bounds = s.plain_array(info, s.layout(0x38, 112), 128, sz::BOUNDS, brush_count)?;
-    let brush_contents = s.plain_array(info, s.layout(0x3c, 120), 4, 4, brush_count)?;
-
-    Ok(ClipInfoGeom {
-        planes,
-        materials,
-        material_count,
-        brush_sides,
-        brushes,
-        brush_bounds,
-        brush_contents,
-        leafbrush_nodes,
-        leafbrushes,
-        leafbrush_count,
-    })
+    Ok(brushes)
 }
 
 fn load_clip_info_ptr(s: &mut ZoneStream<'_>, slot: Ptr) -> Result<()> {
@@ -337,68 +337,88 @@ fn runtime_array(
     Ok(())
 }
 
-fn load_map_triggers(
-    s: &mut ZoneStream<'_>,
-    triggers: Ptr,
-) -> Result<crate::zone::MapEntsGeometry> {
-    let model_count = s.i32_at(triggers, 0)?.max(0) as usize;
-    let hull_count = s.i32_at(triggers, s.layout(8, 16))?.max(0) as usize;
-    let slab_count = s.i32_at(triggers, s.layout(16, 32))?.max(0) as usize;
-    let trigger_models =
-        s.plain_array(triggers, s.layout(4, 8), 4, sz::TRIGGER_MODEL, model_count)?;
-    let trigger_hulls =
-        s.plain_array(triggers, s.layout(12, 24), 4, sz::TRIGGER_HULL, hull_count)?;
-    let trigger_slabs =
-        s.plain_array(triggers, s.layout(20, 40), 4, sz::TRIGGER_SLAB, slab_count)?;
-    Ok(crate::zone::MapEntsGeometry {
-        trigger_models,
-        trigger_model_count: model_count,
-        trigger_hulls,
-        trigger_hull_count: hull_count,
-        trigger_slabs,
-        trigger_slab_count: slab_count,
-        ..Default::default()
-    })
+fastfile_iw4::map_trigger_layout!(
+    ZoneStream<'_>,
+    Result,
+    Ptr,
+    sz,
+    crate::zone::MapEntsGeometry
+);
+
+fastfile_iw4::zone_struct! {
+    #[family(iw5)]
+    struct MapEntsFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        header(s, p, 4, s.layout(sz::MAP_ENTS, 192));
+        entity_chars: usize = s.i32_at(p, s.layout(8, 16))?.max(0) as usize;
+        #[block(XFILE_BLOCK_VIRTUAL)]
+        {
+            #[string(0)] _name: Option<Ptr>;
+            #[bytes((s.layout(4, 8), 1, entity_chars))] entity_string: Option<Ptr>;
+            #[custom(load_map_triggers(s, p.at(s.layout(0xc, 24)))?)] triggers: crate::zone::MapEntsGeometry;
+        }
+    }
 }
 
 pub(super) fn load_mapents(s: &mut ZoneStream<'_>) -> Result<()> {
     s.walk_stage = "map_ents";
-    let p = s.alloc_load(4, s.layout(sz::MAP_ENTS, 192))?;
-    let entity_chars = s.i32_at(p, s.layout(8, 16))?.max(0) as usize;
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    let entity_string = s.plain_array(p, s.layout(4, 8), 1, 1, entity_chars)?;
-    let triggers = load_map_triggers(s, p.at(s.layout(0xc, 24)))?;
+    let fields = MapEntsFields::read(s)?;
     s.record_map_ents(crate::zone::MapEntsGeometry {
-        entity_string,
-        entity_chars,
-        ..triggers
+        entity_string: fields.entity_string,
+        entity_chars: fields.entity_chars,
+        ..fields.triggers
     });
-    load_client_triggers(s, p.at(s.layout(0x24, 72)))?;
-
-    s.pop()
+    load_client_triggers(s, fields.parent.at(s.layout(0x24, 72)))
 }
 
-fn load_client_triggers(s: &mut ZoneStream<'_>, ct: Ptr) -> Result<()> {
-    load_map_triggers(s, ct)?;
-    let trigger_count = s.i32_at(ct, 0)?.max(0) as usize;
-    let node_count = s.u16_at(ct, s.layout(0x18, 48))? as usize;
-    s.plain_array(
-        ct,
-        s.layout(0x1c, 56),
-        4,
-        sz::CLIENT_TRIGGER_AABB_NODE,
-        node_count,
-    )?;
-    let string_len = s.u32_at(ct, s.layout(0x20, 64))? as usize;
-    s.plain_array(ct, s.layout(0x24, 72), 1, 1, string_len)?;
-    s.plain_array(ct, s.layout(0x28, 80), 2, 2, trigger_count)?;
-    s.plain_array(ct, s.layout(0x2c, 88), 1, 1, trigger_count)?;
-    s.plain_array(ct, s.layout(0x30, 96), 4, 12, trigger_count)?;
-    s.plain_array(ct, s.layout(0x34, 104), 4, 4, trigger_count)?;
-    s.plain_array(ct, s.layout(0x38, 112), 2, 2, trigger_count)?;
-    Ok(())
+fastfile_iw4::zone_struct! {
+    #[family(iw5)]
+    struct ClientTriggersFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        embedded(s, p);
+        {
+            #[custom(load_map_triggers(s, p)?)] _triggers: crate::zone::MapEntsGeometry;
+            #[custom(s.i32_at(p, 0)?.max(0) as usize)] trigger_count: usize;
+            #[custom(s.u16_at(p, s.layout(0x18, 48))? as usize)] node_count: usize;
+            #[array((s.layout(0x1c, 56), 4, sz::CLIENT_TRIGGER_AABB_NODE, node_count))] _nodes: Option<Ptr>;
+            #[custom(s.u32_at(p, s.layout(0x20, 64))? as usize)] string_len: usize;
+            #[bytes((s.layout(0x24, 72), 1, string_len))] _string: Option<Ptr>;
+            #[array((s.layout(0x28, 80), 2, 2, trigger_count))] _strings: Option<Ptr>;
+            #[bytes((s.layout(0x2c, 88), 1, trigger_count))] _flags: Option<Ptr>;
+            #[array((s.layout(0x30, 96), 4, 12, trigger_count))] _origins: Option<Ptr>;
+            #[array((s.layout(0x34, 104), 4, 4, trigger_count))] _radius: Option<Ptr>;
+            #[array((s.layout(0x38, 112), 2, 2, trigger_count))] _ids: Option<Ptr>;
+        }
+    }
+}
+
+fn load_client_triggers(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
+    ClientTriggersFields::read(s, p).map(|_| ())
+}
+
+fastfile_iw4::zone_struct! {
+    #[family(iw5)]
+    struct AddonMapEntsFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: Ptr,
+        header(s, p, 4, s.layout(sz::ADDON_MAP_ENTS, 104));
+        entity_chars: usize = s.i32_at(p, s.layout(8, 16))?.max(0) as usize;
+        submodel_count: usize = s.u32_at(p, s.layout(40, 80))? as usize;
+        #[block(XFILE_BLOCK_VIRTUAL)]
+        {
+            #[string(0)] _name: Option<Ptr>;
+            #[bytes((s.layout(4, 8), 1, entity_chars))] _entity_string: Option<Ptr>;
+            #[custom(load_map_triggers(s, p.at(s.layout(0xc, 24)))?)] _triggers: crate::zone::MapEntsGeometry;
+            #[custom(load_addon_clip_info(s, p)?)] _clip_info: ();
+            #[custom(load_addon_cmodels(s, p, submodel_count)?)] _cmodels: Option<Ptr>;
+            #[array((s.layout(48, 96), 4, sz::GFX_BRUSH_MODEL, submodel_count))] _brush_models: Option<Ptr>;
+        }
+    }
 }
 
 /// `AddonMapEnts`: the `MapEnts` head (name, entity string, triggers) plus a
@@ -406,158 +426,27 @@ fn load_client_triggers(s: &mut ZoneStream<'_>, ct: Ptr) -> Result<()> {
 /// SP/SO zones (blocker at asset 0) walk past it.
 pub(super) fn load_addonmapents(s: &mut ZoneStream<'_>) -> Result<()> {
     s.walk_stage = "addon_map_ents";
-    let p = s.alloc_load(4, s.layout(sz::ADDON_MAP_ENTS, 104))?;
-    let entity_chars = s.i32_at(p, s.layout(8, 16))?.max(0) as usize;
-    let submodel_count = s.u32_at(p, s.layout(40, 80))? as usize;
+    AddonMapEntsFields::read(s).map(|_| ())
+}
 
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    s.plain_array(p, s.layout(4, 8), 1, 1, entity_chars)?;
-
-    load_map_triggers(s, p.at(s.layout(0xc, 24)))?;
-    // Asset-level ClipInfo contents stay in VIRTUAL with the rest of the
-    // asset (mirroring load_clipmap's main info, which would not fit TEMP
-    // either); only per-cmodel infos use the TEMP-scoped helper below.
-    if s.begin_body(p.at(s.layout(36, 72)))? {
+fn load_addon_clip_info(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
+    // The asset-level ClipInfo stays in VIRTUAL; only per-cmodel infos use TEMP.
+    let slot = p.at(s.layout(36, 72));
+    if s.begin_body(slot)? {
         let info = s.alloc_load(4, s.layout(sz::CLIP_INFO, 128))?;
-        s.fixup_slot(p.at(s.layout(36, 72)), info)?;
+        s.fixup_slot(slot, info)?;
         load_clip_info(s, info)?;
     }
-
-    let cmodel = s.layout(sz::CMODEL2, 80);
-    if let Some(cmodels) = s.plain_array(p, s.layout(44, 88), 4, cmodel, submodel_count)? {
-        for i in 0..submodel_count {
-            load_clip_info_ptr(s, cmodels.at(i * cmodel + s.layout(28, 32)))?;
-        }
-    }
-    s.plain_array(p, s.layout(48, 96), 4, sz::GFX_BRUSH_MODEL, submodel_count)?;
-
-    s.pop()
-}
-
-/// `PathData` (`aipaths` asset): standalone SP pathfinding. Same walk as the
-/// T5/Map variant — node `Links`, runtime basenodes, chain maps, vis bytes,
-/// node tree — with IW5's own node stride (136/160). Script strings inside
-/// `pathnode_constant_t` are u16 indices, never followed.
-pub(super) fn load_pathdata(s: &mut ZoneStream<'_>) -> Result<()> {
-    s.walk_stage = "path_data";
-    let p = s.alloc_load(4, s.layout(sz::PATH_DATA, 88))?;
-    let node_count = s.u32_at(p, s.layout(4, 8))? as usize;
-    let vis_bytes = s.i32_at(p, s.layout(28, 56))?.max(0) as usize;
-    let tree_count = s.i32_at(p, s.layout(36, 72))?.max(0) as usize;
-    // 168 on x64: constant + dynamic + transient, then 8 bytes of zero padding,
-    // the same shape the IW4 path node has.
-    let node_stride = s.layout(sz::PATH_NODE, 168);
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-
-    if let Some(nodes) = s.follow_array(p, s.layout(8, 16), 4, node_stride, node_count)? {
-        let link_field = s.layout(60, 64);
-        for i in 0..node_count {
-            let node = nodes.at(i * node_stride);
-            let link_count = s.u16_at(node, 56)? as usize;
-            s.follow_array(node, link_field, 4, sz::PATH_LINK, link_count)?;
-        }
-    }
-
-    runtime_array(s, p, s.layout(12, 24), 16, sz::PATH_BASENODE, node_count)?;
-    s.plain_array(p, s.layout(20, 40), 2, 2, node_count)?;
-    s.plain_array(p, s.layout(24, 48), 2, 2, node_count)?;
-    s.plain_array(p, s.layout(32, 64), 1, 1, vis_bytes)?;
-
-    let tree_stride = s.layout(sz::PATHNODE_TREE, 24);
-    if let Some(trees) = s.follow_array(p, s.layout(40, 80), 4, tree_stride, tree_count)? {
-        for i in 0..tree_count {
-            load_pathdata_tree(s, trees.at(i * tree_stride))?;
-        }
-    }
-
-    s.pop()
-}
-
-fn load_pathdata_tree(s: &mut ZoneStream<'_>, t: Ptr) -> Result<()> {
-    let axis = s.i32_at(t, 0)?;
-    let union_off = s.layout(8, 8);
-    if axis >= 0 {
-        let width = s.pointer_bytes();
-        for k in 0..2 {
-            if s.begin_body(t.at(union_off + k * width))? {
-                let child = s.alloc_load(4, s.layout(sz::PATHNODE_TREE, 24))?;
-                load_pathdata_tree(s, child)?;
-            }
-        }
-    } else {
-        let count = s.i32_at(t, union_off)?.max(0) as usize;
-        s.follow_array(t, s.layout(12, 16), 2, 2, count)?;
-    }
     Ok(())
 }
 
-/// `VehicleTrack`: named segment table with sector/branch graphs. Only the
-/// stream advance matters (branch targets are reusable aliases).
-pub(super) fn load_vehicletrack(s: &mut ZoneStream<'_>) -> Result<()> {
-    s.walk_stage = "vehicle_track";
-    let p = s.alloc_load(4, s.layout(sz::VEHICLE_TRACK, 24))?;
-    let segment_count = s.u32_at(p, s.layout(8, 16))? as usize;
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    if let Some(segments) = s.follow_array(
-        p,
-        s.layout(4, 8),
-        4,
-        s.layout(sz::VEHICLE_SEGMENT, 72),
-        segment_count,
-    )? {
-        for i in 0..segment_count {
-            load_vehicle_segment(s, segments.at(i * s.layout(sz::VEHICLE_SEGMENT, 72)))?;
+fn load_addon_cmodels(s: &mut ZoneStream<'_>, p: Ptr, count: usize) -> Result<Option<Ptr>> {
+    let row = s.layout(sz::CMODEL2, 80);
+    let models = s.plain_array(p, s.layout(44, 88), 4, row, count)?;
+    if let Some(models) = models {
+        for i in 0..count {
+            load_clip_info_ptr(s, models.at(i * row + s.layout(28, 32)))?;
         }
     }
-    s.pop()
-}
-
-fn load_vehicle_segment(s: &mut ZoneStream<'_>, seg: Ptr) -> Result<()> {
-    follow_name(s, seg, 0)?;
-    let sector_count = s.u32_at(seg, s.layout(8, 16))? as usize;
-    if let Some(sectors) = s.follow_array(
-        seg,
-        s.layout(4, 8),
-        4,
-        s.layout(sz::VEHICLE_SECTOR, 72),
-        sector_count,
-    )? {
-        for i in 0..sector_count {
-            let sector = sectors.at(i * s.layout(sz::VEHICLE_SECTOR, 72));
-            let obstacle_count = s.u32_at(sector, s.layout(56, 64))? as usize;
-            s.plain_array(
-                sector,
-                s.layout(52, 56),
-                4,
-                sz::VEHICLE_OBSTACLE,
-                obstacle_count,
-            )?;
-        }
-    }
-    for (field, count_off) in [
-        (s.layout(12, 24), s.layout(16, 32)),
-        (s.layout(20, 40), s.layout(24, 48)),
-    ] {
-        let branch_count = s.u32_at(seg, count_off)? as usize;
-        if let Some(branches) = s.follow_array(
-            seg,
-            field,
-            s.pointer_bytes(),
-            s.pointer_bytes(),
-            branch_count,
-        )? {
-            for k in 0..branch_count {
-                if s.begin_body(branches.at(k * s.pointer_bytes()))? {
-                    let target = s.alloc_load(4, s.layout(sz::VEHICLE_SEGMENT, 72))?;
-                    load_vehicle_segment(s, target)?;
-                }
-            }
-        }
-    }
-    Ok(())
+    Ok(models)
 }

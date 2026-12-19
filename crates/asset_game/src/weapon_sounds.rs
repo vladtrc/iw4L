@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum NotetrackConvention {
     #[default]
     SoundMap,
@@ -6,16 +6,7 @@ pub enum NotetrackConvention {
     InlinePrefix,
 }
 
-impl NotetrackConvention {
-    pub const fn dump_token(self) -> &'static str {
-        match self {
-            Self::SoundMap => "sound_map",
-            Self::InlinePrefix => "inline_prefix",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponSoundAliases {
     pub fire: Option<String>,
     pub fire_player: Option<String>,
@@ -81,8 +72,11 @@ pub struct WeaponSoundAliases {
     /// None means no authored dependency table; Some(empty) preserves an authored empty table.
     pub dependency_aliases: Option<Vec<String>>,
 
+    #[serde(skip)]
     pub fire_ptr_kind: Option<&'static str>,
+    #[serde(skip)]
     pub fire_player_ptr_kind: Option<&'static str>,
+    #[serde(skip)]
     pub reload_player_ptr_kind: Option<&'static str>,
 
     pub notetrack_convention: NotetrackConvention,

@@ -1,6 +1,5 @@
 use std::path::Path;
 
-
 use crate::CapturedStringTable;
 
 pub const FACTION_ICON_COL: i32 = 5;
@@ -14,7 +13,7 @@ pub struct ArenaCharsets {
     pub axischar: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MapTeamSettings {
     pub allies_color: Option<[f32; 3]>,
     pub axis_color: Option<[f32; 3]>,
@@ -34,7 +33,7 @@ pub struct MapTeamSettings {
     pub axis_music: TeamMusic,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TeamMusic {
     pub spawn: Option<String>,
     pub victory: Option<String>,
@@ -56,14 +55,14 @@ impl TeamMusic {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FactionStrings {
     pub name: Option<String>,
     pub eliminated: Option<String>,
     pub forfeited: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObjectiveVisuals {
     pub neutral_flag: Option<String>,
     pub bomb: Option<String>,
@@ -129,30 +128,6 @@ impl ObjectiveVisuals {
                 &self.defuse_weapon,
             ])
             .all(|name| name.as_deref().is_some_and(|s| !s.is_empty()))
-    }
-
-    pub fn model_pairs<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (&'a str, &'a str)> {
-        self.models()
-            .zip(other.models())
-            .filter_map(|(a, b)| Some((a.as_deref()?, b.as_deref()?)))
-    }
-
-    pub fn weapon_pairs<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (&'a str, &'a str)> {
-        [&self.plant_weapon, &self.defuse_weapon]
-            .into_iter()
-            .zip([&other.plant_weapon, &other.defuse_weapon])
-            .filter_map(|(a, b)| Some((a.as_deref()?, b.as_deref()?)))
-    }
-
-    pub fn fx_pairs<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (&'a str, &'a str)> {
-        self.flag_base_fx
-            .iter()
-            .zip(&other.flag_base_fx)
-            .chain(std::iter::once((
-                &self.bomb_explosion_fx,
-                &other.bomb_explosion_fx,
-            )))
-            .filter_map(|(a, b)| Some((a.as_deref()?, b.as_deref()?)))
     }
 }
 

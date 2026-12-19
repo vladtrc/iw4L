@@ -1,11 +1,11 @@
-use render_scene::{NativeDevice, NativeQueue, RenderSceneState};
+use render_frontend::scene::{NativeDevice, NativeQueue, RenderSceneState};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::UiState;
 use crate::native_ui::{NativeTexture, TextureHandle, TextureUpload};
 use futures_lite::future;
-use gpu_core::wgpu as rr;
+use render_gpu::resources::wgpu as rr;
 
 use crate::classes::setup::picker_icon_stems;
 use asset_game::CacItemPresentation;
