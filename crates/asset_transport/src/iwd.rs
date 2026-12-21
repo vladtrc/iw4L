@@ -440,7 +440,9 @@ pub fn game_mains_by_root(games_root: &Path) -> Vec<Vec<PathBuf>> {
                 }
                 if let Ok(entries) = crate::iwpack::source_directory(&dir) {
                     for path in entries.into_iter().flatten() {
-                        if crate::iwpack::source_is_dir(&path) {
+                        if !crate::discover::is_not_game_dir(&path)
+                            && crate::iwpack::source_is_dir(&path)
+                        {
                             stack.push(path);
                         }
                     }
@@ -503,7 +505,9 @@ fn read_iwd_named_uncached(games_root: &Path, want: &str) -> Option<Vec<u8>> {
         paths.sort();
         for path in paths {
             if path.is_dir() {
-                stack.push(path);
+                if !crate::discover::is_not_game_dir(&path) {
+                    stack.push(path);
+                }
                 continue;
             }
             if !is_iwd_archive(&path) {
@@ -728,7 +732,9 @@ fn installation_revision_native(root: &Path) -> u64 {
                 continue;
             };
             if meta.is_dir() {
-                visit(&path, seen, rows);
+                if !crate::discover::is_not_game_dir(&path) {
+                    visit(&path, seen, rows);
+                }
             } else if meta.is_file()
                 && path
                     .extension()

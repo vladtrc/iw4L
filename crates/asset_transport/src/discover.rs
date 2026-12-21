@@ -140,7 +140,9 @@ fn game_files(root: &Path) -> impl Iterator<Item = Result<PathBuf, String>> {
     files_under(search_roots(root))
 }
 
-const NOT_GAME_DIRS: [&str; 6] = [
+const NOT_GAME_DIRS: [&str; 7] = [
+    // Proton's dosdevices/z: links back to the filesystem root.
+    ".proton",
     "incremental",
     "deps",
     "build",
@@ -149,7 +151,7 @@ const NOT_GAME_DIRS: [&str; 6] = [
     "iw4l-artifacts",
 ];
 
-fn is_not_game_dir(path: &Path) -> bool {
+pub(crate) fn is_not_game_dir(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| {
