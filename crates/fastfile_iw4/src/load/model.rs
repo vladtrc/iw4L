@@ -225,6 +225,8 @@ macro_rules! impl_fastfile_model_loaders {
                         coll_lod: s.u8_at(p, s.layout(0xf2, 322))? as i8 as i16,
                         contents: s.u32_at(p, s.layout(0xfc, 340))?,
                         radius: Some(s.f32_at(p, s.layout(sz::XMODEL_RADIUS_OFF, 352))?),
+                        bounds_mid: Some([s.f32_at(p, s.layout(0x108, 356))?, s.f32_at(p, s.layout(0x10c, 360))?, s.f32_at(p, s.layout(0x110, 364))?]),
+                        bounds_half: Some([s.f32_at(p, s.layout(0x114, 368))?, s.f32_at(p, s.layout(0x118, 372))?, s.f32_at(p, s.layout(0x11c, 376))?]),
                     });
                 },
                 {

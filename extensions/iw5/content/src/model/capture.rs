@@ -63,6 +63,12 @@ fn capture_model_skel_iw5(
         })
     };
 
+    let bounds = geometry
+        .bounds_mid
+        .zip(geometry.bounds_half)
+        .filter(|(mid, half)| {
+            mid.iter().all(|v| v.is_finite()) && half.iter().all(|v| v.is_finite() && *v >= 0.0)
+        });
     let Some(surfaces) = geometry.surfaces else {
         let surfaces_name = stream
             .cstr(geometry.surfaces_name?)
@@ -89,6 +95,7 @@ fn capture_model_skel_iw5(
             bone_part_classification,
             surface_materials: (0..geometry.surface_count).map(material_at).collect(),
             radius: geometry.radius,
+            bounds: bounds.or(source.bounds),
             ..(**source).clone()
         });
     };
@@ -159,7 +166,7 @@ fn capture_model_skel_iw5(
         surface_materials.push(material_at(surface_index));
     }
 
-    Some(build_captured_model_skel(
+    let mut model = build_captured_model_skel(
         name,
         captured_bones,
         pose,
@@ -171,7 +178,9 @@ fn capture_model_skel_iw5(
         surface_deformed,
         surface_vert_list_count,
         geometry.radius,
-    ))
+    );
+    model.bounds = bounds;
+    Some(model)
 }
 
 fn capture_bone_collision_iw5(

@@ -619,6 +619,7 @@ struct PendingBodySkin<'a> {
     entity: net::CEntityId,
     number: u32,
     transform: LocalPose,
+    lighting_origin: [f32; 3],
     matrices: Vec<Mat4>,
     body: &'a asset_model::BodyMeshEntry,
     head: Option<(&'a asset_model::BodyMeshEntry, usize)>,
@@ -1105,6 +1106,15 @@ impl<'a> RemotePoseFrame<'a> {
                 entity: root.entity,
                 number,
                 transform: *root.transform,
+                lighting_origin: kit
+                    .head_bone
+                    .and_then(|i| world.get(i))
+                    .map(|head| {
+                        root.transform
+                            .transform_point(head.w_axis.truncate() * 0.5)
+                            .to_array()
+                    })
+                    .unwrap_or(origin),
                 matrices: skin,
                 body: skin_models.body,
                 head: skin_models.head,
@@ -1511,6 +1521,7 @@ fn assemble_meshes(
         entity,
         number,
         transform,
+        lighting_origin: job.lighting_origin,
         geom,
         radii,
         radius_parents,
@@ -1531,13 +1542,13 @@ fn enqueue_remote_body_lighting(
     }
     for item in submit.iter() {
         let box_half = lighting_box_half(&item.radii, &item.radius_parents);
-        let lookup_fallback = atpoint.fallback(item.origin, box_half);
+        let lookup_fallback = atpoint.fallback(item.lighting_origin, box_half);
         let client = u16::try_from(item.client).unwrap_or(u16::MAX);
         binds.by_client.insert(
             item.client,
             lighting_requests.request(ModelLightingRequest {
                 owner: ModelLightingOwner::RemoteClient(client),
-                origin: item.origin,
+                origin: item.lighting_origin,
                 lookup_fallback,
                 hero_lighting: true,
                 less_frequent_lighting: false,

@@ -60,7 +60,7 @@ impl Default for GameSettings {
         Self {
             resolution: DisplayResolution::HD,
             fullscreen: false,
-            vsync: true,
+            vsync: false,
             fov: Self::FOV_DEFAULT,
             third_person: false,
             master_volume: 1.0,

@@ -951,10 +951,12 @@ fn preflight_match_install(
     if let Some(namespace) = prepared_map.namespace
         && let Some(team_policy) = asset_game::team_family(namespace)
         && team_policy.bind_objectives
-        && !matches!(
+        // Deathmatch uses the optional care package aliases, but still works
+        // without the faction table required by objective modes.
+        && (!matches!(
             kind,
             gamemode_iw4::GameModeKind::FreeForAll | gamemode_iw4::GameModeKind::TeamDeathmatch
-        )
+        ) || catalog.is_some_and(|c| c.string_table(gamemode_iw4::FACTION_TABLE).is_some()))
     {
         let catalog = catalog.ok_or_else(|| {
             InstallRefusal::new("IW4 menu catalog missing for objective bindings".to_owned())

@@ -2116,21 +2116,7 @@ fn drain_bullet_hit_fx(
                 ctx.arg("segment", i64::from(payload.segment));
             });
         }
-        let record = sim::PelletFxRecord {
-            attacker: payload.attacker_entity_num,
-            weapon: payload.weapon,
-            correlation: payload.correlation,
-            fire_cause: payload.fire_cause,
-            pellet: payload.pellet,
-            segment: payload.segment,
-            hand: payload.hand,
-            start: payload.origin2,
-            end: payload.origin,
-            normal: payload.direction,
-            surf_type: payload.surf_type,
-            surface_flags: payload.surface_flags,
-            flesh_flags: payload.event_parm as u8,
-        };
+        let record = hit.bullet_impact();
         presentation.present(
             FireFxRequest::event(
                 &hit,

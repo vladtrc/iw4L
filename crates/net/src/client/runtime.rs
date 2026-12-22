@@ -55,7 +55,16 @@ pub struct AcceptedImpact {
 pub struct ImpactReconstruction;
 
 #[derive(Default)]
-pub struct PendingAcceptedImpacts(Vec<(sim::Tick, sim::PelletFxRecord)>);
+pub struct PendingAcceptedImpacts {
+    pellets: Vec<(sim::Tick, sim::PelletFxRecord)>,
+    bullets: Vec<(sim::Tick, sim::PelletFxRecord)>,
+}
+
+impl PendingAcceptedImpacts {
+    pub(crate) fn push_bullet(&mut self, tick: sim::Tick, record: sim::PelletFxRecord) {
+        self.bullets.push((tick, record));
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct ImpactCursor {
@@ -65,7 +74,7 @@ pub(crate) struct ImpactCursor {
 }
 
 pub(crate) fn publish_accepted_impacts(net: &mut NetState) {
-    let mut accepted = std::mem::take(&mut net.pending_accepted_impacts.0);
+    let mut accepted = std::mem::take(&mut net.pending_accepted_impacts.pellets);
     if net.presented.is_archived_replay()
         && let Some(snapshot) = net.presented.snapshot()
     {
@@ -92,7 +101,14 @@ pub(crate) fn publish_accepted_impacts(net: &mut NetState) {
         }
         net.impact_cursor.replay_tick = Some(snapshot.tick);
     }
-    for (tick, record) in accepted {
+    // Bullet events already have their own presentation path, including in replay.
+    let pellets = accepted.into_iter().map(|impact| (impact, true));
+    let bullets = net
+        .pending_accepted_impacts
+        .bullets
+        .drain(..)
+        .map(|impact| (impact, false));
+    for ((tick, record), pellet) in pellets.chain(bullets) {
         if record.normal == [0.0; 3] {
             continue;
         }
@@ -117,7 +133,7 @@ pub(crate) fn publish_accepted_impacts(net: &mut NetState) {
                 net.impact_cursor.seen.remove(&old);
             }
         }
-        if net.presented.is_archived_replay() {
+        if pellet && net.presented.is_archived_replay() {
             net.pending_pellet_fx.0.push(record);
         }
         net.accepted_impacts
@@ -674,7 +690,7 @@ pub fn reconcile_prediction(frame: &FrameState, net: &mut NetState) {
             tick.snapshot.meta.world_objects.map_round_epoch == match_key.match_epoch
         };
         if same_match {
-            net.pending_accepted_impacts.0.extend(
+            net.pending_accepted_impacts.pellets.extend(
                 tick.snapshot
                     .meta
                     .pellet_fx

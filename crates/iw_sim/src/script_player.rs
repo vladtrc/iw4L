@@ -429,6 +429,19 @@ pub(crate) fn obituary(
 }
 
 pub(crate) fn clone_corpse(world: &mut SimWorld, tick: Tick, id: ClientId) -> Option<u8> {
+    let held = world.player(id)?.weapon;
+    // The host death script can skip an imported weapon it cannot classify.
+    // A successful drop already clears the held slot. Use the same eligibility
+    // and inventory transfer as DropItem before freezing the corpse loadout.
+    if held != 0
+        && world.round_script.profile != asset_core::RuntimeProfile::Campaign
+        && let Some(program) = world.round_script.program.as_ref()
+        && world
+            .weapon_setup(held)
+            .is_some_and(|setup| setup.realm != program.rules())
+    {
+        crate::item::drop_weapon(world, tick, id, held);
+    }
     let ps = world.player(id).copied()?;
     let slot =
         crate::corpse::occupy_player_clone(world, id, &ps, crate::corpse::level_time_ms(tick));

@@ -544,6 +544,20 @@ fn draw_one_elem(
             sprite.viewmodel = (fx_iw4::FX_BOLT_VIEWMODEL_DOBJ_BASE
                 ..fx_iw4::FX_BOLT_VIEWMODEL_DOBJ_BASE + 2)
                 .contains(&dobj);
+            if sprite.viewmodel && sprite.elem_type == FxElemType::Tail as u8 {
+                // A muzzle streak starts at the bolt. Keep its trailing edge
+                // out of the receiver even when it spawns at full length.
+                let forward = effect.axis[0];
+                let along = |v: [f32; 3]| v.iter().zip(forward).map(|(x, y)| x * y).sum::<f32>();
+                let depth = along(std::array::from_fn(|i| sprite.origin[i] - effect.origin[i]));
+                let alignment = along(sprite.vel_dir);
+                let reach = fx_iw4::tail_sprite_full_extent(sprite.size1) * alignment;
+                if alignment > 0.999 && reach > depth {
+                    for (x, axis) in sprite.origin.iter_mut().zip(forward) {
+                        *x += axis * (reach - depth);
+                    }
+                }
+            }
             out.sprites.push(sprite);
         }
         None => {}

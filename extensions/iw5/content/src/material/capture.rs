@@ -67,7 +67,16 @@ fn capture_material(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option
         .name
         .and_then(|p| s.cstr(p).ok())
         .map(AssetRef::decode)?;
-    let technique_set = catalog.links_mut().take_techset()?;
+    let Some(technique_set) = catalog.links_mut().take_techset() else {
+        if !name.is_reference() {
+            return None;
+        }
+        let ns = catalog.capture_ns();
+        return catalog
+            .materials
+            .iter()
+            .position(|m| m.namespace == ns && m.name.is_real() && m.name.same_name(&name));
+    };
     let textures = capture_material_textures(
         geometry.textures,
         geometry.texture_count,

@@ -570,6 +570,32 @@ fn occupy_script_model_scene_ents(
     }
 }
 
+fn script_pose_request(
+    assets: crate::presentation_anim::RenderAnimAssets<'_>,
+    model: &str,
+    state: &xmodel_runtime::DObjSemanticState,
+) -> Result<xmodel_runtime::DObjPoseRequest, xmodel_runtime::SemanticResolveError> {
+    let host = asset_core::FamilyId::IW4;
+    let family = match assets
+        .scene_models
+        .and_then(|models| models.0.get_name(model))
+    {
+        Some(asset_world::MapXModelSceneAsset::Captured { family, .. }) => *family,
+        _ => host,
+    };
+    state.resolve_request(|name| {
+        let clips = &assets.models?.animations.0;
+        clips.clip(family, name).or_else(|| {
+            // Host scripts can also drive a model imported from another game.
+            if family == host {
+                None
+            } else {
+                clips.clip(host, name)
+            }
+        })
+    })
+}
+
 fn pose_script_models(
     scene: &crate::scene::RenderSceneState,
     net: &net::NetState,
@@ -580,7 +606,6 @@ fn pose_script_models(
     let atlas = scene.model_lighting_atlas.as_ref();
     let atpoint = &scene.dyn_atpoint_lookup;
     let facts = &scene.world_present_facts;
-    let xanims = assets.models.map(|t| &**t);
     let cameras = &scene.active_camera;
     let owners = &scene.script_models;
     let persist = &mut anim.script_model_dobjs;
@@ -770,12 +795,9 @@ fn pose_script_models(
             {
                 index
             } else {
-                let Ok(request) = owner.dobj_state.resolve_request(|name| {
-                    xanims
-                        .map(|state| &state.animations)?
-                        .0
-                        .clip(asset_core::FamilyId::IW4, name)
-                }) else {
+                let Ok(request) =
+                    script_pose_request(assets, &owner.current_model.0, &owner.dobj_state)
+                else {
                     continue;
                 };
                 let keys: Vec<_> = owner
@@ -1394,7 +1416,6 @@ fn publish_script_model_bolt_poses(
 ) {
     let owners = &scene.script_models;
     let persist = &anim.script_model_dobjs;
-    let xanims = assets.models.map(|t| &**t);
     let demand = &mut anim.script_model_bolt_demand;
     let dobj_poses = &mut anim.host_dobj_pose_frame;
     if demand.is_empty() {
@@ -1415,12 +1436,8 @@ fn publish_script_model_bolt_poses(
         else {
             continue;
         };
-        let Ok(request) = owner.dobj_state.resolve_request(|name| {
-            xanims
-                .map(|state| &state.animations)?
-                .0
-                .clip(asset_core::FamilyId::IW4, name)
-        }) else {
+        let Ok(request) = script_pose_request(assets, &owner.current_model.0, &owner.dobj_state)
+        else {
             continue;
         };
         let animated;

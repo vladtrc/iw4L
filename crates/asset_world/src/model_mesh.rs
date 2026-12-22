@@ -379,6 +379,11 @@ impl MapXModelSceneCatalog {
                 self.zones.push(zone);
             }
         }
+        if let Some(materials) = self.surface_materials.get(to).cloned() {
+            self.surface_materials.insert(key.clone(), materials);
+        } else {
+            self.surface_materials.remove(&key);
+        }
         self.assets.insert(key, asset);
         true
     }

@@ -136,8 +136,8 @@ fn classify(name: &str) -> Option<Side> {
         let candidate = match token {
             "op" | "opforce" | "militia" | "miltia" | "airborne" | "vtn" | "nva" | "rus"
             | "spet" | "spetwin" => Side::Axis,
-            "ally" | "allies" | "tf141" | "udt" | "seal" | "army" | "usa" | "sog" | "cia"
-            | "ciawin" => Side::Allies,
+            "delta" | "ally" | "allies" | "tf141" | "udt" | "seal" | "army" | "usa" | "sog"
+            | "cia" | "ciawin" => Side::Allies,
             _ => continue,
         };
         if candidate == Side::Axis {

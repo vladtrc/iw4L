@@ -53,7 +53,24 @@ impl Mechanics {
         }
     }
 
-    pub(crate) fn launch(&mut self, object: u64, velocity: [f32; 3]) {
+    pub(crate) fn launch(
+        &mut self,
+        object: u64,
+        velocity: [f32; 3],
+        bounds: Option<([f32; 3], [f32; 3])>,
+    ) {
+        // Launched bodies settle upright. Keep the existing horizontal sweep,
+        // but measure the bottom from the model pivot instead of assuming z = 0.
+        let mut mins = BODY_MINS;
+        let mut maxs = BODY_MAXS;
+        if let Some((mid, half)) = bounds
+            && mid[2].is_finite()
+            && half[2].is_finite()
+            && half[2] > 0.0
+        {
+            mins[2] = mid[2] - half[2];
+            maxs[2] = mid[2] + half[2];
+        }
         self.motions.remove(&object);
         self.slides.remove(&object);
         self.bodies.insert(
@@ -62,8 +79,8 @@ impl Mechanics {
                 velocity,
                 ticks: 0,
                 offset: [0.0; 3],
-                mins: BODY_MINS,
-                maxs: BODY_MAXS,
+                mins,
+                maxs,
                 active: true,
             },
         );

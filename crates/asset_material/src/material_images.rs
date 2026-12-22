@@ -473,7 +473,7 @@ fn prepare_payload(
             }),
         };
     }
-    match products::decode_2d(&index, name) {
+    match products::decode_2d(&index, name, products::tail_mip_max_dim()) {
         Some(Ok(mips)) => Ok(PreparedPayload::mips(mips)),
         Some(Err(error)) => Err(ImageOutcome::Unsupported {
             gap: format!("{}: {error}", source.name),
@@ -635,8 +635,14 @@ pub fn sampler_from_iw4(
     }
 }
 
-fn expand_top_level(decoded: Result<DecodedMips, String>) -> Result<(u32, u32, Vec<u8>), String> {
-    decoded.and_then(DecodedMips::into_top_level_rgba8)
+fn decode_ui_top_level(
+    index: &IwdIndex,
+    name: &str,
+) -> Option<Result<(u32, u32, Vec<u8>), String>> {
+    // HUD and menu uploads never receive streamed mip promotions. Decode the
+    // authored top level before discarding the rest of the chain.
+    products::decode_2d(index, name, 0)
+        .map(|image| image.and_then(DecodedMips::into_top_level_rgba8))
 }
 
 pub fn decode_zone_image_rgba(
@@ -660,7 +666,7 @@ pub struct ZoneUiImage {
 }
 
 pub fn decode_iwi_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
-    expand_top_level(decode_iwi_mips(bytes))
+    decode_iwi_mips(bytes)?.into_top_level_rgba8()
 }
 
 pub fn decode_ui_image(
@@ -686,8 +692,8 @@ pub fn decode_ui_image(
         .chain(std::iter::once(key.name.as_str()))
         .chain(fallback)
     {
-        if let Some(image) = products::decode_2d(&index, candidate) {
-            return expand_top_level(image).map(Some);
+        if let Some(image) = decode_ui_top_level(index, candidate) {
+            return image.map(Some);
         }
     }
     Ok(None)
@@ -721,7 +727,7 @@ pub fn decode_ui_image_from_main(
                 .map(|map| format!("loadscreen_mp_{map}"))
         });
     for candidate in std::iter::once(name).chain(fallback.as_deref()) {
-        match products::decode_2d(&index, candidate).map(expand_top_level) {
+        match decode_ui_top_level(&index, candidate) {
             Some(Ok(image)) => return Ok(Some(image)),
             Some(Err(error)) => {
                 diag::warn!(
@@ -772,7 +778,7 @@ pub fn decode_map_preview(
         format!("loadscreen_{map_name}"),
         format!("preview_{map_name}"),
     ] {
-        match products::decode_2d(&index, &stem).map(expand_top_level) {
+        match decode_ui_top_level(index, &stem) {
             Some(Ok(image)) => return Ok(Some(image)),
             Some(Err(error)) => {
                 diag::warn!(Zone, "loading: decode {stem}: {error}");

@@ -19,7 +19,14 @@ impl CueCompiler for Iw5CueCompiler {
             group: row
                 .vol_mod_index
                 .map_or(GroupSelection::Ungrouped, GroupSelection::Index),
-            speaker_gains: common::iw_speaker_gains(row),
+            speaker_gains: common::iw_speaker_gains(row).or_else(|| {
+                // IW5 music can carry a named map without a mono downmix.
+                // Keep the stereo stream at its authored left/right levels.
+                (row.stereo_speaker_gains.is_none()
+                    && row.speaker_map.as_deref() == Some("music")
+                    && channel.is_some_and(|info| !info.is_3d))
+                .then_some([[1.0; 2]; 2])
+            }),
             mixer_group_supported: true,
             zero_volume_unity: true,
             secondary: (

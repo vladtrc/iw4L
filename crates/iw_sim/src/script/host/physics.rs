@@ -82,7 +82,14 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let object = object_of(world, receiver)?;
             vector(args, 0)?;
             let force = vector(args, 1)?;
-            world.mechanics.launch(object, force);
+            let bounds = match world.round_script.object_field(object, "model") {
+                Value::String(name) => world
+                    .model_capability(&name)
+                    .flatten()
+                    .and_then(|model| model.physics_bounds.or(model.bounds)),
+                _ => None,
+            };
+            world.mechanics.launch(object, force, bounds);
             let runtime = &mut world.round_script;
             runtime.entities.get_mut(&object).unwrap().linked_to = None;
             Ok(Value::Undefined)
