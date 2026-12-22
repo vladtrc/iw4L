@@ -358,6 +358,7 @@ fastfile_iw4::zone_struct! {
             #[string(0)] _name: Option<Ptr>;
             #[bytes((s.layout(4, 8), 1, entity_chars))] entity_string: Option<Ptr>;
             #[custom(load_map_triggers(s, p.at(s.layout(0xc, 24)))?)] triggers: crate::zone::MapEntsGeometry;
+            #[custom(load_client_triggers(s, p.at(s.layout(0x24, 72)))?)] _client_triggers: ();
         }
     }
 }
@@ -370,7 +371,7 @@ pub(super) fn load_mapents(s: &mut ZoneStream<'_>) -> Result<()> {
         entity_chars: fields.entity_chars,
         ..fields.triggers
     });
-    load_client_triggers(s, fields.parent.at(s.layout(0x24, 72)))
+    Ok(())
 }
 
 fastfile_iw4::zone_struct! {

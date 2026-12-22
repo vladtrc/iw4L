@@ -29,6 +29,27 @@ pub struct DispatchedEntityEvent {
     pub payload: EntityEventPayload,
 }
 
+impl DispatchedEntityEvent {
+    pub fn bullet_impact(&self) -> sim::PelletFxRecord {
+        let payload = self.payload;
+        sim::PelletFxRecord {
+            attacker: payload.attacker_entity_num,
+            weapon: payload.weapon,
+            correlation: payload.correlation,
+            fire_cause: payload.fire_cause,
+            pellet: payload.pellet,
+            segment: payload.segment,
+            hand: payload.hand,
+            start: payload.origin2,
+            end: payload.origin,
+            normal: payload.direction,
+            surf_type: payload.surf_type,
+            surface_flags: payload.surface_flags,
+            flesh_flags: payload.event_parm as u8,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EntityRumble {
     pub entity: crate::CEntityId,
@@ -462,6 +483,12 @@ pub(crate) fn dispatch_entity_events(frame: &FrameState, net: &mut NetState) {
                 continue;
             }
         };
+        // A predicted muzzle impact may suppress the owner's visual event.
+        // Only the accepted snapshot segment should damage dynamic props.
+        if entity_event_action(record.event) == Ok(EntityEventAction::BulletHit) {
+            net.pending_accepted_impacts
+                .push_bullet(record.tick, dispatched.bullet_impact());
+        }
         EventView {
             local_number,
             in_killcam: archived,

@@ -287,7 +287,7 @@ pub struct PreviousRemoteBody {
 pub struct RemoteBodySkinnedItem {
     pub geometry_revision: u64,
     pub client: u32,
-    pub origin: [f32; 3],
+    pub lighting_origin: [f32; 3],
     pub world_from_local: Mat4,
     pub geom: Arc<CpuBodyGeom>,
     pub radii: Vec<f32>,
@@ -355,6 +355,7 @@ pub(crate) struct AssembledRemoteBody {
     pub(crate) entity: net::CEntityId,
     pub(crate) number: u32,
     pub(crate) transform: LocalPose,
+    pub(crate) lighting_origin: [f32; 3],
     pub(crate) geom: CpuBodyGeom,
     pub(crate) radii: Vec<f32>,
     pub(crate) radius_parents: Vec<u8>,
@@ -371,6 +372,7 @@ impl AssembledRemoteBody {
             entity: _,
             number,
             transform,
+            lighting_origin,
             geom,
             radii,
             radius_parents,
@@ -395,7 +397,7 @@ impl AssembledRemoteBody {
         submit.items.push(RemoteBodySkinnedItem {
             geometry_revision,
             client: number,
-            origin: transform.translation.to_array(),
+            lighting_origin,
             world_from_local: transform.to_matrix(),
             geom,
             radii,

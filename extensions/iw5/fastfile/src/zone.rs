@@ -393,6 +393,8 @@ pub struct XModelGeometry {
     pub contents: u32,
 
     pub radius: Option<f32>,
+    pub bounds_mid: Option<[f32; 3]>,
+    pub bounds_half: Option<[f32; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

@@ -377,6 +377,9 @@ impl HostController {
         let switched = next.kind != self.task.kind;
         // Routes are keyed by destination. A temporary combat fallback must not
         // discard navigation progress on every think tick.
+        if switched && next.kind == TaskKind::Fight {
+            self.last_target = None;
+        }
         self.task = next;
         let previous_stage = self.decision.stage;
         let previous = self.decision.objective;
@@ -751,7 +754,8 @@ impl HostController {
         };
         if self.last_target != Some(target.id) {
             self.last_target = Some(target.id);
-            let reaction = (6.0 - self.aggression * 4.0).max(2.0) as u32;
+            // Allow 400–600 ms to react at the 20 Hz authority rate.
+            let reaction = (12.0 - self.aggression * 4.0).round() as u32;
             self.reaction_until = obs.tick.saturating_add(reaction);
         }
         let aim_at = [target.origin[0], target.origin[1], target.origin[2] + 48.0];

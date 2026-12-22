@@ -237,9 +237,11 @@ fn cached_rejection(key: &str) -> Option<String> {
     Some(std::str::from_utf8(&bytes).ok()?.to_owned())
 }
 
-fn load_or_decode_mips(candidate: &asset_transport::IwdFile) -> Result<DecodedMips, String> {
+fn load_or_decode_mips(
+    candidate: &asset_transport::IwdFile,
+    max_dim: u32,
+) -> Result<DecodedMips, String> {
     let key = mip_cache_key(candidate.crc32(), candidate.size(), candidate.entry());
-    let max_dim = tail_mip_max_dim();
     let cached = || {
         read_cached_mips_tail(&key, max_dim)
             .map(Ok)
@@ -386,10 +388,11 @@ pub(super) fn cached_2d(index: &asset_transport::IwdIndex, name: &str) -> Option
 pub(super) fn decode_2d(
     index: &asset_transport::IwdIndex,
     name: &str,
+    max_dim: u32,
 ) -> Option<Result<DecodedMips, String>> {
     let mut first_error = None;
     for candidate in index.image_candidates(name)? {
-        match load_or_decode_mips(&candidate) {
+        match load_or_decode_mips(&candidate, max_dim) {
             Ok(image) => return Some(Ok(image)),
             Err(error) if first_error.is_none() => first_error = Some(error),
             Err(_) => {}

@@ -324,7 +324,23 @@ impl WorldModelLightingCache {
                     &[]
                 },
             ) {
-                Ok(sampled) => {
+                Ok(mut sampled) => {
+                    if hero_lighting
+                        && self.hero_enabled
+                        && self.tweaks.is_none()
+                        && matches!(key, ModelLightingOwner::RemoteClient(_))
+                        && !grid.codec.linear_blend
+                    {
+                        // Lift the darkest directional samples on uniforms, tapering
+                        // the fill to zero at mid-grey. Leave sunlit surfaces alone.
+                        let fill = |channel: &mut u8| {
+                            *channel += 128u8.saturating_sub(*channel) / 2;
+                        };
+                        for pixel in sampled.tile.chunks_exact_mut(4) {
+                            pixel[..3].iter_mut().for_each(fill);
+                        }
+                        sampled.compressed.iter_mut().for_each(fill);
+                    }
                     if key == ModelLightingOwner::Eye {
                         self.eye_atpoint_path = Some(format!("{:?}", sampled.path));
                         self.eye_live_corners = Some(sampled.live_corners as u8);
